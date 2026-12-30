@@ -37,6 +37,9 @@ type wireFlowLine struct {
 	IDsMore      int      `json:"ids_more,omitempty"`
 	Issue        int      `json:"issue,omitempty"` // the topic's issue number; a blocked line opens it
 	Hidden       bool     `json:"hidden,omitempty"`
+	// BoxPins are the topic's own box pins (spec 164 11.3), [] = none; absent
+	// on a release line.
+	BoxPins *[]string `json:"box_pins,omitempty"`
 	// A release line.
 	VersionFrom string `json:"version_from,omitempty"`
 	VersionTo   string `json:"version_to,omitempty"`
@@ -60,6 +63,8 @@ func wireLine(l store.FlowLine) wireFlowLine {
 	}
 	w.IDs = l.From[:min(len(l.From), flowLineIDs)]
 	w.IDsMore = len(l.From) - len(w.IDs)
+	pins := boxList(l.BoxPins)
+	w.BoxPins = &pins
 	return w
 }
 

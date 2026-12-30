@@ -169,6 +169,13 @@ func (s *Postgres) ListTopicBoxPins(ctx context.Context, tenant string, taskIDs 
 	return out, nil
 }
 
+// topicBoxPinsColSQL is the sorted box pins of the topic task (a uuid
+// expression) as one array column: a primary key probe in the list's own
+// statement, no round trip of its own (spec 164 11.3).
+func topicBoxPinsColSQL(tn, task string) string {
+	return `ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = ` + tn + ` AND tbp.task_id = ` + task + ` ORDER BY tbp.box_id COLLATE "C")`
+}
+
 // dropTopicBoxPinsTx deletes the pins of tasks: DeleteTopic's part, and the
 // clear of a set.
 func dropTopicBoxPinsTx(ctx context.Context, tx pgx.Tx, tenant string, tasks []string) error {

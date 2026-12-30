@@ -56,6 +56,7 @@ type FlowLine struct {
 	From         []string
 	Title        string
 	Issue        int
+	BoxPins      []string // the topic's own box pins, sorted (spec 164 11.3)
 	Text         string
 	Unread       bool
 	VersionFrom  string
@@ -65,12 +66,14 @@ type FlowLine struct {
 }
 
 // flowFoldEvent is one raw event of the window: the entry, the event's own
-// time (the cursor clock, flow_events.at) and its topic's title and issue.
+// time (the cursor clock, flow_events.at) and its topic's title, issue and
+// box pins.
 type flowFoldEvent struct {
 	FlowEvent
 	evAt  time.Time
 	title string
 	issue int
+	pins  []string
 }
 
 // flowDay is t's UTC calendar day.
@@ -95,7 +98,7 @@ func foldFlow(window []flowFoldEvent, lines int) (out []FlowLine, last *flowFold
 			}
 			j, at[k] = len(out), len(out)
 			out = append(out, FlowLine{Kind: e.Kind, Day: k[1], At: e.At, TaskID: e.TaskID, MsgID: e.MsgID,
-				Channel: e.Channel, ParentTaskID: e.ParentTaskID, Title: e.title, Issue: e.issue, Text: e.Body})
+				Channel: e.Channel, ParentTaskID: e.ParentTaskID, Title: e.title, Issue: e.issue, BoxPins: e.pins, Text: e.Body})
 		}
 		l := &out[j]
 		l.Count++
@@ -241,7 +244,8 @@ func (s *Memory) FlowFoldRead(_ context.Context, q FlowQuery) (FlowFold, error) 
 			continue
 		}
 		title, issue := s.flowTopicLocked(q.Tenant, ev.TaskID)
-		window = append(window, flowFoldEvent{FlowEvent: ev, evAt: ev.At, title: title, issue: issue})
+		window = append(window, flowFoldEvent{FlowEvent: ev, evAt: ev.At, title: title, issue: issue,
+			pins: slices.Clone(s.topicBoxPins[[2]string{q.Tenant, strings.ToLower(ev.TaskID)}])})
 	}
 	seen, hasSeen := s.readMarks[[3]string{q.Tenant, q.Member, FlowSeenKey}]
 	relMarks := map[string]bool{}
@@ -353,9 +357,10 @@ func flowFoldHideSQL(hide string) string {
 		tt AS (SELECT d.task_id::text AS task_id,
 				coalesce((SELECT left(r.body, 400) FROM messages r WHERE r.tenant_id = $1 AND r.task_id = d.task_id AND r.loop_id IS NULL
 					ORDER BY r.received_at, r.msg_id LIMIT 1), '') AS title,
-				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id), 0) AS issue
+				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id), 0) AS issue,
+				` + topicBoxPinsColSQL("$1", "d.task_id") + ` AS box_pins
 			FROM (SELECT DISTINCT task_id FROM page) d)
-		SELECT raw.*, tt.title, tt.issue FROM raw JOIN tt ON tt.task_id = raw.task_id ORDER BY raw.ev_at DESC, raw.msg_id DESC`
+		SELECT raw.*, tt.title, tt.issue, tt.box_pins FROM raw JOIN tt ON tt.task_id = raw.task_id ORDER BY raw.ev_at DESC, raw.msg_id DESC`
 }
 
 // flowPrimaryRepoSQL keeps a release_notes row r of the workspace's primary
@@ -398,7 +403,7 @@ func (s *Postgres) FlowFoldRead(ctx context.Context, q FlowQuery) (FlowFold, err
 			args: args,
 			each: func(r pgx.Rows) error {
 				var e flowFoldEvent
-				ev, err := scanFlowEvent(r, &e.evAt, &e.title, &e.issue)
+				ev, err := scanFlowEvent(r, &e.evAt, &e.title, &e.issue, &e.pins)
 				e.FlowEvent = ev
 				window = append(window, e)
 				return err

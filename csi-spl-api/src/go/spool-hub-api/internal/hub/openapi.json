@@ -1699,6 +1699,13 @@
       "TopicSummary": {
         "description": "One topic (thread) of a list. Contract: csi-spl-doc/specs/003-spool-message-bus/contracts/view-v1.md §4.3.",
         "properties": {
+          "box_pins": {
+            "description": "the topic's own box pins, sorted; [] = no topic pin (the channel's list applies). Contract: csi-spl-doc/specs/164-channel-box-pin/spec.md 11.3.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "channel": {
             "nullable": true,
             "type": "string"
@@ -1781,6 +1788,7 @@
           }
         },
         "required": [
+          "box_pins",
           "channel",
           "count",
           "first_ts",
@@ -24705,6 +24713,201 @@
         "summary": "Update tenant settings",
         "tags": [
           "tenant"
+        ]
+      }
+    },
+    "/v1/topics/{task_id}/box-pins": {
+      "get": {
+        "operationId": "getTopicsByTaskIdBoxPins",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "box_pins": {
+                      "description": "the topic's own boxes, sorted; [] = no topic pin",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "channel": {
+                      "description": "the topic's channel; \"\" = none",
+                      "type": "string"
+                    },
+                    "channel_box_pins": {
+                      "description": "the channel's boxes, sorted; [] = the channel is unpinned",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "effective": {
+                      "description": "the boxes the topic runs on: the boxes in both lists when both are set, else the one that is set. [] = any box when neither list is set, and NO box when both are set and share none",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "is_pinned": {
+                      "description": "true when box_pins is not empty",
+                      "type": "boolean"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "task_id",
+                    "channel",
+                    "box_pins",
+                    "is_pinned",
+                    "channel_box_pins",
+                    "effective"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the topic's box pins as stored"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Read a topic's box pins, its channel's and the effective list (whoever may read the topic)",
+        "tags": [
+          "topics"
+        ]
+      },
+      "put": {
+        "operationId": "putTopicsByTaskIdBoxPins",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "Contract: csi-spl-doc/specs/164-channel-box-pin/spec.md 11.3. Refused, in this order: 404 unknown_topic (missing, or not readable by the caller), 403 forbidden (no tenant.settings), 400 unknown_box (not pinned to the workspace, or revoked), 400 topic_box_outside_channel (the channel is pinned and its list lacks the box).",
+                "properties": {
+                  "box_pins": {
+                    "description": "box ids pinned to the workspace; [] clears the pin (back to the channel's list)",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "box_pins"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "box_pins": {
+                      "description": "the topic's own boxes, sorted; [] = no topic pin",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "channel": {
+                      "description": "the topic's channel; \"\" = none",
+                      "type": "string"
+                    },
+                    "channel_box_pins": {
+                      "description": "the channel's boxes, sorted; [] = the channel is unpinned",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "effective": {
+                      "description": "the boxes the topic runs on: the boxes in both lists when both are set, else the one that is set. [] = any box when neither list is set, and NO box when both are set and share none",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "is_pinned": {
+                      "description": "true when box_pins is not empty",
+                      "type": "boolean"
+                    },
+                    "task_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "task_id",
+                    "channel",
+                    "box_pins",
+                    "is_pinned",
+                    "channel_box_pins",
+                    "effective"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the topic's box pins as stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Pin a topic to some boxes of the workspace, or clear the pin (tenant.settings)",
+        "tags": [
+          "topics"
         ]
       }
     },

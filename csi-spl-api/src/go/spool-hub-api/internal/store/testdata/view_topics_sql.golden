@@ -15,7 +15,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -53,7 +54,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -91,7 +93,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -129,7 +132,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -167,7 +171,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -205,7 +210,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -243,7 +249,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -297,7 +304,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -351,7 +359,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -389,7 +398,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -427,7 +437,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -465,7 +476,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -498,7 +510,8 @@ WITH w (task_id, received_at) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -536,7 +549,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -590,7 +604,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -644,7 +659,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,
@@ -698,7 +714,8 @@ WITH RECURSIVE w (task_id, received_at, n) AS (
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = $1 AND tp.task_id = w.task_id), 3),
 			COALESCE(tpz.paused_by, ''), tpz.paused_at, COALESCE(tpz.reason, ''),
 			ARRAY(SELECT tt.slug FROM topic_tag_links ttl JOIN topic_tags tt ON tt.tenant_id = ttl.tenant_id AND tt.tag_id = ttl.tag_id
-				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C")
+				WHERE ttl.tenant_id = $1 AND ttl.task_id = w.task_id AND ttl.kind = 'topic' ORDER BY tt.slug COLLATE "C"),
+			ARRAY(SELECT tbp.box_id FROM topic_box_pins tbp WHERE tbp.tenant_id = $1 AND tbp.task_id = w.task_id ORDER BY tbp.box_id COLLATE "C")
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = $1 AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,

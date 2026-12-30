@@ -31,9 +31,10 @@ func flowFoldSQLBeforeP511() string {
 		tt AS (SELECT d.task_id,
 				coalesce((SELECT left(r.body, 400) FROM messages r WHERE r.tenant_id = $1 AND r.task_id = d.task_id::uuid
 					ORDER BY r.received_at, r.msg_id LIMIT 1), '') AS title,
-				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id::uuid), 0) AS issue
+				coalesce((SELECT i.number FROM issues i WHERE i.tenant_id = $1 AND i.task_id = d.task_id::uuid), 0) AS issue,
+				` + topicBoxPinsColSQL("$1", "d.task_id::uuid") + ` AS box_pins
 			FROM (SELECT DISTINCT task_id FROM raw) d)
-		SELECT raw.*, tt.title, tt.issue FROM raw JOIN tt ON tt.task_id = raw.task_id ORDER BY raw.ev_at DESC, raw.msg_id DESC`
+		SELECT raw.*, tt.title, tt.issue, tt.box_pins FROM raw JOIN tt ON tt.task_id = raw.task_id ORDER BY raw.ev_at DESC, raw.msg_id DESC`
 }
 
 // seedFlowMember plants prd's shape on top of seedTopics. The hub writes an

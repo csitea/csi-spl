@@ -601,6 +601,9 @@ type viewTopic struct {
 	// Tags are the topic's tag slugs, sorted (spec 196 2.4), read in the
 	// list's own statement (TopicRow.Tags); absent when untagged.
 	Tags []string `json:"tags,omitempty"`
+	// BoxPins are the topic's own box pins, sorted (spec 164 11.3), read in
+	// the list's own statement (TopicRow.BoxPins); [] = no topic pin.
+	BoxPins []string `json:"box_pins"`
 	// per_topic=N only: the topic's newest N messages, exactly
 	// GET /v1/view/topics/{task_id}?order=desc&limit=N, and that read's next.
 	Messages     *[]viewMsg `json:"messages,omitempty"`
@@ -1136,7 +1139,8 @@ func (s *Server) inlineMessages(w http.ResponseWriter, r *http.Request, t store.
 
 func topicView(row store.TopicRow) viewTopic {
 	v := viewTopic{TaskID: row.TaskID, FirstTS: rfc(row.FirstAt), LastTS: rfc(row.LastAt),
-		Count: row.Count, Kinds: map[string]int{}, Priority: row.Priority, topicPauseFields: pauseFields(row.Pause), Tags: row.Tags}
+		Count: row.Count, Kinds: map[string]int{}, Priority: row.Priority, topicPauseFields: pauseFields(row.Pause), Tags: row.Tags,
+		BoxPins: boxList(row.BoxPins)}
 	if row.Channel != "" {
 		c := row.Channel
 		v.Channel = &c

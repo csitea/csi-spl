@@ -272,6 +272,8 @@ prune_all_lane_map() {
   [[ -n "$cmd" ]] || cmd="bash '${PROJ_PATH:-.}/src/bash/features/spawn-agents/scripts/lane-map.sh' --json --all"
   out="$(bash -c "$cmd" 2>/dev/null)" || return 1
   out="$(grep '^{' <<<"$out" | tail -n 1)"
+  # no map line: refused here, jq -e of 1.6 ends with 0 on an empty input (SPL-8001)
+  [[ -n "$out" ]] || return 1
   jq -e '.hub == "ok" and (.lanes | type == "array")' <<<"$out" >/dev/null 2>&1 || return 1
   printf '%s\n' "$out"
 }

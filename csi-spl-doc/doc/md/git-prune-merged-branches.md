@@ -27,7 +27,8 @@ The last line counts them: `DELETE n, KEEP n (<reason> n, ...)`.
 `DRY_RUN=1` is the default. `DRY_RUN=0` deletes the `REF` heads in atomic
 pushes of `PRUNE_BATCH` refs (default 100), one `DELETED` line each, then
 lists the remote again. When the lane map or the protected list cannot be
-read whole (the hub did not answer, or gh failed), `DRY_RUN=0` is refused.
+read whole (the hub did not answer, the map command printed no map, or gh
+failed), `DRY_RUN=0` is refused.
 `PRUNE_UNLANDED=1` is refused in this mode. The test is
 `csi-spl-orc/src/bash/tests/git-prune-round-branches.tst.sh`, cases 11 and 12.
 

@@ -32,7 +32,10 @@
 #      multi-commit squash tip are KEPT with their reason; DRY_RUN=0 is
 #      refused when the lane map (failed, hub not ok) or the protected list
 #      cannot be read; a WARN line before the map's JSON is skipped; ROUND,
-#      PRUNE_UNLANDED=1, a bad PRUNE_BATCH refused
+#      PRUNE_UNLANDED=1, a bad PRUNE_BATCH refused. A lane map command that
+#      prints no JSON, or nothing, is refused whatever the box's jq is: a stub
+#      jq ends with 0 on an empty input, as jq -e of 1.6 does (SPL-8001); with
+#      the same stub a valid map still prunes the 4 and keeps the live lane's
 #  12. CONTROLS: without the live-lane check the live lane's branches are
 #      deleted; without the cherry check the unlanded tip is deleted
 #  13. a reused id (rounds rulebook 5.3/5.5 F3): ROUND=05 keeps the previous
@@ -338,11 +341,29 @@ before="$(heads "$T/ar")"
 out="$(run_prune "$FUNC" "$T/ar" "${AM_ENV[@]}" "PRUNE_LANES_CMD=echo 'WARN keeping x'; printf '%s\n' '$LANES_OK'")"; rc=$?
 [[ $rc -eq 0 && "$out" == *'KEEP c-500-lane-x live-lane c-500@b1'* && "$out" != *'WARN the fleet lane map'* ]] \
   && pass "all merged: a WARN line before the lane map JSON is skipped, the live lane still KEPT" || fail "lane map after a WARN line: rc=$rc out=$out"
-for bad in "PRUNE_LANES_CMD=exit 1" "PRUNE_LANES_CMD=echo '{\"hub\":\"LOCAL-ONLY\",\"lanes\":[]}'" "PRUNE_LANES_CMD=echo not-json" "PRUNE_PROTECTED_CMD=exit 1"; do
+for bad in "PRUNE_LANES_CMD=exit 1" "PRUNE_LANES_CMD=echo '{\"hub\":\"LOCAL-ONLY\",\"lanes\":[]}'" "PRUNE_LANES_CMD=echo not-json" "PRUNE_LANES_CMD=:" "PRUNE_PROTECTED_CMD=exit 1"; do
   out="$(run_prune "$FUNC" "$T/ar" "${AM_ENV[@]}" "$bad" DRY_RUN=0)"; rc=$?
   [[ $rc -ne 0 && "$(heads "$T/ar")" == "$before" && "$out" == *'DRY_RUN=0 refused'* ]] \
     && pass "all merged DRY_RUN=0 refused, nothing deleted: '$bad'" || fail "'$bad': rc=$rc out=$out"
 done
+# the stub jq: rc 0 on an empty input, else the box's own jq (SPL-8001)
+mkdir "$T/jq0"
+printf '#!/usr/bin/env bash\nin="$(cat)"\n[[ "$in" == *[![:space:]]* ]] || exit 0\nexec %q "$@" <<<"$in"\n' "$(command -v jq)" >"$T/jq0/jq"
+chmod +x "$T/jq0/jq"
+PATH="$T/jq0:$PATH" jq -e .hub <<<"" && pass "the stub jq ends with 0 on an empty input" || fail "the stub jq: rc=$?"
+for bad in "PRUNE_LANES_CMD=echo not-json" "PRUNE_LANES_CMD=:"; do
+  amfix aj
+  before="$(heads "$T/aj")"
+  out="$(run_prune "$FUNC" "$T/aj" "${AM_ENV[@]}" "PATH=$T/jq0:$PATH" "$bad" DRY_RUN=0)"; rc=$?
+  [[ $rc -ne 0 && "$(heads "$T/aj")" == "$before" && "$out" == *'DRY_RUN=0 refused'* && "$out" != *DELETED* ]] \
+    && pass "jq that takes an empty input: DRY_RUN=0 refused, nothing deleted: '$bad'" || fail "jq rc 0 on empty, '$bad': rc=$rc out=$out"
+  rm -rf "$T/aj" "$T/aj.git"
+done
+amfix aj
+out="$(run_prune "$FUNC" "$T/aj" "${AM_ENV[@]}" "PATH=$T/jq0:$PATH" DRY_RUN=0)"; rc=$?
+want="$(printf '%s\n' "${AM_KEEP[@]}" | sort)"
+[[ $rc -eq 0 && "$(heads "$T/aj")" == "$want" && "$(grep -c '^DELETED ' <<<"$out")" == 4 ]] \
+  && pass "the same jq with a valid map: the 4 merged heads gone, the live lane's 2 stay" || fail "stub jq, valid map: rc=$rc out=$out"
 out="$(run_prune "$FUNC" "$T/ar" "${AM_ENV[@]}" "PRUNE_LANES_CMD=exit 1")"; rc=$?
 [[ $rc -eq 0 && "$out" == *'WARN the fleet lane map'* && "$(grep -c '^REF ' <<<"$out")" == 6 ]] \
   && pass "all merged dry run with no lane map: WARN, the live lane's 2 heads listed, nothing deleted" || fail "dry no lane map: rc=$rc out=$out"

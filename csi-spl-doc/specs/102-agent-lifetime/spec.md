@@ -604,6 +604,10 @@ after the agent is done.
   (5 s on 2687 retired ids). `RETIRE_SERVERS=0` turns the step off. Test:
   `test-lane-test-server-reap.sh` (case 11 is the red control: without the
   step the scratch stays in-use).
+  Since SPL-10224 it also stops, with the whole process tree, a `nuxt dev` or
+  vite server and a Chrome or Chromium started with `--headless`; the browser
+  only when an agent id in its tree or its crashpad handler is proven retired.
+  A browser without `--headless` is never stopped (cases 16, 17).
 
 ## 6. Limits (W3, R4, R12)
 

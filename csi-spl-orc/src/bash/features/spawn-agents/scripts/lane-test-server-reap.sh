@@ -25,7 +25,13 @@
 #     owner: its server needs SPOOL_AGENT_ID in its environment naming a proven
 #     retired lane (else KEEP owner-unproven)
 #   - it is a known test server: an interpreter (node, python3, ...) running a
-#     script whose name is in LANE_TEST_SERVER_SCRIPTS; never a name alone
+#     script whose name is in LANE_TEST_SERVER_SCRIPTS; never a name alone.
+#     Or (SPL-10224), stopped with its whole tree: a `nuxt dev` or vite server,
+#     or a Chrome started with --headless; never a browser without it, nor a
+#     tree that holds one. Chrome wipes its own environment: its owner is read
+#     from its tree (the google-chrome wrapper's cats) and the crashpad handler
+#     its children name, which inherit it. Every id found must be proven
+#     retired; none found is KEEP owner-unproven, in a worktree too
 #   - it runs as an agent user (LANE_TEST_SERVER_USERS)
 # It gets SIGTERM, then SIGKILL after LANE_TEST_SERVER_GRACE_S, as its owner
 # (sudo -n -u), and only while its start time is unchanged (no reused pid).
@@ -185,6 +191,58 @@ is_test_server() {
   done
   return 1
 }
+# browser_mode ARGV...: MODE = headless | headed | child (--type=), or "" when
+# it is no Chrome. Chrome rewrites its command line as ONE space-joined string,
+# so it is split into WORDS here; --headless counts only among the switches
+# before the first other word (a URL may hold the text)
+browser_mode() {
+  local w a0="${1%% *}"; MODE="" WORDS=()
+  [[ "${a0##*/}" =~ ^(chrome|chromium|chromium-browser|google-chrome(-stable|-beta|-unstable)?|chrome-headless-shell|headless_shell)$ ]] || return 0
+  IFS=$' \t\n' read -r -d '' -a WORDS <<<"$*"
+  MODE=headed
+  for w in "${WORDS[@]:1}"; do [[ "$w" != --type=* ]] || { MODE=child; return 0; }; done
+  for w in "${WORDS[@]:1}"; do
+    case "$w" in --headless|--headless=new|--headless=old) MODE=headless; return 0 ;; --) return 0 ;; -*) ;; *) return 0 ;; esac
+  done
+}
+# kind_of ARGV...: KIND = script (is_test_server) | dev (`nuxt dev`, vite) |
+# browser (headless); 1 when it is none of them
+kind_of() {
+  browser_mode "$@"
+  if [ "$MODE" = headless ]; then KIND=browser; return 0; fi
+  if is_test_server "$@"; then KIND=script; return 0; fi
+  [[ "${1##*/}" =~ ^(node|nodejs|bun)$ ]] || return 1
+  shift; while [[ "${1:-}" == -* ]]; do shift; done
+  KIND=dev
+  case "${1##*/}" in
+    nuxt|nuxt.mjs|nuxi|nuxi.mjs) [ "${2:-}" = dev ] ;;
+    vite|vite.js) [[ ! " ${*:2} " =~ \ (build|optimize)\  ]] ;;
+    *) return 1 ;;
+  esac
+}
+# read_tree PID: KIDS = its descendants as <pid>:<starttime>, HANDLERS = the
+# crashpad handlers they name, HEADED = a headed browser among them. 1: unread
+read_tree() {
+  local p pp st i w queue=("$1") argv=(); local -A kids=(); KIDS=() HANDLERS=() HEADED=""
+  while read -r p pp; do kids[$pp]+=" $p"; done < <(ps -eo pid=,ppid=)
+  [ "${#kids[@]}" -gt 0 ] || return 1
+  for ((i = 0; i < ${#queue[@]}; i++)); do
+    for p in ${kids[${queue[$i]}]:-}; do
+      st="$(stat_of "$p")" || continue
+      queue+=("$p"); KIDS+=("$p:${st#* }"); argv=()
+      { mapfile -d '' -t argv <"/proc/$p/cmdline"; } 2>/dev/null
+      [ "${#argv[@]}" -gt 0 ] || continue
+      browser_mode "${argv[@]}"
+      [ "$MODE" != headed ] || HEADED="$p"
+      for w in "${WORDS[@]}"; do
+        [[ "$w" =~ ^--crashpad-handler-pid=([0-9]+)$ ]] || continue
+        p="${BASH_REMATCH[1]}"  # may be reused: it must still be a handler
+        [[ "$(tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline")" =~ ^[^\ ]*crashpad_handler\  ]] && HANDLERS+=("$p")
+      done
+    done
+  done 2>/dev/null
+  return 0
+}
 # in_live_wt PATH: under a live lane's worktree (R7 N1: such a cwd keeps it)
 in_live_wt() {
   local w
@@ -267,6 +325,18 @@ clone_why() {
   if [ "$ALL" = 0 ] && [ "$1" != "$ID" ]; then echo "other-lane $1 (this run reaps $ID)"; return; fi
   live_why "$1"
 }
+# owner_keep USER PID NEED_ID -> "<reason> (<why>)" to keep a server for, from
+# the agent ids in its own, its tree's and its handlers' environments (nothing:
+# its owner is proven retired, or none is named and NEED_ID is 0)
+owner_keep() {
+  local p o why named=0
+  for p in "$2" "${KIDS[@]%%:*}" "${HANDLERS[@]}"; do
+    o="$(owner_of "$1" "$p")"; [ -n "$o" ] || continue
+    named=1; why="$(owner_why "$o")"
+    if [ -n "$why" ]; then echo "owner-not-retired ($why)"; return; fi
+  done
+  [ "$named" = 1 ] || [ "$3" = 0 ] || echo "owner-unproven (no SPOOL_AGENT_ID: a $([ "$KIND" = browser ] && echo "headless browser's directory" || echo "clone's name") proves no owner)"
+}
 stat_of() {  # PID -> "<state> <starttime>"
   local s f; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
   read -ra f <<<"${s##*) }"; printf '%s %s' "${f[0]}" "${f[19]}"
@@ -275,14 +345,21 @@ running() {  # PID START: the same process, not a zombie
   local st; st="$(stat_of "$1")" || return 1
   [ "${st#* }" = "$2" ] && [ "${st%% *}" != Z ]
 }
-# stop PID OWNER START -> TERM or TERM+KILL; 1 when it still runs
+# any_running PID:START...: LEFT = those still running; 1 when none is
+any_running() {
+  local r; LEFT=()
+  for r in "$@"; do running "${r%%:*}" "${r#*:}" && LEFT+=("$r"); done
+  [ "${#LEFT[@]}" -gt 0 ]
+}
+# stop PID OWNER START [KID:START...] -> TERM or TERM+KILL; 1 when it, or one
+# of its tree, still runs. TERM goes to PID, KILL to all that is left
 stop() {
-  local pid="$1" u="$2" start="$3" n
+  local pid="$1" u="$2" start="$3" n r; shift 3
   running "$pid" "$start" || { echo gone; return 2; }
   as_owner "$u" kill -s TERM "$pid" 2>/dev/null
-  for ((n = 0; n < grace * 10; n++)); do running "$pid" "$start" || { echo TERM; return 0; }; sleep 0.1; done
-  running "$pid" "$start" && as_owner "$u" kill -s KILL "$pid" 2>/dev/null
-  for ((n = 0; n < 30; n++)); do running "$pid" "$start" || { echo TERM+KILL; return 0; }; sleep 0.1; done
+  for ((n = 0; n <= grace * 10; n++)); do any_running "$pid:$start" "$@" || { echo TERM; return 0; }; sleep 0.1; done
+  for r in "${LEFT[@]}"; do running "${r%%:*}" "${r#*:}" && as_owner "$u" kill -s KILL "${r%%:*}" 2>/dev/null; done
+  for ((n = 0; n < 30; n++)); do any_running "$pid:$start" "$@" || { echo TERM+KILL; return 0; }; sleep 0.1; done
   echo failed; return 1
 }
 
@@ -290,7 +367,8 @@ stop() {
 scan_one() {
   local pid="$1" u cwd i st sig paths=() argv=()
   { mapfile -d '' -t argv <"/proc/$pid/cmdline"; } 2>/dev/null || return 0
-  [ "${#argv[@]}" -gt 0 ] && is_test_server "${argv[@]}" || return 0
+  [ "${#argv[@]}" -gt 0 ] && kind_of "${argv[@]}" || return 0
+  [ "$KIND" != browser ] || argv=("${WORDS[@]}")
   [ "$pid" != "$$" ] || return 0
   u="$(stat -c %U "/proc/$pid" 2>/dev/null)" || return 0
   st="$(stat_of "$pid")" || return 0
@@ -299,7 +377,7 @@ scan_one() {
   cwd="$(as_owner "$u" readlink "/proc/$pid/cwd" 2>/dev/null || true)"
   # a swept worktree still places the process: its cwd reads "<dir> (deleted)"
   paths=("${cwd% (deleted)}" "${argv[@]}" "${argv[@]#*=}")
-  local args="${argv[*]}" what lane="" clone="" blocked="" c why ties=() owner
+  local args="${argv[*]}" what lane="" clone="" blocked="" c why ties=()
   mapfile -t ties < <([ -z "$cwd" ] || tie_paths "${cwd% (deleted)}" "${paths[@]}")
   while read -r c; do
     why="$(clone_why "$c")"
@@ -329,17 +407,24 @@ scan_one() {
   fi
   case "$users" in *" $u "*) ;; *) say "KEEP not-agent-user $what (agent users:${users% }) cwd=${cwd:--} args=$args"; return 0 ;; esac
   if [ -z "$cwd" ]; then say "KEEP cwd-unread $what (its relative paths cannot be resolved) args=$args"; return 0; fi
-  owner="$(owner_of "$u" "$pid")"
-  why=""; [ -z "$owner" ] || why="$(owner_why "$owner")"
-  if [ -n "$why" ]; then say "KEEP owner-not-retired $what ($why) cwd=$cwd args=$args"; return 0; fi
-  if [ -z "$owner" ] && [ "$by_name" = 1 ]; then
-    say "KEEP owner-unproven $what (no SPOOL_AGENT_ID: a clone's name proves no owner) cwd=$cwd args=$args"; return 0
+  stop_server
+}
+# stop_server: the last checks of scan_one's server (its variables), then stop
+stop_server() {
+  local need_id="$by_name"; KIDS=() HANDLERS=() HEADED=""
+  if [ "$KIND" != script ]; then
+    read_tree "$pid" || { say "KEEP tree-unread $what (ps listed no process) cwd=$cwd args=$args"; return 0; }
+    if [ -n "$HEADED" ]; then say "KEEP headed-browser-in-tree $what (pid $HEADED runs without --headless) cwd=$cwd args=$args"; return 0; fi
+    what="$what tree=$((${#KIDS[@]} + 1))"
   fi
+  [ "$KIND" != browser ] || need_id=1
+  why="$(owner_keep "$u" "$pid" "$need_id")"
+  if [ -n "$why" ]; then say "KEEP ${why%% *} $what ${why#* } cwd=$cwd args=$args"; return 0; fi
   if [ "$APPLY" = 0 ]; then say "PLAN stop $what cwd=${cwd:--} args=$args"; return 0; fi
   if [ "$u" != "$me" ] && [ "$(id -u)" != 0 ] && { [ "$use_sudo" != 1 ] || ! sudo -n -u "$u" true 2>/dev/null; }; then
     say "KEEP no-sudo $what (cannot signal as $u) cwd=${cwd:--} args=$args"; return 0
   fi
-  local src=0; sig="$(stop "$pid" "$u" "${st#* }")" || src=$?
+  local src=0; sig="$(stop "$pid" "$u" "${st#* }" "${KIDS[@]}")" || src=$?
   case "$src" in
     0) say "DO stop $what signal=$sig cwd=${cwd:--} args=$args" ;;
     2) say "KEEP gone-or-reused $what (exited, or its pid now names another process: not signalled) cwd=${cwd:--} args=$args" ;;

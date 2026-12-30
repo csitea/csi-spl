@@ -330,4 +330,87 @@ check "15. CONTROL: a retired owner in its retired clone is stopped" gone "$p15z
 out="$(as_box bash "$REAP" --apply c-840 2>&1)"
 check "15a. a one-id run keeps the live lane's server too" alive "$p15a"
 
+# 16. SPL-10224: a retired seat's headless Chrome (its whole tree) and its
+#     `nuxt dev` are stopped too (28 processes, ~2 GB, after 3 seats). The stubs
+#     are `cat`s on a fifo that show what a real Chrome shows (2026-12-30): one
+#     space-joined command line, no agent id in its environment, the id in its
+#     cat child and in the crashpad handler its children name.
+FIFO="$T_TMP/fifo"; mkfifo "$FIFO"
+CH=/opt/google/chrome/chrome
+# browser DIR ID CMDLINE [HOW] -> its pid; its tree's pids go to $T_TMP/tree.
+# HOW: cat (a cat child carries the id), handler (only the crashpad handler),
+# none (no id anywhere), headed-child (a headed browser is in its tree)
+browser() {
+  local p; mkdir -p "$1"; : >"$T_TMP/tree"
+  p="$(cd "$1" && F="$FIFO" T="$T_TMP/tree" J="$3" HOW="${4:-cat}" CH="$CH" SPOOL_AGENT_ID="$2" bash -c '
+    h=1
+    if [ "$HOW" = handler ]; then (exec -a "${CH}_crashpad_handler" cat <>"$F" >/dev/null 2>&1) & h=$!; echo $h >"$T.h"; fi
+    export h
+    bash -c '\''
+      if [ "$HOW" = cat ]; then cat <>"$F" >/dev/null 2>&1 & echo $! >>"$T"; fi
+      if [ "$HOW" = headed-child ]; then (exec -a "$CH --user-data-dir=/x https://a.test/?q= --headless" cat <>"$F" >/dev/null 2>&1) & echo $! >>"$T"; fi
+      (exec -c -a "$CH --type=renderer --crashpad-handler-pid=$h --lang=en" cat <>"$F" >/dev/null 2>&1) & echo $! >>"$T"
+      exec -c -a "$J" cat <>"$F" >/dev/null 2>&1'\'' >/dev/null 2>&1 & echo $!')"
+  for _ in $(seq 100); do [ "$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null)" = "$3 " ] && break; sleep 0.05; done
+  { echo "$p"; cat "$T_TMP/tree" "$T_TMP/tree.h" 2>/dev/null; } >>"$PIDF"; rm -f "$T_TMP/tree.h"
+  printf '%s' "$p"
+}
+tree_gone() { local k; while read -r k; do gone "$k" || return 1; done <"$1"; }
+# dev DIR SCRIPT ARG... -> pid of a stub `node SCRIPT ARG...` (SPOOL_AGENT_ID as set)
+mkdir -p "$T_TMP/bin"; ln -s "$(command -v python3)" "$T_TMP/bin/node"
+dev() {
+  local dir="$1" script="$2" p; shift 2; mkdir -p "$dir" "${script%/*}"
+  printf 'import subprocess, sys\nsubprocess.run(["sleep", "600"])\n' >"$script"
+  p="$(cd "$dir" && N="$T_TMP/bin/node" bash -c '"$N" "$@" >/dev/null 2>&1 </dev/null & echo $!' _ "$script" "$@")"
+  for _ in $(seq 100); do [ -n "$(ps -o pid= --ppid "$p")" ] && break; sleep 0.05; done
+  { echo "$p"; ps -o pid= --ppid "$p"; } >>"$PIDF"; printf '%s' "$p"
+}
+HL="$CH --no-first-run --headless=new --user-data-dir=$VT/prof about:blank"
+retired c-850; retired_nowt a-776
+p16a="$(browser "$VT/a-776-head/csi-spl-wui" a-776 "$HL")"; cp "$T_TMP/tree" "$T_TMP/t16a"
+p16b="$(browser "$VT/a-776/head" a-776 "$HL" handler)"; cp "$T_TMP/tree" "$T_TMP/t16b"
+p16c="$(browser "$(wt c-850)/gone" c-850 "$HL")"; rmdir "$(wt c-850)/gone"
+p16d="$(dev "$(wt c-850)/csi-spl-wui" "$(wt c-850)/csi-spl-wui/node_modules/nuxt/bin/nuxt.mjs" dev --port 3000)"
+k16d="$(ps -o pid= --ppid "$p16d" | tr -d ' ')"
+p16e="$(SPOOL_AGENT_ID=a-776 dev "$VT/a-776-head" "$VT/a-776-head/node_modules/vite/bin/vite.js" --port 3001)"
+out="$(bash "$REAP" --retired 2>&1)"
+has "16. the dry run plans the headless tree" "PLAN stop pid=$p16a lane=a-776 user=$(id -un) tree=3 " "$out"
+check "16. ...and signals nothing" alive "$p16a"
+out="$(LANE_TEST_SERVER_START_OVERRIDE=1 bash "$REAP" --apply --worktree "$(wt c-850)" c-850 2>&1)"
+check "16. a reused pid is not signalled, browser" alive "$p16c"
+check "16. ...nor dev server" alive "$p16d"
+check "16. ...nor its child" alive "$k16d"
+bash "$REAP" --apply a-776 >"$T_TMP/o" 2>&1; eq "16. the clone reap exits 0" 0 "$?"
+check "16. a retired id's headless Chrome in its clone is stopped" gone "$p16a"
+check "16. ...with its whole tree" tree_gone "$T_TMP/t16a"
+check "16. one whose id only the crashpad handler carries is stopped" gone "$p16b"
+check "16. ...with its whole tree" tree_gone "$T_TMP/t16b"
+check "16. a vite server in the clone is stopped" gone "$p16e"
+bash "$REAP" --apply c-850 >"$T_TMP/o" 2>&1; eq "16. the worktree reap exits 0" 0 "$?"
+check "16. a headless Chrome in a deleted worktree dir is stopped" gone "$p16c"
+check "16. a retired lane's nuxt dev is stopped" gone "$p16d"
+check "16. ...and its child" gone "$k16d"
+
+# 17. NEVER: each of these still runs after both reaps. c-831 is live (13).
+retired c-851; printf '%s\tclaude\t%%9\t-\t20261102T000000Z\n' c-001 >>"$R/registry.tsv"
+W="$(wt c-851)"; declare -A P17=()
+P17[headed]="$(browser "$W" c-851 "$CH --user-data-dir=$W/prof about:blank")"
+P17[headed, the text in its URL]="$(browser "$W" c-851 "$CH --user-data-dir=$W/prof https://a.test/?q= --headless")"
+P17[headed, in a clone]="$(browser "$VT/a-776-x" a-776 "/usr/lib/chromium/chromium --user-data-dir=$VT/a-776-x/p")"
+P17[headless, a headed browser in its tree: KEEP headed-browser-in-tree]="$(browser "$W" c-851 "$HL" headed-child)"
+P17[headless, of a live lane: KEEP owner-not-retired]="$(browser "$W" c-831 "$HL")"
+P17[headless, of a live lane by its handler: KEEP owner-not-retired]="$(browser "$VT/a-776-y" c-831 "$HL" handler)"
+P17[headless, of a role seat: KEEP owner-not-retired]="$(browser "$W" c-001 "$HL")"
+P17[headless, no owner: KEEP owner-unproven]="$(browser "$W" c-851 "$HL" none)"
+P17[headless, a standing seat with no retired lane: KEEP no-retired-lane]="$(browser "$T_TMP/mcp" c-831 "$HL")"
+P17[headless, a live lane\'s profile: KEEP clone-not-retired]="$(browser "$W" c-851 "$CH --headless --user-data-dir=$TR/c-831-review/p")"
+P17[nuxt dev of a live lane: KEEP owner-not-retired]="$(SPOOL_AGENT_ID=c-831 dev "$W" "$W/a/nuxt.mjs" dev)"
+P17[nuxt build]="$(dev "$W" "$W/b/nuxt.mjs" build)"
+P17[vite build]="$(dev "$W" "$W/c/vite.js" build)"
+out="$(bash "$REAP" --apply c-851 2>&1; bash "$REAP" --apply --retired 2>&1)"
+for k in "${!P17[@]}"; do
+  check "17. kept: $k" alive "${P17[$k]}"
+  [[ "$k" != *": KEEP "* ]] || has "17. ...the line says $k" "${k##*: } pid=${P17[$k]} " "$out"
+done
+
 t_done

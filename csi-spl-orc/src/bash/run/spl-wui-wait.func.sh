@@ -55,7 +55,7 @@ _spl_wui_wait_run() {
   if [[ -s "$dir/alerts" ]]; then
     sed -i "1i **$ENV web UI: a release needs a look** (nothing was stopped or rolled back)\n" "$dir/alerts"
     if [[ "$dry" == 1 ]]; then do_log "OK DRY_RUN would post in #alerts:"; cat "$dir/alerts"; return 0; fi
-    if [[ -n "${WAIT_ALERT_CMD:-}" ]]; then bash -c "$WAIT_ALERT_CMD" <"$dir/alerts"; else do_spl_alerts_note <"$dir/alerts"; fi ||
+    if [[ -n "${WAIT_ALERT_CMD:-}" ]]; then bash -c "$WAIT_ALERT_CMD" <"$dir/alerts"; else DESK_ALERT_KIND=wui-slower do_spl_alerts_note <"$dir/alerts"; fi ||
       { do_log "FATAL the #alerts note failed: nothing is marked as told, the next run tries again"; return 1; }
   fi
   [[ "$dry" == 1 ]] && return 0

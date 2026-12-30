@@ -48,6 +48,6 @@ do_spl_deploy_failure_post() {
   local chan
   chan="$(spl_ops_alarm_channel)" || { do_log "FATAL deploy-failure: no channel (cnf env.ops_alarms.channel), nothing posted"; return 1; }
   do_log "INFO deploy-failure: posting a blocker to #${chan} (from ${agent})"
-  DESK_CHANNEL="$chan" DESK_KIND=blocker DESK_BODY="$body" \
+  DESK_CHANNEL="$chan" DESK_ALERT_KIND=deploy-failed DESK_KIND=blocker DESK_BODY="$body" \
     "${OPS_POST_FN:-do_spl_desk_post}"
 }

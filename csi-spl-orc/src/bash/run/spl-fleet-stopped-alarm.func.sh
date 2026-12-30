@@ -223,5 +223,5 @@ spl_fsa_post() {  # CHAN TEXT
   fi
   [[ -n "$FSA_WHO" && -z "${LANE_HUB_CMD:-}" ]] || { do_log "ALERT (not posted, author '${FSA_WHO}'): $2"; return 1; }
   ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$FSA_WHO" DESK_CHANNEL="$1" \
-    DESK_KIND=blocker DESK_BODY="$2" DRY_RUN=0 do_spl_desk_post >/dev/null 2>&1
+    DESK_ALERT_KIND=fleet-stopped DESK_KIND=blocker DESK_BODY="$2" DRY_RUN=0 do_spl_desk_post >/dev/null 2>&1
 }

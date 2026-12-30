@@ -638,7 +638,7 @@ spl_orch_rotate_resume() {
       spl_orch_rotate_close ;;
     *:10|GATE:*|QUIESCE:*|HANDOFF:*) spl_orch_rotate_fail "$ROTATE_PHASE" "resumed with no live new session"; return 1 ;;
     *) spl_orch_rotate_step FAIL FAIL "resumed at $ROTATE_PHASE with neither session alive - nothing acts as $LEASE_ORCH here"
-       spl_rotate_alert orch "$ROTATE_RID" "$ROTATE_PHASE" "neither session alive"; return 1 ;;
+       spl_rotate_alert orch "$ROTATE_RID" "$ROTATE_PHASE" "neither session alive" "" seat-down; return 1 ;;
   esac
 }
 

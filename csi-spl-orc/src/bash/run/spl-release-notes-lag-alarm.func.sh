@@ -121,7 +121,7 @@ spl_release_lag_state_set() {
 # verdict; the state moves only after the post went out, so a failed post is
 # retried next tick. Keys: <env> ok|lag|blind, <env>.since the first failed read.
 spl_release_lag_edge() {
-  local e="$1" v="$2" prev since now text next
+  local e="$1" v="$2" prev since now text next kind=release-notes-lag
   prev="$(spl_release_lag_state_get "$e")"; prev="${prev:-ok}"
   now="$(date +%s)"
   if [[ "$v" == unknown ]]; then
@@ -141,11 +141,12 @@ spl_release_lag_edge() {
     if [[ "$v" == lag ]]; then
       text="**RELEASE NOTES LAG** $e: master commits older than the limit have no release note row, so Reporting -> Releases is behind (limit $lim min, $(grep -c . "$3") commit(s), newest $(sed -n 1p "$3" | cut -c1-8), oldest $(tail -1 "$3" | cut -c1-8)). wf 26 (the release-notes jobs of each wf 16 push run) stays green on a failed ingest: read its ingest step, then re-send with gh workflow run 26_release-notes-ingest.yml --ref master."
     else
+      kind=recovered
       text="**RELEASE NOTES LAG** $e recovered: of the newest $depth master commits, every one older than the limit has its release note row, and this alarm reads them again."
     fi
   fi
   if [[ "$dry" == 1 ]]; then echo "PLAN post in #alerts: $text"; return 0; fi
-  WEEKLY_ALERT_CMD="${RELEASE_LAG_POST_CMD:-}" spl_weekly_alert_post "$text" ||
+  WEEKLY_ALERT_CMD="${RELEASE_LAG_POST_CMD:-}" spl_weekly_alert_post "$text" "$kind" ||
     { do_log "WARN $e: the #alerts post failed, the state stays, retried next tick"; return 1; }
   do_log "ALERT posted in #alerts: $text"
   spl_release_lag_state_set "$e" "$next"

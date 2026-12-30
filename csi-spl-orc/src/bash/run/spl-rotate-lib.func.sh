@@ -2416,7 +2416,7 @@ spl_rotate_ack_send_why() {
 
 # ---- ALERT (FR-075) ----------------------------------------------------------------
 
-# spl_rotate_alert ROLE RID PHASE REASON [STATE]: an ask in the ask book (kind
+# spl_rotate_alert ROLE RID PHASE REASON [STATE] [ALERT_KIND]: an ask in the ask book (kind
 # blocker, topic <family>-rotate-<rid>, to the orchestrator) and, at once, a
 # notice in the fleet's ops channel (spl_rotate_owner_say): kind note, naming
 # the orchestrator who acts, never a blocker (SPL-5332, owner HUM-10 #alerts
@@ -2426,7 +2426,7 @@ spl_rotate_ack_send_why() {
 # <phase>"), so the seat's next healthy start can say it recovered
 # (spl_rotate_recovered).
 spl_rotate_alert() {
-  local role="$1" rid="$2" phase="$3" reason="$4" id body ask
+  local role="$1" rid="$2" phase="$3" reason="$4" akind="${6:-rotation-failed}" id body ask
   id="$(spl_rotate_role_id "$role")"
   spl_rotate_alert_repeat "$role $id $phase ${ROTATE_OLD_PID:-}" "$rid" && return 0
   # a 5th argument replaces "old session kept" once RETIRE OK has run
@@ -2442,12 +2442,12 @@ spl_rotate_alert() {
   else
     # no ask reached anyone: the card stays a blocker and names no ask
     spl_rotate_log "$rid" ALERT FAIL "do_spl_ask_put failed"
-    spl_rotate_owner_say "$rid" "$id" "" "**$body** The ask to the orchestrator failed." blocker
+    spl_rotate_owner_say "$rid" "$id" "" "**$body** The ask to the orchestrator failed." blocker ALERT "$akind"
     return 0
   fi
   local who="${LEASE_ORCH:+$LEASE_ORCH (the orchestrator)}"
   spl_rotate_owner_say "$rid" "$id" "$ask" \
-    "**$body** For ${who:-the orchestrator}, ask ${ask:0:8}: nothing for the owner to do." note
+    "**$body** For ${who:-the orchestrator}, ask ${ask:0:8}: nothing for the owner to do." note ALERT "$akind"
   return 0
 }
 
@@ -2480,7 +2480,7 @@ spl_rotate_alert_streak() {
 }
 spl_rotate_alert_streak_file() { echo "${ROTATE_STATE_DIR:-$LEASE_DIR}/rotate.$(spl_rotate_family "${1##*-}").${1##*-}.alert-streak"; }
 
-# spl_rotate_owner_say RID ID ASK BODY KIND [PHASE]: the people leg of an
+# spl_rotate_owner_say RID ID ASK BODY KIND PHASE ALERT_KIND: the people leg of an
 # alert: a new topic in the fleet's ops channel (do_spl_fleet_notice, cnf
 # env.fleet_notices.channel), never a DM to the owner (SPL-2584, t1 4b49e47d;
 # how-to-post.md rule 18). ASKS_OWNER_CMD replaces it (tests). Logged under
@@ -2493,7 +2493,7 @@ spl_rotate_owner_say() {
       spl_rotate_log "$rid" "$ph" OK "owner told (ASKS_OWNER_CMD)"
     else spl_rotate_log "$rid" "$ph" FAIL "ASKS_OWNER_CMD failed"; fi
   elif [[ -n "${LEASE_ENV:-}" && -n "${LEASE_TENANT:-}" ]]; then
-    if env ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" DESK_AGENT="$id" DESK_KIND="$kind" \
+    if env ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" DESK_AGENT="$id" DESK_ALERT_KIND="${7:-}" DESK_KIND="$kind" \
         DESK_BODY="$body" DRY_RUN=0 timeout 120 "$ROTATE_RUN" -a do_spl_fleet_notice >/dev/null 2>&1 7>&- 8>&- 9>&-; then
       spl_rotate_log "$rid" "$ph" OK "ops channel notice${ask:+ (ask ${ask:0:8})}"
     else spl_rotate_log "$rid" "$ph" FAIL "the ops channel notice failed"; fi
@@ -2534,7 +2534,7 @@ spl_rotate_recovered() {
   done < "$f"
   rm -f "$f"
   (( n )) || return 0
-  spl_rotate_owner_say "$rid" "$id" "$last" "$line" note RECOVERED
+  spl_rotate_owner_say "$rid" "$id" "$last" "$line" note RECOVERED recovered
   return 0
 }
 

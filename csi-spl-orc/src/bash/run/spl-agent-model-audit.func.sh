@@ -116,5 +116,5 @@ spl_agent_model_audit_post() {  # TEXT
     $MODEL_AUDIT_CMD <<<"$1" >/dev/null
     return
   fi
-  spl_weekly_alert_post "$1"
+  spl_weekly_alert_post "$1" model-audit
 }

@@ -155,7 +155,7 @@ spl_bench_page_send() {  # OP TEXT
   fi
   local ok=1
   spl_bench_page_mail "$2" && ok=0
-  spl_bench_page_post "$2" && ok=0
+  spl_bench_page_post "$2" "$([[ "$1" == back ]] && echo box-back || echo box-benched)" && ok=0
   return "$ok"
 }
 
@@ -182,11 +182,11 @@ spl_bench_page_mail() {  # TEXT
 }
 
 # The #alerts leg, as the asks timer posts (kind note, LEASE_ORCH's desk).
-spl_bench_page_post() {  # TEXT
+spl_bench_page_post() {  # TEXT ALERT_KIND
   if [[ "${LANE_MODE:-}" != hub || -n "${LANE_HUB_CMD:-}" || -z "${LEASE_ORCH:-}" ]]; then
     do_log "WARN no hub desk on this machine (mode ${LANE_MODE:-none}, ${LEASE_ORCH:-no LEASE_ORCH}): no #alerts post"
     return 1
   fi
   ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$LEASE_ORCH" DESK_CHANNEL=alerts \
-    DESK_KIND=note DESK_BODY="$1" DRY_RUN=0 do_spl_desk_post >/dev/null 2>&1
+    DESK_ALERT_KIND="$2" DESK_KIND=note DESK_BODY="$1" DRY_RUN=0 do_spl_desk_post >/dev/null 2>&1
 }

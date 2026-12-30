@@ -6,7 +6,7 @@
 #   1. cnf env.box.vm_reset.enabled false (the default): one SKIP line,
 #      exit 0, the iac action is not run.
 #   2. enabled true: the iac action runs ONCE, do_gcp_vm_reset_if_benched with
-#      DRY_RUN=0 and VM_RESET_ALERT_CMD = do_spl_alerts_note DRY_RUN=0.
+#      DRY_RUN=0 and VM_RESET_ALERT_CMD = do_spl_alerts_note DRY_RUN=0, kind box-reset.
 #   3. the action fails: exit 1. A worktree checkout is refused (exit 2)
 #      unless VM_RESET_ALLOW_WORKTREE=1.
 #   4. the manifest row gcp-vm-reset: every 5 min, this script, desk, home.
@@ -40,7 +40,7 @@ run VM_RESET_CNF="$T/off.yaml"
 # 2
 run VM_RESET_CNF="$T/on.yaml"
 [[ $rc == 0 && "$(wc -l <"$CALLS")" == 1 ]] \
-  && grep -qx "run DRY_RUN=0 ALERT=env DRY_RUN=0 $ORC/run -a do_spl_alerts_note -a do_gcp_vm_reset_if_benched" "$CALLS" \
+  && grep -qx "run DRY_RUN=0 ALERT=env DRY_RUN=0 DESK_ALERT_KIND=box-reset $ORC/run -a do_spl_alerts_note -a do_gcp_vm_reset_if_benched" "$CALLS" \
   && pass "2. switch on: the action runs once, DRY_RUN=0, alerts through do_spl_alerts_note" || fail "2. on (rc=$rc, out=$out, calls=$(cat "$CALLS"))"
 
 # 3

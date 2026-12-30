@@ -1665,7 +1665,7 @@ spl_fleet_stall_line() {
   [[ "$4" == l ]] || who="$(jq -r --arg p "${!k:-}" '. as $v | (($p | split(",") | map(select(. != "" and $v[.] != null))) + keys) as $o
     | ([$o[] | select($v[.].state == "healthy" or $v[.].stall == "beats")][0]) // $o[0]' <<<"$1")"
   [[ "$who" == "$LEASE_MACHINE" ]] || return 0
-  spl_fleet_alert_post "Hub stall $(spl_fleet_utc "$2")..$(spl_fleet_utc "$3"): box alerts held" || true
+  spl_fleet_alert_post "Hub stall $(spl_fleet_utc "$2")..$(spl_fleet_utc "$3"): box alerts held" hub-stall || true
 }
 
 # spl_fleet_stall_write START END SRC POSTED: the episode record.
@@ -1772,7 +1772,7 @@ spl_fleet_bench_post() {
   if [[ "$who" == "-" ]]; then spl_fleet_bench_rec_write "$box" "$since" 0 - 0 - "$line"; return 0; fi
   [[ "$who" == "$LEASE_MACHINE" ]] || { spl_fleet_bench_rec_write "$box" "$since" n - 0 - "$line"; return 0; }
   spl_fleet_bench_rec_write "$box" "$since" 0 - 0 - "$line"
-  spl_fleet_alert_post "$line" "$box" "$since" || true
+  spl_fleet_alert_post "$line" box-benched "$box" "$since" || true
 }
 
 # spl_fleet_bench_timer BOX WHO LINE: a box still benched: post it once the
@@ -1788,7 +1788,7 @@ spl_fleet_bench_timer() {
   [[ "$st" == [01] && "$esc" == 0 ]] && (( x > 0 && now - e >= x )) || return 0
   spl_fleet_bench_rec_write "$box" "$since" "$st" "$msg" 1 "$by" "$text"
   [[ "$who" == "$LEASE_MACHINE" ]] || return 0
-  spl_fleet_alert_post "Box $box still benched after $(spl_fleet_dur $(( now - e ))) (since $since): ${line#"Box $box benched "}" || true
+  spl_fleet_alert_post "Box $box still benched after $(spl_fleet_dur $(( now - e ))) (since $since): ${line#"Box $box benched "}" box-benched || true
 }
 
 # spl_fleet_bench_back BOX WHO LINE: the episode ends. In the debounce: no
@@ -1797,7 +1797,7 @@ spl_fleet_bench_timer() {
 spl_fleet_bench_back() {
   local box="$1" who="$2" line="$3" since st msg esc by text now
   if ! spl_fleet_bench_rec_read "$box"; then
-    [[ "$who" == "$LEASE_MACHINE" ]] && { spl_fleet_alert_post "$line" || true; }
+    [[ "$who" == "$LEASE_MACHINE" ]] && { spl_fleet_alert_post "$line" box-back || true; }
     return 0
   fi
   spl_fleet_bench_sent_clear "$box"
@@ -1807,12 +1807,12 @@ spl_fleet_bench_back() {
   fi
   [[ "$who" == "$LEASE_MACHINE" ]] || return 0
   if [[ "$st" == 0 ]]; then
-    spl_fleet_alert_post "$line (benched since $since; the benched alert could not be delivered)" || true
+    spl_fleet_alert_post "$line (benched since $since; the benched alert could not be delivered)" box-back || true
   elif [[ "$st" == 1 && "$msg" != - ]]; then
     now="$(spl_lease_now)"
     spl_fleet_alert_edit "$msg" "$by" "Box $box benched $since..$(spl_fleet_utc "$now") ($(spl_fleet_dur $(( now - $(date -u -d "$since" +%s) )))), ${line#"Box $box "}. Was: $text" "$line"
   else
-    spl_fleet_alert_post "$line" || true
+    spl_fleet_alert_post "$line" box-back || true
   fi
 }
 
@@ -1831,7 +1831,7 @@ spl_fleet_bench_change() {
 }
 
 # spl_fleet_alert_edit MSG AUTHOR TEXT FALLBACK: edit post MSG in place (its
-# author edits it); an edit that fails posts FALLBACK instead.
+# author edits it); an edit that fails posts FALLBACK, a back line, instead.
 spl_fleet_alert_edit() {
   local msg="$1" by="$2" text="$3" fb="$4"
   [[ "$by" != - ]] || by="${LEASE_ORCH:-}"
@@ -1841,7 +1841,7 @@ spl_fleet_alert_edit() {
       spl_lease_log "ALERT #alerts edit $msg: $text"; return 0
     fi
     spl_lease_log "WARN #alerts edit of $msg failed (LEASE_ALERT_CMD): posting the back line"
-    spl_fleet_alert_post "$fb"; return
+    spl_fleet_alert_post "$fb" box-back; return
   fi
   if [[ -n "${LEASE_HUB_CMD:-}" ]]; then
     spl_lease_log "ALERT #alerts edit $msg (not edited, stub hub): $text"; return 0
@@ -1852,18 +1852,18 @@ spl_fleet_alert_edit() {
     local -a E=(env ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" DESK_BOX="$LEASE_DESK_BOX" DRY_RUN=0)
     timeout -k 1 "${LEASE_OWNER_TIMEOUT:-120}" "${LAS[@]}" "${E[@]}" DESK_AGENT="$by" MSG_ID="$msg" DESK_BODY="$text" \
         "${LEASE_ASKS_RUN:-$PROJ_PATH/run}" -a do_spl_desk_edit </dev/null >>"$LEASE_DIR/alert-post.out" 2>&1 7>&- 8>&- ||
-      timeout -k 1 "${LEASE_OWNER_TIMEOUT:-120}" "${LAS[@]}" "${E[@]}" DESK_AGENT="$LEASE_ORCH" DESK_CHANNEL=alerts DESK_KIND=note \
+      timeout -k 1 "${LEASE_OWNER_TIMEOUT:-120}" "${LAS[@]}" "${E[@]}" DESK_AGENT="$LEASE_ORCH" DESK_CHANNEL=alerts DESK_ALERT_KIND=box-back DESK_KIND=note \
         DESK_BODY="$fb" "${LEASE_ASKS_RUN:-$PROJ_PATH/run}" -a do_spl_desk_post </dev/null >>"$LEASE_DIR/alert-post.out" 2>&1 7>&- 8>&-
   ) 2>/dev/null &
   return 2
 }
 
-# spl_fleet_alert_post TEXT [BOX SINCE]: one post in LEASE_TENANT's #alerts.
+# spl_fleet_alert_post TEXT ALERT_KIND [BOX SINCE]: one post in LEASE_TENANT's #alerts.
 # Returns 0 when delivered, 1 when the attempt failed, 2 when the real post
 # is still in flight. With BOX/SINCE a post that lands marks that episode's
 # bench delivered (if it is still current) with the post's msg id.
 spl_fleet_alert_post() {
-  local text="$1" box="${2:-}" since="${3:-}" out
+  local text="$1" kind="${2:-}" box="${3:-}" since="${4:-}" out
   if [[ -n "${LEASE_ALERT_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     if out="$(LEASE_ALERT_OP=post LEASE_ALERT_MSG='' $LEASE_ALERT_CMD <<<"$text" 2>/dev/null)"; then
@@ -1883,7 +1883,7 @@ spl_fleet_alert_post() {
   (
     local LD LB; local -a LAS=(); spl_fleet_action_as
     if out="$(timeout -k 1 "${LEASE_OWNER_TIMEOUT:-120}" "${LAS[@]}" env ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" DESK_BOX="$LEASE_DESK_BOX" DESK_AGENT="$LEASE_ORCH" DESK_CHANNEL=alerts \
-        DESK_KIND=note DESK_BODY="$text" DRY_RUN=0 "${LEASE_ASKS_RUN:-$PROJ_PATH/run}" \
+        DESK_ALERT_KIND="$kind" DESK_KIND=note DESK_BODY="$text" DRY_RUN=0 "${LEASE_ASKS_RUN:-$PROJ_PATH/run}" \
         -a do_spl_desk_post </dev/null 2>>"$LEASE_DIR/alert-post.out" 7>&- 8>&-)"; then
       printf '%s\n' "$out" >>"$LEASE_DIR/alert-post.out"
       [[ -n "$box" && -n "$since" ]] && spl_fleet_bench_sent_ok "$box" "$since" \
@@ -2508,7 +2508,7 @@ spl_fleet_owner_dm() {
   fi
   local LD LB; local -a LAS=(); spl_fleet_action_as
   ( timeout -k 1 "${LEASE_OWNER_TIMEOUT:-120}" "${LAS[@]}" env ENV="${LEASE_ENV:-}" TENANT_ID="${LEASE_TENANT:-}" DESK_BOX="${LEASE_DESK_BOX:-}" DESK_AGENT="${who%@*}" \
-      DESK_KIND=note DESK_BODY="$text" DRY_RUN=0 \
+      DESK_ALERT_KIND=orch-failover DESK_KIND=note DESK_BODY="$text" DRY_RUN=0 \
       "${LEASE_ASKS_RUN:-$PROJ_PATH/run}" -a do_spl_fleet_notice \
       >>"$LEASE_DIR/owner-dm.out" 2>&1 7>&- 8>&- & ) 2>/dev/null
   spl_lease_log "OPS-NOTICE orch take-over: $who -> the ops channel"
@@ -3152,7 +3152,7 @@ spl_fleet_nolocal() {
 # spl_fleet_nolocal_say <text>: the #alerts post and the orch holder's note.
 spl_fleet_nolocal_say() {
   local text="$1" to="" me="$LEASE_MACHINE"
-  spl_fleet_alert_post "$text" || true
+  spl_fleet_alert_post "$text" no-local-agent || true
   [[ -r "$LEASE_DIR/fleet.orch.age" ]] && read -r to _ < "$LEASE_DIR/fleet.orch.age"
   [[ "$to" == *@* && "$to" != none* ]] || to="$LEASE_ORCH"
   [[ "${to##*@}" == "$me" ]] && to="${to%@*}"

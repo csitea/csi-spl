@@ -360,12 +360,12 @@ spl_lane_hub_down_alert() {
     do_log "WARN no hub-down alert: the hub answered, over the frame limit ($(spl_lane_read_scope) rows)"
     return 0
   fi
-  spl_lane_alert_raise lane-map.hub-down "$(spl_lane_hub_down_text)" "$(spl_lane_read_scope)"
+  spl_lane_alert_raise lane-map.hub-down "$(spl_lane_hub_down_text)" "$(spl_lane_read_scope)" lane-map-hub-down
 }
 
-# spl_lane_alert_raise NAME TEXT [SCOPE]: the one open alert NAME of this box,
+# spl_lane_alert_raise NAME TEXT SCOPE ALERT_KIND: the one open alert NAME of this box,
 # its record <alert dir>/NAME.<box> (the hub-down alert, spl_lane_compare_tick's).
-# SCOPE is the record's line 5; without it the record has four lines.
+# SCOPE is the record's line 5; empty, the record has four lines.
 spl_lane_alert_raise() {
   local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" gap="${LANE_ALERT_GAP_S:-900}" f last=0 msg="" now text="$2" scope="${3:-}" who
   f="$dir/$1.$LANE_BOX"
@@ -391,17 +391,17 @@ spl_lane_alert_raise() {
     spl_lane_alert_msg_put "$f" "$now" unposted
     return 0
   else
-    ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" 7>&- 8>&- & ) 2>/dev/null
+    ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" "${4:-}" 7>&- 8>&- & ) 2>/dev/null
   fi
   do_log "ALERT the ${1%%.*} alert of $LANE_BOX is raised; it stays open, no second one, until $([[ -n "$scope" ]] && echo "a complete $scope-rows read clears it" || echo "it clears")"
 }
 
-# spl_lane_alert_post_bg <record> <epoch> <author> <text>: the #alerts post,
+# spl_lane_alert_post_bg <record> <epoch> <author> <text> <alert kind>: the #alerts post,
 # its output to <record dir>/lane-map.hub-down.out, its id into the record.
 spl_lane_alert_post_bg() {
   local out msg
   out="$(ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$3" DESK_CHANNEL=alerts \
-    DESK_KIND=note DESK_BODY="$4" DRY_RUN=0 timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_post </dev/null 2>&1)"
+    DESK_ALERT_KIND="$5" DESK_KIND=note DESK_BODY="$4" DRY_RUN=0 timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_post </dev/null 2>&1)"
   printf '%s\n' "$out" >>"$(dirname "$1")/lane-map.hub-down.out"
   msg="$(grep '^{' <<<"$out" | tail -n 1 | jq -r '.send.msg_id // .msg_id // empty' 2>/dev/null)"
   spl_lane_alert_msg_put "$1" "$2" "${msg:-unposted}"

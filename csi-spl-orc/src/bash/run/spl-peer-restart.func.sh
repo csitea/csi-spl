@@ -213,7 +213,7 @@ spl_peer_restart_seat() {
   if ! spl_peer_restart_spawn "$id" "$seed"; then
     spl_peer_with_lib spl_rotate_restore "$id" "$pane" "$ROTATE_NEW_PANE"
     spl_peer_rlog "$rid" SPAWN FAIL "$ROTATE_ERR; ${pid:+the old session (pid $pid) keeps the seat}${pid:-the seat has no session}"
-    spl_peer_with_lib spl_rotate_alert peer "$rid" SPAWN "$ROTATE_ERR"
+    spl_peer_with_lib spl_rotate_alert peer "$rid" SPAWN "$ROTATE_ERR" "" "$([[ -n "$pid" ]] || echo seat-down)"
     spl_peer_loop_start "$id" "$rid"
     return 1
   fi

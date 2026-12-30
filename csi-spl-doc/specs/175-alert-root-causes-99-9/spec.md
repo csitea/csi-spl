@@ -241,7 +241,7 @@ days cannot be read), grouped by the shape of their first line; one edited to
 | `workspace-not-told` | 1 | messages of a workspace do not reach its dispatcher | people write and get no answer | `spl-workspace-delivery-probe.func.sh` | 0 |
 | `p1-row-stuck` | 1 | a priority 1 job cannot start | what blocks a priority 1 job counts as priority 1 (spec 150 3.4.1, SPL-9674) | `spl-spawn-place.func.sh` | 8 |
 | `asks-unanswered` | 2 | no seat took an ask within the fallback time | some lanes wait, others go on | `spl-asks-tick.func.sh` | 18 |
-| `seat-down` | 2 | a role seat has no session after a failed switch | a role runs without its seat until a restart | `spl-rotate-lib.func.sh` | 1 |
+| `seat-down` | 2 | a seat has no session after a failed switch, rotation or start | a role runs without its seat until a restart | `spl-role-failover.func.sh`, `spl-orch-rotate.func.sh`, `spl-dispatch-rotate.func.sh`, `spl-peer-restart.func.sh`, `spl-wd-takeover.func.sh` | 1 |
 | `watchdog-hung` | 2 | the watchdog of a box hangs or does not start | the next failure there is not repaired by itself | `spl-wd-ensure.func.sh` | 0 |
 | `box-benched` | 2 | a box takes no work (first line, page, "still benched") | the fleet runs on fewer boxes | `spl-dispatch-lease.func.sh`, `spl-bench-page.func.sh` | 41 |
 | `deploy-failed` | 2 | a deploy run failed | users keep the old version, fixes do not reach them | `spl-deploy-failure-post.func.sh` | 0 |
@@ -249,15 +249,15 @@ days cannot be read), grouped by the shape of their first line; one edited to
 | `wui-slower` | 2 | a web UI release is slower for people, or over its size limit | every user waits longer, the page works | `spl-wui-wait.func.sh` | 2 |
 | `erase-copy-failed` | 2 | the off-site copies of a deleted workspace were not erased | personal data outlives its deletion | `spl-workspace-offsite-scrub.func.sh` | 0 |
 | `backup-failed` | 2 | a backup run failed | the next loss could not be restored in full | a script outside this repository | 2 |
-| `weekly-limit-full` | 2 | a vendor reached 99 % of its weekly limit on a box | that vendor's lanes there stop within hours | `spl-weekly-limit-alert.func.sh` | (in weekly-limit) |
+| `weekly-limit-full` | 2 | a vendor with a weekly limit reached 99 % of it on a box | that vendor's lanes there stop within hours | `spl-weekly-limit-alert.func.sh` | (in weekly-limit) |
 | `stuck-loop` | 2 | an issue waits on the owner after more than 3 failed reviews | one issue stands still until he answers | an agent, by the rule in 20-spawn-an-agent.md | 2 |
-| `rotation-failed` | 3 | a seat was not renewed, its old session goes on | the seat still works, on a long session | `spl-rotate-lib.func.sh` | 8 |
+| `rotation-failed` | 3 | a session was not renewed or restarted | a seat still works on its old session, or it is one lane | `spl-rotate-lib.func.sh` | 8 |
 | `review-seats-held` | 3 | review seats wait past the time of their hold | finished work lands later | `spl-spawn-place.func.sh` | 62 |
 | `weekly-limit` | 3 | a vendor crossed 90 or 95 % of its weekly limit | there is time to move work | `spl-weekly-limit-alert.func.sh` | 19 |
 | `weekly-readings-disagree` | 3 | two readings of a weekly limit disagree | new lanes of that vendor may be held for nothing | `spl-weekly-limit-alert.func.sh` | 0 |
 | `lane-count-off` | 3 | windows, processes and lane rows of a box differ | the lane list is wrong, work goes on | `spl-lane-compare.func.sh` | 8 |
 | `model-audit` | 3 | a CLI changed account, or a seat ran a model we did not name | cost and quality, nothing stands still | `spl-agent-model-audit.func.sh` | 0 |
-| `box-reset` | 3 | a hung cloud box was reset by itself | it is back, the cause is to be found | `gcp-vm-reset-cron.sh` | 0 |
+| `box-reset` | 3 | a hung cloud box was reset by itself, or could not be | it is back, or its own `box-benched` alert stands; the cause is to be found | `gcp-vm-reset-cron.sh` | 0 |
 | `weekly-scan-missed` | 3 | a weekly security scan did not run | one week without that check | `weekly-full-scan-cron.sh` | 0 |
 | `token-surge` | 3 | one lane burns tokens fast for minutes | money, one lane | `fleet_tokens.go` (the hub) | 2 |
 | `hub-stall` | 3 | the hub answered no box for a while, over by now | it is over, the cause is to be found | `spl-dispatch-lease.func.sh` | 4 |
@@ -265,13 +265,18 @@ days cannot be read), grouped by the shape of their first line; one edited to
 | `weekly-hold-lapsed` | 4 | a hold on a vendor ended with no new reading | a login to check when there is time | `spl-weekly-limit-alert.func.sh` | 22 |
 | `orch-failover` | 4 | another box took over the orchestrator role | the takeover worked | `spl-dispatch-lease.func.sh` | 6 |
 | `release-notes-lag` | 4 | release notes are behind the commits | only the notes page is late | `spl-release-notes-lag-alarm.func.sh` | 0 |
-| `box-back` | 5 | a box takes work again | nothing to do | `spl-dispatch-lease.func.sh` | 10 |
-| `recovered` | 5 | a seat, the release notes or another alarm is in order again | nothing to do | `spl-rotate-lib.func.sh`, `spl-release-notes-lag-alarm.func.sh` | 7 |
+| `box-back` | 5 | a box takes work again | nothing to do | `spl-dispatch-lease.func.sh`, `spl-bench-page.func.sh` | 10 |
+| `recovered` | 5 | a seat, a deploy, the release notes or another alarm is in order again | nothing to do | `spl-rotate-lib.func.sh`, `spl-deploy-lag-alarm.func.sh`, `spl-release-notes-lag-alarm.func.sh` | 7 |
 
 Built in parts: (1) this table, the cnf and the shared path; (2) the callers
 name their kind; (3) the agent prompts, and a post with no kind gets the mark
-too; (4) the hub's own token notice; (5) `do_spl_alert_issue_tick`. **Until (2)
-lands no alert changes.** On (5): the issue should start at its alert's
+too; (4) the hub's own token notice; (5) `do_spl_alert_issue_tick`.
+**Live after part 2a:** every script of the table starts its new alert at the
+kind's priority, and so does `spl-orch-watch` once a box has built it anew. Not
+yet: `spl-asks-tick.func.sh` and `spl-spawn-place.func.sh` (part 2b), the token
+notice (4), and `workspace-not-told`: the probe posts as a person through the
+browser socket, where the hub takes no `prio:N` claim, so that alert still starts
+at the channel's priority. On (5): the issue should start at its alert's
 priority. Today it files every one at 1, so a self-healing lane map alert (4)
 competes with a stopped fleet, and it also finds its own issues by "priority 1",
 which has to change with it.
@@ -283,7 +288,8 @@ for the 5xx rate, max instances and views slow; 3 for the 429 streak, the error
 log rate and memory high.
 
 Tests: `csi-spl-orc/src/bash/tests/alert-priorities.tst.sh` (every poster in the
-code has a row, this table and the cnf agree), `desk-actions.tst.sh` (the post).
+code has a row, this table and the cnf agree, every caller names its kind and it
+arrives at the post), `desk-actions.tst.sh` (the post).
 
 ## 4. Architecture challenge
 

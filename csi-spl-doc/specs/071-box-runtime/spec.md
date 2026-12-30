@@ -173,9 +173,20 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
 - **Another box.** Each box runs its own `do_spl_pool_ctl` from its own
   checkout, state dir and spool root.
 - **The home review scratch sweep** (`cd csi-spl-utl && ./run -a
-  do_sweep_home_review_scratch`, SPL-7105, SPL-7248, SPL-7288). By hand only,
-  as the home's user, a dry run unless `DRY_RUN=0`; no cron line and no sweep
-  step runs it. It keeps a dir that something outside it points into (`KEEP
+  do_sweep_home_review_scratch`, SPL-7105, SPL-7248, SPL-7288,
+  SPL-10161). It runs as the home's user, a dry run unless `DRY_RUN=0`: by hand,
+  or from the box disk sweep's `homescratch` step
+  (`csi-spl-orc/src/bash/scripts/box-disk-sweep.sh`), about once a day
+  (`BOX_SWEEP_HOME_SCRATCH_EVERY_MIN`, default 1440, counted from the last start,
+  a failed one too), once per agent user, as that user through `sudo -n`. The
+  action's own KEEP rules are unchanged there, `HOME_SCRATCH_NOGIT` stays 0, and
+  `/mnt/data/tmp` joins the places searched for a borrower. Each run logs one
+  line per user: `HOME-SCRATCH user=<u> rc=<rc> removed=<n> (<MB> MB) kept=<n>
+  dry_run=0 kept_why=<reason>:<n>,...`, after its `REMOVE` lines. The script
+  skips the step unless `BOX_SWEEP_HOME_SCRATCH=1`; the cron line of
+  `do_box_disk_sweep_install_cron` carries it, so a box starts it at its next
+  install. Off switch: `DRY_RUN=0 BOX_SWEEP_CRON_HOME_SCRATCH=0 ./run -a
+  do_box_disk_sweep_install_cron`; a later install keeps the 0. The sweep keeps a dir that something outside it points into (`KEEP
   host-of:<path>`): a linked worktree's `.git` file or an
   `objects/info/alternates` line found under `HOME_SCRATCH_LINK_ROOTS`. That
   list defaults to the scan roots plus `/tmp`, `/var/tmp`

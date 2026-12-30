@@ -622,7 +622,10 @@ spl_lane_table() {
 # not src rows: those ids come from the rows already) with no live row of
 # <id>@<box> gets one, src window, files [] (the check then calls it unknown,
 # or reads its worktree here), as the hub's lanes view does (spec 153 3.41,
-# laneWindowsOnly). Seats are not in busy_ids: they are no lane. A done row of
+# laneWindowsOnly). A role seat of seat_ids with no live row gets one too, marked
+# `seat: true` and "seat, window only" in SCOPE (SPL-9245): it runs, so the map
+# names it, but it stays out of busy_ids, so the box load, the window ceiling and
+# --check's unknown lanes do not count it. A done row of
 # <id>@<box> younger than LANE_DONE_GRACE_S (900 s, the hub's window
 # freshness) holds it off: that window is the closed lane's, its deferred close
 # not done yet. An older done row is an earlier lane of the reused id.
@@ -634,9 +637,11 @@ spl_lane_window_rows() {  # ROWS LOAD (spl_lane_load)
     | ([$rows[] | select(.state == "live" or (.state == "done" and .age_s >= 0 and .age_s < $grace))
         | "\(.agent_id)@\(.agent_box)"]) as $have
     | $rows + [ $load[] | select(.src == "panes" or .src == "box") | . as $b
-        | ($b.busy_ids // [])[] | select(("\(.)@\($b.box)") as $k | $have | index($k) == null)
-        | {agent_id: ., agent_box: $b.box, repo: "", branch: "-", scope: "window only: no live lane row", files: [], topic: "",
-           state: "live", age_s: -1, src: "window"} + (if $b.here then {pane_here: true} else {} end) ]' <<<"$1"
+        | (($b.busy_ids // [])[] | {id: ., seat: false}), (($b.seat_ids // [])[] | {id: ., seat: true})
+        | select(("\(.id)@\($b.box)") as $k | $have | index($k) == null)
+        | {agent_id: .id, agent_box: $b.box, repo: "", branch: "-", scope: "\(if .seat then "seat, " else "" end)window only: no live lane row",
+           files: [], topic: "", state: "live", age_s: -1, src: "window"}
+          + (if .seat then {seat: true} else {} end) + (if $b.here then {pane_here: true} else {} end) ]' <<<"$1"
 }
 
 # A live role seat row with nothing running it reads state gone (SPL-5091). The
@@ -895,7 +900,7 @@ spl_lane_load() {  # ROWS (every merged row, done and BOX-0 too) LIVE_HERE (JSON
 # answering and the panes read; at most once per LANE_BOX_ROW_S (300 s), but at
 # once when the CI job count or the cordons this box wrote (cordon=, SPL-4380)
 # changed. Best effort: a refusal is one line on
-# stderr, never the map's exit code.
+# stderr, never the map's exit code; every write leaves a line in a file (_lane_box_trace).
 # _lane_lm_key " acct=x lm=backup" -> "acct=x+lm=backup" ("-" for none): the
 # row's login fields as the change check above reads them back.
 _lane_lm_key() { local k; k="$(xargs <<<"$1" | tr ' ' '+')"; echo "${k:--}"; }
@@ -956,7 +961,31 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
     if [[ "$scope" == *" clean="* ]]; then scope+=",$id"; else scope+=" clean=$id"; fi
   done
   out="$(spl_lane_hub --fleet "$LANE_FLEET" --agent "$LANE_BOX_ROW_ID" --box "$LANE_BOX" --scope "$scope" --state live 2>&1)" ||
-    do_log "INFO the load of $LANE_BOX was not published ($LANE_BOX_ROW_ID@$LANE_BOX): $(tail -1 <<<"$out")" >&2
+    { do_log "INFO the load of $LANE_BOX was not published ($LANE_BOX_ROW_ID@$LANE_BOX): $(tail -1 <<<"$out")" >&2; _lane_box_trace refused "$scope" "$2"; return 0; }
+  _lane_box_trace published "$scope" "$2"
+}
+
+# One line per BOX-0 write (SPL-9245) in <LANE_ALERT_DIR, default <spool
+# root>/dispatch>/lane-map.box-report.<box>.log: the UTC time, published or
+# refused, and the ids it names, read back from the sent SCOPE. Before, a
+# success left nothing, so nobody could tell afterwards whether a report had
+# named a missing agent. A live= list the 500-char cut shortened says CUT and how
+# many run. A file, not stderr: callers read the map with 2>&1. Past 1 MiB (a
+# week or more) it becomes .1, under a lock. Best effort, always 0.
+_lane_box_trace() {  # published|refused SCOPE LIVE_HERE (JSON array)
+  local f sent all cut=""
+  f="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}/lane-map.box-report.$LANE_BOX.log"
+  sent="$(sed -nE 's/^(.* )?live=([^ ]*).*$/\2/p' <<<"$2")"
+  all="$(jq -r 'join(",")' <<<"$3")"
+  [[ "$sent" == "$all" ]] || cut=" CUT at 500 chars, $(jq length <<<"$3") run here"
+  {
+    mkdir -p "${f%/*}" && (
+      flock -w 2 9 || exit 0
+      (( $(stat -c %s "$f" 2>/dev/null || echo 0) < 1048576 )) || mv -f "$f" "$f.1"
+      printf '%s %s live=%s%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "${sent:--}" "$cut" >>"$f"
+      chmod 0664 "$f" "$f.lock"
+    ) 9>>"$f.lock"
+  } 2>/dev/null
   return 0
 }
 

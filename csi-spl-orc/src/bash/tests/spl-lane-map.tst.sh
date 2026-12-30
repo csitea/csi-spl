@@ -14,8 +14,19 @@
 #   3. --check of any path: exit 4, `unknown: c-161@box-b`, no `free`
 #   4. a live pane here (c-162@box-a) with no row and no worktree: live, src
 #      window, pane_here
+#   5. SPL-9245, the lane of 2026-12-23: a live hub row of c-162@box-b written
+#      12.6 h ago is in the default table, named by box-b's fresh report or not
+#      (the 2 h cut of that day hid it either way; SPL-9838 took the cut out)
+#   6. a seat (c-001) in live= with no row of its own: live, src window, seat
+#      true, SCOPE "seat, window only", in the table; here (its pane) too
+#   7. the seat row changes no count: busy and busy_ids hold the build lane
+#      only, seats counts it, --check on a seat alone still says free
+#   8. each BOX-0 write leaves one line in lane-map.box-report.<box>.log: the
+#      time, published or refused, and the ids it named; a live= cut at 500
+#      chars says CUT and how many run; nothing new on stderr; four writers at
+#      the 1 MiB limit rotate it once and lose no line
 #   CONTROLS: a live hub row of c-161@box-b is one row, src hub (no window
-#   duplicate); a stale BOX-0 row, a seat (c-001) in live=, a done written
+#   duplicate); a stale BOX-0 row, a seat with a live hub row, a done written
 #   after the BOX-0 report and an unreadable tmux here add no window row;
 #   C6. every row read (LANE_ALL=1), a done of c-161@box-b younger than
 #   LANE_DONE_GRACE_S (900 s) is the closing lane's window: no window row;
@@ -34,7 +45,7 @@ mkdir -p "$T/spool/agents" "$T/repo"
 git init -q "$T/repo"
 cat >"$T/hub" <<'STUB'
 #!/usr/bin/env bash
-for a in "$@"; do [[ "$a" == --agent ]] && exit 0; done
+for a in "$@"; do [[ "$a" == --agent ]] && exit "${HUB_REFUSE:-0}"; done
 cat "$HUB_FILE"
 STUB
 chmod +x "$T/hub"
@@ -51,7 +62,7 @@ hub() { printf '%s\n' "$@" | jq -s -c '{lanes: .}' >"$T/hub.json"; }
 
 printf '0 c-001@box-a\n' >"$T/panes"
 printf '0 c-001@box-a\n0 c-162@box-a\n' >"$T/panes-162"
-map() {  # PANES_CMD [env...]
+map() {  # PANES_CMD [env...]; its stderr goes to $T/err
   local panes="$1"; shift
   env PROJ_PATH="$T/repo" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_DESK_BOX=box-a LANE_BOX=box-a \
     LANE_FLEET=f LANE_REPO_DIRS="$T/repo" LANE_HUB_CMD="$T/hub" HUB_FILE="$T/hub.json" LANE_PANES_CMD="$panes" \
@@ -59,7 +70,7 @@ map() {  # PANES_CMD [env...]
     set -uo pipefail
     do_log() { echo "$*" >&2; }
     source "'"$PROJ_ROOT"'/src/bash/run/spl-lane-map.func.sh"
-    do_spl_lane_map' 2>/dev/null
+    do_spl_lane_map' 2>"$T/err"
 }
 # rowof <json map> <ID@BOX>: "<state> <src>" of its live rows, "absent" when none
 rowof() { jq -r --arg k "$2" '[.lanes[] | select("\(.agent_id)@\(.agent_box)" == $k) | "\(.state) \(.src)"] | if length == 0 then "absent" else join(";") end' <<<"$1"; }
@@ -91,6 +102,52 @@ out="$(map "cat $T/panes-162" LANE_FORMAT=json)"
 is "live window" "$(rowof "$out" c-162@box-a)" "4. a live pane here with no row keeps a live row"
 is true "$(jq -r '[.lanes[] | select(.agent_id == "c-162")][0].pane_here' <<<"$out")" "4. pane_here"
 
+# 5. a live hub row older than any cut, with and without a fresh report naming it
+for named in 1 0; do
+  if (( named )); then hub "$(box0 box-b 60 'mem_kb=1 live=c-001,c-162')" "$(row c-162 box-b 45370 live)"
+  else hub "$(row c-162 box-b 45370 live)"; fi
+  tab="$(map "cat $T/panes")"
+  grep -qE '^c-162@box-b +live +12h ' <<<"$tab" && pass "5. a live row 12.6 h old is in the table (named by a report: $named)" ||
+    fail "5. a live row 12.6 h old is in the table (named by a report: $named): $tab"
+done
+
+# 6. a seat alive in a window, with no row of its own
+hub "$(box0 box-b 60 'mem_kb=1 live=c-001,c-161')"
+out="$(map "cat $T/panes" LANE_FORMAT=json)"
+is "live window" "$(rowof "$out" c-001@box-b)" "6. a seat in another box's report has a live row"
+is "live window" "$(rowof "$out" c-001@box-a)" "6. a seat with a pane here has a live row"
+is "c-001@box-a true,c-001@box-b true,c-161@box-b null" \
+  "$(jq -r '[.lanes[] | "\(.agent_id)@\(.agent_box) \(.seat)"] | sort | join(",")' <<<"$out")" "6. only the seats are marked seat"
+tab="$(map "cat $T/panes")"
+grep -qE '^c-001@box-b +live .*seat, window only' <<<"$tab" && pass "6. the table shows it as a seat" || fail "6. the table shows it as a seat: $tab"
+
+# 7. the counts stay what they were
+is "box-a 0 [] 1,box-b 1 [\"c-161\"] 1" "$(jq -r '[.load[] | "\(.box) \(.busy) \(.busy_ids) \(.seats)"] | join(",")' <<<"$out")" \
+  "7. busy counts the build lane only, seats the seat"
+hub "$(box0 box-b 60 'mem_kb=1 live=c-001')"
+chk="$(map "cat $T/panes" LANE_CHECK=csi-spl-orc/src/x.sh LANE_AGENT=c-200)"; rc=$?
+is "0 free" "$rc $chk" "7. --check: a seat is no unknown lane"
+
+# 8. the report's trace: a file, never the action's own output
+trace="$T/spool/dispatch/lane-map.box-report.box-a.log"
+stamp='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z'
+hub
+rm -f "$trace"
+map "cat $T/panes-162" >/dev/null
+grep -qxE "$stamp published live=c-001,c-162" "$trace" && pass "8. a published report leaves its time and ids" ||
+  fail "8. a published report leaves its time and ids: $(cat "$trace" 2>&1)"
+is "" "$(grep -E 'BOX-0|published' "$T/err")" "8. the action's stderr stays as it was"
+for i in {100..220}; do printf '0 c-%s@box-a\n' "$i"; done >"$T/panes-many"
+map "cat $T/panes-many" >/dev/null
+grep -qE "^$stamp published live=c-100,.* CUT at 500 chars, 121 run here$" <<<"$(tail -n 1 "$trace" 2>/dev/null)" &&
+  pass "8. a report cut at 500 chars says so" || fail "8. a report cut at 500 chars says so: $(tail -n 1 "$trace" 2>&1)"
+map "cat $T/panes-162" HUB_REFUSE=1 >/dev/null
+grep -qxE "$stamp refused live=c-001,c-162" <<<"$(tail -n 1 "$trace" 2>/dev/null)" && pass "8. a refused report says refused" ||
+  fail "8. a refused report says refused: $(tail -n 1 "$trace" 2>&1)"
+truncate -s 1048576 "$trace" 2>/dev/null
+for i in 1 2 3 4; do map "cat $T/panes-162" >/dev/null & done; wait
+is "4 1048576" "$(grep -c published "$trace" 2>/dev/null) $(stat -c %s "$trace.1" 2>/dev/null)" "8. four writers at 1 MiB: one rotation, no line lost"
+
 # CONTROLS
 hub "$(box0 box-b 60 'mem_kb=1 live=c-001,c-161')" "$(row c-161 box-b 30 live)"
 out="$(map "cat $T/panes" LANE_FORMAT=json)"
@@ -100,9 +157,9 @@ hub "$(box0 box-b 7200 'mem_kb=1 live=c-001,c-161')"
 out="$(map "cat $T/panes" LANE_FORMAT=json)"
 is absent "$(rowof "$out" c-161@box-b)" "C2. a stale BOX-0 row adds no window row"
 
-hub "$(box0 box-b 60 'mem_kb=1 live=c-001,c-161')"
+hub "$(box0 box-b 60 'mem_kb=1 live=c-001,c-161')" "$(row c-001 box-b 90000 live)"
 out="$(map "cat $T/panes" LANE_FORMAT=json)"
-is absent "$(rowof "$out" c-001@box-b)" "C3. a seat in live= adds no window row"
+is "live hub" "$(rowof "$out" c-001@box-b)" "C3. a seat with a live hub row is one row, no window duplicate"
 
 hub "$(box0 box-b 60 'mem_kb=1 live=c-001,c-161')" "$(row c-161 box-b 30 "done")"
 out="$(map "cat $T/panes" LANE_FORMAT=json)"

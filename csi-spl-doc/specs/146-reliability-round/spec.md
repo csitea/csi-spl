@@ -242,10 +242,23 @@ answer against a 4 s cut per try, on a box whose link has slow moments.
 - Known effect: the load subtracts done rows written since a box's BOX-0
   row (rewritten every 5 min); on a live read a lane closed in that window
   counts busy until the next one.
+- A running agent with no live row (SPL-7785, SPL-9245): the map adds a row,
+  src `window`, for each build lane and each role seat that a box's fresh
+  BOX-0 row (or this box's tmux) names. A seat's row carries `seat: true` in
+  the json and `seat, window only` in SCOPE, and counts in `seats`, never in
+  `busy` or in `--check`'s unknown lanes.
+- What a box reported, and when (SPL-9245): each BOX-0 write leaves one line in
+  `<spool root>/dispatch/lane-map.box-report.<box>.log` on that box: the UTC
+  time, `published` or `refused`, the ids it named, and `CUT` when the
+  500-char limit of the row dropped some.
+- The two agents missing from the map on 2026-12-23 had live rows: one last
+  written 12.6 h before the read, the other 5.5 h. The map of that day hid
+  another box's live row older than 2 h; SPL-9838 removed that cut.
 
 Tests: `TestBoxFleetLaneListState` (`internal/hub/box_lane_test.go`, 2 done +
 1 live, Memory and Postgres), `TestLaneListState` (`cmd/spool/lane_test.go`),
 `csi-spl-orc/src/bash/tests/lane-map.tst.sh` cases 19 and 20,
+`csi-spl-orc/src/bash/tests/spl-lane-map.tst.sh` (window and seat rows, the trace),
 `csi-spl-orc/src/bash/tests/spl-review-go.tst.sh` case 18 (its hub stub filters
 on `--state` as the hub does).
 

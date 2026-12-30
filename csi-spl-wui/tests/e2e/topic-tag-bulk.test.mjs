@@ -31,6 +31,10 @@
 // Red control (SPL-8048, mock bundle, n=1, 2026-12-15): FeedHeader.vue and
 // useTopicBulkActions.ts as before the fix 6/41, with it 43/43.
 //
+// Red control (SPL-10048): `.msg { content-visibility: hidden }` on the
+// phone's tag page until the tick or 1.5 s (a card not drawn yet); without the
+// wait for the drawn cards P fails with the CI's own numbers, {"before":383,"after":513}.
+//
 // Run:
 //   BASE_URL=<generated mock bundle> node tests/e2e/topic-tag-bulk.test.mjs
 import { createRequire } from 'node:module'
@@ -308,6 +312,10 @@ async function desktop(browser, base) {
 async function phone(browser, base) {
   const { p, errors } = await open(browser, base, { width: 390, height: 844, isMobile: true, hasTouch: true })
   const ts = await seedTag(p, 'tb-phone')
+  /* SPL-10048: a card not drawn yet measures its size estimate (MessageCard.vue content-visibility,
+     88 px for 218), so the card under it stood 130 px too high; no reader sees that size */
+  const drawn = (sels) => sels.every((s) => document.querySelector(`${s} [data-testid=card-body]`)?.checkVisibility({ contentVisibilityAuto: true }))
+  ok('P: both cards are drawn', await until(p, drawn, ts.map(card)))
   const top = () => p.evaluate((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top), card(ts[0]))
   const before = await top()
   await click(p, '[data-test=feed-header] [data-test=topic-select-listed]')

@@ -13,6 +13,9 @@
 //
 // RED CONTROL: with pollEnded always false the ended form stays open, a tap on
 // it posts an answer, and the view lists it.
+// RED CONTROL (SPL-10048), a slow runner: each requestAnimationFrame 80 ms late and
+// 200 ms between press()'s measure and its click; without press()'s key and wait
+// the tap on "No end?" misses, and `answered` times out as in CI.
 //
 //   BASE_URL=<generated mock bundle> node tests/e2e/poll-end-time.test.mjs
 //   SHOT_DIR=<dir> saves the ended form at each width
@@ -68,7 +71,23 @@ const answers = (p, m) => p.evaluate((m) => (document.querySelector('#__nuxt')._
   .map((x) => String(x.body || '')).filter((b) => b.includes(`Poll: ${m}`)).length, m)
 const press = async (p, m, what) => {
   const h = await p.waitForSelector(`${sel(m)} ${id(what)}`, { timeout: WAIT })
-  await h.evaluate((e) => e.scrollIntoView({ block: 'center' }))
+  /* SPL-10048: a form just answered holds its place on screen (PollForm.vue holdPlace)
+     until the reader's own touch, wheel or key; a scroll by script is none of them, so
+     the page went back between the measure and the tap, which hit another form. A key
+     ends the hold; then the tap waits until the option stands still for 5 frames */
+  await p.keyboard.press('Shift')
+  await h.evaluate((e) => new Promise((done) => {
+    e.scrollIntoView({ block: 'center' })
+    let [last, same] = [NaN, 0]
+    const look = () => {
+      const y = e.getBoundingClientRect().top
+      same = y === last ? same + 1 : 0
+      last = y
+      if (same < 5) requestAnimationFrame(look)
+      else done()
+    }
+    requestAnimationFrame(look)
+  }))
   const b = await h.boundingBox()
   await p.mouse.click(b.x + 12, b.y + b.height / 2)
 }

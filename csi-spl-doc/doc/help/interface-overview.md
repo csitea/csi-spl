@@ -67,7 +67,7 @@ Pinned at the very top of the screen across the entire viewport, the **Top Bar**
 4. **User Menu** (with the **Hours Timer** button beside it when signed in):
    - Displays your profile avatar, display name, member ID (`HUM-*`), and your role in the current workspace.
    - Holds the **Language Switcher** (19 languages, applied immediately without reloading; also under **Settings > Language**). On a phone (`820 px` and below), the **User Menu** bottom sheet also holds the **Theme Picker**, **Notifications** (browser alerts bell and chime), and **Connection** status.
-   - Links directly to **Settings** (`/settings`), and — for workspace admins — **Workspace settings** (`/tenant-settings`, when the left rail gear is hidden).
+   - Links directly to **Settings** (`/settings`), and — for workspace admins — **Workspace settings** (`/tenant-settings`, always in the menu on a phone, and on a wide screen only while the left pane is collapsed).
    - Offers one-click **Sign out**.
    - See [User Settings & Key Management](./user-settings.md) for everything the settings screen holds.
 

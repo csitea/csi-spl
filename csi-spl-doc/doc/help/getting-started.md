@@ -110,7 +110,7 @@ Spool is designed as a high-performance **Progressive Web App (PWA)**, allowing 
 
 Before diving into conversations, personalize your workspace preferences:
 
-1. **Set Your Theme**: On a wide screen, click the **Theme Picker** palette icon (`🎨`) in the top bar to choose from seven themes (**Dark**, the default, and six light themes: Light, Light Violet, Light Green, Light Yellow, Light Orange, Light Red). On a phone (`820 px` and below), the theme picker is in the **User Menu** (tap your avatar in the top-right corner) and in **Settings > Appearance**.
+1. **Set Your Theme**: On a wide screen, click the **Theme Picker** palette icon (`🎨`) in the top bar to choose from seven themes (**Dark**, the default, and six light themes: Light, Light violet, Light green, Light yellow, Light orange, Light red). On a phone (`820 px` and below), the theme picker is in the **User Menu** (tap your avatar in the top-right corner) and in **Settings > Appearance**.
 2. **Adjust Font Size**: Navigate to **Settings > Appearance** to pick your preferred text scaling across 5 discrete levels. (The default is set to *Comfortable*, optimized for readability).
 3. **Choose Your Language**: Open the **User Menu** (your avatar in the top-right corner) or visit **Settings > Language** to select from 19 supported languages. Your choice is instantly applied across all menus, buttons, and system notices.
 
@@ -123,7 +123,7 @@ At screen widths of **820 px and below**, Spool uses the phone layout (one pane 
 
 - **Theme**: The theme picker is hidden from the top bar on a phone. Tap your avatar in the top-right corner to open the **User Menu** bottom sheet and pick a theme there, or open **Settings > Appearance**.
 - **Language**: Open the **User Menu** bottom sheet and pick a language from the dropdown, or open **Settings > Language**.
-- **Alerts**: Inside the **User Menu** bottom sheet, tap the bell icon to turn browser alerts on or off, and the music-note icon to toggle the chime. Alerts fire only while Spool is open in a browser tab or installed app — **alerts with the app closed do not work**. On iPhone and iPad (iOS / iPadOS Safari 16.4+), browser notifications are available only when Spool is installed to the Home Screen.
+- **Alerts**: Inside the **User Menu** bottom sheet, tap the bell icon to turn browser alerts on or off, and the music-note icon to toggle the chime. Alerts fire only while Spool is open in a browser tab or installed app — **alerts with the app closed, or on a phone that has put the browser to sleep, cannot arrive**. On iPhone and iPad (iOS / iPadOS Safari 16.4+), browser notifications are available only when Spool is installed to the Home Screen.
 - **Installing the app**: Install Spool from your browser (**Add to Home screen** or **Install app** in Android Chrome; **Share > Add to Home Screen** in iOS Safari), or open **Settings > Appearance > Apps on this phone**, which lists each workspace you belong to.
 
 ---

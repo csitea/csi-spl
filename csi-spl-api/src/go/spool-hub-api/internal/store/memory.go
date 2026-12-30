@@ -62,6 +62,8 @@ type Memory struct {
 	senders map[[2]string]memSenderList
 	// tenant_settings.go (rdb 0074): tenants.default_locale, guarded by mu
 	tenantLocale map[string]string
+	// tenant_settings.go (rdb 0410): tenants.doc_locales, guarded by mu
+	docLocales map[string][]string
 	// session_revocations.go (rdb 0148): per-human session cut-offs, guarded by mu
 	revokedAt map[string]time.Time
 	// tenant_settings.go (rdb 0109): vendor split, guarded by mu. Missing = the default.

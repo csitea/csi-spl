@@ -378,3 +378,78 @@ func assertSplit(t *testing.T, body map[string]any, c, g, a, q, m float64) {
 		t.Fatalf("split %v, want %v %v %v %v %v", got, c, g, a, q, m)
 	}
 }
+
+// docLocales is the doc_locales of a settings answer, comma-joined.
+func docLocales(t *testing.T, body map[string]any) string {
+	t.Helper()
+	list, ok := body["doc_locales"].([]any)
+	if !ok {
+		t.Fatalf("doc_locales is %v, want a list", body["doc_locales"])
+	}
+	out := make([]string, 0, len(list))
+	for _, v := range list {
+		out = append(out, v.(string))
+	}
+	return strings.Join(out, ",")
+}
+
+// Spec 202 row S1 (SPL-7156): doc_locales on GET and PATCH. Memory, and
+// Postgres under SPOOL_TEST_PG_DSN.
+//
+// RED CONTROL (commit body): with the permission check of
+// handlePatchTenantSettings taken out, a member's PATCH answers 200.
+func TestTenantSettingsDocLocales(t *testing.T) {
+	e := rbacEnv(t)
+	tid, _ := e.tenant()
+	other, _ := e.tenant()
+	admin, otherAdmin := seat(t, e, tid, rbac.Admin), seat(t, e, other, rbac.Admin)
+	const path = "/v1/tenant/settings"
+	read := func(tenant, as, want string) {
+		t.Helper()
+		code, body := call(t, e, tenant, http.MethodGet, path, as, nil)
+		if code != 200 || docLocales(t, body) != want {
+			t.Fatalf("GET: %d doc_locales %v, want %q", code, body["doc_locales"], want)
+		}
+	}
+	patch := func(tenant, as string, in map[string]any, want string) {
+		t.Helper()
+		code, body := call(t, e, tenant, http.MethodPatch, path, as, in)
+		if code != 200 || docLocales(t, body) != want {
+			t.Fatalf("PATCH %v: %d %v, want doc_locales %q", in, code, body, want)
+		}
+		read(tenant, as, want)
+	}
+	read(tid, admin, "")
+	patch(other, otherAdmin, map[string]any{"doc_locales": []string{"et"}}, "et")
+	patch(tid, admin, map[string]any{"doc_locales": []string{"fi", "sv", "fi"}}, "fi,sv") // twice = once
+	patch(tid, admin, map[string]any{"display_name": "Acme"}, "fi,sv")                    // left out = unchanged
+	patch(tid, admin, map[string]any{"doc_locales": nil}, "fi,sv")                        // null = left out
+
+	for _, role := range []string{rbac.Developer, rbac.Tester, rbac.RegularUser} {
+		code, body := call(t, e, tid, http.MethodPatch, path, seat(t, e, tid, role), map[string]any{"doc_locales": []string{"bg"}})
+		if code != http.StatusForbidden || body["permission"] != rbac.TenantSettings {
+			t.Fatalf("CONTROL: %s PATCH doc_locales = %d %v, want 403", role, code, body)
+		}
+	}
+	if code, body := call(t, e, tid, http.MethodPatch, path, otherAdmin, map[string]any{"doc_locales": []string{"bg"}}); code != http.StatusForbidden {
+		t.Fatalf("CONTROL: another workspace's admin: %d %v, want 403", code, body)
+	}
+	read(tid, admin, "fi,sv")
+
+	// A bad list changes nothing, the other fields of the same PATCH included.
+	for name, bad := range map[string]any{"unknown": []any{"bg", "xx"}, "case": []any{"FI"}, "region": []any{"sv-SE"},
+		"empty code": []any{""}, "null code": []any{"bg", nil}} {
+		code, body := call(t, e, tid, http.MethodPatch, path, admin, map[string]any{"doc_locales": bad, "display_name": "Changed",
+			"settings": map[string]any{store.ChannelAIAgentsKey: false}})
+		if code != http.StatusBadRequest || body["error"] != "bad_setting" {
+			t.Errorf("bad %s: %d %v, want 400 bad_setting", name, code, body)
+		}
+	}
+	read(tid, admin, "fi,sv")
+	_, body := call(t, e, tid, http.MethodGet, path, admin, nil)
+	if set := body["settings"].(map[string]any); body["display_name"] != "Acme" || set[store.ChannelAIAgentsKey] != true {
+		t.Errorf("a refused PATCH wrote: name %v, %s %v", body["display_name"], store.ChannelAIAgentsKey, set[store.ChannelAIAgentsKey])
+	}
+	patch(tid, admin, map[string]any{"doc_locales": []string{}}, "") // empty turns all off
+	read(other, otherAdmin, "et")
+}

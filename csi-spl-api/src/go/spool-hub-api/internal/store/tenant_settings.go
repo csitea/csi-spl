@@ -3,10 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/i18n"
 )
 
 // The Tenant settings area (SPL-1037, specs/046, rdb 0074): the tenant's
@@ -23,6 +26,9 @@ type TenantConfig struct {
 	// AgentSplit is the vendor guideline (rdb 0109). A fresh tenant is
 	// DefaultAgentSplit; the zero struct is not a stored value.
 	AgentSplit AgentSplit
+	// DocLocales is the turned-on document languages (rdb 0410, spec 202 Q1);
+	// empty = none.
+	DocLocales []string
 	// Settings is the stored part of tenants.settings (rdb 0136, spec 098);
 	// Settings.Effective() adds every registered default.
 	Settings TenantSettingValues
@@ -36,6 +42,9 @@ type TenantConfigPatch struct {
 	TopicArchivePolicy *string
 	// AgentSplit, when set, replaces all six shares. Nil leaves them.
 	AgentSplit *AgentSplit
+	// DocLocales, when set, replaces the whole list (empty turns every
+	// language off). Nil leaves it.
+	DocLocales *[]string
 }
 
 // MaxTenantDisplayName is the rdb 0041 CHECK on tenants.display_name.
@@ -126,6 +135,21 @@ var (
 // ErrBadTenantConfig: a display name or locale outside the rdb checks.
 var ErrBadTenantConfig = errors.New("store: bad tenant setting")
 
+// CheckDocLocales is codes with each one kept once, in order, never nil.
+// ErrBadTenantConfig: a code outside the 19 (rdb 0410), "" included.
+func CheckDocLocales(codes []string) ([]string, error) {
+	out := make([]string, 0, len(i18n.Supported))
+	for _, c := range codes {
+		if !i18n.IsSupported(c) {
+			return nil, ErrBadTenantConfig
+		}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func normalizeTenantConfig(p *TenantConfigPatch) error {
 	if p.DisplayName != nil {
 		n := strings.TrimSpace(*p.DisplayName)
@@ -150,6 +174,13 @@ func normalizeTenantConfig(p *TenantConfigPatch) error {
 	}
 	if p.AgentSplit != nil && !p.AgentSplit.Valid() {
 		return ErrBadTenantConfig
+	}
+	if p.DocLocales != nil {
+		l, err := CheckDocLocales(*p.DocLocales)
+		if err != nil {
+			return err
+		}
+		p.DocLocales = &l
 	}
 	return nil
 }
@@ -177,7 +208,8 @@ func (s *Memory) TenantConfig(_ context.Context, tenant string) (TenantConfig, e
 		}
 	}
 	return TenantConfig{DisplayName: t.DisplayName, DefaultLocale: s.tenantLocale[tenant],
-		TopicArchivePolicy: t.TopicArchivePolicy, AgentSplit: sp, Settings: t.Settings}, nil
+		TopicArchivePolicy: t.TopicArchivePolicy, AgentSplit: sp,
+		DocLocales: slices.Clone(s.docLocales[tenant]), Settings: t.Settings}, nil
 }
 
 func (s *Memory) SetTenantConfig(_ context.Context, tenant string, p TenantConfigPatch) error {
@@ -209,6 +241,12 @@ func (s *Memory) SetTenantConfig(_ context.Context, tenant string, p TenantConfi
 			s.agentSplit = map[string]AgentSplit{}
 		}
 		s.agentSplit[tenant] = *p.AgentSplit
+	}
+	if p.DocLocales != nil {
+		if s.docLocales == nil {
+			s.docLocales = map[string][]string{}
+		}
+		s.docLocales[tenant] = *p.DocLocales
 	}
 	return nil
 }
@@ -270,11 +308,11 @@ func (s *Postgres) TenantConfig(ctx context.Context, tenant string) (TenantConfi
 	err := s.queryRowTenant(ctx, tenant, `SELECT COALESCE(display_name, ''), COALESCE(default_locale, ''),
 		COALESCE(topic_archive_policy, ''),
 		agent_split_claude, agent_split_grok, agent_split_agy, agent_split_qwen, agent_split_mistral,
-		agent_split_codex,
+		agent_split_codex, doc_locales,
 		`+tenantSettingsCol(s.hasTenantSettings(ctx))+`
 		FROM tenants WHERE tenant_id = $1`, []any{tenant}, &c.DisplayName, &c.DefaultLocale, &c.TopicArchivePolicy,
 		&c.AgentSplit.Claude, &c.AgentSplit.Grok, &c.AgentSplit.Agy, &c.AgentSplit.Qwen, &c.AgentSplit.Mistral,
-		&c.AgentSplit.Codex, &kv)
+		&c.AgentSplit.Codex, &c.DocLocales, &kv)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TenantConfig{}, ErrNotFound
 	}
@@ -290,7 +328,7 @@ func (s *Postgres) SetTenantConfig(ctx context.Context, tenant string, p TenantC
 	// hot entry so a policy change takes effect at once.
 	defer s.hot.forget()
 	var name, loc, pol any
-	var claude, grok, agy, qwen, mistral, codex any
+	var claude, grok, agy, qwen, mistral, codex, docs any
 	if p.DisplayName != nil {
 		name = nullIfEmpty(*p.DisplayName)
 	}
@@ -308,6 +346,9 @@ func (s *Postgres) SetTenantConfig(ctx context.Context, tenant string, p TenantC
 		mistral = p.AgentSplit.Mistral
 		codex = p.AgentSplit.Codex
 	}
+	if p.DocLocales != nil {
+		docs = *p.DocLocales
+	}
 	tag, err := s.execTenant(ctx, tenant, `UPDATE tenants SET
 		display_name         = CASE WHEN $2 THEN $3::text ELSE display_name END,
 		default_locale       = CASE WHEN $4 THEN $5::text ELSE default_locale END,
@@ -317,9 +358,11 @@ func (s *Postgres) SetTenantConfig(ctx context.Context, tenant string, p TenantC
 		agent_split_agy      = CASE WHEN $8 THEN $11::smallint ELSE agent_split_agy END,
 		agent_split_qwen     = CASE WHEN $8 THEN $12::smallint ELSE agent_split_qwen END,
 		agent_split_mistral  = CASE WHEN $8 THEN $13::smallint ELSE agent_split_mistral END,
-		agent_split_codex    = CASE WHEN $8 THEN $14::smallint ELSE agent_split_codex END
+		agent_split_codex    = CASE WHEN $8 THEN $14::smallint ELSE agent_split_codex END,
+		doc_locales          = CASE WHEN $15 THEN $16::text[] ELSE doc_locales END
 		WHERE tenant_id = $1`, tenant, p.DisplayName != nil, name, p.DefaultLocale != nil, loc,
-		p.TopicArchivePolicy != nil, pol, p.AgentSplit != nil, claude, grok, agy, qwen, mistral, codex)
+		p.TopicArchivePolicy != nil, pol, p.AgentSplit != nil, claude, grok, agy, qwen, mistral, codex,
+		p.DocLocales != nil, docs)
 	if err != nil {
 		return err
 	}

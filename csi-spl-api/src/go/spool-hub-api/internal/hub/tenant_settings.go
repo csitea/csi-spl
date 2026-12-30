@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/auth"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/i18n"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/msg"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
@@ -58,6 +59,8 @@ type tenantSettingsBody struct {
 	IssuePrefix string `json:"issue_prefix"`
 	// AgentSplit is the vendor guideline (rdb 0109). The hub does not enforce it.
 	AgentSplit agentSplitJSON `json:"agent_split"`
+	// DocLocales is the document languages turned on (spec 202 S1); [] = none.
+	DocLocales []string `json:"doc_locales"`
 	// Settings is every registered generic setting (rdb 0136, spec 098) with
 	// the value in force: the stored one, else the registered default.
 	Settings map[string]any `json:"settings"`
@@ -87,6 +90,10 @@ func (s *Server) writeTenantSettings(w http.ResponseWriter, r *http.Request, t s
 			return
 		}
 	}
+	docs := cfg.DocLocales
+	if docs == nil {
+		docs = []string{}
+	}
 	models, err := s.agentModelsOf(r.Context(), t.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "tenant settings unavailable")
@@ -95,7 +102,7 @@ func (s *Server) writeTenantSettings(w http.ResponseWriter, r *http.Request, t s
 	writeJSON(w, http.StatusOK, tenantSettingsBody{TenantID: t.ID, DisplayName: cfg.DisplayName,
 		DefaultLocale: cfg.DefaultLocale, TopicArchivePolicy: store.EffectiveArchivePolicy(cfg.TopicArchivePolicy),
 		Responders: resp, MaxResponders: store.MaxResponders, IssuePrefix: prefix,
-		AgentSplit: agentSplitJSONFrom(cfg.AgentSplit), Settings: cfg.Settings.Effective(), AgentModels: models})
+		AgentSplit: agentSplitJSONFrom(cfg.AgentSplit), DocLocales: docs, Settings: cfg.Settings.Effective(), AgentModels: models})
 }
 
 // GET /v1/tenant/settings
@@ -119,13 +126,15 @@ type tenantSettingsPatchBody struct {
 	Responders         *[]string        `json:"responders"`
 	IssuePrefix        *string          `json:"issue_prefix"`
 	AgentSplit         *agentSplitPatch `json:"agent_split"`
+	// DocLocales replaces the document languages turned on; [] turns all off.
+	DocLocales *[]string `json:"doc_locales"`
 	// Settings: {"<key>": <value> | null}; null resets a key to its default.
 	Settings map[string]json.RawMessage `json:"settings"`
 	// AgentModels: {"<vendor>": {"<kind>|*": "<model>" | "" | null}} (agent_model.go).
 	AgentModels map[string]map[string]*string `json:"agent_models"`
 }
 
-// PATCH /v1/tenant/settings {display_name?, default_locale?, responders?, issue_prefix?, agent_split?, settings?, agent_models?}
+// PATCH /v1/tenant/settings {display_name?, default_locale?, responders?, issue_prefix?, agent_split?, doc_locales?, settings?, agent_models?}
 func (s *Server) handlePatchTenantSettings(w http.ResponseWriter, r *http.Request) {
 	t, a, _, _, ok := s.membersActor(w, r, rbac.TenantSettings)
 	if !ok {
@@ -157,6 +166,9 @@ func (s *Server) handlePatchTenantSettings(w http.ResponseWriter, r *http.Reques
 	if !okSplit {
 		return
 	}
+	if !docLocalesOK(w, body.DocLocales) {
+		return
+	}
 	models, okModels := s.agentModelsPatch(w, body.AgentModels)
 	if !okModels {
 		return
@@ -164,17 +176,9 @@ func (s *Server) handlePatchTenantSettings(w http.ResponseWriter, r *http.Reques
 	if kv != nil && !s.saveSettings(w, r, t.ID, *kv) {
 		return
 	}
-	if body.DisplayName != nil || body.DefaultLocale != nil || body.TopicArchivePolicy != nil || split != nil {
-		err := ts.SetTenantConfig(r.Context(), t.ID, store.TenantConfigPatch{DisplayName: body.DisplayName,
-			DefaultLocale: body.DefaultLocale, TopicArchivePolicy: body.TopicArchivePolicy, AgentSplit: split})
-		switch {
-		case errors.Is(err, store.ErrBadTenantConfig):
-			writeErr(w, http.StatusBadRequest, "bad_setting", "display_name is one line of at most 200 characters; default_locale is a supported locale or empty; topic_archive_policy is everyone, admins or starter")
-			return
-		case err != nil:
-			writeErr(w, http.StatusInternalServerError, "internal", "tenant settings not saved")
-			return
-		}
+	if !s.saveTenantConfig(w, r, ts, t.ID, store.TenantConfigPatch{DisplayName: body.DisplayName, DefaultLocale: body.DefaultLocale,
+		TopicArchivePolicy: body.TopicArchivePolicy, AgentSplit: split, DocLocales: body.DocLocales}) {
+		return
 	}
 	if body.Responders != nil {
 		if err := fb.SetTenantResponders(r.Context(), t.ID, list); err != nil {
@@ -195,9 +199,40 @@ func (s *Server) handlePatchTenantSettings(w http.ResponseWriter, r *http.Reques
 		Bool("locale", body.DefaultLocale != nil).Bool("archive_policy", body.TopicArchivePolicy != nil).
 		Bool("responders", body.Responders != nil).
 		Bool("issue_prefix", body.IssuePrefix != nil).
-		Bool("agent_split", split != nil).Bool("agent_models", models != nil).Bool("settings", kv != nil).
+		Bool("agent_split", split != nil).Bool("agent_models", models != nil).Bool("doc_locales", body.DocLocales != nil).Bool("settings", kv != nil).
 		Msg("tenant.settings_changed")
 	s.writeTenantSettings(w, r, t, ts, fb)
+}
+
+// docLocalesOK checks an optional doc_locales of PATCH /v1/tenant/settings
+// before any write. ok=false: it already answered bad_setting.
+func docLocalesOK(w http.ResponseWriter, codes *[]string) bool {
+	if codes == nil {
+		return true
+	}
+	if _, err := store.CheckDocLocales(*codes); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_setting", "doc_locales is a list of supported locales: "+strings.Join(i18n.Supported, ", "))
+		return false
+	}
+	return true
+}
+
+// saveTenantConfig writes the tenants columns of PATCH /v1/tenant/settings;
+// an empty patch writes nothing. ok=false: it already answered.
+func (s *Server) saveTenantConfig(w http.ResponseWriter, r *http.Request, ts store.TenantSettings, tenant string, p store.TenantConfigPatch) bool {
+	if p == (store.TenantConfigPatch{}) {
+		return true
+	}
+	err := ts.SetTenantConfig(r.Context(), tenant, p)
+	switch {
+	case errors.Is(err, store.ErrBadTenantConfig):
+		writeErr(w, http.StatusBadRequest, "bad_setting", "display_name is one line of at most 200 characters; default_locale is a supported locale or empty; topic_archive_policy is everyone, admins or starter")
+		return false
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, "internal", "tenant settings not saved")
+		return false
+	}
+	return true
 }
 
 // issuePrefixStore checks an optional issue_prefix of PATCH

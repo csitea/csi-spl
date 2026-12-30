@@ -604,3 +604,12 @@ Q1 and Q2 are 9014384f's two questions, verbatim, with the keys it used.
     reading language (`store.WithDocSearchLang`) and put `lang` on the docs
     hit. Until then the source's language is preferred and the wire has no
     `lang`; row W1's link needs it.
+- Row S1 built (2026-12-30, c-850, SPL-7156): `doc_locales` on
+  `GET` and `PATCH /v1/tenant/settings`. What a later row needs to know:
+  - The PATCH replaces the whole list; a code given twice is kept once, in
+    the order given. `[]` turns every language off; left out or `null`, the
+    list stays as it is.
+  - A code is one of the 19, exactly as written (`FI`, `sv-SE` and `""` are
+    `400 bad_setting`), checked before anything of that PATCH is written.
+  - `GET` needs `tenant.settings` too, as before: a member without it gets
+    `403`, so row W2's read-only list needs another source for that member.

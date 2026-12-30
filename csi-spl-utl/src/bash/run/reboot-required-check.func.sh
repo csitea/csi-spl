@@ -17,8 +17,8 @@
 # - Without needrestart: the running kernel (uname -r) against the newest
 #   /boot/vmlinuz-*.
 #
-# Advice: with DRY_RUN=0, during the advisory window (default hour 04, local
-# time), one spool note to the orchestrator per NEW pending state; the same
+# Advice: with DRY_RUN=0, during the advisory window (default hour 04 in
+# REBOOT_CHECK_TZ, else in the box zone), one spool note to the orchestrator per NEW pending state; the same
 # state is not sent again until it changes or clears.
 #
 # Exit: 0 nothing pending, 1 a reboot or service restart is pending.
@@ -32,7 +32,10 @@
 #   REBOOT_CHECK_UNAME_R: running kernel release (default `uname -r`).
 #   REBOOT_CHECK_WINDOW_HOURS: space-separated hours (00-23) a note may go out
 #     in (default "04"); "*" = any hour.
-#   REBOOT_CHECK_HOUR: current hour override (default `date +%H`).
+#   REBOOT_CHECK_TZ: IANA zone the window is read in, e.g. Europe/Helsinki
+#     (default: unset or empty = the box zone, the zone its cron line fires in;
+#     an unknown zone logs a WARN and falls back to the box zone).
+#   REBOOT_CHECK_HOUR: current hour override (default: the hour now in that zone).
 #   REBOOT_CHECK_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   REBOOT_CHECK_STAMP_FILE: last advised state (default $state_dir/reboot-required.stamp).
 #   REBOOT_CHECK_ALERT_TO: spool recipient (default "orchestrator").
@@ -77,6 +80,20 @@ _rrc_in_window() {
     [[ "$((10#$h))" == "$((10#$hour))" ]] && return 0
   done
   return 1
+}
+
+# _rrc_read_hour: set the caller's `hour` (bash dynamic scope, so the WARN stays
+# out of the value): REBOOT_CHECK_HOUR, else the hour now in REBOOT_CHECK_TZ,
+# else in the box zone. An empty or unknown TZ would be read as UTC by date.
+_rrc_read_hour() {
+  local tz="${REBOOT_CHECK_TZ:-}"
+  hour="${REBOOT_CHECK_HOUR:-}"
+  [[ -z "$hour" ]] || return 0
+  if [[ -n "$tz" && ! -f "${TZDIR:-/usr/share/zoneinfo}/$tz" ]]; then
+    do_log "WARN unknown time zone REBOOT_CHECK_TZ='$tz': the advisory window is read in the box zone"
+    tz=""
+  fi
+  if [[ -n "$tz" ]]; then hour="$(TZ="$tz" date +%H)"; else hour="$(date +%H)"; fi
 }
 
 # _utl_send_spool_note <from> <to> <task> <body> <send_bin_ovr> <missing_label>:
@@ -182,7 +199,8 @@ _rrc_advise() {
     do_log "INFO advice already sent for this state ($stamp_file)"
     return 1
   fi
-  local hour="${REBOOT_CHECK_HOUR:-$(date +%H)}"
+  local hour
+  _rrc_read_hour
   local window="${REBOOT_CHECK_WINDOW_HOURS:-04}"
   if ! _rrc_in_window "$hour" "$window"; then
     do_log "INFO outside the advisory window (hour $hour, window $window): no note"

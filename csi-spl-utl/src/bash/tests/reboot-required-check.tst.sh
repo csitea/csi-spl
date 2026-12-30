@@ -18,6 +18,8 @@
 #  13. Through the csi-spl-utl ./run harness -> exits 0 under 2 s
 #  14. _utl_send_spool_note helper, one-copy across reboot-required-check and
 #      cron-heartbeat-snitch, and standalone _chs_send lazy-load (r10-02)
+#  15. REBOOT_CHECK_TZ names the zone of the window; unset, empty or unknown
+#      reads the box zone (spec 207 T07)
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -60,7 +62,7 @@ export REBOOT_CHECK_ALERT_SEND_BIN="$BIN_DIR/spool-send.sh"
 export REBOOT_CHECK_BOOT_DIR="$T/boot"
 export REBOOT_CHECK_HOUR=04
 export DEV_BOX="PC"
-unset SPOOL_AGENT_ID REBOOT_CHECK_ALERT_FROM REBOOT_CHECK_WINDOW_HOURS
+unset SPOOL_AGENT_ID REBOOT_CHECK_ALERT_FROM REBOOT_CHECK_WINDOW_HOURS REBOOT_CHECK_TZ
 
 nr_current() {
   printf 'NEEDRESTART-VER: 3.11\nNEEDRESTART-KCUR: 6.12.1\nNEEDRESTART-KEXP: 6.12.1\nNEEDRESTART-KSTA: 1\n' > "$NR_OUT"
@@ -266,6 +268,39 @@ if [[ $rc -eq 1 && "$out" == *"WARN no spool-send.sh found to send the cron aler
 else
   fail "14. standalone chs missing (rc=$rc, out=$out)"
 fi
+
+# 15. The zone of the advisory window. A stub date pins the instant, the real
+# date does the zone arithmetic.
+mkdir -p "$T/datebin"
+printf '#!/bin/bash\nexec "%s" -d "$FAKE_NOW" "$@"\n' "$(command -v date)" > "$T/datebin/date"
+chmod +x "$T/datebin/date"
+nr_current
+echo '*** System restart required ***' > "$FLAG_FILE"
+
+# tz_case <label> <now, UTC> <box TZ> <REBOOT_CHECK_TZ, - = unset> <sent|quiet> [text in the output]
+tz_case() {
+  local label="$1" now="$2" box_tz="$3" check_tz="$4" want="$5" text="${6:-}" got=quiet out rc
+  rm -f "$STAMP_FILE" "$SEND_LOG"
+  out=$(
+    unset REBOOT_CHECK_HOUR REBOOT_CHECK_TZ
+    [[ "$check_tz" == "-" ]] || export REBOOT_CHECK_TZ="$check_tz"
+    export TZ="$box_tz" FAKE_NOW="$now" PATH="$T/datebin:$PATH"
+    run_check 0 2>&1
+  ); rc=$?
+  [[ -s "$SEND_LOG" ]] && got=sent
+  if [[ $rc -eq 1 && "$got" == "$want" && "$out" == *"$text"* ]]; then
+    pass "15. $label: $want"
+  else
+    fail "15. $label (rc=$rc, want=$want, got=$got, out=$out)"
+  fi
+}
+am=2026-12-27T03:07:00Z   # 04:07 in Amsterdam, 05:07 in Helsinki
+hel=2026-12-27T02:07:00Z  # 04:07 in Helsinki, 21:07 the day before in New York
+tz_case "zone unset, 04:07 tick of an Amsterdam box" "$am" Europe/Amsterdam - sent
+tz_case "zone empty is the box zone, not UTC" "$am" Europe/Amsterdam "" sent
+tz_case "zone Helsinki on a New York box at 04:07 Helsinki" "$hel" America/New_York Europe/Helsinki sent
+tz_case "zone New York on a Helsinki box at 04:07 Helsinki" "$hel" Europe/Helsinki America/New_York quiet "outside the advisory window (hour 21,"
+tz_case "unknown zone warns and reads the box zone" "$am" Europe/Amsterdam No/Such_Zone sent "WARN unknown time zone REBOOT_CHECK_TZ='No/Such_Zone'"
 
 echo "=========================================="
 echo "reboot-required-check: $fails failure(s)"

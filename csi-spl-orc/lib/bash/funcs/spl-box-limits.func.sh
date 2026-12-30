@@ -32,6 +32,8 @@
 #                             back there (SPL-9990); no limit
 #   reasons                   true: each round of its placer writes why each
 #                             waiting row did not start there (SPL-10179); no limit
+#   load_alarm                true: its orchestrator is told when it is outside
+#                             its load range (SPL-9732); needs reasons; no limit
 # TWO SOURCES, the second wins per key:
 #   - the cnf, env.box.pick.per_box.<box>.<key> (disk_mounts: a list);
 #   - the private overlay's list section box_pick, for a box id the public repo
@@ -60,16 +62,17 @@ spl_box_limits() {
   fi
   jq -nc --argjson pub "$pub" --arg items "$items" '
     def whole: type == "number" and . >= 0 and . == floor;
-    def val($k): if $k == "disk_mounts" or $k == "never_workspaces" then split(",") elif ($k == "any_row" or $k == "order_here" or $k == "reasons") and (. == "true" or . == "false") then . == "true" else (tonumber? // .) end;
+    def val($k): if $k == "disk_mounts" or $k == "never_workspaces" then split(",") elif ($k == "any_row" or $k == "order_here" or $k == "reasons" or $k == "load_alarm") and (. == "true" or . == "false") then . == "true" else (tonumber? // .) end;
     def why:
       if type != "object" then "not a map"
-      elif (keys - ["max_lanes", "min_free_gb", "disk_mounts", "review_seat_overflow_pct", "min_idle_pct", "never_workspaces", "any_row", "order_here", "reasons"] | length) > 0 then "unknown key"
+      elif (keys - ["max_lanes", "min_free_gb", "disk_mounts", "review_seat_overflow_pct", "min_idle_pct", "never_workspaces", "any_row", "order_here", "reasons", "load_alarm"] | length) > 0 then "unknown key"
       elif has("max_lanes") and (.max_lanes | whole | not) then "max_lanes is not a whole number"
       elif has("min_free_gb") and (.min_free_gb | type == "number" and . >= 0 | not) then "min_free_gb is not a number"
       elif has("min_idle_pct") and (.min_idle_pct | type == "number" and . >= 0 and . <= 100 | not) then "min_idle_pct is not a number 0..100"
       elif has("any_row") and (.any_row | type != "boolean") then "any_row is not true or false"
       elif has("order_here") and (.order_here | type != "boolean") then "order_here is not true or false"
       elif has("reasons") and (.reasons | type != "boolean") then "reasons is not true or false"
+      elif has("load_alarm") and (.load_alarm | type != "boolean") then "load_alarm is not true or false"
       elif has("review_seat_overflow_pct") and (.review_seat_overflow_pct | whole | not) then "review_seat_overflow_pct is not a whole number"
       elif has("disk_mounts") and (.disk_mounts | type == "array" and length > 0 and all(.[]; type == "string" and test("^/[^ ]*$")) | not) then "disk_mounts is not a list of mounts"
       elif has("never_workspaces") and (.never_workspaces | type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$")) | not) then "never_workspaces is not a list of workspace slugs"

@@ -4,7 +4,8 @@
 # are idle and nothing landed. Installed by do_install_box_crons as the manifest
 # row fleet-stopped-alarm (cnf/box-crons/box-crons.manifest), tagged
 # `# csi-spl:box-cron:fleet-stopped-alarm`. Every box runs it; only the orch
-# holder's machine posts.
+# holder's machine posts. Then do_spl_box_load_alarm (SPL-9732): it tells the
+# box's own orchestrator when the box is outside its load range; off by default.
 #
 #   fleet-stopped-alarm-cron.sh [--check-tools]
 #
@@ -50,5 +51,6 @@ exec 9>"$lock"
 flock -n 9 || { say "OK another fleet-stopped-alarm run holds $lock"; exit 0; }
 say "START fleet-stopped-alarm"
 ( cd "$ORC" && DRY_RUN=0 ./run -a do_spl_fleet_stopped_alarm ); rc=$?
+( cd "$ORC" && DRY_RUN=0 ./run -a do_spl_box_load_alarm ) || rc=1
 say "STOP fleet-stopped-alarm rc=$rc"
 [ "$rc" = 0 ] || exit 1

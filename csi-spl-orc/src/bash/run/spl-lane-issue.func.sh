@@ -117,6 +117,13 @@
 # @description     for the end and the exit gate; the closer closes it on
 # @description     landing in the workspace's repo (ISSUE_CLOSE_WORKSPACE).
 # @description     A Workspace: line with no map row: refused, nothing filed.
+# @description     A brief with no Workspace: line and no key whose `Topic:` or
+# @description     `Discussion:` line names a topic of another workspace (one
+# @description     whose desk on this box reads posts of it; SPL-10083, owner
+# @description     msg b69140b3) is that workspace's lane: place and enqueue
+# @description     add `Workspace: <tenant>` to the brief and file there; no
+# @description     map row for it: refused, nothing filed; a read that fails:
+# @description     refused (spl-lane-issue-topic-ws.func.sh).
 # @description   LANE_ISSUE_OP=assign (SPL-7172; do_spl_desk_up runs it when it
 # @description     seats an agent): a placement the hub refused the lane as
 # @description     assignee (bad_assignee: the hub takes only an agent its
@@ -194,7 +201,7 @@ do_spl_lane_issue() {
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
   spl_lane_issue_foreign_key "$id" "$op" || return 1
   [[ "$op" != end ]] || spl_lane_issue_shared "$id" || return 1
-  spl_lane_issue_ws "$root" "$id" "$op" || return 1
+  spl_lane_issue_ws "$root" "$id" "$op" "$dry" || return 1
   spl_lane_issue_where "$root" || return 1
   # A desk that moved is 0700 under its owner: the seat scan below sees nothing
   # and the hub leg says "no desk for" (spec 069 8.4, R7 W2 of SPL-4985). The
@@ -269,22 +276,35 @@ spl_lane_issue_key() {
   li_key_of_agent "${d%/*}" "${d##*/}"
 }
 
-# spl_lane_issue_ws ROOT ID OP: a workspace lane (workspace-repo.inc.sh) acts
-# in its workspace. Place reads the brief's Workspace: line, end the lane's
+# spl_lane_issue_ws ROOT ID OP DRY: a workspace lane (workspace-repo.inc.sh) acts
+# in its workspace. Place reads the brief's Workspace: line (none, no key, and
+# a Topic: / Discussion: line naming a topic of another workspace with a desk
+# on this box: that workspace, written into the brief as its Workspace: line;
+# spl-lane-issue-topic-ws.func.sh, SPL-10083), end the lane's
 # lifetime/issue-tenant (in SLI_LIFE); the map row sets ENV, TENANT_ID,
 # DESK_AGENT and DESK_BOX (SLI_WS = the tenant, SLI_WS_ROW = the row). A lane
 # of the lease's tenant sets SLI_WS empty. A workspace without a valid map row: FATAL.
 spl_lane_issue_ws() {
-  local root="$1" id="$2" op="$3" t="" row rc=0
+  local root="$1" id="$2" op="$3" t="" row rc=0 brief="${BRIEF:-$1/$2/lifetime/brief.md}" from=""
   SLI_WS="" SLI_WS_ROW=""
   case "$op" in
-    place|enqueue|drop) t="$(wr_tenant_of_brief "${BRIEF:-$root/$id/lifetime/brief.md}")" ;;
+    place|enqueue|drop) t="$(wr_tenant_of_brief "$brief")" ;;
     end|assign|seat) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
   esac
+  if [[ -z "$t" && "$op" =~ ^(place|enqueue)$ ]]; then  # SPL-10083: the brief's topic names its workspace
+    declare -F spl_lane_issue_topic_ws >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-issue-topic-ws.func.sh"
+    row="$(spl_lane_issue_topic_ws "$root" "$brief")" || rc=$?
+    (( rc == 2 )) && return 1
+    if (( rc == 0 )); then
+      t="${row%%$'\t'*}" from=" (its topic ${row#*$'\t'} is a topic of $t)"
+      wr_row "$t" >/dev/null 2>&1 && { spl_lane_issue_ws_stamp "$brief" "$t" "${row#*$'\t'}" "${4:-1}" || return 1; }
+    fi
+    row="" rc=0
+  fi
   [[ -n "$t" ]] || return 0
   row="$(wr_row "$t")" || rc=$?
   if (( rc != 0 )); then
-    (( rc == 1 )) && do_log "FATAL refused, nothing filed: lane $id works in workspace $t, which has no row in the box map $(wr_map) (tenant, env, repo, clone, trunk, live url, desk agent, desk box; csi-spl-doc/doc/md/lane-issue-and-docs.md section 5)"
+    (( rc == 1 )) && do_log "FATAL refused, nothing filed: lane $id works in workspace $t$from, which has no row in the box map $(wr_map) (tenant, env, repo, clone, trunk, live url, desk agent, desk box; csi-spl-doc/doc/md/lane-issue-and-docs.md section 5)"
     return 1
   fi
   SLI_WS="$t" SLI_WS_ROW="$row"

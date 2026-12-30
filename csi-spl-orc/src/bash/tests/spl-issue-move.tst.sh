@@ -125,7 +125,7 @@ reset_hub; run ISSUE_KEY=SPL-2,SPL-1 DRY_RUN=0
 [[ "$(acme ACME-2 .title)|$(acme ACME-2 .priority)|$(acme ACME-2 '.labels|join(",")')|$(acme ACME-2 .assignee)|$(acme ACME-2 .status)|$(acme ACME-2 .attr_type)" == "Sample child|2|refactor|c-277|done|Chore" ]] &&
   pass "3. title, priority, labels, assignee, status and type carried" || fail "3. fields: $(cat "$H/acme/ACME-2.json")"
 d="$(acme ACME-2 .description)"
-[[ "$d" == "Moved from workspace t1 as SPL-2 on "*"Created 2026-12-02T08:00:00Z by c-003; assignee c-277; reviewer c-261@box-a; status there done. Its 3 comments follow"* && "$d" == *"Child text."* ]] &&
+[[ "$d" == "Moved from workspace t1 as SPL-2 on "*"Created 2026-12-02T08:00:00Z by c-003; assignee c-277; reviewer c-261@box-a; status there done; epic there SPL-1. Its 3 comments follow"* && "$d" == *"Child text."* ]] &&
   pass "3. the description says where it came from, its creator, time, reviewer, then the old text" || fail "3. desc: $d"
 c="$(jq -r .body "$H/acme/ACME-2.comments" | grep -E '^\*\*' | paste -sd'|')"
 [[ "$c" == "**c-002** at 2026-12-02T09:00:00Z (comment 1, copied from SPL-2):|**c-233** at 2026-12-02T10:00:00Z (comment 2, copied from SPL-2):|**HUM-10** at 2026-12-02T11:00:00Z (comment 3, copied from SPL-2):" ]] &&
@@ -190,6 +190,18 @@ reset_hub; jq -c '.description="See /t/0a1b2c3d-0000-4000-8000-00000000abcd and 
 SNIPPET="${STUBS}do_spl_issue_move" in_orc SPOOL_ROOT="$S" FAKE_HUB="$H" FAKE_PY="$T/fake-hub.py" TO_TENANT=acme ISSUE_KEY=SPL-3 PROBE_HIT=5ea2e615-ca23-451f-9fea-e1b87c369476 DRY_RUN=0 >"$T/o" 2>&1
 [[ "$(acme ACME-1 '.discussions[0].task_id')" == 5ea2e615-ca23-451f-9fea-e1b87c369476 ]] &&
   pass "9. it links the first topic it names that the target workspace reads" || fail "9. topic: $(cat "$T/o") / $(acme ACME-1 .discussions)"
+
+# 10. TO_EPIC: the child hangs under the given target epic, its old epic stays.
+reset_hub; run ISSUE_KEY=SPL-2 TO_EPIC=ACME-77 DRY_RUN=1
+[[ $rc -eq 0 ]] && grep -qP '^SPL-2\tdone\t3 comments\tepic ACME-77\tSample child$' "$T/o" &&
+  pass "10. TO_EPIC dry run: the line names the target epic" || fail "10. dry (rc=$rc): $(cat "$T/o")"
+run ISSUE_KEY=SPL-2 TO_EPIC=ACME-77 DRY_RUN=0
+[[ $rc -eq 0 && "$(acme ACME-1 .epic)" == ACME-77 && "$(creates)" == 1 && "$(t1 SPL-1 .status)" == wip ]] &&
+  grep -q 'epic there SPL-1' "$H/acme/ACME-1.json" && grep -qx 'SPL-2 -> ACME-1' "$T/o" &&
+  pass "10. TO_EPIC: moved under ACME-77, the old epic named in the text and left as it was" || fail "10. (rc=$rc): $(cat "$T/o") / $(acme ACME-1 .epic)"
+reset_hub; run ISSUE_KEY=SPL-2 TO_EPIC='x;rm' DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$H/calls.log" ]] && grep -q 'FATAL refused, nothing moved: TO_EPIC must be an issue key' "$T/o" &&
+  pass "10. a bad TO_EPIC: refused before the hub is asked" || fail "10. bad (rc=$rc): $(cat "$T/o")"
 
 echo "spl-issue-move: $fails failure(s)"
 [[ $fails -eq 0 ]]

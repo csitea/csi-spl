@@ -484,7 +484,9 @@ cd csi-spl-orc && ISSUE_KEY=<KEY>,<KEY> TO_TENANT=<tenant> DRY_RUN=1 ./run -a do
 - `DRY_RUN=0`, epics first whatever the list order: each issue is created in
   `TO_TENANT` by its map desk with its title, priority, labels, kind,
   deadline, the five attributes and its epic (the epic's new key; a child
-  whose epic is not moved yet is refused), its description headed by where it
+  whose epic is not moved yet is refused; with `TO_EPIC=<target key>` every
+  moved non-epic hangs under that epic instead, and the description names its
+  old one), its description headed by where it
   came from, its creator and time, assignee and reviewer; then every comment
   (the posts of its own discussion) in time order, each headed by its author
   and time; then its status. The old issue gets "Moved to workspace <tenant>

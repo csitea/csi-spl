@@ -38,6 +38,11 @@
 # @description ::error line per failed job.
 # @description The repo comes from the checkout's own remote -- no default URL.
 # @param CI_GATE_RUNS (optional) - default 40: how many recent runs to read
+# @param CI_GATE_CREATED (optional) - <since iso>..<until iso>: read every run
+# @param CI_GATE_CREATED created in that window, not the newest N; CI_GATE_RUNS
+# @param CI_GATE_CREATED then defaults to 1000, the most GitHub lists for one
+# @param CI_GATE_CREATED search. A full list says from when on it read, and no
+# @param CI_GATE_CREATED run in the window is a result, not a refusal
 # @param CI_GATE_WORKFLOW (optional) - default 10_ci-quality.yml
 # @param CI_GATE_BRANCH (optional) - default master: only that branch's runs
 # @param CI_GATE_BRANCH are read (r8-03: 3 of 13 failed runs in round 7's
@@ -53,13 +58,16 @@
 # @example ./run -a do_report_ci_gate
 # @example CI_GATE_RUNS=100 CI_GATE_SIGNATURES=1 ./run -a do_report_ci_gate
 # @example CI_GATE_BRANCH= ./run -a do_report_ci_gate
+# @example CI_GATE_CREATED=2026-01-14T19:30:00Z..2026-01-15T19:30:00Z ./run -a do_report_ci_gate
 #------------------------------------------------------------------------------
 do_report_ci_gate() { (
-  local n="${CI_GATE_RUNS:-40}"
+  local created_in="${CI_GATE_CREATED:-}"
+  local n="${CI_GATE_RUNS:-$([[ -n "$created_in" ]] && echo 1000 || echo 40)}"
   local wf="${CI_GATE_WORKFLOW:-10_ci-quality.yml}"
   local branch="${CI_GATE_BRANCH-master}"
   local -a on_branch=()
   [[ -n "$branch" ]] && on_branch=(--branch "$branch")
+  [[ -n "$created_in" ]] && on_branch+=(--created "$created_in")
   if [[ -n "${CI_GATE_REPO:-}" ]]; then export GH_REPO="$CI_GATE_REPO"; fi
 
   command -v gh >/dev/null 2>&1 || { do_log "FATAL gh is required"; return 1; }
@@ -75,6 +83,10 @@ do_report_ci_gate() { (
     do_log "FATAL gh run list failed: $(head -2 "$tmp/err")"
     rm -rf "$tmp"; return 1
   fi
+  if [[ ! -s "$tmp/runs.tsv" && -n "$created_in" ]]; then
+    echo "== $wf on ${branch:-every branch} -- no run created in $created_in"
+    rm -rf "$tmp"; return 0
+  fi
   if [[ ! -s "$tmp/runs.tsv" ]]; then
     do_log "FATAL no runs of '$wf' on ${branch:-any branch} -- nothing measured, which is not the same as nothing wrong"
     rm -rf "$tmp"; return 1
@@ -86,6 +98,7 @@ do_report_ci_gate() { (
   newest=$(head -1 "$tmp/runs.tsv" | cut -f3)
   oldest=$(tail -1 "$tmp/runs.tsv" | cut -f3)
   echo "== $wf on ${branch:-every branch} -- last $total run(s), $oldest .. $newest"
+  [[ -z "$created_in" ]] || (( total < n )) || echo "   (not read: any run created before $oldest: the list stopped at its cap of $n runs)"
   cut -f2 "$tmp/runs.tsv" | sort | uniq -c | sort -rn | sed 's/^/   /'
 
   _rcg_headroom "$tmp" "$wf"
@@ -93,6 +106,7 @@ do_report_ci_gate() { (
   awk -F'\t' '$2 == "failure" || $2 == "timeout"' "$tmp/runs.tsv" >"$tmp/failed.tsv"
   local nf; nf=$(wc -l <"$tmp/failed.tsv")
   if (( nf == 0 )); then
+    _rcg_unread_jobs "$tmp"
     echo "== no failed run in the window"
     rm -rf "$tmp"; return 0
   fi
@@ -105,6 +119,7 @@ do_report_ci_gate() { (
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rid" "$created" "$sha" "$jid" "$jname" "$jconcl" >>"$tmp/jobs.tsv"
     done
   done <"$tmp/failed.tsv"
+  _rcg_unread_jobs "$tmp"
 
   _rcg_stop_marks "$tmp"
   _rcg_repeat_runs "$tmp"
@@ -117,6 +132,15 @@ do_report_ci_gate() { (
   rm -rf "$tmp"
   return 0
 ) }
+
+# _rcg_unread_jobs <tmp> - one line per failed or cancelled run whose jobs
+# GitHub did not return: its red jobs are in no table below, so it says so.
+_rcg_unread_jobs() {
+  [[ -f "$1/unread.txt" ]] || return 0
+  awk -F'\t' 'FILENAME == ARGV[1] { u[$1] = 1; next }
+    ($1 in u) && ($2 == "failure" || $2 == "cancelled") {
+      printf "   (not read: the jobs of run %s, %s, %s, concluded %s)\n", $1, $3, $4, $2 }' "$1/unread.txt" "$1/runs.tsv"
+}
 
 # _rcg_list_failed <tmp> - one line per red job of each failed run, newest
 # first, with its signature: the timeout annotation, or with
@@ -165,7 +189,8 @@ _rcg_annotation_sig() {
 _rcg_run_jobs() {
   local f="$1/jobs-$2.tsv" jid jconcl jname msg
   if [[ ! -f "$f" ]]; then
-    gh api "repos/{owner}/{repo}/actions/runs/$2/jobs" --paginate >"$1/jobs-$2.json" 2>/dev/null || echo '{"jobs":[]}' >"$1/jobs-$2.json"
+    gh api "repos/{owner}/{repo}/actions/runs/$2/jobs" --paginate >"$1/jobs-$2.json" 2>/dev/null ||
+      { echo '{"jobs":[]}' >"$1/jobs-$2.json"; echo "$2" >>"$1/unread.txt"; }
     jq -r '.jobs[] | [.id, (.conclusion // "running"), .name] | @tsv' "$1/jobs-$2.json" >"$f.raw" 2>/dev/null || : >"$f.raw"
     TZ=UTC jq -r '.jobs[] | select(.started_at and .completed_at) |
            [.id, ((.completed_at | fromdate) - (.started_at | fromdate))] | # TZ=UTC jq

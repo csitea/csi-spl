@@ -196,6 +196,13 @@
 #      run's jobs or the row's history not read says so with gh's reason. 24d.
 #      100 scheduled runs and no green: "at least". Red control:
 #      origin/master's gather lists none of them (commit body)
+#  25. section 1 reads every gate run of the window (SPL-10232): the real
+#      do_report_ci_gate on a stubbed gh that honours --limit and --created;
+#      120 runs, a failed one among the oldest 20 is listed. 25b. 0 runs:
+#      (none). 25c. exactly 100: no cap line. 25d. 1000 runs, the cap: it says
+#      from when on it read. 25e. a run list or a failed run's jobs not read
+#      says so, never (none). Red control: origin/master's gather asks for the
+#      newest 100 and lists no red (commit body)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -1301,6 +1308,52 @@ grep -qF '45_db-backup.yml (schedule, at least 100 red in a row)' <<<"$(oth)" &&
 
 rm -f "$T/gh/"*; reset; run "$NIGHT_NOW"
 [[ $rc == 0 && "$(oth)" == "(none)" ]] && pass "24b. no other failed run: (none)" || fail "24b. rc=$rc $(sec1)"
+
+# --- 25. section 1 reads every gate run of the window (SPL-10232) -----------------
+G="$T/gate"; mkdir -p "$G/bin" "$G/app/csi-spl-iac"
+cat >"$G/app/csi-spl-iac/run" <<'EOF'
+#!/bin/bash
+do_log() { echo "$*"; }
+source "$REAL_IAC/src/bash/run/report-ci-gate.func.sh"; "$2"
+EOF
+# gh: the newest <limit> of $G/runs.json created in the asked window
+cat >"$G/bin/gh" <<'EOF'
+#!/bin/bash
+sub="$1"; url="$2"; q=.; lim=20; win=0000..9999
+while (($#)); do case "$1" in --jq) q="$2"; shift ;; --limit) lim="$2"; shift ;; --created) win="$2"; shift ;; esac; shift; done
+[[ -z "${GH_FAIL:-}" || ! "$sub $url" =~ $GH_FAIL ]] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+case "$sub $url" in
+  run*) jq --arg s "${win%..*}" --arg u "${win#*..}" --argjson n "$lim" '[.[] | select(.createdAt >= $s and .createdAt <= $u)][:$n]' "$G/runs.json" | jq -r "$q" ;;
+  */jobs) if [[ "$url" == */runs/7/jobs ]]; then echo '{"jobs": [{"id": 70, "conclusion": "failure", "name": "wui-e2e"}]}'; else echo '{"jobs": []}'; fi ;;
+  */logs) echo "2026-01-14T20:00:00Z FAIL: a shard" ;;
+  *) echo '[]' | jq -r "$q" ;;
+esac
+EOF
+chmod +x "$G/bin/gh" "$G/app/csi-spl-iac/run"
+# gate <n>: n runs in the window, newest first, the 5th oldest (id 7) failed; one older failed run
+gate() { jq -n --argjson n "$1" '("2026-01-15T19:00:00Z" | fromdate) as $t | # UTC in, UTC out
+  [range($n) | {databaseId: (if . == $n - 5 then 7 else . + 1000 end), conclusion: (if . == $n - 5 then "failure" else "success" end),
+    createdAt: ($t - . * 60 | todate), headSha: "abcdef0123456789", headBranch: "master", event: "push"}]
+  + [{databaseId: 6, conclusion: "failure", createdAt: "2026-01-14T10:00:00Z", headSha: "abcdef0123456789", headBranch: "master", event: "push"}]' >"$G/runs.json"; }
+# sec1g [VAR=value]...: the gate list, as section 1 makes it
+sec1g() { env "$@" G="$G" REAL_IAC="$APP_ROOT/csi-spl-iac" APP_PATH="$G/app" CI_GATE_WORKFLOW_FILE="$G/none" PATH="$G/bin:$PATH" bash -c 'do_log() { :; }; source "$1"
+  s=2026-01-14T19:30:00Z u=2026-01-15T19:30:00Z
+  out="$(spl_reflection_ci_report "$s" "$u" 2>&1)" || { echo "(not read: $out)"; exit 0; }
+  spl_reflection_ci_reds "$s" "$u" <<<"$out"' _ "$FUNC"; }
+RED7='abcdef01  wui-e2e  || FAIL: a shard'
+gate 120; got="$(sec1g)"
+[[ "$got" == "- run 7  2026-01-15T17:05:00Z  $RED7" ]] &&
+  pass "25. 120 gate runs in the window: the failed one among the oldest 20 is listed" || fail "25. $got"
+got="$(sec1g GH_FAIL='^run')"
+[[ "$got" == "(not read: "*"HTTP 502"* && "$got" != *"(none)"* ]] && pass "25e. a run list not read says so" || fail "25e. list: $got"
+got="$(sec1g GH_FAIL='runs/7/jobs')"
+[[ "$got" == "(not read: the jobs of run 7, 2026-01-15T17:05:00Z, abcdef01, concluded failure)" ]] &&
+  pass "25e. a failed run whose jobs are not read is named, never (none)" || fail "25e. jobs: $got"
+gate 0; got="$(sec1g)"; [[ "$got" == "(none)" ]] && pass "25b. no gate run in the window: (none)" || fail "25b. $got"
+gate 100; got="$(sec1g)"; [[ "$got" == "- run 7  2026-01-15T17:25:00Z  $RED7" ]] && pass "25c. exactly 100 runs: listed, no cap line" || fail "25c. $got"
+gate 1000; got="$(sec1g CI_GATE_RUNS=120)"
+[[ "$got" == "(not read: any run created before 2026-01-15T17:01:00Z: the list stopped at its cap of 120 runs)" ]] &&
+  pass "25d. a list cut at its cap says from when on it read, never (none)" || fail "25d. cap: $got"
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-reflection-gather: all passed" || echo "spl-reflection-gather: $fails FAILED"

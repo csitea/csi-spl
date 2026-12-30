@@ -290,7 +290,7 @@ spl_reflection_gather_md() {
   si="$(spl_reflection_iso "$s")"; ui="$(spl_reflection_iso "$u")"
   printf '# Reflection gather, night of %s\n\nWindow: %s .. %s (the last 24 h). Gathered by do_spl_reflection_gather (spec 166 row B8); never git.\n' "$3" "$si" "$ui"
   printf '\n## 1. CI reds per job (failed runs created in the window)\n\n'
-  if out="$(spl_reflection_ci_report 2>&1)"; then spl_reflection_ci_reds "$si" "$ui" <<<"$out"; else echo "(not read: do_report_ci_gate failed: $(tail -1 <<<"$out" | cut -c1-200))"; fi
+  if out="$(spl_reflection_ci_report "$si" "$ui" 2>&1)"; then spl_reflection_ci_reds "$si" "$ui" <<<"$out"; else echo "(not read: do_report_ci_gate failed: $(tail -1 <<<"$out" | cut -c1-200))"; fi
   printf '\nOther workflows, failed or timed-out runs on master:\n\n'
   spl_reflection_other_runs "$si" "$ui"
   printf '\n## 2. Reverts on master\n\n'
@@ -568,9 +568,11 @@ spl_reflection_why() {
     -e 's#/(home/[^/[:space:]"'"'"':]+)#<home>#g' <<<"$line" | cut -c1-200
 }
 
-# spl_reflection_ci_report: the CI gate report (csi-spl-iac), per job, with signatures.
+# spl_reflection_ci_report <since iso> <until iso>: the CI gate report
+# (csi-spl-iac) of every run created in the window, per job, with signatures.
+# The newest 100 runs left out the first 4.5 h of a day with 120 (SPL-10232).
 spl_reflection_ci_report() {
-  (cd "${APP_PATH:-.}/csi-spl-iac" && CI_GATE_RUNS=100 CI_GATE_SIGNATURES=1 timeout 900 ./run -a do_report_ci_gate)
+  (cd "${APP_PATH:-.}/csi-spl-iac" && CI_GATE_CREATED="$1..$2" CI_GATE_SIGNATURES=1 timeout 900 ./run -a do_report_ci_gate)
 }
 
 # spl_reflection_ci_reds <since iso> <until iso> < report: one line per red
@@ -578,15 +580,17 @@ spl_reflection_ci_report() {
 # gate stopped for another job's red is counted on one line, not listed: its
 # signature is the annotation do_report_ci_gate tells a stop by,
 # "gate fail-fast: stopped" (_rcg_stop_marks); the 2026-11-15 reflection
-# counted 19 such lines of 52.
+# counted 19 such lines of 52. What the report could not read (its cap, a
+# run's jobs) is passed on, and then the list is never "(none)".
 spl_reflection_ci_reds() {
   awk -v s="$1" -v u="$2" '
+    /^ *\(not read: / { sub(/^ +/, ""); print; nr++; next }
     /^== / { inr = ($0 ~ /^== failed runs, newest first/); next }
     inr && $1 ~ /^[0-9]+$/ && $2 >= s && $2 < u {
       if (index($0, "gate fail-fast: stopped")) { st++; next }
       sub(/^ +/, ""); print "- run " $0; n++
     }
-    END { if (!n) print "(none)"; if (st) print st " stopped by fail-fast, not listed" }'
+    END { if (!n && !nr) print "(none)"; if (st) print st " stopped by fail-fast, not listed" }'
 }
 
 # spl_reflection_gh <gh api args>: one GitHub read in the checkout's own repo.

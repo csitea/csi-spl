@@ -285,8 +285,9 @@ A **reflection** is a written review of the last 24 h, made once a night,
 in the first quarter hour of the window (19:15Z winter):
 
 - **Gathered mechanically** (one action, no tokens): CI reds per job
-  (`CI_GATE_RUNS=100 CI_GATE_SIGNATURES=1 ./run -a do_report_ci_gate`,
-  csi-spl-iac), the failed and timed-out master runs of every other workflow
+  (`CI_GATE_CREATED=<since>..<until> CI_GATE_SIGNATURES=1 ./run -a do_report_ci_gate`,
+  csi-spl-iac: every gate run created in the window, and a line that says so
+  when a cap or a failed read left some out, SPL-10232), the failed and timed-out master runs of every other workflow
   (SPL-9831), reverts on master (`git log --since=24.hours
   --grep='^Revert'`), lanes that ended without landing (lane issues ended
   `diss`), the owner's messages in t1 in the window (ids only), the class

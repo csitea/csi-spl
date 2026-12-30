@@ -473,6 +473,8 @@ weekliy limit". Built 2026-11-13.
   grok the mark would then stop nothing, so the box line says
   `grok weekly unknown, its own mark 90%: not picked`. With every box like that,
   the result is `pick=hold reason=waiting: grok weekly >= 90% or unknown on ...`.
+  For grok "no reading" means never measured on that box: a reading of any age
+  counts until its week ends, and an ended week reads 0 % (11.2, SPL-9959).
 - **The box running the pick reads once more before it holds on unknown**
   (SPL-7097). On 2026-12-02 the claude weekly reset at 17:00Z dropped the
   main box's reading, and with claude's own mark (99) its claude lanes held
@@ -535,9 +537,8 @@ from time to time after that, and logs each fetch to the agent user's
 from 21 grok processes between 02:23Z and 09:33Z, reading 15 % then 27 %.
 
 `spl_box_quota_grok_read` takes the newest such entry and gives
-`grok:<pct>@<week end>~billing~<entry time>`. It gives nothing when the week
-has ended, when the period is not weekly, or when the entry is older than
-`LANE_QUOTA_GROK_LOG_MAX_S` (default: the 10 h lapse of a kept reading).
+`grok:<pct>@<week end>~billing~<entry time>`. It gives nothing when the period
+is not weekly. The age of the entry does not matter (below).
 `spl_box_quota_read` adds that token to the reading, so it shows in the BOX-0
 row's `wk=` and `wkr=` (source `billing`) like claude's cache.
 
@@ -546,10 +547,24 @@ on this box it answers ``Error: `grok usage` can't show your plan's usage
 here yet. Run /usage inside grok instead.`` and exits 1. That is the shell
 route; the command works only on grok's daemon route.
 
-Limit: a box where no grok process has run for 10 h has no reading, so a grok
-lane waits there until a grok process runs again. That is the intended
-"unknown waits". To start grok again on that box, a lane placed by hand (a
-seat, a restore) fetches a fresh reading.
+**A grok reading stands until its own week ends** (SPL-9959). Usage only rises
+inside a week, and only a grok start makes a new entry. Until 2026-12-30 a
+reading was dropped after 10 h or at the week's end, and "no reading" is "not
+picked": one box was closed to grok with allowance left for 34.1 h in 15.3 days
+(4398 readings). Now, for grok only (claude and agy as before):
+
+- at or over the mark it holds until the reset; under the mark it still counts
+  after 10 h. No 10 h lapse, so no `WEEKLY HOLD LAPSED` alarm for grok;
+- when its week has ended and nothing was read since, it is 0 % of the running
+  week (weeks of 7 days from the last known end), source `reset`:
+  `wk=grok:0@<next end>`, `wkr=grok:reset:<this week's start>` in the BOX-0
+  row, which a box on older code reads too. The first seat re-reads it;
+- a pane banner names no reset, so it takes the log's; one first seen before
+  the running week began is no reading of it.
+
+Limits: a box where grok never ran has no reading and still waits; a lane
+placed by hand fetches the first one. A limit raised inside a week does not
+lift a hold: the disagree alarm says so, and the hold ends with the week.
 
 ### 11.3 Tests
 

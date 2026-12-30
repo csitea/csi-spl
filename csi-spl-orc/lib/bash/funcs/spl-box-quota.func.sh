@@ -491,16 +491,18 @@ spl_box_quota_borrow() {
 # 2026-11-13: 110 fetches from 21 grok processes between 02:23Z and 09:33Z, 15
 # -> 27 %). The log on stdin -> "<pct>@<period end>~billing~<the entry's epoch>"
 # from its newest such entry, or nothing when there is none, its period is not
-# USAGE_PERIOD_TYPE_WEEKLY, its end has passed, or it is LANE_QUOTA_GROK_LOG_MAX_S
-# old or older (default spl_box_quota_lapse_s: the age a kept reading lapses at).
+# USAGE_PERIOD_TYPE_WEEKLY. Its age is no reason to drop it (SPL-9959): usage
+# only rises inside a week, so it counts until its week ends. A week that has
+# ended with nothing read since reads "0@<the running week's end>~reset~<its
+# start>": only a grok start makes a new entry, so "no reading" kept grok off a
+# box whose week had restarted, until someone started one by hand.
 # A week with nothing used yet logs NO creditUsagePercent (grok 1.0.92, sat
 # 2026-11-28 22:18Z, period start 11-28 06:30Z: the zero is left out), so an
 # entry without it but with currentPeriod.start reads 0; with neither it reads
 # nothing, as before.
 spl_box_quota_grok_read() {
-  local now="${1:-$(date +%s)}" max="${LANE_QUOTA_GROK_LOG_MAX_S:-$(spl_box_quota_lapse_s)}"
-  [[ "$max" =~ ^[0-9]+$ ]] || max="$(spl_box_quota_lapse_s)"
-  { grep -F '"billing: fetched credits config"' || true; } | tail -n 1 | TZ=UTC jq -r --argjson now "$now" --argjson max "$max" '
+  local now="${1:-$(date +%s)}"
+  { grep -F '"billing: fetched credits config"' || true; } | tail -n 1 | TZ=UTC jq -r --argjson now "$now" '
     def ep: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601; # TZ=UTC jq
     (.ctx.config // {}) as $c
     | (if ($c.creditUsagePercent | type) == "number" then $c.creditUsagePercent
@@ -509,8 +511,8 @@ spl_box_quota_grok_read() {
        else null end) as $pct
     | select(($pct | type) == "number" and ($c.currentPeriod.type // "") == "USAGE_PERIOD_TYPE_WEEKLY")
     | (.ts | ep) as $t | ($c.currentPeriod.end | ep) as $at
-    | select($at > $now and ($now - $t) < $max)
-    | "\([[$pct | floor, 100] | min, 0] | max)@\($at)~billing~\($t)"' 2>/dev/null
+    | if $at > $now then "\([[$pct | floor, 100] | min, 0] | max)@\($at)~billing~\($t)"
+      else (($now - $at) / 604800 | floor) as $n | "0@\($at + ($n + 1) * 604800)~reset~\($at + $n * 604800)" end' 2>/dev/null
   return 0
 }
 
@@ -657,25 +659,34 @@ spl_box_quota_keep() {
 # and a later token of a kind only counts as that kind's lower reading. A token
 # already past its reset or LAPSE_S is no reading at all: the next one of its
 # kind is then the reading, so an old limit entry cannot take a fresh fetch with it.
+# grok (SPL-9959): LAPSE_S does not apply, a reading stands until its week ends;
+# a row whose week has ended becomes 0 % of the running week (source "reset"),
+# and a banner first seen before that week began is no reading of it.
 spl_box_quota_merge() {
-  awk -F'\t' -v OFS='\t' -v live="$1" -v now="$2" -v keep="$3" -v lifted="${4:-}" -v acct="${5:-}" -v lapse="${6:-36000}" -v ckey="${7:-}" '
+  awk -F'\t' -v OFS='\t' -v live="$1" -v now="$2" -v keep="$3" -v lifted="${4:-}" -v acct="${5:-}" -v lapse="${6:-36000}" -v ckey="${7:-}" -v week=604800 '
+    function old(k, t) { return k != "grok" && lapse > 0 && now - t >= lapse }
     function gone(k) {
       if (at[k] == "") return now - seen[k] >= keep
-      return at[k] <= now || (lapse > 0 && now - seen[k] >= lapse)
+      return at[k] <= now || old(k, seen[k])
     }
     function lower(k, p, t, s) { if (t > seen[k] && t > lowt[k] + 0) { lowp[k] = p; lowt[k] = t; lows[k] = s } }
     NF >= 4 && $1 ~ /^[a-z]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]*$/ && $4 ~ /^[0-9]+$/ {
       pct[$1] = $2; at[$1] = $3; seen[$1] = $4; login[$1] = $5; src[$1] = $6; lowp[$1] = $7; lowt[$1] = $8; lows[$1] = $9; key[$1] = $10
     }
     END {
+      k = "grok"
+      if ((k in pct) && at[k] != "" && at[k] + 0 <= now) {
+        seen[k] = at[k] + int((now - at[k]) / week) * week; at[k] = seen[k] + week
+        pct[k] = 0; src[k] = "reset"; lowp[k] = lowt[k] = lows[k] = ""
+      }
       for (k in pct) if (gone(k) || index("," lifted ",", "," k ",")) { delete pct[k]; delete lowp[k]; delete lowt[k]; delete lows[k]; delete src[k] }
       n = split(live, v, ",")
       for (i = 1; i <= n; i++) {
         if (v[i] !~ /^[a-z]+:[0-9]+(@[0-9]+)?(~[a-z]+~[0-9]+)?$/) continue
         m = split(v[i], tk, "~"); s = (m > 1 ? tk[2] : ""); t = (m > 1 ? tk[3] + 0 : now)
         split(tk[1], kv, ":"); k = kv[1]; m = split(kv[2], pa, "@"); p = pa[1]; a = (m > 1 ? pa[2] : "")
-        if (a == "" && at[k] + 0 > now) a = at[k]
-        if (a != "" && (a <= now || (lapse > 0 && now - t >= lapse))) continue
+        if (a == "" && at[k] + 0 > now) { a = at[k]; if (k == "grok" && t < a - week) continue }
+        if (a != "" && (a <= now || old(k, t))) continue
         if (k in first) { lower(k, p, t, s); continue }
         first[k] = 1
         if (k in pct && at[k] != "") {
@@ -719,10 +730,11 @@ spl_box_quota_lapse_s() {
 # it at once and quietly (SPL-5257): the redirect would fail before awk reads,
 # and a feeding printf still writing then hits a closed pipe ("write error:
 # Broken pipe" when SIGPIPE is ignored, as under CI), so each feeder is
-# silenced too. A kind with no weekly limit (spl_box_quota_unlimited, SPL-7666:
-# grok) held nothing, so its lapse is never noted.
+# silenced too. A kind with no weekly limit (spl_box_quota_unlimited, SPL-7666)
+# held nothing, and a grok reading stands until its week ends (SPL-9959), so
+# neither one's lapse is ever noted.
 spl_box_quota_note_lapsed() {
-  local lapse k cnf skip="$5"
+  local lapse k cnf skip="grok${5:+,$5}"
   lapse="$(spl_box_quota_lapse_s)"
   (( lapse > 0 )) || return 0
   { : >>"$1.lapsed"; } 2>/dev/null || return 0
@@ -836,7 +848,9 @@ spl_box_quota_banner_dated() {
 # claude's cached usage (spl_box_quota_cache), claude's usage endpoint
 # (spl_box_quota_usage) and grok's billing log
 # (spl_box_quota_grok_log, SPL-5432). Seam (tests): LANE_QUOTA_CMD
-# prints the answer (no source: read now); a test that fakes the panes
+# prints the answer (no source: read now). A grok banner names no reset: it
+# takes the billing log's, and one first seen before that week began is dropped
+# (SPL-9959). A test that fakes the panes
 # (LANE_PANES_CMD) reads only LANE_QUOTA_LOG_DIR; LANE_QUOTA_BANNERS_CMD prints
 # the screen (vendor TAB id TAB value) in place of tmux.
 spl_box_quota_read() {
@@ -852,7 +866,10 @@ spl_box_quota_read() {
     done
     t="$(spl_box_quota_grok_log "$now")"
     [[ -n "$t" ]] && echo "grok:$t"
-    spl_box_quota_banners "$now"
+    t="${t#*@}"
+    spl_box_quota_banners "$now" | awk -F'~' -v at="${t%%~*}" '
+      at == "" || !/^grok:[0-9]+~/ { print; next }
+      $3 + 0 >= at - 604800 { print $1 "@" at "~" $2 "~" $3 }'
   } | awk -F'[:@~]' '{ print $1, $2 + 0, $NF, $0 }' | sort -k1,1 -k2,2nr -k3,3nr | awk '!s[$1, $2]++ { print $4 }' | paste -sd, -
 }
 

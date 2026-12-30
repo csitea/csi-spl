@@ -134,16 +134,18 @@ spl_weekly_alert_text() {  # KIND PCT THRESHOLD RESET_EPOCH
 # with no weekly limit (spl_box_quota_unlimited, SPL-7666: grok) is held by no
 # reading, so it never posts.
 spl_weekly_alert_disagree() {  # STATE_FILE DRY NOW
-  local k p src at lp lsrc lat keep="" was="" out cnf
+  local k p src at lp lsrc lat keep="" was="" out cnf ends
   was="$(cat "$1" 2>/dev/null)"
   cnf="$(spl_box_quota_cnf)"
   while IFS=$'\t' read -r k p src at lp lsrc lat; do
     [[ -n "$k" ]] || continue
     spl_box_quota_unlimited "$cnf" "$k" && continue
     if grep -qxF "$k"$'\t'"$p" <<<"$was"; then keep+="$k"$'\t'"$p"$'\n'; continue; fi
-    out="$(printf '**WEEKLY READINGS DISAGREE** %s on %s: the hold reads %s%% (%s read %s ago), a newer reading says %s%% (%s read %s ago). New %s lanes stay held on the %s%% until it is re-read or it lapses at %s; if the limit moved, check the login.' \
+    ends="it lapses at $(date -u -d "@$(( at + $(spl_box_quota_lapse_s) ))" +%Y-%m-%dT%H:%MZ)"
+    [[ "$k" != grok ]] || ends="its week ends"
+    out="$(printf '**WEEKLY READINGS DISAGREE** %s on %s: the hold reads %s%% (%s read %s ago), a newer reading says %s%% (%s read %s ago). New %s lanes stay held on the %s%% until it is re-read or %s; if the limit moved, check the login.' \
       "$k" "$LANE_BOX" "$p" "$src" "$(spl_box_quota_ago "$at" "$3")" "$lp" "$lsrc" "$(spl_box_quota_ago "$lat" "$3")" "$k" "$p" \
-      "$(date -u -d "@$(( at + $(spl_box_quota_lapse_s) ))" +%Y-%m-%dT%H:%MZ)")"
+      "$ends")"
     if [[ "$2" == 1 ]]; then echo "PLAN post in #alerts: $out"; continue; fi
     if spl_weekly_alert_post "$out"; then
       keep+="$k"$'\t'"$p"$'\n'; posted=$(( posted + 1 ))

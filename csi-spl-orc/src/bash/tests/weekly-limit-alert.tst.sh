@@ -235,7 +235,7 @@ lap12() {  # KIND KEPT_PCT [VAR=VALUE ...] -> the lapse posts for KIND, kept 12 
   tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 WEEKLY_ALERT_KINDS="$k" "$@" >/dev/null
   grep -c "WEEKLY HOLD LAPSED\*\* $k " "$T/posts"; }
 [ "$(lap12 grok 92 SPL_CNF="$T/cnf12.yaml")" = 0 ] && pass "12. RED CONTROL N2: grok kept 92 under its own 95 mark lapses -> no lapse alarm (it held nothing)" || fail "12. lapse grok 92: $(cat "$T/posts")"
-[ "$(lap12 grok 96 SPL_CNF="$T/cnf12.yaml")" = 1 ] && pass "12. grok kept 96 at its 95 mark (a cnf not listing grok) lapses -> the lapse alarm" || fail "12. lapse grok 96: $(cat "$T/posts")"
+[ "$(lap12 grok 96 SPL_CNF="$T/cnf12.yaml")" = 0 ] && [ ! -s "$KP.lapsed" ] && grep -q $'^grok\t96\t' "$KP" && pass "12. RED (1 before SPL-9959) grok kept 96 at its 95 mark for 12 h, its week still on -> it holds, no lapse alarm" || fail "12. lapse grok 96: $(cat "$T/posts")"
 [ "$(lap12 mistral 92)" = 1 ] && pass "12. CONTROL a kind with no own mark: kept 92 lapses -> the lapse alarm" || fail "12. lapse mistral 92: $(cat "$T/posts")"
 [ "$(lap12 grok 96 SPL_CNF="$T/cnf12u.yaml")" = 0 ] && [ ! -s "$KP.lapsed" ] && pass "12. RED (1 before SPL-7666) grok in the cnf's vendor_no_weekly_limit: kept 96 lapses -> no lapse alarm, no .lapsed row" || fail "12. unlimited grok lapse: $(cat "$T/posts"; cat "$KP.lapsed" 2>/dev/null)"
 : >"$T/posts"; rm -f "$KP"; printf 'grok\t96\tbanner\t%s\t\nclaude\t97\tcache\t%s\t\n' "$(( NOW - 43200 ))" "$(( NOW - 43200 ))" >"$KP.lapsed"
@@ -245,7 +245,7 @@ tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null SPL_CNF="$T/cnf1
 
 # 12. (SPL-7666) at the source: spl_box_quota_note_lapsed notes no grok row on
 # a cnf listing grok in vendor_no_weekly_limit (cnf12u), the claude row beside it is noted; on
-# cnf12 (grok not listed) the grok row is noted too.
+# cnf12 (grok not listed) neither is, since SPL-9959: it holds until its week ends.
 note12() {  # [VAR=VALUE ...] -> the kinds noted in .lapsed, one line
   rm -f "$T/n12.tsv.lapsed"
   SNIPPET='o="$(printf "grok\t96\t%s\t%s\t\tbanner\nclaude\t100\t%s\t%s\t\tlog\n" "$FUT" "$OLD" "$FUT" "$OLD")"
@@ -253,7 +253,7 @@ note12() {  # [VAR=VALUE ...] -> the kinds noted in .lapsed, one line
     BOX_QUOTA_WEEKLY_MAX_PCT=90 BOX_QUOTA_WEEKLY_MAX_PCT_GROK=95 "$@" >/dev/null 2>&1
   cut -f1 "$T/n12.tsv.lapsed" 2>/dev/null | sort | tr '\n' ' '; }
 [ "$(note12 SPL_CNF="$T/cnf12u.yaml")" = "claude " ] && pass "12. RED (grok noted before SPL-7666) note_lapsed on a cnf listing grok: claude noted, grok not" || fail "12. note_lapsed cnf12u: '$(note12 SPL_CNF="$T/cnf12u.yaml")'"
-[ "$(note12 SPL_CNF="$T/cnf12.yaml")" = "claude grok " ] && pass "12. CONTROL note_lapsed on a cnf not listing grok: claude and grok noted" || fail "12. note_lapsed cnf12: '$(note12 SPL_CNF="$T/cnf12.yaml")'"
+[ "$(note12 SPL_CNF="$T/cnf12.yaml")" = "claude " ] && pass "12. RED (grok noted before SPL-9959) note_lapsed on a cnf not listing grok: claude noted, a grok row stands until its week ends" || fail "12. note_lapsed cnf12: '$(note12 SPL_CNF="$T/cnf12.yaml")'"
 
 # 13. (SPL-7587) a kind the cnf lists in env.box.quota.vendor_no_weekly_limit
 # (cnf12u: grok, as the repo cnf did SPL-7137..SPL-7432) has no weekly hold: its line still posts the

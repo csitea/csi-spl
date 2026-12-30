@@ -1571,9 +1571,10 @@ GL="$T/grok-unified.jsonl"
 { echo '{"ts":"2026-11-13T02:23:03.331Z","msg":"other"}'; gl 7200 15 86400; gl 600 27.6 86400; echo '{"msg":"later, not billing"}'; } >"$GL"
 r="$(gread <"$GL")"
 [[ "$r" =~ ^27@[0-9]+~billing~[0-9]+$ ]] && pass "21. the newest billing entry -> $r (27.6 floored)" || fail "21. read: '$r'"
-[[ -z "$(gl 600 27 -60 | gread)" ]] && pass "21. a week that ended -> no reading" || fail "21. ended"
-[[ -z "$(gl 40000 27 86400 | gread)" ]] && pass "21. an entry older than the lapse (11 h) -> no reading" || fail "21. old"
-[[ "$(gl 40000 27 86400 | LANE_QUOTA_GROK_LOG_MAX_S=50000 gread)" == 27@* ]] && pass "21. LANE_QUOTA_GROK_LOG_MAX_S widens it" || fail "21. max"
+r="$(gl 600 27 -60 | gread)"
+[[ "$r" =~ ^0@([0-9]+)~reset~([0-9]+)$ ]] && (( BASH_REMATCH[1] - BASH_REMATCH[2] == 604800 && BASH_REMATCH[1] > $(date +%s) )) &&
+  pass "21. RED (no reading before SPL-9959) a week that ended -> 0 % of the running week ($r)" || fail "21. ended: '$r'"
+[[ "$(gl 40000 27 86400 | gread)" == 27@* ]] && pass "21. RED (no reading before SPL-9959) an entry 11 h old, its week still on -> 27 %" || fail "21. old"
 [[ -z "$(gl 600 27 86400 USAGE_PERIOD_TYPE_MONTHLY | gread)" ]] && pass "21. a period that is not weekly -> no reading" || fail "21. monthly"
 [[ "$(gl 600 130 86400 | gread)" == 100@* ]] && pass "21. over 100 reads 100" || fail "21. 130"
 [[ -z "$(echo '{"msg":"nothing here"}' | gread)" ]] && pass "21. no billing entry -> no reading" || fail "21. none"
@@ -1597,6 +1598,34 @@ out="$(gq)"
 [[ "$(pick "$out")" == box-b ]] && grep -q '^BOX box-a .*  grok weekly 95% >= 95%: not picked$' <<<"$out" &&
   grep -q $'^grok\t95\t' "$T/kept21.tsv" && pass "21. this box's grok log at 95 % -> not picked, kept with its source" || fail "21. live 95: $out $(cat "$T/kept21.tsv")"
 grep -q 'billing' "$T/kept21.tsv" && pass "21. the kept row names its source, billing" || fail "21. src: $(cat "$T/kept21.tsv")"
+# SPL-9959: a grok reading stands until its week ends, then reads 0 %. The log
+# (g99 PCT AGE_S END_S) or, with no log, the kept row (k99 KIND PCT AGE_S END_S).
+wk "box-a::60" "box-b::60"
+g99() { rm -f "$T/kept21.tsv"; gl "$2" "$1" "$3" >"$GL"; gq; }
+k99() { : >"$GL"; printf '%s\t%s\t%s\t%s\t\tbilling\n' "$1" "$2" "$(( $(date +%s) + $4 ))" "$(( $(date +%s) - $3 ))" >"$T/kept21.tsv"; gq; }
+for how in g99 "k99 grok"; do
+  out="$($how 96 39600 86400)"
+  [[ "$(pick "$out")" == hold ]] && grep -q '^BOX box-a .*  grok weekly 96% >= 95%: not picked$' <<<"$out" &&
+    pass "21. RED (unknown before SPL-9959) $how: 96 % read 11 h ago, its week still on -> held on its number" || fail "21. $how 96: $out"
+  out="$($how 50 39600 86400)"
+  [[ "$(pick "$out")" == box-a ]] && grep -q '^BOX box-a .*  grok weekly 50%  <- pick$' <<<"$out" &&
+    pass "21. RED (hold before SPL-9959) $how: 50 % read 11 h ago -> picked" || fail "21. $how 50: $out"
+  out="$($how 100 90000 -3600)"
+  [[ "$(pick "$out")" == box-a ]] && grep -q '^BOX box-a .*  grok weekly 0%  <- pick$' <<<"$out" && grep -qE $'^grok\t0\t[0-9]+\t[0-9]+\t\treset$' "$T/kept21.tsv" &&
+    pass "21. RED (hold before SPL-9959) $how: 100 %, its week ended 1 h ago -> 0 %, picked" || fail "21. $how ended: $out $(cat "$T/kept21.tsv")"
+done
+m99() { bash -c 'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-quota.func.sh"; printf "%s" "$2" | spl_box_quota_merge "$1" 1000000 86400 "" "" 36000' _ "$1" "$2"; }
+[[ -z "$(m99 "" $'claude\t50\t1050000\t960400\n')" && -z "$(m99 "" $'claude\t50\t999000\t999000\n')" ]] &&
+  pass "21. CONTROL claude unchanged: a kept row lapses at 11 h and ends with its week" || fail "21. claude merge"
+[[ "$(m99 grok:96~banner~900000 $'grok\t100\t990000\t900000\n')" == $'grok\t0\t1594800\t990000\t\treset' ]] &&
+  pass "21. a grok banner first seen before the week began is no reading of it" || fail "21. old banner: $(m99 grok:96~banner~900000 $'grok\t100\t990000\t900000\n')"
+[[ "$(m99 grok:96~banner~995000 $'grok\t100\t990000\t900000\n')" == $'grok\t96\t1594800\t995000\t\tbanner' ]] &&
+  pass "21. CONTROL one first seen after it began counts" || fail "21. new banner: $(m99 grok:96~banner~995000 $'grok\t100\t990000\t900000\n')"
+b99() { gl 60 "$1" "$2" >"$GL"; rm -f "$T/kept21.tsv"* ; env LANE_PANES_CMD=true LANE_QUOTA_CMD= LANE_QUOTA_LOG_DIR="$T/none" LANE_QUOTA_STATE="$T/kept21.tsv" LANE_QUOTA_GROK_LOG="$GL" \
+  LANE_QUOTA_BANNERS_CMD="printf grok\\tg-004\\t100\\n" bash -c 'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-quota.func.sh"; spl_box_quota_read' 2>/dev/null; }
+r="$(b99 97 86400)"
+[[ "$r" =~ ^grok:100@([0-9]+)~banner~[0-9]+,grok:97@([0-9]+)~billing~ && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]] &&
+  pass "21. RED (no reset before SPL-9959) the limit screen takes the log's week end, so its hold lasts until then" || fail "21. banner end: '$r'"
 
 # 22. SPL-5695: on a backup Claude login this box's claude % is the ACTIVE
 # login's (the backup's, from the login-mode line), not its own; own -> its own

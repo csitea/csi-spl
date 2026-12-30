@@ -136,20 +136,29 @@ Base: csi-spl `origin/master`, `csitea/csi-int-nvs` `origin/master`
 
 `csi-int-nvs-utl/src/bash/run/nvs-write-gate.func.sh`, called first by
 every write action, built from `do_nvs_private_cost`. In order:
-1. **Box**: this box's id (`SPOOL_DESK_BOX`, else the short host name)
-   must equal the settings' `NVS_WRITE_BOX`; else, or unset, exit 14
-   before the keys are read (R11).
+1. **Box**: this box's id is the first 16 hex of the sha256 of
+   `/etc/machine-id`, which a caller cannot set per call; no env value
+   (`SPOOL_DESK_BOX`, `HOME`, an `NVS_*` override) is read for it. It must
+   equal `NVS_WRITE_BOX` in `csi-int-nvs-utl/cnf/nvs-write-box.env`, a
+   tracked, non-secret file of the private repository holding only that
+   line, found from the gate's own path and read with a plain line read,
+   never by sourcing the keys file of item 2. Else, the file or the
+   machine id missing, exit 14 before the keys are read (R11).
 2. **Settings file** mode `0600`, else exit 11 (R7).
-3. **Dry run** unless `DRY_RUN=0`: it writes the request, its summary and
-   the request key `nvs-<row>-<12 hex of sha256(business key)>`; the
-   agent posts a go form (a `poll` whose option names the key, never an
-   amount or a name) in the asker's discussion (R5, R6). One form may
-   carry the keys of every invoice of one ask (spec 13.5).
+3. **Dry run** unless `DRY_RUN=0`: it writes the request, its summary,
+   the request key `nvs-<row>-<12 hex of sha256(business key)>` and the
+   request digest `req-<16 hex>`, the sha256 of the whole request as it
+   will be sent (the JSON body bytes with the PDF inside; for W4 the
+   attachment request with its PDF); the agent posts a go form (a `poll`
+   whose option names the key and the digest, never an amount or a name)
+   in the asker's discussion (R5, R6). One form may carry the key and
+   the digest of every invoice of one ask (spec 13.5).
 4. **The go, read on the hub** (`spool tail --url <hub>/m/<id> --json`,
    read only): `NVS_REQ_MSG_ID` is sent on only if its author, as the hub
    stored it, is in the settings' `NVS_WRITE_ASKERS` (`HUM-10`, `HUM-24`),
-   it is in `NVS_REQ_TOPIC`, and it answers the form naming THIS key. An
-   agent's message, another key, free text or an unreadable hub: 0 calls.
+   it is in `NVS_REQ_TOPIC`, and it answers the form naming THIS key and
+   THIS digest. An agent's message, another key, another digest, free text
+   or an unreadable hub: 0 calls.
    Not checked: the JSON field that holds the author (W1 reads the hub's
    message schema).
 5. **Run once, by the business key** (R4, R13): one 0600 record per
@@ -157,20 +166,35 @@ every write action, built from `do_nvs_private_cost`. In order:
    key + the PDF's sha256), created with an exclusive create inside the
    call lock, holding every request id that asked. `sending` before the
    POST, then `sent:<netvisor key>`, or `unconfirmed` when no answer was
-   readable. Each of the three refuses every request with that key.
+   readable. Each of the three refuses every request with that key. A
+   second run of the same key started at the same time fails the `flock
+   -n` call lock or the exclusive create, and is refused.
 6. **Who clears** (R14): `sending` whose writer pid is not alive and
    holds no call lock is read as `unconfirmed`. `unconfirmed` turns into
    `sent:<key>` only when a read-back FINDS it (W2 for an entry), or by
    `--resolve booked:<key>|not-booked` with a go checked as in item 4
    against the settings' `NVS_WRITE_RESOLVERS` (`HUM-10` only), not the
-   askers list. A read-back that finds nothing changes nothing: the list
-   may lag.
-7. **The POST**, signed like the GETs, under the call lock; the answer to a
+   askers list, that answers a resolve form naming this one key and the
+   outcome. A read-back that finds nothing changes nothing: the list
+   may lag. `booked:<key>` leaves `sent:<key>`. `not-booked` leaves
+   `cleared` and adds the resolve go id to the record. From `cleared` a
+   send needs a NEW go: a message id not yet in the record (no ask go, no
+   resolve go used before), checked as in item 4 against the current
+   digest; it moves the record to `sending` again.
+7. **The POST**, signed like the GETs, under the call lock, right after
+   the digest of item 3 is recomputed from the bytes about to be sent and
+   found equal to the go's (else 0 calls); the answer to a
    0600 file; the log line: resource, status, request id, byte count.
 
 Test `csi-int-nvs-utl/src/bash/tests/nvs-write-gate.tst.sh`, with a stub
 transport and a stub hub reader that count calls; red: every W1 cell of
-spec 13.4, plus a dead `sending` and a new go -> 0 calls. About 240
+spec 13.4, plus a dead `sending` and a new go -> 0 calls. Named among
+them: two runs of one business key started at once (the stub POST blocks
+until both are in) -> 1 call, the second refused; the request or its
+PDF edited after the go -> 0 calls; `SPOOL_DESK_BOX=<main>` in the env,
+the gate run from a copy of the tree whose `nvs-write-box.env` names
+another machine -> exit 14, 0 calls; `cleared`, the old go replayed -> 0
+calls, a new go -> 1 call. About 240
 lines. Can break: the existing reads if the shared signer changes; a hub
 outage stops every send, by design.
 
@@ -182,7 +206,8 @@ outage stops every send, by design.
   numbers never on the console; W1 items 1, 2 and 7 hold.
 - **W3** `do_nvs_purchase_invoice --invoice-file <json> --pdf <file> --env
   test|prd`: `purchaseinvoice.nv` with status `open` and the PDF inside
-  (`InvoiceSource` finvoice, S33), W2 first, sent through W1; the summary
+  (`InvoiceSource` finvoice, S33), W2 first, sent through W1; the status
+  is checked against an allow-list of `open` only (R1); the summary
   names the fee (R1, R4, R9). It records on the test company the approve
   page, the clicks of spec 13.5 and whether the invoice arrives posted.
   Can break: a wrong invoice in the books, and the fee; risk high.
@@ -195,7 +220,15 @@ outage stops every send, by design.
 - **W8** a brief line `Box-only: <box>`: `do_spl_spawn_enqueue` refuses
   such a row unless hand-pinned to that box (SPL-2088); the placer gives
   it no fall-over (overflow, review seat, vendor out) and holds it while
-  the box cannot take it (R10, R11).
+  the box cannot take it (R10, R11). Its red tests, each red on
+  `origin/master`: a `Box-only:` brief with no hand pin -> refused at
+  enqueue (accepted today); a `Box-only:` row placed as a review seat,
+  its box past the seat mark and another box with room -> held, 0
+  launches elsewhere (today it falls over, SPL-6617); the box offline N
+  ticks, the fixture with no BOX line for it, and again with its line
+  DEGRADED -> held, 0 launches elsewhere (today a pinned box with no
+  BOX line is not held by the placer: `spl_spawn_place_pin_full`
+  returns 1).
 - **W9** the queue row of a held `Box-only:` request: the placer of the
   box holding the dispatch lease (never the box that is down) posts ONE
   note in the ask's discussion tagging `HUM-10` (the short id, that it

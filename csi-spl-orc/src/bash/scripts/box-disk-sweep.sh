@@ -43,6 +43,12 @@
 #   logs       log-sweep.sh             forced rsyslog rotation when a log is over
 #                                       BOX_SWEEP_LOG_MAX (256M), apt-get clean;
 #                                       low / crit level only
+#   homescratch csi-spl-utl do_sweep_home_review_scratch  old review copies of the
+#                                       repo in the home of each runlogs user but root,
+#                                       AS that user, in a clean environment, with that
+#                                       action's own KEEP rules; once a day under the
+#                                       gate; one HOME-SCRATCH line per user (SPL-10161);
+#                                       OFF unless BOX_SWEEP_HOME_SCRATCH=1
 # (2026-10-15: sat's / reached 88%, growing 1.5..3 GB a day: /var/tmp 6.9 GB
 # of lane leftovers and /var/log/auth.log* 2.0 GB, neither swept before.)
 # A failing step is a FAIL line and the next step still runs. One sweep at a
@@ -95,8 +101,11 @@
 # env.box.workdir_sweep.press_used_pct (SPL-9907: / rose 8% between two sweeps).
 #
 #   DRY_RUN=1 (default) | 0           passed to every step
-#   BOX_SWEEP_STEPS        default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs"
+#   BOX_SWEEP_STEPS        default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs homescratch"
 #   BOX_SWEEP_SEAT_SCRATCH default 0: the seatscratch step is skipped; 1 runs it with DRY_RUN
+#   BOX_SWEEP_HOME_SCRATCH default 0: the homescratch step is skipped; 1 runs it with DRY_RUN,
+#                          under BOX_SWEEP_GATE=1 at most once in 1440 min, counted from its
+#                          last start, a failed one too ($lock.home-scratch.<DRY_RUN>)
 #   BOX_SWEEP_JOURNAL_MAX  default 500M (journalctl --vacuum-size)
 #   BOX_SWEEP_RUNNER_ROOT  default /srv/gh-runner
 #   BOX_SWEEP_RUNNER_AGE   default 2 (days); idle runners only
@@ -151,7 +160,7 @@ export PATH
 
 self_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 dry="${DRY_RUN:-1}"
-steps="${BOX_SWEEP_STEPS:-sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs}"
+steps="${BOX_SWEEP_STEPS:-sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs homescratch}"
 until="${BOX_SWEEP_DOCKER_UNTIL:-72h}"
 scripts="${BOX_SWEEP_SCRIPTS:-$self_dir}"
 orc="${BOX_SWEEP_ORC:-$(cd "$self_dir/../../.." && pwd)}"
@@ -234,6 +243,36 @@ runlogs_step() {
   return "$rc"
 }
 
+# homescratch_step - do_sweep_home_review_scratch once per runlogs user, AS that
+# user. It deletes in homes with nobody watching, so it starts with env -i: only
+# the names below exist for it, each set here (HOME from passwd), and no variable
+# of the caller, known or new, can loosen a KEEP rule or hide a worktree root.
+# The spool root and the SPL_WT_ROOTS are then the box's own. /mnt/data/tmp is
+# one more place searched for a borrower: it can only keep more (SPL-10161)
+homescratch_step() {
+  local me u name uid home out r rc=0 as
+  me="$(id -un)"
+  touch "$lock.home-scratch.$dry" 2>/dev/null || say "WARN homescratch: cannot write $lock.home-scratch.$dry, the next tick runs it again"
+  while read -r u; do
+    IFS=: read -r name _ uid _ _ home _ <<<"$("${getent_cmd[@]}" passwd "$u" 2>/dev/null)"
+    if [[ "$u" == root || "$uid" == 0 ]]; then say "SKIP homescratch user=$u: never as root"; continue; fi
+    [[ "$name" == "$u" && "$uid" =~ ^[0-9]+$ && -n "$home" ]] || { say "WARN homescratch user=$u: no such user or no home, skipped"; rc=1; continue; }
+    [[ -d "$home" ]] || { say "INFO homescratch user=$u: no $home"; continue; }
+    as=(); [[ "$u" == "$me" ]] || as=("${sudo_cmd[@]}" -u "$u" -H)
+    out="$(cd "$utl" && "${as[@]}" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
+      HOME="$home" USER="$u" LOGNAME="$u" DRY_RUN="$dry" HOME_SCRATCH_NOGIT=0 HOME_SCRATCH_TMP_ROOTS="/tmp /var/tmp /mnt/data/tmp" \
+      ./run -a do_sweep_home_review_scratch </dev/null 2>&1 9>&-)"; r=$?
+    grep -E ' (PLAN|REMOVE|WARN|REFUSE) ' <<<"$out"
+    say "HOME-SCRATCH user=$u rc=$r $(awk '
+      / KEEP / { sub(/.* KEEP /, ""); sub(/[: ].*/, ""); if (!n[$0]++) k[++c] = $0 }
+      / DONE (would-remove|removed)=/ { sub(/.* DONE /, ""); done = $0 }
+      END { for (i = 1; i <= c; i++) s = s (i > 1 ? "," : "") k[i] ":" n[k[i]]
+            print (done ? done : "no DONE line (no sudo -n to that user, or a REFUSE line)") " kept_why=" (s ? s : "-") }' <<<"$out")"
+    (( r == 0 )) || rc=1
+  done < <(runlog_users | awk 'NF && !seen[$0]++')
+  return "$rc"
+}
+
 # note <text> - a spool note to the orchestrator; a failed send is a WARN
 note() {
   [[ "${BOX_SWEEP_NOTE:-1}" == 0 || "$dry" == 1 ]] && { say "PLAN note to orchestrator: $1"; return 0; }
@@ -256,8 +295,10 @@ done
 [[ "$gate" == 0 || "$gate" == 1 ]] || { say "FAIL BOX_SWEEP_GATE must be 0 or 1, got '$gate'"; exit 2; }
 seat_scratch="${BOX_SWEEP_SEAT_SCRATCH:-0}"
 [[ "$seat_scratch" == 0 || "$seat_scratch" == 1 ]] || { say "FAIL BOX_SWEEP_SEAT_SCRATCH must be 0 or 1, got '$seat_scratch'"; exit 2; }
+home_scratch="${BOX_SWEEP_HOME_SCRATCH:-0}"
+[[ "$home_scratch" == 0 || "$home_scratch" == 1 ]] || { say "FAIL BOX_SWEEP_HOME_SCRATCH must be 0 or 1, got '$home_scratch'"; exit 2; }
 for s in $steps; do
-  case "$s" in sessions|tmp|worktrees|workdirs|seatscratch|go|docker|journal|runners|runlogs|vartmp|logs) ;; *) say "FAIL unknown step '$s'"; exit 2 ;; esac
+  case "$s" in sessions|tmp|worktrees|workdirs|seatscratch|go|docker|journal|runners|runlogs|vartmp|logs|homescratch) ;; *) say "FAIL unknown step '$s'"; exit 2 ;; esac
 done
 exec 9>>"$lock" || { say "FAIL cannot open the lock $lock"; exit 2; }
 flock -n 9 || { say "SKIP another box disk sweep holds $lock"; exit 0; }
@@ -323,6 +364,8 @@ for s in $steps; do
   # the root-disk steps are driven by free space, never by age alone
   if [[ "$level" == normal && ( "$s" == vartmp || "$s" == logs ) ]]; then say "SKIP step $s: level normal (low / crit only)"; continue; fi
   if [[ "$s" == seatscratch && "$seat_scratch" != 1 ]]; then say "SKIP step seatscratch: off (BOX_SWEEP_SEAT_SCRATCH=1 turns it on)"; continue; fi
+  if [[ "$s" == homescratch && "$home_scratch" != 1 ]]; then say "SKIP step homescratch: off (BOX_SWEEP_HOME_SCRATCH=1 turns it on)"; continue; fi
+  if [[ "$s" == homescratch && "$gate" == 1 && -n "$(find "$lock.home-scratch.$dry" -mmin -1440 2>/dev/null)" ]]; then say "SKIP step homescratch: its last start is under a day old"; continue; fi
   say "STEP $s"
   case "$s" in
     sessions)  DRY_RUN="$dry" AGE_DAYS="${AGE_DAYS:-3}" PROJ_PATH="$orc" bash "$scripts/spl-session-prune.sh" ;;
@@ -342,6 +385,7 @@ for s in $steps; do
                done
                (( vr == 0 )) ;;
     logs)      DRY_RUN="$dry" LOG_SWEEP_MAX="$log_max" bash "$scripts/log-sweep.sh" ;;
+    homescratch) homescratch_step ;;
   esac
   r=$?
   if [[ "$r" == 0 ]]; then say "STEP-OK $s $(df_line)"; else say "FAIL step $s rc=$r"; rc=1; fi

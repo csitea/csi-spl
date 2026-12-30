@@ -8,7 +8,10 @@
 # @description free (csi-spl-utl do_sweep_workdirs, $SPOOL_ROOT/workdirs.tsv),
 # @description with BOX_SWEEP_SEAT_SCRATCH=1 only, the scratch and Go cache dirs
 # @description of agents live on no box under /mnt/data/tmp (csi-spl-utl
-# @description do_sweep_seat_scratch: idle 24 h, unheld),
+# @description do_sweep_seat_scratch: idle 24 h, unheld), with
+# @description BOX_SWEEP_HOME_SCRATCH=1 only, about once a day, the old review
+# @description copies in each agent user's home, as that user (csi-spl-utl
+# @description do_sweep_home_review_scratch),
 # @description the Go build cache (do_prune_go_build_cache), docker images +
 # @description build cache older than BOX_SWEEP_DOCKER_UNTIL
 # @description (do_prune_docker_images), the systemd journal down to
@@ -29,8 +32,9 @@
 # @description orchestrator. Dry run unless DRY_RUN=0. The cron line (every
 # @description 15 min, gated) is do_box_disk_sweep_install_cron.
 # @param DRY_RUN (optional) - 1 (default) or 0
-# @param BOX_SWEEP_STEPS (optional) - default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs"
+# @param BOX_SWEEP_STEPS (optional) - default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs homescratch"
 # @param BOX_SWEEP_SEAT_SCRATCH (optional) - 0 (default): the seatscratch step is skipped; 1: it runs with DRY_RUN
+# @param BOX_SWEEP_HOME_SCRATCH (optional) - 0 (default): the homescratch step is skipped; 1: it runs with DRY_RUN, under BOX_SWEEP_GATE=1 at most once a day
 # @param BOX_SWEEP_JOURNAL_MAX (optional) - default 500M
 # @param BOX_SWEEP_RUNNER_ROOT (optional) - default /srv/gh-runner
 # @param BOX_SWEEP_RUNNER_AGE (optional) - default 2 (days)

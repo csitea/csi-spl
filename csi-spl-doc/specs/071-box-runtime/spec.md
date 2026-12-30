@@ -173,9 +173,22 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
 - **Another box.** Each box runs its own `do_spl_pool_ctl` from its own
   checkout, state dir and spool root.
 - **The home review scratch sweep** (`cd csi-spl-utl && ./run -a
-  do_sweep_home_review_scratch`, SPL-7105, SPL-7248, SPL-7288). By hand only,
-  as the home's user, a dry run unless `DRY_RUN=0`; no cron line and no sweep
-  step runs it. It keeps a dir that something outside it points into (`KEEP
+  do_sweep_home_review_scratch`, SPL-7105, SPL-7248, SPL-7288,
+  SPL-10161). It runs as the home's user, a dry run unless `DRY_RUN=0`: by
+  hand, or once a day from the box disk sweep's `homescratch` step
+  (`csi-spl-orc/src/bash/scripts/box-disk-sweep.sh`), once per agent user, never
+  as root (by name or uid 0). The step starts the action with an empty
+  environment (`env -i`) and sets each variable itself: `PATH`, `LC_ALL`, `HOME`
+  (from passwd), `USER`, `LOGNAME`, `DRY_RUN`, `HOME_SCRATCH_NOGIT=0` and
+  `HOME_SCRATCH_TMP_ROOTS` (plus `/mnt/data/tmp`). So no variable of the caller
+  can loosen a KEEP rule or hide a lane worktree root; the spool root and the
+  worktree roots are the box's own. Each user gets one log line,
+  `HOME-SCRATCH user=<u> rc=<rc> removed=<n> (<MB> MB) kept=<n> dry_run=0
+  kept_why=<reason>:<n>,...`; a user that fails stops no other. The step is off
+  unless `BOX_SWEEP_HOME_SCRATCH=1`, which `do_box_disk_sweep_install_cron`
+  writes on the cron line, so a box starts it at its next install. Off switch:
+  that install with `BOX_SWEEP_CRON_HOME_SCRATCH=0`; a later one keeps the 0.
+  The sweep keeps a dir that something outside it points into (`KEEP
   host-of:<path>`): a linked worktree's `.git` file or an
   `objects/info/alternates` line found under `HOME_SCRATCH_LINK_ROOTS`. That
   list defaults to the scan roots plus `/tmp`, `/var/tmp`

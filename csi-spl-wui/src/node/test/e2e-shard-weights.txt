@@ -66,6 +66,7 @@
 # a generated mock bundle (`date` around the file, n=1, 2026-12-06), until a refresh measures CI.
 # topic-tag-card-drop (spec 196 3.3, SPL-8105) is new: 6 s, its one local run on a generated mock
 # bundle (run-e2e-tests.mjs timing, n=1, 2026-12-22), until a refresh measures CI.
+# phone-card-header (spec 086, SPL-10216) is new: 45 s, its one local run on a generated mock bundle.
 # phone-topic-title-gap (spec 043, SPL-9798) is new: 43 s, its one local run on a generated mock
 # bundle (run-e2e-tests.mjs timing, n=1, 2026-12-27, a loaded box), until a refresh measures CI.
 # feed-header-title-bar (spec 150 3.3, SPL-9801) is new: 28 s, its one local run on a generated mock
@@ -642,6 +643,7 @@ tests/e2e/perf-typing-layouts.test.mjs 25
 tests/e2e/person-hours-norm.test.mjs 12
 tests/e2e/phone-back-matrix.test.mjs 136
 tests/e2e/phone-back-section-top.test.mjs 182
+tests/e2e/phone-card-header.test.mjs 45
 tests/e2e/phone-card-menu.test.mjs 33
 tests/e2e/phone-composer-target.test.mjs 105
 tests/e2e/phone-dock-geometry.test.mjs 17

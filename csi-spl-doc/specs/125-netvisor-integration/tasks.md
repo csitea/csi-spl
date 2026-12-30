@@ -74,3 +74,25 @@ Private repo, kind `secret`: `claude` main, `grok` backup.
 
 T12 may start now. T16 -> T17 -> T18 -> T13 -> T14 -> T15; T17 -> T19 ->
 T20; T20 after the private sync posts to the new routes.
+
+## 9. Writing to Netvisor, part 1 (spec section 13, `SPL-10153`)
+
+One row = one lane = one issue (epic `SPL-2400`, discussion `2cc8ded0`),
+in run order; `Order: k of 10` in each issue is that order. Kind
+`secret`. Design: [plan.md](plan.md) section 5. Paths `run/` and `tests/`
+are under `csi-int-nvs-utl/src/bash/`.
+
+| order | row, issue | what | ~lines | files | red test | risk | right | after |
+|---|---|---|---|---|---|---|---|---|
+| 1 | W1 `SPL-10162` | the guard (R4..R7, R11, R13, R14) | 240 | `run/nvs-write-gate.func.sh`, `tests/nvs-write-gate.tst.sh` | spec 13.4, the W1 cells | medium | none | the plan |
+| 2 | W2 `SPL-10163` | find supplier + number (R4) | 150 | `run/nvs-purchase-invoice-find.func.sh`, `tests/nvs-purchase-invoice-find.tst.sh` | number compare dropped -> fails | low | none | W1 |
+| 3 | W3 `SPL-10164` | enter with PDF, status `open` (R1, R4, R9) | 220 | `run/nvs-purchase-invoice.func.sh`, `tests/nvs-purchase-invoice.tst.sh` | `approved`, `accepted`, `readyforaccounting`, W2 hit -> 0 POSTs | high | `purchaseinvoice` | W2 |
+| 4 | W4 `SPL-10165` | attach a PDF later | 150 | `run/nvs-purchase-invoice-attach.func.sh`, `tests/nvs-purchase-invoice-attach.tst.sh` | same file twice -> 1 call | medium | `purchaseinvoiceattachment` | W3 |
+| 5 | W5 `SPL-10166` | checker and approver, only if needed | 150 | `run/nvs-purchase-invoice-circulation.func.sh`, `tests/nvs-purchase-invoice-circulation.tst.sh` | approver not in settings -> refused | medium | `purchaseinvoicecirculation` | W3 |
+| 6 | W8 `SPL-10169` | box-only queue, no fall-over, both askers (R10, R11) | 200 | `csi-spl-orc/src/bash/run/spl-spawn-{enqueue,place}.func.sh`, `csi-spl-orc/src/bash/tests/spl-spawn-{enqueue,place}-box-only.tst.sh` | box offline N ticks -> 0 launches; third person -> refused | medium | none | W1 |
+| 7 | W9 `SPL-10170` | one offline post tagging `HUM-10`, one run (R12, R13) | 180 | `csi-spl-orc/src/bash/run/spl-spawn-place-box-offline.func.sh`, `csi-spl-orc/src/bash/tests/spl-spawn-place-box-offline.tst.sh` | marker removed -> N posts | medium | none | W8 |
+| 8, 9 | W7 `SPL-10168`, W6 `SPL-10167` | payments: part 2 | | | | | | W3 |
+| 10 | W10 `SPL-10171` | the how-to for `HUM-24` | 80 | `csi-int-nvs-doc/purchase-invoice-howto.bg.md` | examples' dry runs, GCT report | low | none | all |
+
+W8 may start beside W2. The row names W1..W10 stay as filed (part 2's
+brief names them); only the order numbers moved (round 2, N2).

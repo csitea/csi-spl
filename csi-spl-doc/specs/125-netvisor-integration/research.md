@@ -162,7 +162,7 @@ measures it.
 | Sales payments | `salespaymentlist.nv` | received payments | [S24] |
 | Contract invoicing forecast | `contractinvoicingreport.nv` | "Sales and cash flow projections" for recurring contract invoices | [S24] |
 | Purchase invoice list | `purchaseinvoicelist.nv` | `Sum`, `Payments`, `OpenSum`; filters `invoicestatus` (open, approved, accepted), paid/unpaid, dates | [S10] |
-| Purchase invoice detail | `getpurchaseinvoice.nv` | `PurchaseInvoiceDueDate`, `PurchaseInvoiceValueDate`, `InvoiceStatus` (open, due for payment, paid), `ApprovalStatus` (open, in factual verification, approved, accepted/rejected), `PurchaseInvoiceAmount`, `PurchaseInvoicePaidAmount` | [S11] |
+| Purchase invoice detail | `getpurchaseinvoice.nv` | `PurchaseInvoiceDueDate`, `PurchaseInvoiceValueDate`, `InvoiceStatus` (Open, Paid, Overdue, Allocated, Unallocated), `ApprovalStatus` ("new invoice = open", "in factual verification = infactualverification", "in approval = approved", "approved = accepted", "rejected = acceptorrejected": the value `approved` means IN approval, only `accepted` is approved; re-read 2026-12-30), `PurchaseInvoiceAmount`, `PurchaseInvoicePaidAmount` | [S11] |
 | Purchase payments made | `paymentlist.nv` | `Date` (payment date), `HomeCurrencySum`, `Reference`, linked invoice key/number; executed payments only | [S29] |
 | Bank transfers sent through the API | `unprocessedoutgoingpayments.nv` | `Identifier`, `Status` (2 = OK, 3 = error), `StatusDescription`; only "payments sent via API" | [S30] |
 | Vendors | `getvendor.nv` | vendor record | [S10b] |
@@ -190,6 +190,18 @@ Sales invoices and orders (`salesinvoice.nv`), sales payments
 (`accounting.nv`, fee with attachment), travel expenses (`tripexpense.nv`),
 vendors, purchase orders [S24][S10b][S31][S5]. A read-only version needs none
 of them, and none of their access rights (section 1.2 step 5).
+
+**Since 2026-12-30** the owner chose to write purchase invoices and
+payments (`msg:23761980`; [spec.md](spec.md) section 13). The pages it
+relies on, read 2026-12-30 by an agent's fetch, no Netvisor call:
+
+| what | the page says | source |
+|---|---|---|
+| `purchaseinvoice.nv` (POST) | status "Can be open, approved or accepted"; `readyforaccounting`: "If given ( and invoices status is approved/accepted ), interface will approve / accept it and form a voucher for accounting"; "An e-invoice transaction payment will be charged for each purchase invoice imported to Netvisor via API" | [S33] |
+| `purchaseinvoiceattachment.nv` | no page of its own; a PDF goes inside `purchaseinvoice.nv`. That the right adds a PDF to an existing invoice: **not checked** | [S10b][S33] |
+| `purchaseinvoicecirculation.nv` | sets checker and approver; not editable by API once a user verified or accepted | [S34] |
+| a person verifies and approves | "Approval is only possible when the invoice has been factual verified in advance"; a green button lets it "be factual verified or approved directly, depending on the ledger rights"; "Only one person can approve the purchase invoice"; "With accountant rights, an approved invoice can be edited"; path Financial management > Accounts payable > Purchase invoices | [S36] |
+| the open invoices view | "Purchases > Open purchase invoices"; verify and approve "in bulk from the menu next to the Process x invoices button"; "Posting is not possible in bulk" | [S37] |
 
 ## 4. Use case 1: end-of-month cash, route C (CHOSEN)
 
@@ -245,7 +257,7 @@ outgoing side is Netvisor's purchase invoices.
 |---|---|---|---|
 | Bank balance | `accountbalance.nv`, bank bookkeeping account, `balancedates=<today>` | section 4.1 | [S14] |
 | + receivables due by month end | `salesinvoicelist.nv?invoicestatus=open` | sum `OpenSum` where `InvoiceDueDate <= month end`; overdue ones shown apart (they may not arrive) | [S9] |
-| - payables due by month end | `purchaseinvoicelist.nv` (unpaid) for `OpenSum`; `getpurchaseinvoice.nv` per open invoice for `PurchaseInvoiceDueDate`, `InvoiceStatus` (open / due for payment / paid) and `ApprovalStatus` | sum `OpenSum` where due date <= month end; split approved vs not yet approved | [S10][S11] |
+| - payables due by month end | `purchaseinvoicelist.nv` (unpaid) for `OpenSum`; `getpurchaseinvoice.nv` per open invoice for `PurchaseInvoiceDueDate`, `InvoiceStatus` (Open, Paid, Overdue, Allocated, Unallocated) and `ApprovalStatus` | sum `OpenSum` where due date <= month end; split approved (`accepted`) vs not yet approved | [S10][S11] |
 | scheduled payment date | not exposed: `getpurchaseinvoice.nv` has no scheduled-date field, `paymentlist.nv` lists executed payments only, `unprocessedoutgoingpayments.nv` covers API-sent transfers only | use `PurchaseInvoiceDueDate` as the expected pay date: the owner confirmed bills are paid on their due date (section 8.2 item 8) | [S11][S29][S30] |
 | paid since the last statement | `paymentlist.nv` (`Date`, `HomeCurrencySum`, invoice key) | a payment dated after the bank balance's date is subtracted from the balance once, and its invoice is not counted again as open | [S29] |
 | - salaries | `getpayrollpaycheckbatchlist.nv` for payment dates in the month, status Open/Confirmed/Paid; lines via `getpayrollpaycheckbatch.nv` | net pay by line account; withholding and employer contributions fall due later, through the tax account | [S12][S13] |
@@ -499,7 +511,7 @@ them.**
 10. **A short section on this as a product?** (poll item 9)
     **Answered: "Yes"** [HUM-10, 2026-10-16, msg 125a5387]: section 6.2.
 
-## 9. Sources (all read 2026-10-10)
+## 9. Sources (read 2026-10-10; S11 again and S32..S37 on 2026-12-30)
 
 | key | page | URL |
 |---|---|---|
@@ -534,6 +546,12 @@ them.**
 | S29 | paymentlist.nv | https://support.netvisor.fi/en/support/solutions/articles/77000554233-get-purchase-payment-list-paymentlist-nv |
 | S30 | unprocessedoutgoingpayments.nv (search snippet) | https://support.netvisor.fi/en/articles/769745-get-unprocessed-outgoing-payments-unprocessedoutgoingpayments-nv |
 | S31 | tripexpense.nv (search snippet) | https://support.netvisor.fi/en/support/solutions/articles/77000554279 |
+| S32 | Import bank transfer payment.nv (part 2) | https://support.netvisor.fi/en/articles/769748-import-bank-transfer-payment-nv |
+| S33 | Import purchase invoice purchaseinvoice.nv | https://support.netvisor.fi/en/articles/769758-import-purchase-invoice-purchaseinvoice-nv |
+| S34 | Import purchase invoice circulation purchaseinvoicecirculation.nv | https://support.netvisor.fi/en/articles/769770-import-purchase-invoice-circulation-purchaseinvoicecirculation-nv |
+| S35 | Approval and payment of bank transfers (part 2) | https://support.netvisor.fi/en/articles/766490-approval-and-payment-of-bank-transfers |
+| S36 | Approving and verifying invoices | https://support.netvisor.fi/en/articles/766453-approving-and-verifying-invoices |
+| S37 | Open purchase invoices | https://support.netvisor.fi/en/articles/766451-open-purchase-invoices |
 
 Read from a search snippet only, not first-hand: S18's VAT page body, S21,
 S28, S30, S31. Re-read them before the spec relies on their exact wording.

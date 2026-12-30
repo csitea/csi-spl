@@ -99,7 +99,7 @@ nums=("$card" "$c4 $c1 $c1 $c1" "$c4-$c1-$c1-$c1" "$c4$c1 $c1$c1" "${card:0:6} $
   "FI""21 1234 5600 0007 85" "DE""89370400440532013000" "GB""29 NWBK 6016 1331 9268 19" "KZ""86 125K ZT50 0410 0100"
   "FR""14 2004 1010 0505 0001 3M02 606" "IT""60 X054 2811 1010 0000 0123 456" "BE""68 5390 0754 7034")
 nums+=("${nums[14],,}" "${nums[17],,}" "$(tr -d ' ' <<<"${nums[17],,}")" "fr""1420041010050500013a02606")
-seps=($'\n' $'\r\n' ' ' '  ' $'\t' / // . : - W: tel1: x:)
+seps=($'\n' $'\r\n' ' ' '  ' $'\t' / // . : - W: tel1: x: ' - ' ' / ' ' : ' ' -- ' ' ... ')
 leaks() {  # SHARD: each (number, position, separator) whose line holds a digit
   local i p q b l
   for (( i = $1; i < ${#nums[@]}; i += 4 )); do
@@ -112,7 +112,7 @@ leaks() {  # SHARD: each (number, position, separator) whose line holds a digit
 }
 for k in 0 1 2 3; do leaks "$k" >"$T_TMP/leaks.$k" & lp[k]=$!; done; wait "${lp[@]}"
 n="$(cat "$T_TMP"/n.? | wc -l)"
-eq "RED A: a break, blank, / . : - or label at each position of ${#nums[@]} numbers ($n lines): none holds a digit of it" "" "$(cat "$T_TMP"/leaks.? | sed -n 1,5p)"
+eq "RED A: a break, blank, / . : - (blanks around it too) or label at each position of ${#nums[@]} numbers ($n lines): none holds a digit of it" "" "$(cat "$T_TMP"/leaks.? | sed -n 1,5p)"
 check "…and the loop ran" test "$n" -gt 5000
 tok() { line c-003 c-123 "$ID" "$1" | sed 's/^c-003 -> c-123: //; s/ (msg .*//'; }
 while IFS='|' read -r b want; do eq "A: the line of '$b'" "$want" "$(tok "$b")"; done <<'EOF'
@@ -124,7 +124,13 @@ GO 02cb4db r1 R7 PASS|GO — 02cb4db R7 PASS
 GO W123 4567 c-04012 b-401 SPL-0401 SPL-123456 DE-89 A1-4111|GO
 GO (SPL-7857), W1 N3 c-344@box-a **R15**|GO — SPL-7857 W1 N3 c-344 R15
 GO SPL-99999 x R99 x c-999|GO — SPL-99999 R99 c-999
+GO - 02cb4db53b1f -- 50/50 ... PASS -|GO 02cb4db53b1f — PASS
+GO 02cb4db53b1f 2026-12-30|GO 02cb4db53b1f
+GO TEL-40123 - / : 4567|GO
 EOF
+p="${nums[10]}"
+eq "RED A: a half with - marks beside a sha-like piece is the rest of the number" "GO" "$(tok "GO ${p:0:3}-${p:3:1} ${p:4}a")"
+eq "RED A: 200 words are read, marks not counted" "GO — PASS" "$(tok "GO $(printf 'x - %.0s' {1..199})PASS FAIL")"
 mkdir -p "$T_TMP/glob" && : >"$T_TMP/glob/PASS"
 eq "A: a * lists no file of the current directory" "GO — SPL-1" "$(cd "$T_TMP/glob" && tok "GO * SPL-1")"
 

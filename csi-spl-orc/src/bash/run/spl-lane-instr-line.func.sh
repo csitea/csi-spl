@@ -179,19 +179,21 @@ spl_lane_instr_shape() {
 # line, space-joined, first seen first, 12 at most. A word with a digit is
 # dropped when a word beside it can be the rest of a number: it has a digit
 # and no shape of its own (a round, r1 or v2, is none), or is one capital
-# letter (F R14 2004). Beside a sha a word of digits and marks
-# with no letter does not count, so "<sha> 50/50" keeps its sha.
+# letter (F R14 2004). A word with no letter or digit (a mark, "-") is skipped,
+# so the next real word is the neighbour. Beside a sha a count N/N of 1 to 3
+# digits a side or an ISO date does not count: "<sha> 50/50" keeps its sha.
 spl_lane_instr_tokens() {
-  local LC_ALL=C REPLY t s i n=0 seen=" " w=() raw=() out=() glue=()
+  local LC_ALL=C REPLY t s i=0 n=0 seen=" " w=() raw=() out=() glue=()
+  local pass='^([0-9]{1,3}/[0-9]{1,3}|20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))$'
   IFS=$' \t\n' read -r -d '' -a raw <<<"$1"  # split only: a * is never a file list
-  for i in "${!raw[@]}"; do
-    t="${raw[i]}"
+  for t in "${raw[@]}"; do
+    [[ "$t" == *[0-9A-Za-z]* ]] || continue
     t="${t#"${t%%[!(\[\"\'\`*_]*}"}"; t="${t%"${t##*[!)\]\"\'\`*_:,.;!?]}"}"
     spl_lane_instr_shape "$t"; w[i]="$REPLY"; glue[i]=0
     if [[ -z "${w[i]}" && "$t" == *[0-9]* && "$t" != [rv][1-9] || "$t" == [A-Z] ]]; then
-      glue[i]=1; [[ "$t" == *[!0-9A-Za-z]* && "$t" != *[A-Za-z]* ]] || glue[i]=2
+      glue[i]=2; [[ "$t" =~ $pass ]] && glue[i]=1
     fi
-    (( i == 200 )) && break
+    (( i++ == 200 )) && break
   done
   for i in "${!w[@]}"; do
     (( i == 200 )) && break  # its neighbour was not read

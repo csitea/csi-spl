@@ -455,16 +455,17 @@ func (s *Server) loopSend(ctx context.Context, ls store.TopicLoopStore, l store.
 // (4.3 steps 1 and 4): the agent the event names, else the topic's own seat
 // (its newest non-role agent, SPL-8980), else the first agent the prompt
 // @-mentions that the checks pass (spec 187 section 14.1), else the topic's
-// newest agent announced now. The checks are a dispatch's, with the
+// newest agent announced now, an id used again (splitReused) last of all.
+// The checks are a dispatch's, with the
 // loop's author as the commanding member (box locks, channel pins,
 // announced, pinned).
 func (s *Server) loopTarget(ctx context.Context, l store.TopicLoop, ev loopEvent, envs [][]byte) (wuiSigning, bool) {
 	from := s.loopFrom(l)
 	c := &wuiConn{tenant: l.TenantID, from: from, member: l.SetBy}
-	agents := topicAgents(envs)
-	cands := append(append(ownSeats(agents), loopPromptAgents(l.Prompt)...), agents...) // SPL-8980, SPL-8814
-	if ev.agent != "" {
-		cands = [][2]string{{ev.agent, ev.box}}
+	cands := [][2]string{{ev.agent, ev.box}}
+	if ev.agent == "" {
+		same, reused := s.splitReused(ctx, l, topicAgents(envs), envs)                  // SPL-10045
+		cands = slices.Concat(ownSeats(same), loopPromptAgents(l.Prompt), same, reused) // SPL-8980, SPL-8814
 	}
 	for _, p := range cands {
 		probe := msg.Message{TaskID: l.TaskID, From: from, To: p[0], Kind: "task"}
@@ -477,6 +478,64 @@ func (s *Server) loopTarget(ctx context.Context, l store.TopicLoop, ev loopEvent
 		}
 	}
 	return wuiSigning{}, false
+}
+
+// loopIDReuseAfter is the box's quarantine of a retired agent id
+// (SPOOL_ID_QUARANTINE_H, next-agent-id.sh): sooner than this after an
+// agent's post, its id belongs to the same agent.
+const loopIDReuseAfter = 24 * time.Hour
+
+// splitReused splits agents, in order, into those that may be the agent that
+// posted in the topic and those whose id a new agent holds by now: the id
+// entered its box's roster (agent_seats.seated_at) loopIDReuseAfter or more
+// after its newest own post here (spec 187 section 14.1 step 2, SPL-10045).
+// seated_at alone cannot tell: it also moves when a seat stopped for over an
+// hour comes back (hubclient dropDead). A role id, an id with no own post or
+// no seated_at, and a failed read are judged the same agent.
+func (s *Server) splitReused(ctx context.Context, l store.TopicLoop, agents [][2]string, envs [][]byte) (same, reused [][2]string) {
+	boxes, err := s.o.Store.ViewBoxes(ctx, l.TenantID)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("task_id", l.TaskID).Msg("topic loop: seat times not read")
+		return agents, nil
+	}
+	seated := map[[2]string]time.Time{}
+	for _, b := range boxes {
+		for id, at := range b.SeatedAt {
+			seated[[2]string{id, b.BoxID}] = at
+		}
+	}
+	posted := lastOwnPosts(envs)
+	for _, p := range agents {
+		at, seatKnown := seated[p]
+		last, spoke := posted[p]
+		if seatKnown && spoke && !agentid.IsRoleSeat(p[0]) && at.Sub(last) >= loopIDReuseAfter {
+			reused = append(reused, p)
+		} else {
+			same = append(same, p)
+		}
+	}
+	return same, reused
+}
+
+// lastOwnPosts is when each (id, box) last posted in envs. A message TO an
+// agent is not its post: one wrong fire would vouch for the id's new holder.
+func lastOwnPosts(envs [][]byte) map[[2]string]time.Time {
+	out := map[[2]string]time.Time{}
+	for _, raw := range envs {
+		e, err := wire.ParseEnvelope(raw)
+		if err != nil {
+			continue
+		}
+		in, err := e.Inner()
+		if err != nil {
+			continue
+		}
+		k := [2]string{in.From, e.FromBox}
+		if ts, err := time.Parse(time.RFC3339, in.TS); err == nil && ts.After(out[k]) {
+			out[k] = ts
+		}
+	}
+	return out
 }
 
 // ownSeats are the topic's agents that hold no role seat (001-003), newest

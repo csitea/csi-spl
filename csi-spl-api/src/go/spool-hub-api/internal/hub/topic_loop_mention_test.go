@@ -91,3 +91,39 @@ func TestTopicLoopTimerFireStaysWithTopicSeat(t *testing.T) {
 		t.Fatalf("timer fire went to %s@%s, want the topic's own seat CLE-07@box-a", p.ToID, p.ToBox)
 	}
 }
+
+// SPL-10045 (spec 187 section 14.1 step 2): agent ids are used again. The prd
+// case: a new c-901, a lander that never spoke there, took the fires of three
+// topics an earlier c-901 had posted in; the prompt's c-001@<box> got none.
+// Runs on the real store: agent_seats (rdb 0107) under SPOOL_TEST_PG_DSN.
+//
+// RED CONTROL: make splitReused return agents, nil and "reused" fails: the
+// prompt goes to CLE-07.
+func TestTopicLoopStoreReusedAgentID(t *testing.T) {
+	const mention = "what are the top 3 actions - report to the @c-001@box-b."
+	for _, c := range []struct {
+		name, prompt string
+		seated       time.Duration // CLE-07 leaves box-a's roster and is back this long after its post
+		want         string
+	}{
+		{"reused", mention, 71 * time.Hour, "c-001"},
+		{"same seat back within the hour", mention, 50 * time.Minute, "CLE-07"},
+		{"reused, no mention: the fire still reaches somebody", "what are the top 3 actions?", 71 * time.Hour, "CLE-07"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRealLoopRig(t)
+			r.e.pin(r.tid, r.e.box(r.tid, "box-b", "c-001"))
+			for _, ids := range [][]string{nil, {"CLE-07"}} {
+				if err := r.st.SetRoster(context.Background(), r.tid, "box-a", ids, time.Now().Add(c.seated)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loop := r.addLoop(t, map[string]any{"prompt": c.prompt, "triggers": []string{store.LoopEveryHour}})
+			r.skew.Store(int64(61 * time.Minute))
+			r.e.srv.TopicLoopTickOnce(context.Background())
+			if l := r.loop(t, loop); l.Awaiting != c.want || l.FiresTotal != 1 {
+				t.Fatalf("on %T: %d fires, the last to %q, want 1 to %s", r.st, l.FiresTotal, l.Awaiting, c.want)
+			}
+		})
+	}
+}

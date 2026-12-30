@@ -1454,6 +1454,9 @@ The rule, in this order:
    (001-003 in any vendor letter, `agentid.IsRoleSeat`), such as an owner
    seat on its box. A prompt "report to the @c-001@<box>" then names whom
    that seat reports to, not who works the topic (SPL-8980, below).
+   An agent id is used again after its agent ends, so an id that entered its
+   box's roster (`agent_seats.seated_at`) 24 h or more after its newest own
+   post in the topic is a new agent, not the topic's seat (SPL-10045, below).
 3. Else the first agent
    the prompt @-mentions that passes the dispatch checks takes it, on the
    box its `@<box>` names (`@c-001@<box>` = c-001 on that box; no box = the one
@@ -1461,7 +1464,8 @@ The rule, in this order:
    (`store.MentionedIDBoxes`); a person or `ALL-0` is no target.
 4. Else, or when no mentioned agent passes (not announced on that box,
    announced on two boxes with no `@<box>`, a box lock), the topic's
-   newest announced agent takes it, as before.
+   newest announced agent takes it, as before; an id judged used again in
+   step 2 comes last here, so a fire is never dropped for it.
 
 Tests: `internal/hub/topic_loop_mention_test.go` (red on `origin/master`
 `3d94d7121`: the fire went to the topic's agent), `internal/store/flow_mentions_box_test.go`.
@@ -1478,3 +1482,14 @@ seats posting since 2026-12-15, so step 3 still serves them. Tests:
 `internal/hub/topic_loop_mention_test.go`
 `TestTopicLoopTimerFireStaysWithTopicSeat` (red on `origin/master`
 `83bd635f3`: the fire went to the mention, `c-001@box-b`).
+
+Step 2, ids used again, found on prd 2026-12-29 (SPL-10045): three fires went
+to a new `c-901` that had never posted in those topics; an earlier `c-901`
+had, three days before. The 24 h are the box's quarantine of a retired id
+(`SPOOL_ID_QUARANTINE_H`). No seat time, no own post or a role id: kept as the
+topic's agent. What this leaves wrong: a seat that was out for over 60 min
+(the box then drops it from its roster) and whose last post in the topic is
+24 h or more older than its return loses the fires until it posts there again.
+The exact fix, the agent's spawn time sent by the box, is not built. Tests:
+`internal/hub/topic_loop_mention_test.go` `TestTopicLoopStoreReusedAgentID`,
+`internal/hub/topic_loop_reused_id_test.go`.

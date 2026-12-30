@@ -119,8 +119,8 @@ clear_ok() { # <rows gone> <needle>: committed, exactly these many rows less
 }
 dry_ok() { clear_ok 0 "first 2026-11-01T00:00:00Z, last 2026-12-01T11:00:00Z" && same && grep -q "error.log code=$FP: 1 up to the fix ($FIX, SPL-7)" "$T/out" && [[ ! -e "$T/state/events-clear" ]]; }
 refused_ok() { (( rc != 0 )) && same && grep -q "SPL-7 is 'wip', not done" "$T/out" && ! grep -q REACHED-CLOUD "$T/out"; }
-type_ok() { clear_ok 1 "OK removed 1" && ! rows | grep -q "$FP" && [[ "$(q -c "SELECT level, actor, message, origin_ref FROM system_events WHERE kind = 'log.deleted'")" == "info|do_spl_events_clear|1 row deleted|SPL-7" ]]; }
-time_ok() { clear_ok 3 "WARN 1 later than the fix: SPL-7 did not stop it" && grep -q "also in system_events: 1, not touched" "$T/out" && rows | grep '^w' | grep -q "T13:00:00"; }
+type_ok() { clear_ok 1 "OK removed 1" && ! grep -q "$FP" <<<"$(rows)" && [[ "$(q -c "SELECT level, actor, message, origin_ref FROM system_events WHERE kind = 'log.deleted'")" == "info|do_spl_events_clear|1 row deleted|SPL-7" ]]; }
+time_ok() { clear_ok 3 "WARN 1 later than the fix: SPL-7 did not stop it" && grep -q "also in system_events: 1, not touched" "$T/out" && grep -q "^w.*T13:00:00" <<<"$(rows)"; }
 undo_ok() { (( rc == 0 )) && same && grep -q "OK put back 1 " "$T/out"; }
 backup() { ls "$T"/state/events-clear/*.undo.tsv; }
 

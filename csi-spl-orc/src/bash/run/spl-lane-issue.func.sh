@@ -573,8 +573,11 @@ spl_lane_issue_place() {
 # topic in the tenant, an ambiguous short id), one WARN line names the brief
 # and the create runs once more on the tenant's default discussion: a
 # placement never fails on the link (c-002, dispatch-fcf09921 msg c5c7d032).
+# A workspace issue the hub refuses for its missing epic (issue_attrs_required,
+# spec 135 section 12.5) is filed once more under that workspace's oldest open
+# epic, with one WARN line; the fleet's own workspace gets no such retry.
 spl_lane_issue_file() {
-  local out key rc=0 def err
+  local out key rc=0 def err epic
   local -a lab=() ep=() names=()
   local n cls
   [[ "${LANE_ISSUE_ANSWER:-0}" == 1 ]] && names+=(answer)
@@ -590,6 +593,10 @@ spl_lane_issue_file() {
   if (( rc != 0 )) && [[ -n "${SLI_WS:-}" && ${#ep[@]} -gt 0 ]] && grep -q unknown_parent "$err"; then
     do_log "WARN brief ${4:-<none>}: epic $SLI_EPIC is no epic of workspace $SLI_WS (unknown_parent): the issue is filed without one" >&2
     ep=(); rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" "${SLI_ATTRS[@]}" --status "$1" "${lab[@]}" 2>"$err")" || rc=$?
+  fi
+  if (( rc != 0 )) && [[ -n "${SLI_WS:-}" ]] && grep -qE 'issue_attrs_required.*missing: ([^.]*; )?epic[;.]' "$err" && epic="$(spl_lane_issue_oldest_epic)"; then
+    do_log "WARN brief ${4:-<none>}: workspace $SLI_WS files no issue without an epic: the issue goes under its oldest open epic $epic (SPL-9355)" >&2
+    ep=(--epic "$epic"); rc=0; out="$(spl_lane_issue_assign create --title "$2" --description-file "$3" "${SLI_ATTRS[@]}" --status "$1" "${lab[@]}" "${ep[@]}" 2>"$err")" || rc=$?
   fi
   def="$(spl_lane_issue_default_topic)"
   if (( rc != 0 )) && [[ "$(cat "$err")" =~ (discussion_required|unknown_discussion|ambiguous_discussion) ]] &&
@@ -610,6 +617,18 @@ ds = [d.get("task_id", "") for d in r.get("discussions") or [] if isinstance(d, 
 print(r.get("key", "") + "\t" + (ds[0] if ds else ""))' 2>/dev/null)" || rc=$?
   [[ $rc -eq 0 && "${key%%$'\t'*}" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL the hub filed no key for $id: $out" >&2; return 1; }
   printf '%s\n' "$key"
+}
+
+# spl_lane_issue_oldest_epic -> the key of the oldest open epic or feature of
+# the workspace (the hub's own "open": live, not done, not diss; the same age:
+# the lower number); rc 1 when it has none or the read fails.
+spl_lane_issue_oldest_epic() {
+  declare -F spl_issue_list_fetch >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-issue-list.func.sh"
+  RUN_STDOUT_IS_DATA=1 spl_issue_list_fetch --kind epic,feature --status eval,todo,wip,blocked,onhold,qas --limit 100 | python3 -c 'import json, sys
+j = [l for l in sys.stdin.read().splitlines() if l.startswith("{")]
+r = json.loads(j[-1])["result"]
+es = [((e.get("created_at") or "").rstrip("Z"), int(e["key"].rsplit("-", 1)[1]), e["key"]) for e in r.get("issues") or []]
+print(min(es)[2]) if es else sys.exit(1)' 2>/dev/null
 }
 
 # spl_lane_issue_attrs BRIEF TOPIC TITLE: sets SLI_ATTRS, the create flags of

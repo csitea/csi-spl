@@ -76,6 +76,11 @@ spl_desk_issue_run() {
   fi
   if [[ "${ROSTER:-1}" == 0 && " $* " == *" --assignee c-123 "* ]]; then echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee"; return 1; fi
   [[ "$1" == link && "${LINK_FAIL:-0}" == 1 ]] && { echo "FATAL spool issue link as c-002: hub refused: unknown_discussion"; return 1; }
+  # GHOST: an epic the workspace does not have; NEED_EPIC: the refusal of spec 135 12.5, as the CLI prints it
+  if [[ "$1" == create && -n "${GHOST:-}" && " $* " == *" --epic $GHOST "* ]]; then echo "FATAL spool issue create as $DESK_AGENT: hub refused: unknown_parent"; return 1; fi
+  if [[ "$1" == create && -n "${NEED_EPIC:-}" && ( " $* " != *" --epic "* || "$NEED_EPIC" == always ) ]]; then
+    echo "FATAL spool issue create as $DESK_AGENT: spool: hub refused: issue_attrs_required (a new issue needs every required attribute; missing: ${MISSING:-epic}. Send each in its own field (attr_context))"; return 1
+  fi
   if [[ "$1" == create && "${REFUSE_TOPIC:-0}" == 1 ]]; then
     local j; for ((j = 1; j <= $#; j++)); do [[ "${!j}" == --description-file ]] && { j=$((j + 1)); break; }; done
     [[ "$(sed -n 2p "${!j}")" == /t/8af34b9c-d2e7-e4e9-65b1-9b765c75ca9d ]] || { echo "FATAL spool issue create as c-002: hub refused: unknown_discussion"; return 1; }
@@ -1193,6 +1198,40 @@ run AGENT_ID=c-321 BRIEF="$T/ws-nows.md" DRY_RUN=0
 printf 'Epic: ACME-1\n' >>"$T/ws-brief.md"
 run AGENT_ID=c-321 BRIEF="$T/ws-brief.md" DRY_RUN=0
 grep -q '^create|.*|--epic|ACME-1|' "$T/calls.log" && pass "workspace: the brief's Epic: line is its epic there" || fail "ws epic: $(cat "$T/calls.log")"
+# SPL-9355 (spec 135 12.5): the hub refuses the workspace issue for its missing
+# epic: filed once more under that workspace's oldest open epic, one WARN.
+sed '/^Epic:/d; /^Issue:/d' "$T/ws-brief.md" >"$T/ws-need.md"
+WS_EPICS='{"op": "list", "result": {"issues": [{"key": "ACME-9", "created_at": "2026-12-02T08:00:00Z"}, {"key": "ACME-12", "created_at": "2026-12-01T08:00:00Z"}, {"key": "ACME-7", "created_at": "2026-12-01T08:00:00Z"}, {"key": "ACME-3", "created_at": "2026-12-01T08:00:00.5Z"}]}}'
+need() {  # VAR=value...: place a fresh c-322 on the brief with no epic
+  rm -rf "$S/c-322"; mkdir -p "$S/c-322/lifetime"
+  run AGENT_ID=c-322 BRIEF="$T/ws-need.md" NEED_EPIC=1 EPICS="$WS_EPICS" DRY_RUN=0 "$@"
+}
+creates() { grep -c '^create|' "$T/calls.log"; }
+under7() {  # LABEL CREATES: filed under ACME-7 with one WARN, after CREATES calls
+  [[ $rc -eq 0 && "$(creates)" == "$2" && "$(cat "$S/c-322/lifetime/issue" 2>/dev/null)" == SPL-42 ]] &&
+    [[ "$(grep '^create|' "$T/calls.log" | tail -1)" == *'|--epic|ACME-7|'* ]] && [[ "$(grep -c 'WARN .*its oldest open epic ACME-7' "$T/o")" == 1 ]] &&
+    pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+}
+need; under7 "workspace: refused for its epic: filed under the oldest open one (same age: the lower number), one WARN" 2
+grep -qx 'list|--kind|epic,feature|--status|eval,todo,wip,blocked,onhold,qas|--limit|100|' "$T/calls.log" && [[ "$(sort -u "$T/calls.log.tenant")" == "acme dev" ]] &&
+  pass "... after one read of that workspace's open epics" || fail "ws epic read: $(cat "$T/calls.log")"
+need LANE_ISSUE_EPIC=ACME-99 GHOST=ACME-99; under7 "workspace: an epic it does not have, then refused for none: the oldest open one" 3
+need REFUSE_TOPIC=1 LANE_ISSUE_TOPIC=0a1b2c3d
+[[ "$(creates)" == 3 && "$(grep '^create|' "$T/calls.log" | tail -1)" == *'|--epic|ACME-7|'* ]] && grep -q 'did not resolve in acme (unknown_discussion)' "$T/o" &&
+  pass "workspace: the retry for an unresolved discussion still runs after it, under the same epic" || fail "ws epic + topic (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+stays() {  # LABEL CREATES: FATAL with the hub's text, nothing recorded
+  [[ $rc -ne 0 && "$(creates)" == "$2" && ! -e "$S/c-322/lifetime/issue" ]] && grep -q 'FATAL .*issue_attrs_required (.*missing: ' "$T/o" &&
+    pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+}
+need EPICS='{"op": "list", "result": {"issues": []}}'; stays "workspace: no open epic: FATAL with the hub's text, one create" 1
+need NEED_EPIC=always; stays "workspace: refused again: FATAL, no third create" 2
+need MISSING='Context / Why; discussions'; stays "workspace: refused, the epic not named: no retry" 1
+rm -rf "$S/c-322"; mkdir -p "$S/c-322/lifetime"
+run AGENT_ID=c-322 BRIEF="$T/brief.md" NEED_EPIC=always EPICS="$WS_EPICS" DRY_RUN=0
+stays "the fleet's own workspace: refused for its epic: no retry" 1
+! grep -q '^list|' "$T/calls.log" && pass "... and no read of its epics" || fail "own ws read: $(cat "$T/calls.log")"
+run AGENT_ID=c-322 BRIEF="$T/ws-need.md" NEED_EPIC=1 EPICS="$WS_EPICS"
+[[ $rc -eq 0 && ! -s "$T/calls.log" ]] && pass "workspace, dry run: asks the hub nothing" || fail "ws dry (rc=$rc): $(cat "$T/calls.log" "$T/o")"
 sed 's/^Workspace: acme/Workspace: zed/' "$T/ws-brief.md" >"$T/ws-zed.md"
 run AGENT_ID=c-321 BRIEF="$T/ws-zed.md" DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing filed: lane c-321 works in workspace zed, which has no row in the box map' "$T/o" &&

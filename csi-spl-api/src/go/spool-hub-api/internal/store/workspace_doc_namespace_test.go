@@ -395,11 +395,11 @@ func TestWorkspaceDocNamespaceOps(t *testing.T) {
 	if hs, err := pg.DocList(ctx, tenant, "", 50); err != nil || len(hs) != 2 {
 		t.Errorf("DocList: %d documents, %v; want 2 (both namespaces)", len(hs), err)
 	}
-	if sql, args := searchDocsSQL(tenant, SearchQuery{Q: mustParse(t, "x"), Limit: 5}, false, teamInt.ID); !strings.Contains(sql, "d.namespace_id = ANY(") ||
+	if sql, args := searchDocsSQL(tenant, "", SearchQuery{Q: mustParse(t, "x"), Limit: 5}, false, teamInt.ID); !strings.Contains(sql, "d.namespace_id = ANY(") ||
 		!slices.ContainsFunc(args, func(a any) bool { v, ok := a.([]string); return ok && slices.Equal(v, []string{teamInt.ID}) }) {
 		t.Errorf("searchDocsSQL with a namespace: no namespace filter in %q", sql)
 	}
-	if sql, _ := searchDocsSQL(tenant, SearchQuery{Q: mustParse(t, "x"), Limit: 5}, false); strings.Contains(sql, "namespace_id") {
+	if sql, _ := searchDocsSQL(tenant, "", SearchQuery{Q: mustParse(t, "x"), Limit: 5}, false); strings.Contains(sql, "d.namespace_id = ANY(") {
 		t.Errorf("searchDocsSQL without namespaces filters them: %q", sql)
 	}
 

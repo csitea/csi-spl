@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/search"
 )
 
@@ -181,7 +182,7 @@ func TestSearchDocsWithoutStoredEntries(t *testing.T) {
 	if got := docHits(t, pg, ta, "ttl"+w, 10); !slices.Equal(got, []string{doc + ":" + root}) {
 		t.Fatalf("computed entries: title = %v", got)
 	}
-	sql, _ := searchDocsSQL(ta, SearchQuery{Q: mustParse(t, w), Limit: 2}, false)
+	sql, _ := searchDocsSQL(ta, "", SearchQuery{Q: mustParse(t, w), Limit: 2}, false)
 	if strings.Contains(sql, "search_tsv") {
 		t.Fatalf("the pre-0227 statement reads search_tsv: %s", sql)
 	}
@@ -209,7 +210,7 @@ func TestSearchDocsTenantPin(t *testing.T) {
 	ta := newTenant(t, pg)
 	w := "zq" + strings.ReplaceAll(uuid4()[:8], "-", "")
 	docS, _, itemS := docSeed(t, pg, SystemTenant, "Repo guide", "Overview", "the "+w+" repo text")
-	sql, args := searchDocsSQL(ta, SearchQuery{Q: mustParse(t, w), Limit: 10}, true)
+	sql, args := searchDocsSQL(ta, "", SearchQuery{Q: mustParse(t, w), Limit: 10}, true)
 	planted := strings.Replace(sql, "WHERE i.tenant_id = $1 AND d.tenant_id = $1 AND", "WHERE $1::text IS NOT NULL AND", 1)
 	if planted == sql {
 		t.Fatal("the plant did not apply: the statement's tenant pin moved")
@@ -218,7 +219,7 @@ func TestSearchDocsTenantPin(t *testing.T) {
 		var out []string
 		err := pg.queryTenant(context.Background(), ta, stmt, args, func(r pgx.Rows) error {
 			var row SearchDocRow
-			if err := r.Scan(&row.DocID, &row.ItemID, &row.Top, &row.DocTitle, &row.Title, &row.Body, &row.UpdatedAt); err != nil {
+			if err := r.Scan(&row.DocID, &row.ItemID, &row.Lang, &row.Top, &row.DocTitle, &row.Title, &row.Body, &row.UpdatedAt); err != nil {
 				return err
 			}
 			out = append(out, row.DocID+":"+row.ItemID)
@@ -235,6 +236,130 @@ func TestSearchDocsTenantPin(t *testing.T) {
 	if got := ids(sql); len(got) != 0 {
 		t.Fatalf("with the pin, tenant %s reads %v", ta, got)
 	}
+}
+
+// trText makes the lang translation of src in state: title on its document,
+// body on the section rendering item. It returns the translation's document.
+func trText(t *testing.T, pg *Postgres, tenant, src, item, lang, state, title, body string) string {
+	t.Helper()
+	tr, err := pg.DocTranslationCreate(context.Background(), tenant, DocTranslationNew{Source: src, Lang: lang, MadeBy: "gct", Actor: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trExec(t, pg, tenant, `UPDATE workspace_doc SET title = $2 WHERE id = $1`, tr.DocID, title)
+	trExec(t, pg, tenant, `UPDATE workspace_doc_item SET body = $3 WHERE doc_id = $1 AND attrs->>'translation_of' = $2`, tr.DocID, item, body)
+	trExec(t, pg, tenant, `UPDATE workspace_doc_translation SET state = $2 WHERE doc_id = $1`, tr.DocID, state)
+	return tr.DocID
+}
+
+// trHits is SearchDocs of q for viewer reading in lang, as "doc:item:lang".
+func trHits(t *testing.T, pg *Postgres, tenant, viewer, lang, q string) []string {
+	t.Helper()
+	rows, err := pg.SearchDocs(WithDocSearchLang(context.Background(), lang), tenant,
+		SearchQuery{Q: mustParse(t, q), Now: time.Now(), Viewer: viewer, Limit: 10, Budget: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("%q: %v", q, err)
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.DocID + ":" + r.ItemID + ":" + r.Lang
+	}
+	return out
+}
+
+// Spec 202 section 8 (row L3, SPL-7156): a match in a translation is a hit on
+// its source, matches in several languages are one, and only what the viewer
+// may read is searched.
+func TestSearchDocsTranslations(t *testing.T) {
+	pg := pgOnly(t)
+	ctx := context.Background()
+	ta := newTenant(t, pg)
+	w := "zq" + strings.ReplaceAll(uuid4()[:8], "-", "") // in every language; a language's own word is <code>+w
+	editor, reader := seatMember(t, pg, ta, rbac.Admin), seatMember(t, pg, ta, rbac.Developer)
+	// the workspace took docs.write from its developers
+	if err := pg.SetRoleCells(ctx, ta, editor, []RoleCell{{Role: rbac.Developer, Action: rbac.DocsWrite, Granted: new(bool)}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	src, root, item := docSeed(t, pg, ta, "Guide", "Steps", "the "+w+" keys")
+	trExec(t, pg, ta, `UPDATE tenants SET doc_locales = '{fi,sv,et}' WHERE tenant_id = $1`, ta)
+	trText(t, pg, ta, src, item, "fi", "published", "Opas ttl"+w, w+" fi"+w)
+	trText(t, pg, ta, src, item, "sv", "published", "Handbok", w+" sv"+w)
+	trText(t, pg, ta, src, item, "et", "draft", "Juhend", w+" et"+w)
+	hit := func(lang string) []string { return []string{src + ":" + item + ":" + lang} }
+	none := []string{}
+	check := func(what, viewer, lang, q string, want []string) {
+		t.Helper()
+		if got := trHits(t, pg, ta, viewer, lang, q); !slices.Equal(got, want) {
+			t.Errorf("%s: %q read in %q = %v, want %v", what, q, lang, got, want)
+		}
+	}
+	check("a Finnish-only word", reader, "", "fi"+w, hit("fi"))
+	check("a title only", reader, "", "ttl"+w, []string{src + ":" + root + ":fi"})
+	check("fold, no reading language: the source's", reader, "", w, hit("en"))
+	check("fold, the reading language first", reader, "sv", w, hit("sv"))
+	check("fold, a reading language with no hit", reader, "et", w, hit("en"))
+	check("fold, neither: one of them", reader, "", w+" -keys", hit("fi"))
+	check("a draft, a reader", reader, "et", "et"+w, none)
+	check("a draft, an editor", editor, "et", "et"+w, hit("et"))
+	check("a draft, no member", "HUM-0", "et", "et"+w, none)
+
+	// the page is cut after the fold: doc2 is the newest, then src's sv, fi and
+	// en matches; read in fi, one row a page is doc2, src in fi, the end
+	doc2, _, item2 := docSeed(t, pg, ta, "Other", "Steps", "the "+w+" keys")
+	var last SearchDocRow
+	for i, want := range []string{doc2 + ":" + item2 + ":en", hit("fi")[0], ""} {
+		rows, err := pg.SearchDocs(WithDocSearchLang(ctx, "fi"), ta, SearchQuery{Q: mustParse(t, w), Now: time.Now(),
+			Viewer: reader, Limit: 1, Budget: 5 * time.Second, AfterAt: last.UpdatedAt, AfterID: last.ItemID})
+		got := ""
+		if len(rows) == 1 {
+			last = rows[0]
+			got = last.DocID + ":" + last.ItemID + ":" + last.Lang
+		}
+		if err != nil || got != want {
+			t.Errorf("page %d = %q %v, want %q", i+1, got, err, want)
+		}
+	}
+
+	trExec(t, pg, ta, `UPDATE tenants SET doc_locales = '{sv,et}' WHERE tenant_id = $1`, ta)
+	check("fi turned off", editor, "fi", "fi"+w, none)
+	trExec(t, pg, ta, `UPDATE tenants SET doc_locales = '{}' WHERE tenant_id = $1`, ta)
+	check("no language on", editor, "sv", "sv"+w, none)
+	trExec(t, pg, ta, `UPDATE tenants SET doc_locales = '{fi,sv,et}' WHERE tenant_id = $1`, ta)
+
+	// the right to read is the source's: the doc ACL, then the namespace's readers
+	trExec(t, pg, ta, `INSERT INTO workspace_doc_acl (tenant_id, node_id, subject, action, effect)
+		SELECT tenant_id, id, 'role:developer', 'read', 'deny' FROM workspace_doc_node WHERE doc_id = $1`, src)
+	check("denied by role", reader, "", "fi"+w, none)
+	check("denied to another role", editor, "", "fi"+w, hit("fi"))
+	trExec(t, pg, ta, `DELETE FROM workspace_doc_acl WHERE tenant_id = $1`, ta)
+	trExec(t, pg, ta, `UPDATE workspace_doc_namespace SET rules = '{"readers":{"mode":"allowlist","subjects":["role:admin"]}}' WHERE tenant_id = $1`, ta)
+	check("outside the readers", reader, "", "fi"+w, none)
+	check("among the readers", editor, "", "fi"+w, hit("fi"))
+	trExec(t, pg, ta, `UPDATE workspace_doc_namespace SET rules = '{}' WHERE tenant_id = $1`, ta)
+
+	// a draft of a /prompts/sys document is left out for everyone
+	trExec(t, pg, ta, `UPDATE workspace_doc_translation SET state = 'draft' WHERE lang = 'fi' AND source_doc_id = $1`, src)
+	check("a draft before the move", editor, "", "fi"+w, hit("fi"))
+	dir, node := "", ""
+	for _, name := range []string{"Prompts", "sys"} {
+		var err error
+		if dir, err = pg.DocFolderCreate(ctx, ta, DocFolder{Parent: dir, Name: name, Actor: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pg.queryRowTenant(ctx, ta, `SELECT id::text FROM workspace_doc_node WHERE doc_id = $1`, []any{src}, &node); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.DocNodeMove(ctx, ta, node, dir); err != nil {
+		t.Fatal(err)
+	}
+	check("a prompt document's draft", editor, "", "fi"+w, none)
+	check("a prompt document's published text", reader, "", "sv"+w, hit("sv"))
+
+	if _, err := pg.DocDelete(ctx, ta, src, 0); err != nil {
+		t.Fatal(err)
+	}
+	check("a deleted source", editor, "", "sv"+w, none)
 }
 
 // rdb 0227 is the backfill: rows written before the column existed get their

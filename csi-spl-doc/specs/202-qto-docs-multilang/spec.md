@@ -590,3 +590,17 @@ Q1 and Q2 are 9014384f's two questions, verbatim, with the keys it used.
     left out, it is the caller's kind. `{confirm: false}` clears a confirm:
     row T1 sends it after a machine pass changed the text.
   - An image or asset the translation does not hold is served from its source.
+- Row L3 built (2026-12-30, c-226, SPL-7156): `search_docs_postgres.go`. A
+  match in a translation is a hit on its source document and source section,
+  with `Lang`. What a later row needs to know:
+  - Matches of one source in several languages keep one language: the reading
+    language, else the source's, else the first by code. Several sections
+    matching in that language stay several hits, as in an untranslated
+    document.
+  - The store reads the viewer's roles and `docs.write` itself, so drafts,
+    turned-off languages and a source the viewer may not read are closed with
+    no hub change. A draft of a `/prompts/sys` document is found by nobody.
+  - Not built, `internal/hub/search.go` is in no row: the hub has to pass the
+    reading language (`store.WithDocSearchLang`) and put `lang` on the docs
+    hit. Until then the source's language is preferred and the wire has no
+    `lang`; row W1's link needs it.

@@ -376,7 +376,8 @@ spl_asks_fallback_body() {  # HOLDER DUE N
 
 # e1. The asks the fallback left unanswered: open ASKS_ALERT_MIN after the
 # fallback (escalated_at, on the hub's clock: created_at + age_s), or open
-# ASKS_OWNER_MIN with no fallback seat at all. ONE alert while any is.
+# ASKS_OWNER_MIN with no fallback seat at all. ONE alert while any is. Never an
+# ask's text: people from outside read #alerts (SPL-10221); the id finds it.
 spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
   local holder="$1" stuck n=0 text="" none=false
   [[ -z "$3" ]] && none=true
@@ -390,7 +391,7 @@ spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
     text="$(jq -r --arg h "$holder" --arg who "$(spl_asks_alert_who)" --argjson none "$none" --arg m "${ASKS_ALERT_MIN:-${ASKS_OWNER_MIN:-60}}" --arg seats "$(spl_role_seat 1)/$(spl_role_seat 2)/$(spl_role_seat 3)" '
       (sort_by(-.age_s) | .[0]) as $o |
       "**ALERT**\($who): \(length) ask(s) to the orchestrator \(if $none then "and no DO seat besides \($h) to fall back to" else "unanswered by every DO seat \($m)+ min after the fallback" end). "
-      + "Oldest \($o.ask_id[0:8]) from \($o.from), \($o.age_s / 60 | floor) min: \($o.summary // "" | .[0:100]). "
+      + "Oldest \($o.ask_id[0:8]) from \($o.from), \($o.age_s / 60 | floor) min. "
       + "Blocks: \([.[].from | split("@")[0]] | unique | join(", ")). "
       + "Do: wake a DO seat (\($seats)), or take it: `ASK_ID=\($o.ask_id[0:8]) ./run -a do_spl_ask_ack`."' <<<"$stuck" | tr -d '\n')"
   fi

@@ -663,6 +663,22 @@ if [[ "$(alerts sq post)" -eq 1 && "$(alerts sq clear)" -eq 1 && "$(jq -r .msg <
   pass "R3: acked by a DO seat -> the alert edits its own post to 'Cleared, nothing to do' (no @mention), ONCE; no new post, no resolved reply"
 else fail "R3 clear: $(cat "$T/sq/alert.log") / $out / $out2"; fi
 
+# SPL-10221: people from outside read #alerts, so its line holds no request's
+# text; the message to the seats still does. Two asks, one without a text; with
+# a fallback seat and with none.
+AT="made-up text of a planted ask"
+arows="$(jq -nc --arg t "$AT" '[{state: "open", ask_id: "e1e1e1e1-1", kind: "task", from: "c-921@sat", age_s: 9000, created_at: "2026-01-01T00:00:00Z", escalated_at: "2026-01-01T00:10:00Z", topic: "x", summary: $t},
+  {state: "open", ask_id: "e2e2e2e2-2", kind: "task", from: "c-922@sat", age_s: 8000, created_at: "2026-01-01T00:00:00Z", escalated_at: "2026-01-01T00:10:00Z", topic: "x"}]')"
+for seat in c-002@east ""; do
+  al="$(on sq 'spl_asks_alert() { printf "%s" "$3"; }; spl_asks_fallback_alert c-001@sat "$AROWS" "$SEAT"' AROWS="$arows" SEAT="$seat" ASKS_OWNER_MIN=60 ASKS_ALERT_MIN=60)"
+  [[ "$al" == "**ALERT**: 2 ask(s) to the orchestrator "*" Oldest e1e1e1e1 from c-921@sat, 150 min. Blocks: c-921, c-922. Do: "*"ASK_ID=e1e1e1e1 ./run -a do_spl_ask_ack"* && "$al" != *"$AT"* ]] &&
+    pass "SPL-10221: the alert (fallback seat: ${seat:-none}) names the id, sender and minutes, never the ask's text" || fail "SPL-10221 alert (seat ${seat:-none}): $al"
+done
+al="$(on sq 'spl_asks_alert() { printf "%s" "$3"; }; spl_asks_fallback_alert c-001@sat "$AROWS" ""' AROWS="$(jq -c '.[1:]' <<<"$arows")" ASKS_OWNER_MIN=60)"
+[[ "$al" == *"Oldest e2e2e2e2 from c-922@sat, 133 min. Blocks: c-922."* ]] && pass "SPL-10221: an ask with no text alerts the same way" || fail "SPL-10221 no text: $al"
+out="$(on sq 'spl_asks_fallback_body c-001@sat "$AROWS" 2' AROWS="$arows")"
+[[ "$out" == *"e1e1e1e1"*"$AT"* ]] && pass "SPL-10221: CONTROL the message to the seats keeps the text" || fail "SPL-10221 seats: $out"
+
 # R2: no live orchestrator on ANY box. Only the dispatch holder's machine says
 # it, from the lease loop's fleet.orch.age "<holder> <silent s> <epoch>"
 pctick() { on pc do_spl_asks_tick ASKS_FLEET=main ASKS_HOLDER=c-001@sat ASKS_ORCH_STALE=600 ASKS_OWNER=HUM-10; }

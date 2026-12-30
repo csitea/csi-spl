@@ -1873,25 +1873,34 @@ spl_spawn_place_seat_what() {  # PLACEMENT [POST]
 # no data-rule marker, t1 the one workspace it names (its Channel: and
 # Workspace: lines, spl_brief_workspaces, and the word before and the bracket
 # after every id or key), only SPL- keys on its Issue: and Epic: lines.
-# Anything else, an unreadable brief too, is private.
+# Anything else is private: an unreadable brief too, and a helper, its source file
+# or a grep that is missing or fails (a grep's "no match", rc 1, is an answer).
 spl_spawn_place_brief_private() {  # BRIEF
-  local kinds ids named id='([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|SPL-[0-9]+)'
+  local kinds bad named id='([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|SPL-[0-9]+)'
   [[ -n "${1:-}" && -r "$1" ]] || return 0
-  declare -F spl_brief_workspaces >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-limits.func.sh"
+  declare -F spl_brief_workspaces >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-limits.func.sh" || return 0
   kinds="$(grep -iE '^[-*_ ]*Kind[*_ ]*:' "$1")" || return 0
-  ! grep -qiE ':[*_` ]*secret' <<<"$kinds" || return 0
-  [[ -z "$(spl_spawn_place_data_rule "$1" "")" ]] || return 0
-  ! grep -iE '^[*]{0,2}(Channel|Workspace)[*]{0,2}:' "$1" | grep -vE ':[*` ]*t1([^A-Za-z0-9-]|$)' >/dev/null || return 0
-  ids="$(grep -E '^[*]{0,2}(Issue|Epic)[*]{0,2}:' "$1")"
-  ! grep -oE '\b[A-Z][A-Z0-9]*-[0-9]+\b' <<<"$ids" | grep -v '^SPL-' >/dev/null || return 0
+  bad="$(
+    set -o pipefail
+    spl_spawn_place_grep -iE ':[*_` ]*secret' <<<"$kinds" || exit 1
+    spl_spawn_place_data_rule "$1" "" || exit 1
+    spl_spawn_place_grep -iE '^[*]{0,2}(Channel|Workspace)[*]{0,2}:' "$1" | spl_spawn_place_grep -vE ':[*` ]*t1([^A-Za-z0-9-]|$)' || exit 1
+    spl_spawn_place_grep -E '^[*]{0,2}(Issue|Epic)[*]{0,2}:' "$1" | spl_spawn_place_grep -oE '\b[A-Z][A-Z0-9]*-[0-9]+\b' | spl_spawn_place_grep -v '^SPL-'
+  )" || return 0
+  [[ -z "$bad" ]] || return 0
   named="$(
-    spl_brief_workspaces "$1"
-    ids="$(grep -E '^[*]{0,2}(Topic|Discussion|Ask-Topic|Issue|Epic)[*]{0,2}:' "$1")"
-    grep -oE "[a-z0-9-]+[[:space:]]+\`?$id" <<<"$ids" | sed -E 's/[[:space:]].*//'
-    grep -oE "$id\`?[[:space:]]+\((owner[[:space:]]+[A-Za-z0-9-]+,[[:space:]]+)?((prd|dev)[[:space:]]+)?[a-z0-9][a-z0-9-]*" <<<"$ids" | sed -E 's/.*[( ]//'
-  )"
+    # under pipefail its rc is its last line's match: 1 on an ordinary brief
+    set +o pipefail; spl_brief_workspaces "$1" || exit 1
+    set -o pipefail
+    ids="$(spl_spawn_place_grep -E '^[*]{0,2}(Topic|Discussion|Ask-Topic|Issue|Epic)[*]{0,2}:' "$1")" || exit 1
+    spl_spawn_place_grep -oE "[a-z0-9-]+[[:space:]]+\`?$id" <<<"$ids" | sed -E 's/[[:space:]].*//' || exit 1
+    spl_spawn_place_grep -oE "$id\`?[[:space:]]+\((owner[[:space:]]+[A-Za-z0-9-]+,[[:space:]]+)?((prd|dev)[[:space:]]+)?[a-z0-9][a-z0-9-]*" <<<"$ids" | sed -E 's/.*[( ]//'
+  )" || return 0
   [[ "$(sort -u <<<"$named")" != t1 ]]
 }
+
+# grep, but "no match" (rc 1) is rc 0: any other rc is a grep that failed.
+spl_spawn_place_grep() { grep "$@" || (( $? == 1 )); }
 
 # 2a. The alarm times (SPL-9930, spec 157 4.2a part 1), minutes, from cnf
 # env.box.seat_alarm into SPAWN_PLACE_ALARM_MIN[<key>]; the defaults are here

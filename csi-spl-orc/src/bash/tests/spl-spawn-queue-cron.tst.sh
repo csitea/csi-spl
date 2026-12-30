@@ -873,6 +873,36 @@ private|Kind: tests\nTopic: $U (t1; context only) and $U (acme; the order)
 EOF
 [[ "$(on pc 'spl_spawn_place_brief_private "'"$T/none.md"'" && echo private || echo shown' 2>&1 | tail -1)" == private ]] &&
   pass "40n. private: a brief that cannot be read" || fail "40n. an unreadable brief is shown"
+# ... and a helper or a grep that fails never reads as public (the review of round 1):
+# "<private|shown>|<what runs before the call>", on a brief that is shown when all works
+printf '# Lane brief: x\nKind: tests\nWorkspace: t1\nTopic: %s (t1; context only)\nDiscussion: %s\nIssue: SPL-1\nEpic: SPL-2\n' "$U" "$U" >"$T/priv.md"
+printf '# Lane brief: x\nKind: tests\nWorkspace: t1\nIssue: SPL-1\n' >"$T/noepic.md"; : >"$T/empty.md"
+judge() {  # WANT BRIEF SETUP
+  local got; got="$(on pc "$3"'; spl_spawn_place_brief_private "'"$T/$2.md"'" && echo private || echo shown' 2>&1 | tail -1)"
+  [[ "$got" == "$1" ]] && pass "40n. $1: $2.md, $3" || fail "40n. want $1, got $got: $2.md, $3"
+}
+judge shown priv "set -o pipefail"; judge shown priv "set +o pipefail"; judge shown noepic "set -o pipefail"; judge private empty "set -o pipefail"
+for h in spl_spawn_place_data_rule spl_brief_workspaces; do
+  judge private priv "$h() { return 1; }"; judge private priv "$h() { echo t1; return 1; }"
+done
+judge private priv "unset -f spl_spawn_place_data_rule"
+judge private priv "unset -f spl_brief_workspaces; source() { return 0; }"
+judge private priv "unset -f spl_brief_workspaces; PROJ_PATH=$T/none"
+# each grep of the function in turn ends with rc 2, found by a part of its pattern
+while IFS= read -r rx; do
+  judge private priv "RX='$rx'; "'grep() { [[ "${FUNCNAME[1]}" != spl_spawn_place_@(brief_private|grep) || "$*" != *"$RX"* ]] || return 2; command grep "$@"; }'
+done <<'EOF'
+Kind[
+]*secret
+(Channel|Workspace)
+]*t1(
+}(Issue|Epic)
+\b[A-Z]
+^SPL-
+(Topic|
+[a-z0-9-]+[[:space:]]+
+[[:space:]]+\((owner
+EOF
 seat_clear
 
 # 41. SPL-5686 (alerts panel task 5.5, owner poll 80d656c5): 19 review-seat

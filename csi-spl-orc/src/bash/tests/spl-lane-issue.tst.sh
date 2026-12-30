@@ -1256,7 +1256,7 @@ Epic: SPL-1
 Edit the page.
 EOF_TW
 TW_STUBS='spl_lane_issue_topic_ws_tenants() { printf "%s\n" t1 acme zed; }
-spl_lane_issue_topic_probe() { echo "$2 $4" >>"$STUB_LOG.probe"; case "$2" in "${PROBE_BAD:-none}") return 2 ;; "${PROBE_HIT:-none}") return 0 ;; esac; return 1; }
+spl_lane_issue_topic_probe() { echo "$2 $4" >>"$STUB_LOG.probe"; case "$2" in "${PROBE_BAD:-none}") return 2 ;; "${PROBE_HIT:-none}") return 0 ;; esac; return 1; }  # PROBE_BAD fails every read
 '
 tw() {  # VAR=value...: place c-323 on a fresh copy of tw-brief.md
   rm -rf "$S/c-323"; mkdir -p "$S/c-323/lifetime"; cp "$T/tw-brief.md" "$T/tw.md"; : >"$T/calls.log.probe"
@@ -1269,8 +1269,8 @@ tw PROBE_HIT=acme DRY_RUN=0
   pass "SPL-10083: a topic of workspace acme files in acme, as its map desk c-900, issue-tenant acme" || fail "topic ws (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log.tenant")"
 [[ "$(grep -c '^Workspace: acme$' "$T/tw.md")" == 1 && "$(tail -1 "$T/tw.md")" == 'Workspace: acme' ]] &&
   pass "... the brief now ends with Workspace: acme" || fail "topic ws stamp: $(tail -3 "$T/tw.md")"
-[[ "$(cat "$T/calls.log.probe")" == $'acme 8fb04ca9-e5d5-4000-af23-c92177d8e4a6\nzed 8fb04ca9-e5d5-4000-af23-c92177d8e4a6' ]] &&
-  pass "... every other workspace's desk is asked for the full topic id, never t1's" || fail "topic ws probes: $(cat "$T/calls.log.probe")"
+[[ "$(cat "$T/calls.log.probe")" == $'t1 8fb04ca9-e5d5-4000-af23-c92177d8e4a6\nacme 8fb04ca9-e5d5-4000-af23-c92177d8e4a6\nzed 8fb04ca9-e5d5-4000-af23-c92177d8e4a6' ]] &&
+  pass "... the lease's t1 is asked first, then every other workspace's desk, for the full topic id" || fail "topic ws probes: $(cat "$T/calls.log.probe")"
 grep -q 'no spec' "$T/o" && fail "topic ws: the csi-spl spec guard ran: $(cat "$T/o")" || pass "... as a workspace lane: no csi-spl spec guard"
 tw DRY_RUN=0
 [[ $rc -eq 0 && "$(sort -u "$T/calls.log.tenant")" == "t1 dev" && ! -e "$S/c-323/lifetime/issue-tenant" ]] && cmp -s "$T/tw.md" "$T/tw-brief.md" &&
@@ -1278,9 +1278,18 @@ tw DRY_RUN=0
 tw PROBE_HIT=zed DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing filed: lane c-323 works in workspace zed (its topic 8fb04ca9-e5d5-4000-af23-c92177d8e4a6 is a topic of zed), which has no row in the box map' "$T/o" &&
   cmp -s "$T/tw.md" "$T/tw-brief.md" && pass "topic of a workspace with no map row: refused in one line, nothing filed, the brief unchanged" || fail "topic zed (rc=$rc): $(cat "$T/o")"
+tw PROBE_BAD=acme DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing filed: topic 8fb04ca9-e5d5-4000-af23-c92177d8e4a6 .* is not a topic of t1, and acme could not be read (twice)' "$T/o" &&
+  [[ "$(grep -c '^acme ' "$T/calls.log.probe")" == 2 ]] &&
+  cmp -s "$T/tw.md" "$T/tw-brief.md" && pass "not t1's, its workspace's desk fails (asked twice): refused, nothing filed (never a guess of t1)" || fail "topic bad (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log.probe")"
+# Round 1 TESTS W2 (CODE W4): another workspace's failing desk never refuses a
+# t1 lane. RED before: refused (zed could not be read), nothing filed.
+tw PROBE_HIT=t1 PROBE_BAD=zed DRY_RUN=0
+[[ $rc -eq 0 && "$(sort -u "$T/calls.log.tenant")" == "t1 dev" && "$(cat "$T/calls.log.probe")" == "t1 8fb04ca9-e5d5-4000-af23-c92177d8e4a6" ]] && cmp -s "$T/tw.md" "$T/tw-brief.md" &&
+  pass "a topic of t1 with another workspace's desk failing: filed in t1, only t1 asked" || fail "topic t1 first (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log.probe")"
 tw PROBE_HIT=acme PROBE_BAD=zed DRY_RUN=0
-[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing filed: the workspace of topic 8fb04ca9-e5d5-4000-af23-c92177d8e4a6 .* could not be read in zed' "$T/o" &&
-  cmp -s "$T/tw.md" "$T/tw-brief.md" && pass "a workspace read that fails: refused, nothing filed (never a guess of t1)" || fail "topic bad (rc=$rc): $(cat "$T/o")"
+[[ $rc -eq 0 && "$(sort -u "$T/calls.log.tenant")" == "acme dev" ]] &&
+  pass "a hit decides: acme answers, zed fails: filed in acme" || fail "topic hit+bad (rc=$rc): $(cat "$T/o")"
 tw PROBE_HIT=acme
 [[ $rc -eq 0 && ! -s "$T/calls.log" ]] && cmp -s "$T/tw.md" "$T/tw-brief.md" && grep -q "would add 'Workspace: acme'" "$T/o" &&
   pass "topic ws, dry run: says where, writes nothing, files nothing" || fail "topic dry (rc=$rc): $(cat "$T/o")"

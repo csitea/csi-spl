@@ -7,16 +7,21 @@
 # files its issue in that workspace, never through the lease's default tenant.
 # The rule: csi-spl-doc/doc/md/lane-issue-and-docs.md section 5.
 #
-# How the topic's workspace is found: each workspace with a desk on this box
-# (spl_desk_glob '*/<box>/spool', the lease's env) other than the lease's own
-# is asked for the topic through its desk (`spool hub-tail --task <topic>`; the
-# hub scopes the read to the desk's workspace, so only the topic's own
-# workspace answers with rows). Exactly one answer: the brief gets the line
-# `Workspace: <tenant>` (so the placement, the end, the exit gate and the
-# closer read the same workspace later), and the issue goes there through the
-# box map's row (spl_lane_issue_ws; no row: refused, nothing filed). None: the
-# lease's tenant, today's behaviour. A read that fails, or two workspaces that
-# both answer: refused, nothing filed.
+# How the topic's workspace is found: the topic is asked for through a desk
+# (`spool hub-tail --task <topic>`; the hub scopes the read to the desk's
+# workspace, so only the topic's own workspace answers with rows). The lease's
+# own workspace is asked first: it answers, and that decides (its lane, today's
+# behaviour; no other desk is asked). Else each other workspace with a desk on
+# this box (spl_desk_glob '*/<box>/spool', the lease's env) is asked in turn.
+# Exactly one answers: the brief gets the line `Workspace: <tenant>` (so the
+# placement, the end, the exit gate and the closer read the same workspace
+# later), and the issue goes there through the box map's row
+# (spl_lane_issue_ws; no row: refused, nothing filed). None answers and none
+# failed: the lease's tenant. None answers and one failed (the topic may be
+# that workspace's): refused, nothing filed. Two answer: refused. A failed read
+# is asked once more. Each read waits at most SPL_TOPIC_WS_TIMEOUT (15) s, so a
+# lane of the lease's workspace costs one hub-tail; another workspace's lane
+# costs one per workspace asked; a failing desk adds up to two timeouts.
 #
 # Callers: spl_lane_issue_ws (place, enqueue). Test seams:
 # spl_lane_issue_topic_ws_tenants and spl_lane_issue_topic_probe.
@@ -44,21 +49,33 @@ spl_lane_issue_topic_ws_tenants() {
 # spl_lane_issue_topic_probe ENV TENANT BOX TOPIC -> rc 0: TOPIC has posts in
 # TENANT; 1: none (or no desk there to ask); 2: the read failed.
 spl_lane_issue_topic_probe() {
-  local d out rc=0
+  local d out err rc=0
   d="$(spl_desk_dir "$2" "$3" "$1")" || return 1
   [[ -d "$d/spool" ]] || return 1
   [[ -n "${SPL_SPOOL:-}" ]] || spl_host_spool >/dev/null 2>&1 || return 2
-  out="$(timeout "${SPL_TOPIC_WS_TIMEOUT:-30}" env SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$3" \
-    SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$2" "$SPL_SPOOL" hub-tail --task "$4" --json 2>&1)" || rc=$?
-  (( rc == 0 )) || { do_log "WARN hub-tail of topic $4 in $2: rc $rc: $(tail -1 <<<"$out" | cut -c1-200)" >&2; return 2; }
-  grep -q '^{' <<<"$out"
+  # stdout holds the topic's posts: only stderr may reach the log
+  err="$( { out="$(timeout "${SPL_TOPIC_WS_TIMEOUT:-15}" env SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$3" \
+    SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$2" "$SPL_SPOOL" hub-tail --task "$4" --json)" || exit $?; grep -q '^{' <<<"$out" || exit 99; } 2>&1 >/dev/null)" || rc=$?
+  (( rc != 99 )) || return 1  # read, no post: not a topic of TENANT
+  (( rc != 0 )) || return 0
+  do_log "WARN hub-tail of topic $4 in $2: rc $rc: $(tail -1 <<<"$err" | cut -c1-200)" >&2
+  return 2
+}
+
+# spl_lane_issue_topic_ask ENV TENANT BOX TOPIC: the probe, once more after a
+# failed read; its rc.
+spl_lane_issue_topic_ask() {
+  local rc=0
+  spl_lane_issue_topic_probe "$@" || rc=$?
+  if (( rc == 2 )); then rc=0; spl_lane_issue_topic_probe "$@" || rc=$?; fi
+  return "$rc"
 }
 
 # spl_lane_issue_topic_ws ROOT BRIEF -> the other workspace whose topic the
 # brief names; rc 1: none (the lease's tenant files it); rc 2: refused, one
 # FATAL line said why.
 spl_lane_issue_topic_ws() {
-  local root="$1" brief="$2" topic conf e lt box t rc hits=() bad=() ts=()
+  local root="$1" brief="$2" topic conf e lt box t rc cnf=1 hits=() bad=() ts=()
   li_key_from_brief "$brief" >/dev/null && return 1
   [[ -z "${LANE_ISSUE_KEY:-}" ]] || return 1
   topic="$(spl_lane_issue_brief_topic "$brief")" || return 1
@@ -67,15 +84,18 @@ spl_lane_issue_topic_ws() {
   lt="$(sed -n 's/^LEASE_TENANT=\([A-Za-z0-9_.-]*\)$/\1/p' "$conf" 2>/dev/null | tail -1)"
   [[ -n "$e" ]] || return 1
   box="${DESK_BOX:-$(spl_desk_box_default)}"
+  [[ -n "${SPL_HUB_URL:-}" ]] || ENV="$e" do_spl_desk_cnf >/dev/null 2>&1 || cnf=0
+  rc=0; spl_lane_issue_topic_ask "$e" "${lt:-t1}" "$box" "$topic" || rc=$?
+  (( rc != 0 )) || return 1  # the lease's own workspace holds it: its lane, no other desk asked
   mapfile -t ts < <(spl_lane_issue_topic_ws_tenants "$e" "$box")
   for t in "${ts[@]}"; do
     [[ -n "$t" && "$t" != "${lt:-t1}" && "$t" != t1 ]] || continue
-    [[ -n "${SPL_HUB_URL:-}" ]] || ENV="$e" do_spl_desk_cnf >/dev/null 2>&1 || { bad+=("$t"); continue; }
-    rc=0; spl_lane_issue_topic_probe "$e" "$t" "$box" "$topic" || rc=$?
+    (( cnf )) || { bad+=("$t"); continue; }
+    rc=0; spl_lane_issue_topic_ask "$e" "$t" "$box" "$topic" || rc=$?
     case "$rc" in 0) hits+=("$t") ;; 2) bad+=("$t") ;; esac
   done
-  if (( ${#bad[@]} )); then
-    do_log "FATAL refused, nothing filed: the workspace of topic $topic (brief $brief) could not be read in ${bad[*]}: the hub did not answer. Run again, or put a 'Workspace: <tenant>' line in the brief" >&2
+  if (( ${#bad[@]} && ! ${#hits[@]} )); then
+    do_log "FATAL refused, nothing filed: topic $topic (brief $brief) is not a topic of ${lt:-t1}, and ${bad[*]} could not be read (twice): it may be theirs. Run again, or put a 'Workspace: <tenant>' line in the brief" >&2
     return 2
   fi
   if (( ${#hits[@]} > 1 )); then

@@ -24,6 +24,12 @@
 #  10. the map says master: qto, and each row keeps its wiki parent at the
 #      last sync (wiki_parent_id): doc-hub then writes Qto's title and
 #      parent, and tells a wiki move from a Qto one (piece 3)
+#  11. a folder that lists its sub-folders before its own doc (SPL-10056): the
+#      own doc is the one that every other doc there, and a sub-folder's page,
+#      names as its wiki parent; the rest keep the listing's order
+#  12. no sure own doc (a page moved in, a new doc, a sub-folder's page that
+#      names another doc, no page that names one, a doc whose parent_id
+#      equals its own page_id): the folder is named, exit 4
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -136,6 +142,51 @@ PY
 # 10
 [[ "$(grep -n '^master:' "$T/out/map.yaml")" == "$(($(grep -n '^publish_pages:' "$T/out/map.yaml" | cut -d: -f1) - 1)):master: qto" ]] &&
   pass "the map says master: qto, on the line above publish_pages" || fail "master key: $(cat "$T/out/map.yaml")"
+
+# 11: R lists F1, D, then its own doc A, then a second sub-folder F2 that lists
+# its own sub-folder F3 first
+F2=dddddddd-0000-0000-0000-000000000000
+F3=eeeeeeee-0000-0000-0000-000000000000
+folder_first() {
+  fixture
+  nodes "$R" "$(node folder "$F1")" "$(node doc nD docD)" "$(node doc nA docA)" "$(node folder "$F2")"
+  nodes "$F2" "$(node folder "$F3")" "$(node doc nG docG)"
+  nodes "$F3" "$(node doc nH docH)"
+  doc docG "Page seven" '{"page_id":"7","version":1,"parent_id":"1"}'
+  doc docH "Page eight" '{"page_id":"8","version":1,"parent_id":"7"}'
+}
+places() { python3 -c 'import json,sys; print(" ".join("%s<%s@%s" % (p["page_id"], p["parent_id"], p["position"]) for p in sorted(json.load(open(sys.argv[1]))["pages"], key=lambda p: p["page_id"])))' "$1/rows.json"; }
+folder_first
+run QTO_WIKI_OUT="$T/out11" QTO_WIKI_MD=0
+[[ $rc -eq 0 && "$(places "$T/out11")" == "1<0@0 2<1@0 3<2@0 4<1@1 7<1@2 8<7@0" ]] &&
+  pass "sub-folders before the own doc: mapped, the others in the listing's order" || fail "folder first (rc=$rc): $(places "$T/out11") $(tail -2 "$T/o")"
+
+# 12
+unsure() { # <what>: the run names folder R only and maps no page of it
+  run QTO_WIKI_OUT="$T/out12" QTO_WIKI_MD=0
+  [[ $rc -eq 4 && -z "$(places "$T/out12")" ]] && grep -q "FAIL 1 problem.*$R.*its first node is not its page's doc" "$T/o" &&
+    pass "no sure own doc, $1: named, exit 4" || fail "$1 (rc=$rc): $(places "$T/out12") $(tail -2 "$T/o")"
+}
+folder_first
+doc docD "Moved in" '{"page_id":"4","version":2,"parent_id":"99"}'
+unsure "a page moved in"
+folder_first
+doc docD "Added in Qto" null
+unsure "a new doc beside it"
+folder_first
+nodes "$R" "$(node folder "$F1")" "$(node doc nA docA)" "$(node doc nD docD)" "$(node folder "$F2")"
+doc docG "Page seven" '{"page_id":"7","version":1,"parent_id":"4"}'
+unsure "a sub-folder's page names another doc"
+folder_first
+nodes "$R" "$(node folder "$F1")" "$(node doc nA docA)"
+doc docB "Page two" '{"page_id":"2","version":5,"parent_id":"99"}'
+unsure "no page names it"
+folder_first
+nodes "$R" "$(node folder "$F1")" "$(node doc nA docA)"
+nodes "$F1" "$(node doc nB docB)"
+doc docA "Root page" '{"page_id":"1","version":3,"parent_id":"1"}'
+doc docB "Page two" '{"page_id":"2","version":5,"parent_id":"99"}'
+unsure "its own parent_id equals its page_id"
 
 echo "doctree-wiki-map: $fails failure(s)"
 ((fails == 0))

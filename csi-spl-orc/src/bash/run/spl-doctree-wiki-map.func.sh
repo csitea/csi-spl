@@ -3,9 +3,9 @@
 # @description The publish map of a wiki copy in Qto, built from the Qto tree on
 # @description every run (SPL-7511 piece 2, spec 137): no hand-made map, no
 # @description snapshot. QTO_WIKI_FOLDER is a Qto folder holding a wiki page
-# @description tree: a folder owned by page P lists P's own doc first, then P's
-# @description children in order (a doc, or the folder a child with children
-# @description owns). Each imported page's doc keeps its wiki page id and synced
+# @description tree: a folder owned by page P lists P's own doc (first, or the one
+# @description its other pages name as their wiki parent) and P's children in
+# @description order (a doc, or the folder a child with children owns). Each imported page's doc keeps its wiki page id and synced
 # @description version on its root (attrs.wiki). It only reads Qto, and writes
 # @description QTO_WIKI_OUT only: map.yaml (doc-hub's publish map, master: qto:
 # @description a publish_pages row per page with md, page_id, title, version,
@@ -13,8 +13,8 @@
 # @description doc with no wiki page yet), rows.json (also "moved": a page whose Qto parent
 # @description is not its wiki parent, and "problems"), and md/<page id>.md (or
 # @description md/new/<doc id>.md) with its pictures, the export of
-# @description do_spl_doctree_export_md. A page in "problems" (its folder's
-# @description first node is not a doc, its page id on two docs, no version)
+# @description do_spl_doctree_export_md. A page in "problems" (its folder
+# @description has no sure own doc, its page id on two docs, no version)
 # @description is left out of the map and the run exits 4.
 # @param ENV (required) - dev or prd (the hub the Qto docs live on)
 # @param TENANT_ID (required) - the workspace that holds the folder

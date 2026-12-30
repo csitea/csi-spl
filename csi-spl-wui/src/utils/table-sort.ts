@@ -28,7 +28,12 @@ export const MIN_SORT_ROWS = 3
 const KIND_SHARE = 0.8
 
 const EMPTY = new Set(['', '-', '--', '—', '–', 'n/a', 'na', 'none', 'null'])
-const NUM = /^([~≈]\s*)?([€$£]\s*)?([+\-−]?)(\d{1,3}(?:[,  _ ]\d{3})+|\d+)?(\.\d+)?(?:e([+-]?\d+))?\s*([a-zµ%€$£/]{0,12})$/i
+const NUM = /^(?:[~≈]\s*)?(?:[€$£]\s*)?([+\-−]?)([\d.,_\s]*\d)(?:e([+-]?\d+))?\s*([a-zµ%€$£/]{0,12})$/i
+/* the digits of a number: groups split by a space or _ (or none), then a
+   decimal point or comma; or groups split by the mark the decimals do not use */
+const PLAIN = /^(\d{1,3}(?:[ _]\d{3})+|\d*)(?:([.,])(\d+))?$/
+const COMMA_GROUPS = /^([1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d+))?$/
+const POINT_GROUPS = /^([1-9]\d{0,2}(?:\.\d{3})+)(?:,(\d+))?$/
 const SCALE: Record<string, number> = {
   b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4,
   ns: 1e-9, us: 1e-6, µs: 1e-6, ms: 1e-3, s: 1, sec: 1, min: 60, h: 3600,
@@ -50,13 +55,49 @@ export function isEmptyCell(s: string): boolean {
   return EMPTY.has(String(s).trim().toLowerCase())
 }
 
+const joined = (whole: string, decimals = ''): number => Number(`${whole.replace(/\D/g, '') || '0'}.${decimals || '0'}`)
+
+/**
+ * The digits of a number cell, null when they are not one number. "1,234"
+ * and "1.234" read two ways: `comma` (the column writes decimal commas, see
+ * decimalComma) says which mark is the decimal one; without it the comma
+ * splits thousands, as in "1,234,567".
+ */
+function readDigits(raw: string, comma: boolean): number | null {
+  const s = raw.replace(/\s/g, ' ')
+  const byComma = COMMA_GROUPS.exec(s)
+  const byPoint = POINT_GROUPS.exec(s)
+  const plain = PLAIN.exec(s)
+  if (comma && byPoint) return joined(byPoint[1], byPoint[2])
+  if (!comma && byComma) return joined(byComma[1], byComma[2])
+  if (plain) return joined(plain[1], plain[3])
+  if (byComma) return joined(byComma[1], byComma[2])
+  /* "1.234.567" with no decimal comma in sight may be a version: text */
+  return byPoint?.[2] ? joined(byPoint[1], byPoint[2]) : null
+}
+
+/** Whether a column's clear cells ("12,50", "1.234,56") write a decimal comma more often than a point. */
+function decimalComma(texts: string[]): boolean {
+  let votes = 0
+  for (const t of texts) {
+    const s = NUM.exec(t.trim())?.[2].replace(/\s/g, ' ')
+    if (!s) continue
+    const byComma = COMMA_GROUPS.exec(s)
+    const byPoint = POINT_GROUPS.exec(s)
+    const mark = byComma || byPoint ? (byPoint?.[2] ? ',' : byComma?.[2] ? '.' : '') : PLAIN.exec(s)?.[2]
+    if (mark) votes += mark === ',' ? 1 : -1
+  }
+  return votes > 0
+}
+
 /**
  * A cell as a sort key: { kind: 'num' | 'date' | 'clock', v: number }, or
  * null for text. "-28 dBFS", "149.4 KB", "74%", "1,234", "€12", "2026-11-11",
  * "2026-11-11T08:59:30Z", "17:05Z". Sizes and durations scale to one unit
- * (1.2 MB > 900 KB, 1.5 s > 900 ms).
+ * (1.2 MB > 900 KB, 1.5 s > 900 ms). The decimals follow a point or a comma
+ * ("−5 321.47", "−5 321,47"); `comma`: see readDigits.
  */
-export function parseCell(s: string): CellKey | null {
+export function parseCell(s: string, comma = false): CellKey | null {
   const t = String(s).trim()
   const d = DATE.exec(t)
   if (d) {
@@ -67,10 +108,10 @@ export function parseCell(s: string): CellKey | null {
   const c = CLOCK.exec(t)
   if (c) return Number(c[1]) < 24 && Number(c[2]) < 60 ? { kind: 'clock', v: Number(c[1]) * 3600 + Number(c[2]) * 60 + Number(c[3] || 0) } : null
   const m = NUM.exec(t)
-  if (!m || (m[4] === undefined && m[5] === undefined)) return null
-  const v = Number(`${m[4] ? m[4].replace(/[,  _ ]/g, '') : '0'}${m[5] || ''}e${m[6] || 0}`)
-  const sign = m[3] === '-' || m[3] === '−' ? -1 : 1
-  return Number.isFinite(v) ? { kind: 'num', v: sign * v * (SCALE[m[7].toLowerCase()] ?? 1) } : null
+  const digits = m && readDigits(m[2], comma)
+  if (!m || digits === null) return null
+  const v = digits * Number(`1e${m[3] || 0}`) * (SCALE[m[4].toLowerCase()] ?? 1)
+  return Number.isFinite(v) ? { kind: 'num', v: m[1] === '-' || m[1] === '−' ? -v : v } : null
 }
 
 /**
@@ -79,9 +120,10 @@ export function parseCell(s: string): CellKey | null {
  */
 export function columnKind(texts: string[]): string {
   const filled = texts.filter((s) => !isEmptyCell(s))
+  const comma = decimalComma(filled)
   const n: Record<string, number> = {}
   for (const s of filled) {
-    const k = parseCell(s)?.kind
+    const k = parseCell(s, comma)?.kind
     if (k) n[k] = (n[k] || 0) + 1
   }
   const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0]
@@ -103,11 +145,12 @@ function collator(locale?: string): Intl.Collator {
  */
 export function sortOrder(texts: string[], dir: 'ascending' | 'descending', locale?: string): number[] {
   const kind = columnKind(texts)
+  const comma = kind === 'num' && decimalComma(texts)
   const coll = collator(locale)
   const sign = dir === 'descending' ? -1 : 1
   const keys = texts.map((s, i) => {
     if (isEmptyCell(s)) return { i, rank: 2, v: 0, s }
-    const p = kind === 'text' ? null : parseCell(s)
+    const p = kind === 'text' ? null : parseCell(s, comma)
     return p && p.kind === kind ? { i, rank: 0, v: p.v, s } : { i, rank: 1, v: 0, s }
   })
   keys.sort((a, b) => {

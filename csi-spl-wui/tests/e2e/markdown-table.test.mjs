@@ -12,10 +12,15 @@
 // Red control: on the c10b3ce97 bundle (before row 05) no header is a
 // button: every sort check fails; the zebra and 2-row checks pass there.
 //
+// SPL-8062: a 36-row amount column sorts smallest first, minus before plus,
+// with "," and with "." decimals. Red control: on the 8cec2358e1 bundle the
+// "," cases fail, the "." cases pass.
+//
 // Run: BASE_URL=<generated mock bundle> node tests/e2e/markdown-table.test.mjs
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { startServer } from './lib/server.mjs'
+import { amountColumn } from '../unit/lib/amount-column.mjs'
 import { CHROME_LAUNCH_ARGS, applyViewport } from './lib/viewport.mjs'
 
 const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
@@ -68,10 +73,10 @@ async function launch() {
   throw new Error('puppeteer-core not resolvable: set PUPPETEER_CORE')
 }
 
-async function openPost(page, base) {
+async function openPost(page, base, body = BODY) {
   const row = {
     v: 1, msg_id: REPLY, task_id: 'e5292e52-92e5-4292-8e52-92e5292e5292', ts: '2026-09-18T10:02:30Z',
-    from: 'CLE-07', from_box: 'box-a', to: 'HUM-1', to_box: 'box-wui', kind: 'note', body: BODY,
+    from: 'CLE-07', from_box: 'box-a', to: 'HUM-1', to_box: 'box-wui', kind: 'note', body,
     files: [], channel: 'lobby', parent_task_id: FROM,
   }
   await page.evaluateOnNewDocument((r) => {
@@ -80,7 +85,8 @@ async function openPost(page, base) {
     sessionStorage.setItem('spool-card-clip-session-thread', 'full')
     localStorage.setItem('spool.mock.extra-messages', JSON.stringify([r]))
   }, row)
-  await page.goto(`${base}/channel/lobby?topic=${FROM}`, { waitUntil: 'networkidle2' })
+  const resp = await page.goto(`${base}/channel/lobby?topic=${FROM}`, { waitUntil: 'networkidle2' })
+  if (!resp?.ok()) throw new Error(`the topic page did not load: ${resp?.status()}`)
   await page.waitForSelector('.spool-shell')
   await page.waitForFunction(() => {
     const t = document.querySelector('.spool-shell > .topic [data-testid=md-block][data-rendered=true] .md-table table')
@@ -162,6 +168,25 @@ async function cycle(page, label, touch) {
   ok(`${label}: the post's text keeps the author's order`, s.bodyKept, s)
 }
 
+/** SPL-8062: the amount column of a bank table, both decimal marks. */
+async function amounts(browser, base, mark) {
+  const { rows, asc } = amountColumn(mark)
+  const body = ['| no | amount EUR |', '|---|---|', ...rows.map((a, i) => `| ${i + 1} | ${a} |`), ''].join('\n')
+  const page = await browser.newPage()
+  page.setDefaultNavigationTimeout(NAV_TIMEOUT)
+  await page.setViewport({ width: 1280, height: 800 })
+  await openPost(page, base, body)
+  await applyViewport(page, { width: 1280, height: 800 })
+  const column = () => page.evaluate(() => [...document.querySelectorAll('.spool-shell > .topic [data-testid=md-block] .md-table tbody tr')]
+    .map((r) => r.querySelectorAll('td')[1]?.textContent?.trim()))
+  ok(`amounts with "${mark}": 36 rows in the author's order`, same(await column(), rows), await column())
+  const up = await press(page, 1, false)
+  ok(`amounts with "${mark}": ascending puts the biggest minus first, the biggest plus last`, Boolean(up?.hit) && same(await column(), asc), await column())
+  const down = await press(page, 1, false)
+  ok(`amounts with "${mark}": descending is the reverse`, Boolean(down?.hit) && same(await column(), [...asc].reverse()), await column())
+  await page.close()
+}
+
 const srv = await startServer()
 const browser = await launch()
 try {
@@ -194,6 +219,9 @@ try {
   s = await read(desk)
   ok('desktop: Space sorts descending', same(s.names, ['gamma', 'delta', 'beta', 'alpha']) && s.aria[0] === 'descending', s)
   await desk.close()
+
+  await amounts(browser, srv.base, ',')
+  await amounts(browser, srv.base, '.')
 } finally {
   await browser.close()
   await srv.stop()

@@ -38,6 +38,8 @@
 #      answer, its real answer is; an unrelated seat after the topic's seat
 #      and a role seat after a role seat are still refused; a quoted, bulleted,
 #      none, later-on-the-line or look-alike id places no seat (R7 a-722)
+#  12. SPL-5029: a topic of a hub that is not LEASE_ENV's with a picked seat:
+#      that seat replies first, the lease holders do not
 #   9. SPL-4444 (topic 63674838): this box's tail holds no agent post
 #      but the hub counts one from another box (hub-tail --agent-count) ->
 #      sent, in a sole-seat channel too; a count of 0 -> refused; a count
@@ -351,6 +353,27 @@ an id further on the line|Discussion: 66666666 (see also @TK@)
 another uuid with the topic's 8 hex|Topic: 44444444-9999-4999-8999-999999999999
 the 8 hex glued to a word|Topic: 44444444_other
 EOF_LINES
+
+# --- 12. SPL-5029: a topic of a hub the lease files are not for (LEASE_ENV) ----------
+lease c-002@box-a c-001@box-a
+echo LEASE_ENV=prd >"$R/dispatch/lease.conf"
+mkdir -p "$R/dispatch/nolease-seat"; echo "c-003 h-1" >"$R/dispatch/nolease-seat/$TK"
+reply c-003
+ok_sent && pass "the picked seat (c-003, on standby) posts the first reply" || fail "picked seat refused: $(show)"
+for a in c-002 c-001; do
+  reply "$a"
+  refused && pass "$a, a prd lease holder, does not answer beside the picked seat" || fail "$a answered too: $(show)"
+done
+reply c-002 TAIL="$HUMPOST"$'\n''{"v":1,"msg_id":"a-9","task_id":"'"$TK"'","ts":"2026-10-26T08:01:00Z","from":"c-003","to":"HUM-10","kind":"note","body":"Here","files":[]}'
+[[ "$(cat "$T/rc")" == 10 && "$(sent)" == 0 ]] && pass "...nor after its answer (exit 10)" || fail "holder answered second: $(show)"
+echo "role-seat@unproven h-1" >"$R/dispatch/nolease-seat/$TK"
+reply c-002
+refused && pass "no seat proven: the prd holder does not answer either" || fail "unproven, yet answered: $(show)"
+echo "c-003 h-1" >"$R/dispatch/nolease-seat/$TK"; echo LEASE_ENV=dev >"$R/dispatch/lease.conf"
+reply c-003
+refused && pass "CONTROL: the lease files are this hub's: the pick is not read" || fail "pick read on the lease's hub: $(show)"
+reply c-002
+ok_sent && pass "CONTROL: ...and the holder posts as before" || fail "holder refused on its hub: $(show)"
 
 echo
 if (( fails > 0 )); then echo "FAILED: $fails"; exit 1; fi

@@ -38,6 +38,9 @@
 # The topic is read with hub-tail --with-channel (its envelope channel, "" = a
 # DM), and with plain --json by a spool binary that lacks the flag: then the
 # sole-seat rule cannot be checked (a WARN) and rule 3 matches the tenant.
+# A topic of a hub these lease files are not for (ENV is not lease.conf
+# LEASE_ENV) that the notifier picked a seat for: that seat is the holder in
+# both gates here, and no lease holder is (SPL-5029, nolease-seat.inc.sh).
 # No lease file (a box without dispatchers): no gate. A hub-tail that fails:
 # refused, the seat is not the holder and the holder can answer. Under
 # SPOOL_TEST=1 there is no gate, whatever SPOOL_ROOT an agent shell exports,
@@ -53,13 +56,22 @@ declare -F spl_box_ws_claim >/dev/null ||
 # copies lib/bash/funcs alone (the ./run framework tests) has no features dir.
 SPL_DESK_LEASE_CR_LIB="${BASH_SOURCE[0]%/*}/../../../src/bash/features/spawn-agents/lib/channel-rules.inc.sh"
 
+# spl_desk_nolease_holder <lease dir> <task>: the seat picked for a topic of a
+# hub with no lease here; 1 when the lease files decide.
+spl_desk_nolease_holder() {
+  local lib="${SPL_DESK_LEASE_CR_LIB%/*}/nolease-seat.inc.sh"
+  # shellcheck source=../../../src/bash/features/spawn-agents/lib/nolease-seat.inc.sh
+  declare -F spool_nolease_holder >/dev/null || { [[ -r "$lib" ]] && source "$lib"; } || return 1
+  spool_nolease_holder "$1" "${ENV:-}" "$2"
+}
+
 # spl_desk_lease_gate <state dir> <box> <tenant> <hub> <agent> <task>: 0 when
 # <agent> may post in topic <task>, else 8 with the FATAL that names the lease
 # holder and where the answer goes instead.
 spl_desk_lease_gate() {
   local d="$1" box="$2" tenant="$3" hub="$4" agent="$5" task="$6"
   local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" holder="" orch="" claim seat_ch
-  local tail="" tail_read=0 tail_err="" ch_known=0 topic_ch=""
+  local tail="" tail_read=0 tail_err="" ch_known=0 topic_ch="" pick
   [[ "${SPOOL_TEST:-}" == 1 && "${SPL_DESK_LEASE_GATE_TEST:-}" != 1 ]] && return 0
   [[ -s "$dir/lease" ]] || return 0
   read -r holder _ < "$dir/lease"
@@ -68,6 +80,7 @@ spl_desk_lease_gate() {
     do_log "WARN the dispatch lease names no holder ($dir/lease: '${holder:-}'): the new-topic lease gate is off for this reply"
     return 0
   fi
+  pick="$(spl_desk_nolease_holder "$dir" "$task")" && holder="$pick" orch=""
   # shellcheck source=../../../src/bash/features/spawn-agents/lib/channel-rules.inc.sh
   declare -F cr_channel_of >/dev/null || { [[ -r "$SPL_DESK_LEASE_CR_LIB" ]] && source "$SPL_DESK_LEASE_CR_LIB"; }
   # 0. a sole-seat channel: read the topic first, the holders do not pass there
@@ -114,11 +127,12 @@ spl_desk_lease_gate() {
 # gate unless SPL_DESK_LEASE_GATE_TEST=1, as above.
 spl_desk_second_seat_gate() {
   local d="$1" box="$2" tenant="$3" hub="$4" agent="$5" task="$6"
-  local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" holder="" out hit hmsg seat smsg
+  local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" holder="" out hit hmsg seat smsg pick
   [[ "${SPOOL_TEST:-}" == 1 && "${SPL_DESK_LEASE_GATE_TEST:-}" != 1 ]] && return 0
   [[ -s "$dir/lease" ]] || return 0
   read -r holder _ < "$dir/lease"
   [[ -z "$holder" || "$holder" == none* ]] && return 0
+  pick="$(spl_desk_nolease_holder "$dir" "$task")" && holder="$pick"
   spl_desk_lease_is "$agent" "$holder" "$dir" && return 0
   spl_desk_seat_on_topic "${SPOOL_ROOT:-/var/spool-hub}/$agent/lifetime/brief.md" "$task" && return 0
   if ! out="$(spl_desk_spool "$d" "$box" "$tenant" "$hub" -- hub-tail --task "$task" --json 2>&1)"; then
@@ -278,7 +292,7 @@ spl_desk_lease_is() {
   [[ "${h##*@}" == "${me:-$(spl_desk_box_default)}" ]]
 }
 
-# spl_role_holder_gate <action> [own]: SPL-9992 (owner HUM-10, t1 75e345ae
+# spl_role_holder_gate <action> [own] [topic]: SPL-9992 (owner HUM-10, t1 75e345ae
 # answer 2e63ead1): 0 when the caller may start jobs with <action>, else 1 and
 # one FATAL line that names the holder. Only a role seat (001-003, any vendor)
 # is asked, by its PROVEN id (spl_asks_proven_id, its tmux window): a lane, a
@@ -287,6 +301,7 @@ spl_desk_lease_is() {
 # job is for this box) an orchestrator (001) passes without one: it runs its
 # own box all the time (runbook-orchestrator.md 4). Read once, at the start: a
 # role that moves during the call does not stop it. No lease file: not asked.
+# The seat picked for [topic] on a hub with no lease here passes (SPL-5029).
 # The switch is cnf env.box.role_holder_gate, on or off.
 spl_role_holder_gate() {
   local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" stale="${LEASE_STALE:-180}" seat mode f h at age own=lease say=""
@@ -294,6 +309,7 @@ spl_role_holder_gate() {
     { do_log "FATAL $1 refused: spl_asks_proven_id is not loaded, the caller is unknown (SPL-9992)" >&2; return 1; }
   seat="$(spl_asks_proven_id)"
   spl_is_role_seat "$seat" || return 0
+  [[ -z "${3:-}" || "$(spl_desk_nolease_holder "$dir" "$3")" != "$seat" ]] || return 0
   mode="$(spl_box_ws_cnf role_holder_gate)"
   case "$mode" in
     on) ;;

@@ -79,6 +79,12 @@ lease c-003@box-b c-001@box-a
 refused "enqueue: the holder's id on another box" c-003@box-b enqueue c-003
 passes  "enqueue: the orch holder, a row for another box" enqueue c-001 SPAWN_PLACE=claude:hand-box-b-x
 passes  "take: the orch holder" take c-001
+# SPL-5029: the seat picked for a topic of a hub that is not LEASE_ENV's
+lease c-003@box-a c-001@box-b; echo LEASE_ENV=prd >>"$R/dispatch/lease.conf"
+mkdir -p "$R/dispatch/nolease-seat"; echo "c-002 m-1" >"$R/dispatch/nolease-seat/44444444-4444-4444-8444-444444444444"
+passes  "take: the standby seat picked for a dev topic" take c-002 ENV=dev
+refused "take: another standby seat on that dev topic" c-003@box-a take g-002 ENV=dev
+refused "take: the pick counts for nothing on the lease's own hub" c-003@box-a take c-002 ENV=prd
 lease c-003@box-a c-001@box-a 180; passes "a lease of 180 s is fresh" enqueue c-003
 lease c-003@box-a c-001@box-a 181; refused "a lease of 181 s is nobody's" "181 s old" enqueue c-003
 lease none@unreachable none@unreachable; refused "a lease that names none" none@unreachable enqueue c-003

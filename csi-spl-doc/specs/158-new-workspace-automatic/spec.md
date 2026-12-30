@@ -555,6 +555,31 @@ per box and once, never per workspace, so "no agent step per workspace" holds. I
 stays a decision on trust: the orchestrator runs it with the owner's go, on dev,
 then prd. Both lists are empty today (M25), so T9 does nothing until then.
 
+**Who answers on a hub with no dispatch lease (SPL-5029).** A box's lease files
+are the lease of one hub, `lease.conf` `LEASE_ENV` (prd). dev has no lease row, so
+a post in a dev workspace reached 001, 002 and 003, each read the prd lease, was on
+standby and stayed silent, and `do_spl_desk_reply` would have refused it (U6 failed
+twice). The rule, for a person's channel post from a hub that is not `LEASE_ENV`'s:
+
+- One seat answers, whoever holds the prd lease: 003, then 002, then 001, the
+  first that is seated in the workspace and live on the box. A seat that is not
+  able (`dispatch/able.<id>`) comes after the able ones.
+- Two boxes: the lowest box id with a dispatcher seat (002 or 003) in the
+  workspace's roster. The roster also names boxes that are off, so one that is off
+  and sorts first leaves the post unanswered.
+- `spool-notify.sh` tells that seat in front of the post. The others get the post
+  as before. `do_spl_desk_reply` and `do_spl_take` let that seat pass, and refuse
+  the prd holder's first reply there.
+- The pick is kept per topic in `<spool root>/dispatch/nolease-seat/<topic>`. With
+  no readable roster or no live seat nobody is told, nobody replies first, and the
+  sidecar log says `no answering seat proven`.
+- Unchanged: a post from `LEASE_ENV`'s hub, a DM, a post that names an agent or a
+  person, a test workspace (`e2e`, `test`, `proof` in its id). A live lease row on
+  the other hub: that hub sends the post to its holder's box alone.
+
+Code: `csi-spl-orc/src/bash/features/spawn-agents/lib/nolease-seat.inc.sh`, test
+`test-spool-notify-nolease.sh` next to it. Not yet run against a real dev workspace.
+
 ### 10.8 The proof
 
 **E1, one e2e on dev**, from the create to an answered post, through the operator

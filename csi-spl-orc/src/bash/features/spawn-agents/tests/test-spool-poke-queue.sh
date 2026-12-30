@@ -521,6 +521,55 @@ nok_if_back CLE-97 "the mirror's typed record does not"
 spool_notify_mark_trigger CLE-97 HUM-9 T-1 M-2 'late line'
 nok_if_back CLE-97 "the mirror's trigger record does not"
 
+# The same under a caller's `set -e` (SPL-10229): each of these goes on to its
+# end when the seat folder is gone, also when it goes between the check and the
+# write. "on" is printed only when the call returned 0.
+on() { ( set -e; "$@"; echo on ) 2>&1; }
+gone_at_date() { date() { rm -rf "${SPOOL_ROOT:?}/CLE-97"; command date "$@"; }; "$@"; }
+gone_at_grep() {  # the folder goes at the read of the inbox file
+  grep() { command grep "$@" || return; case "${!#}" in */inbox/*) rm -rf "${SPOOL_ROOT:?}/CLE-97" ;; esac; }
+  "$@"
+}
+gone_at_mkdir() {  # the folder goes after that read, just before the mkdir
+  spool_notify_is_hub_prompt() { rm -rf "${SPOOL_ROOT:?}/CLE-97"; return 1; }
+  "$@"
+}
+T97=aaaaaaaa-0000-4000-8000-000000000000
+for f in 'typed CLE-97 late' 'trigger CLE-97 HUM-9 T-1 M-2 late'; do
+  read -r -a a <<<"$f"
+  rm -rf "$SPOOL_ROOT/CLE-97"
+  eq "SPL-10229 set -e: mark_${a[0]} goes on with the folder gone" on "$(on "spool_notify_mark_${a[0]}" "${a[@]:1}")"
+  nok_if_back CLE-97 "set -e: …and makes nothing"
+  mkdir -p "$SPOOL_ROOT/CLE-97/.mirror"
+  eq "SPL-10229 set -e: mark_${a[0]} goes on in a living seat whose .mirror is there" on "$(on "spool_notify_mark_${a[0]}" "${a[@]:1}")"
+  check "SPL-10229 set -e: …and writes its record" grep -rq late "$SPOOL_ROOT/CLE-97/.mirror/${a[0]}"
+  eq "SPL-10229 set -e: mark_${a[0]} goes on when the folder goes before the write" on \
+    "$(on gone_at_date "spool_notify_mark_${a[0]}" "${a[@]:1}")"
+  nok_if_back CLE-97 "set -e: …and makes nothing then"
+done
+for g in gone_at_grep gone_at_mkdir; do
+  mkdir -p "$SPOOL_ROOT/CLE-97/inbox"
+  printf '{"to": "CLE-97"}\n' >"$SPOOL_ROOT/CLE-97/inbox/1-aaaaaaaa.json"
+  cp -r "$SPOOL_ROOT/CLE-97" "$T_TMP/seat97.$g"
+  eq "SPL-10229 set -e: mark_peer goes on ($g)" on \
+    "$(on "$g" spool_notify_mark_peer CLE-97 HUM-9 "$T97" "$T97" | tail -n 1)"
+  nok_if_back CLE-97 "set -e: …and makes nothing"
+  mv "$T_TMP/seat97.$g" "$SPOOL_ROOT/CLE-97"
+  ("$g" spool_notify_mark_peer CLE-97 HUM-9 "$T97" "$T97") 2>/dev/null
+  nok_if_back CLE-97 "the mirror's peer record does not ($g)"
+done
+out="$(SPOOL_SHOW_PANE=1 SPOOL_POKE=0 on spool_poke_show CLE-97 note HUM-9 T-1 M-3 'late notice')"
+has "SPL-10229 set -e: a notice goes on to the pane line" "pane tty" "$out"
+eq "SPL-10229 set -e: …and keeps its result" on "${out##*$'\n'}"
+nok_if_back CLE-97 "set -e: …and makes nothing"
+mkdir -p "$SPOOL_ROOT/CLE-97"
+eq "SPL-10229 set -e: a record goes on when no strip can be made" on \
+  "$(spool_show_notice_pane() { return 1; }; SPOOL_SHOW_PANE=1 on spool_notice_record CLE-97 'SPOOL -> CLE-1: note' 'no strip')"
+check "SPL-10229 set -e: …and is written" grep -q 'no strip' "$SPOOL_ROOT/CLE-97/.pokes/notices.log"
+out="$(SPOOL_SHOW_PANE=1 SPOOL_POKE=0 on spool_poke_show CLE-97 note HUM-9 T-1 M-4 'living again')"
+has "SPL-10229 set -e: CONTROL a living seat gets its notice pane" "notice pane" "$out"
+has "SPL-10229 set -e: CONTROL …and the pane line" "pane tty" "$out"
+
 # A seat folder that is a symlink (<id> -> <id>@<box>), in a root with a space.
 (
   export SPOOL_ROOT="$T_TMP/root with space"

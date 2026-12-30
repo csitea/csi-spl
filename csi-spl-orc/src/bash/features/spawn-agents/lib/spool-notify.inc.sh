@@ -1120,8 +1120,9 @@ spool_notify_mark_typed() {  # TO TEXT
   local d="${SPOOL_ROOT:-}/${1:-}/.mirror/typed"
   [ -n "${SPOOL_ROOT:-}" ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 0
   # Only inside a seat folder that exists, never `mkdir -p` (SPL-10229).
-  [ -d "$d" ] || mkdir "${d%/*}" "$d" 2>/dev/null
-  [ -d "$d" ] && printf '%s' "$2" >"$d/$(date +%s%N)-$$" 2>/dev/null
+  # `|| :`: a caller under `set -e` goes on when the folder is gone.
+  [ -d "$d" ] || mkdir "${d%/*}" "$d" 2>/dev/null || :
+  { [ -d "$d" ] && printf '%s' "$2" >"$d/$(date +%s%N)-$$"; } 2>/dev/null || :
   return 0
 }
 
@@ -1131,7 +1132,7 @@ spool_notify_mark_typed() {  # TO TEXT
 # is not a DM, and mirroring into it would post the agent's whole session into
 # a channel. Never fails the notice.
 spool_notify_mark_peer() {  # TO FROM TASK MSGID
-  local to="${1:-}" from="${2:-}" task="${3:-}" msgid="${4:-}" f d
+  local to="${1:-}" from="${2:-}" task="${3:-}" msgid="${4:-}" f d j
   # SPOOL_POKE_LINE is what spool_notify_poke just chose to type (spec 067 L2).
   spool_notify_mark_trigger "$to" "$from" "$task" "$msgid" "${SPOOL_POKE_LINE:-}"
   case "$from" in HUM-*) ;; *) return 0 ;; esac
@@ -1140,11 +1141,14 @@ spool_notify_mark_peer() {  # TO FROM TASK MSGID
   for f in "$SPOOL_ROOT/$to/inbox/"*"-${msgid:0:8}.json"; do
     [ -r "$f" ] || continue
     grep -qE "\"to\": ?\"${to}\"" "$f" 2>/dev/null || return 0
-    spool_notify_is_hub_prompt "$(<"$f")" && return 0  # the human did not write it (SPL-6309, SPL-6679)
+    # Gone since the check: no record. `cat`: a failed $(<f) ends a `set -e` shell.
+    j="$(cat "$f" 2>/dev/null)" || return 0
+    spool_notify_is_hub_prompt "$j" && return 0  # the human did not write it (SPL-6309, SPL-6679)
     d="$SPOOL_ROOT/$to/.mirror"
-    mkdir -p "$d" 2>/dev/null &&
+    # Never `mkdir -p`: it brought a removed seat folder back (SPL-10229).
+    { [ -d "$d" ] || mkdir "$d"; } 2>/dev/null &&
       printf '{"to":"%s","task":"%s","ts":"%s"}\n' "$from" "$task" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$d/peer.tmp.$$" 2>/dev/null &&
-      mv -f "$d/peer.tmp.$$" "$d/peer" 2>/dev/null
+      mv -f "$d/peer.tmp.$$" "$d/peer" 2>/dev/null || :
     return 0
   done
   return 0
@@ -1159,10 +1163,10 @@ spool_notify_mark_peer() {  # TO FROM TASK MSGID
 # mirror consumes and expires them. Pure bash: no fork on the notice's latency
 # budget (CLE-3435). Never fails the notice.
 spool_notify_mark_trigger() {  # TO FROM TASK MSGID LINE
-  local to="${1:-}" from="${2:-}" task="${3:-}" msgid="${4:-}" line="${5:-}" kind=task d j="" k v
+  local to="${1:-}" from="${2:-}" task="${3:-}" msgid="${4:-}" line="${5:-}" kind=task d j="" k v ds=0
   [ -n "${SPOOL_ROOT:-}" ] && [ -n "$to" ] && [ -n "$line" ] || return 0
-  spool_notify_direct_state "$to" "$msgid"
-  case "$?" in
+  spool_notify_direct_state "$to" "$msgid" || ds=$?
+  case "$ds" in
     1) kind=channel ;;
     0) [ "$SPOOL_NOTIFY_ENV_HUB" = 1 ] || case "$from" in HUM-*)
          [[ "$task" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && kind=dm ;;
@@ -1181,8 +1185,9 @@ spool_notify_mark_trigger() {  # TO FROM TASK MSGID LINE
   desk_quiesce_live "$SPOOL_ROOT" && return 0
   d="$SPOOL_ROOT/$to/.mirror/trigger"
   # Only inside a seat folder that exists, never `mkdir -p` (SPL-10229).
-  [ -d "$d" ] || mkdir "${d%/*}" "$d" 2>/dev/null
-  [ -d "$d" ] && printf '{%s}\n' "$j" >"$d/$(date +%s%N)-$$" 2>/dev/null
+  # `|| :`: a caller under `set -e` goes on when the folder is gone.
+  [ -d "$d" ] || mkdir "${d%/*}" "$d" 2>/dev/null || :
+  { [ -d "$d" ] && printf '{%s}\n' "$j" >"$d/$(date +%s%N)-$$"; } 2>/dev/null || :
   return 0
 }
 

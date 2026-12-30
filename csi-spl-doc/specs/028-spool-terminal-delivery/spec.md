@@ -179,11 +179,12 @@ CLE-3355's `0.1.17`: both hosts serve commit `39a5a25a` (2026-09-21T07:54Z) and
   kills or respawns that pane.
 - **D-10 (2026-12-30) A notice never makes a seat's folder (SPL-10229).** The
   spawn, the desk start and the spool binary make it; the notice, the poke
-  queue, its retry daemon and the mirror's typed and trigger records make at
+  queue, its retry daemon and the mirror's typed, trigger and peer records make at
   most their own sub-folder inside it (`mkdir`, never `mkdir -p`). Before, a
   notice shown while a workspace was deleted brought its removed folder back
   and stopped the deletion (spec 203). A strip leaves out a log whose seat
   folder is gone, paints the others, and ends when none is left. The delivery
-  itself keeps its result: the message file, the status line and the poke.
+  itself keeps its result: the message file, the status line and the poke, also
+  when the caller runs under `set -e`.
 
 <!-- version: 1.6.0 · updated: 2026-12-30 · last-edit: 2026-12-30T22:30:00Z -->

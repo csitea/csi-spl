@@ -543,7 +543,7 @@ spool_notice_record() {  # ID HEAD BODY
   spool_poke_dir_make "${log%/*}" || return 1
   pane="$(spool_pane_of "$id")"
   if [ -n "$pane" ] && spool_strip_wanted "$pane" "$id"; then
-    spool_show_notice_pane "$id" "$pane" >/dev/null 2>&1
+    spool_show_notice_pane "$id" "$pane" >/dev/null 2>&1 || :
   fi
   # One RECORD per line, <head>TAB<body>TAB<epoch>: the renderer decides the order and
   # the colour, so the newest can be put on top without re-parsing escapes.
@@ -597,7 +597,7 @@ spool_poke_show() {  # TO KIND FROM TASK MSGID BODY
   esac
   if [ "$notice" = 1 ]; then
     local np
-    np="$(spool_show_notice_pane "$to" "$pane")"
+    np="$(spool_show_notice_pane "$to" "$pane")" || :  # no strip: the next surfaces still show it
     if [ -n "$np" ]; then
       log="$(spool_poke_queue_dir "$to")/notices.log"
       spool_notice_line "$head" "$body" >>"$log" 2>/dev/null &&

@@ -20,7 +20,8 @@ import (
 // setter cannot read, 404 unknown_topic; no tenant.settings, 403 forbidden; a
 // box not pinned to the workspace or revoked, 400 unknown_box; a box outside
 // a pinned channel's list, 400 topic_box_outside_channel (owner QD2, msg
-// 80ecfc2d: "Only on boxes that are in both lists"). A discussion in a
+// 80ecfc2d: "Only on boxes that are in both lists"). A demo or visitor role
+// (no channels.edit) is 403 before any of them. A discussion in a
 // default channel may be pinned (QD1). "box_pins": [] clears the pin.
 // Nothing here routes a post: the readers take the list in row D3.
 
@@ -71,6 +72,11 @@ func (s *Server) topicPinsDoor(w http.ResponseWriter, r *http.Request) (q topicP
 	}
 	if hum == "" && s.o.ViewDoor != ViewDoorOff {
 		writeErr(w, http.StatusUnauthorized, "view_door", "a member session is required")
+		return q, false
+	}
+	// As channelDoor: a demo or visitor session is refused every write before
+	// anything is looked up (TestDemoRouteWalk, TestVisitorRouteWalk).
+	if r.Method != http.MethodGet && !s.permit(w, r, t.ID, hum, rbac.ChannelsEdit) {
 		return q, false
 	}
 	q = topicPinsReq{tenant: t.ID, hum: hum, task: strings.ToLower(r.PathValue("task_id"))}

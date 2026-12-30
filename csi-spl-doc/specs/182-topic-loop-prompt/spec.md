@@ -1,6 +1,6 @@
 # Spec 182: Topic Loop Prompt (Discussion Loops)
 
-Status: **v0.21 (large markdown prompts read as formatted docs, with a maximize button, building)** (2026-12-19); v0.18 (silent loops: post nothing unless a run fails, building) (2026-12-10); v0.17 (a loop's prompt holds up to 8000 characters, building) (2026-12-02); v0.16 (the archive pause is one store statement, building) (2026-12-02); v0.15 (archiving a topic pauses its loops, building) (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
+Status: **v0.22 (export and import of the loops as a YAML file, building)** (2026-12-30); v0.21 (large markdown prompts read as formatted docs, with a maximize button, building) (2026-12-19); v0.18 (silent loops: post nothing unless a run fails, building) (2026-12-10); v0.17 (a loop's prompt holds up to 8000 characters, building) (2026-12-02); v0.16 (the archive pause is one store statement, building) (2026-12-02); v0.15 (archiving a topic pauses its loops, building) (2026-12-01); v0.14 (the trigger buttons at the dialog's text size, building) (2026-11-30); v0.13 (the triggers are a group of buttons) (2026-11-28); v0.12 (a work window on the time triggers, building) (2026-11-28); v0.11 (the owner's dialog changes, building) (2026-11-26); v0.10 (ready for build planning) (2026-11-25). Lane `c-301` (`claude`, backup for
 `specs_and_docs`: no agy cli on this box). v0.1 `bc0353485`; v0.2 folds the
 owner's answers to form `2c1c3f5d` (msg `a198ae53`) and the two requirements
 in msgs `eae9e64f` and `19acb8f9`; v0.2 `d17f582cb`; v0.3 folds Q9 (msg
@@ -60,7 +60,9 @@ dialog (section 11); v0.21 (lane `c-096`, `claude`, issue **SPL-8580**,
 epic **SPL-2403**, topics `2ad75968-ad8b-4d3a-8385-76fddbeaab5e` and
 `4111ef05`): a loop's and a scheduled task's prompt read as a formatted doc,
 with a maximize button, and the Scheduled tasks dialogs fill almost the whole
-screen (section 12).
+screen (section 12); v0.22 (lane `c-803`, `claude`, issue **SPL-9876**, epic
+**SPL-2398**, topic `4d943c08-00fc-49b7-ab60-0d76d018b1d4`): Export loops and
+Import loops, icon buttons right of Add loop, one YAML file (section 13).
 Epic: **SPL-2398**. Issue: **SPL-6022** (v0.1-v0.8); **SPL-6440** (v0.9); **SPL-6474** (v0.10). Class: `feature`. Kind: `specs_and_docs`.
 Discussion: `topic:f08c0c58-9228-4e2a-af00-dbbdbd328083` (`t1`, v0.1-v0.8); `topic:cbb1897b-4d35-44df-93c3-a2bbd2b6defa` (`t1`, v0.9-v0.10).
 Builds on: [179 pause the agents of a discussion](../179-pause-agents-of-a-discussion/spec.md)
@@ -713,7 +715,7 @@ the store keeps it as the record of each fire.
 |---|---|---|
 | menu entry | `msgMenuItems` + `gated` + `locks` (`msg-menu.mjs:85,94`), `topicMenuLocks` (`topic-menu.mjs:38`), the emit switch `choose` (`csi-spl-wui/src/components/MessageMenu.vue:158`), the card's menu mount (`MessageCard.vue:405`), the feed's `topic-menu` prop (`LiveFeed.vue:102`) | item `topic-loops`, its lock reason, its emit, the card handler |
 | permission | `mayArchiveTopic` (`csi-spl-wui/src/utils/topic-archive.mjs:74`) and `mayArchiveByPolicy` (`topic_archive.go:172`) | nothing new |
-| dialog | dialog patterns of `TopicDeleteDialog.vue`, `TopicExportPdf.vue` | `TopicLoopsDialog.vue` (list + form), keys in the 19 locale files (`csi-spl-wui/i18n/locales/`) |
+| dialog | dialog patterns of `TopicDeleteDialog.vue`, `TopicExportPdf.vue` | `TopicLoopsDialog.vue` (list + form; v0.22: under the list the icon buttons Add loop, Export loops, Import loops, section 13), keys in the 19 locale files (`csi-spl-wui/i18n/locales/`) |
 | routes | the `PUT /v1/topics/{task_id}/priority` shape (`topic_priority.go:38,52,176`) | `GET`/`POST /v1/topics/{task_id}/loops`, `PUT`/`DELETE .../loops/{loop_id}`, the `topic_loops` frame |
 | store | `TopicPauseStore` layout (`internal/store/topic_pause.go`), `0297` | `topic_loops` + `messages.loop_id` migration, `TopicLoopStore` (Postgres + Memory), RLS registration |
 | trigger hooks | `wuiAfterStore` (`wui.go:647`), `onSend` after store (`ws.go:702-716`), `handleSetMessageKind` (`message_kind.go:65,123`), `updateIssue` (`issues.go:419,449`) with `IssueDiscussionLinks` (`issue_discussions.go:94`), the 60 s ticker pattern (`gcal_sync.go:79-98`) | `topicLoopFire`, its calls, `topicLoopKeyword`, the idle arm and clear, `runTopicLoopTimer` |
@@ -2181,6 +2183,12 @@ Channel loop JSON (same fields as 7.1.2, `"channel"` in place of `"task_id"`):
   `deleteChannelLoop`, add `channelLoopsFromFrame(frame, channelId)` in
   `topic-loops.mjs`, and subscribe to `useLive().onChannel` (plus
   `onMockChannelLoops` in mock mode).
+- Export and import (section 13): pass the channel's rows to
+  `LoopsFileButtons.vue`, name the file `loopsFileName(channelName, '')`,
+  plan with `planLoopImport(entries, { existing, max: 20 })` (20 =
+  `store.ChannelLoopsMax`) and write with `runLoopImport` over
+  `addChannelLoop` / `editChannelLoop`. `loops-yaml.mjs`,
+  `LoopsFileButtons.vue` and `LoopsImportPreview.vue` stay unchanged.
 - `csi-spl-wui/src/utils/live-ws.mjs`: add `channelLoops: 'channel_loops'`
   to `FRAMES` (beside `channelDeleted` at `:35`) and route it to
   `onChannel(f)` (`:529-532`).
@@ -2226,6 +2234,7 @@ a build round planner. Vendor assignments follow the fleet kind table
 | **C2b hub fire + tick + topic lifecycle** | 3 | C1, C2a | `complex_coding` | author: `claude` (backup `agy`); R7: `agy` (`claude` if `agy`) | `api:internal/hub/{channel_loop_fire.go,channel_loop_fire_test.go,topic_loop_fire.go,topic_loop.go,message_move.go,topic_merge.go}` | `go test ./internal/hub/...`: all 11 triggers fire on existing, newly created, and moved-in open topics, never on moved-out, merged-away, paused, archived, DM, or `LobbyTaskID` topics; CL1 A additive firing (topic loop + channel loop both fire on same event); unified Q10 A + N4 B stops cross-scope `after_agent_reply` ping-pong while still allowing another loop's keyword/file/blocker box; CL2 B uniform application (no opt-out); CL4 B timed tick scans every open topic newest-first across pages (including >25 topics and >7-day-old topics), skips paused / no-agent topics without charging caps, continues past a `topic_cap` (12/h) topic to older open topics, stops on `loop_cap` (60/h) or `channel_cap` (120/h) dropping unreached older topics with no carry-over cursor on the next tick, and asserts the log contract (one `Info` line per `(loop_id, tick)` with `loop_id`, `channel`, `outcome`, `fired`, `skipped` on cap stop, plus `why="topic_cap"` on a skipped topic); `dropTopicLoops`, `handleMove`, `mergeTopic`, and `unmergeTopic` clear `channel_loop_state`; `TestRoundTripsPerRequest` confirms 0 extra round trips on a tenant with no channel loops and on DM sends. **Red control:** (a) drop unified `ev.answer` across topic + channel pools -> cross-scope ping-pong test fails; (b) stop the tick loop on `topic_cap` instead of continuing -> older open topic after a 12/h-capped topic never fires and test fails. |
 | **C3 wui + i18n + unit tests** | 3 (parallel with C2b) | C2a | `simple_coding` (+ `do_spl_lang_review_gct`) | author: `claude` (44%) / `agy` (41%, backup) / `codex` (15%) — never `mistral`; R7: `agy` if `claude`/`codex`, `claude` if `agy` | `wui:src/utils/{sidebar-row-menu.mjs,topic-loops.mjs,live-ws.mjs,spool-client.mjs,spool-client-lazy.mjs,spool-client-mock.mjs}`; `wui:src/components/{SidebarRowMenu.vue,ChannelSidebar.vue,TopicLoopsDialog.vue}`; `wui:src/composables/useSidebarChannelAdmin.ts`; `wui:src/types/mjs-shims.d.ts`; `wui:i18n/locales/*.json` (19 files); `wui:tests/unit/{sidebar-row-menu.test.mjs,topic-loops.test.mjs}` | `pnpm run typecheck`, `pnpm run test:unit` (`i18n-parity`, `i18n-untranslated`, `i18n-no-raw-text`, `cleancode`, `sidebar-row-menu` ordering and `channel-loops` entry, `channelLoopsFromFrame`, 11-trigger form rules), and `do_spl_lang_review_gct` on the 19 locale files. **Red control:** (a) drop `channel-loops` from `rowMenuItems` -> `sidebar-row-menu.test.mjs` fails; (b) leave a raw string in `TopicLoopsDialog.vue` -> `i18n-no-raw-text.test.mjs` fails. |
 | **C4 wui e2e** | 4 | C3 | `tests` | author: `claude` (70%, backup `agy`, `codex` 15%) — never `mistral`; R7: `agy` if `claude`/`codex`, `claude` if `agy` | `wui:tests/e2e/channel-loops.test.mjs` | `BASE_URL=<generated bundle> pnpm run test:e2e` on mock: right-click channel row -> **Channel loops…** -> add, edit, pause/resume, delete a loop with all 11 triggers available; verify read-only lock when `may_edit: false` (under `admins` / `starter` policy); verify live `channel_loops` WS frame updates an open dialog; verify no badge or prompt card appears in the channel. **Red control:** drop the `channelLoops` emit in `SidebarRowMenu.vue` (temporary local mutation) -> `channel-loops.test.mjs` fails to open the dialog. |
+| **C3b wui: loops file for a channel** (v0.22) | 4 | C3 | `simple_coding` | author: `claude` (backup `agy`) — never `mistral`; R7: cross-vendor | `wui:src/components/TopicLoopsDialog.vue`; `wui:tests/e2e/channel-loops.test.mjs` | Reuses section 13's shared module and components unchanged (9.8.3): export a channel's loops, import them into another channel and into a topic, the 21st loop skipped with "The limit of 20 loops is reached.". **Red control:** drop `max` -> the 21st loop is offered. |
 | **C5 spec status + user help** | 5 | C2b, C4 | `specs_and_docs` | author: `agy` (backup `claude`; never `mistral` due to `wui:public/help-md/`); R7: `claude` (`agy` if `claude`) | `csi-spl-doc/specs/182-topic-loop-prompt/spec.md` (row status); `csi-spl-doc/doc/help/{channels-and-direct-messages.md,index.md}` (or new `loops.md`); `wui:public/help-md/*.md` (synced by `node csi-spl-wui/src/node/help/sync-help.mjs`) | `cd csi-spl-iac && ./run -a do_check_dist_hygiene && ./run -a do_check_pre_push`, `cd csi-spl-orc && ./run -a do_check_fleet_rules_drift`, `cd csi-spl-wui && node --test tests/unit/help-sync.test.mjs`. **Red control:** edit `csi-spl-doc/doc/help/` without running `sync-help.mjs` -> `help-sync.test.mjs` fails; run `sync-help.mjs` -> passes. |
 
 #### 9.9.1 Disjointness and batch plan (R1)
@@ -2624,4 +2633,88 @@ refactor prompt: 5708 characters, headings, lists, code); the cap stays
 - **Red control:** the e2e fails on `origin/master` (the row shows the
   first line as text, no maximize button).
 
-<!-- version: 0.21 · updated: 2026-12-19 · last-edit: 2026-12-19T17:30:00Z -->
+## 13. Export and import the loops as a YAML file (v0.22, SPL-9876)
+
+### 13.0 The owner's words
+
+HUM-10, t1 topic `4d943c08`: "add the export loops config and the import loop
+configs buttons" (msg `81d8d4c5`); "should be on the right of this button"
+(msg `274c9042`, the button is Add loop); "this buton should be implemented
+via 1 icon + and loop icon" (msg `5d5d9809`); "and export import should be
+also icons with hover texts" (msg `233ea2ed`); "not json file , yaml file"
+(msg `06d1a48d`); "should be working for the channels as well" (msg
+`48148cfd`).
+
+### 13.1 The three buttons
+
+Under the list, right aligned, three icon buttons of one size (`icon-btn`, 32
+px; 44 px on a phone, section 10), each with its words as hover text and
+`aria-label`:
+
+| button | icon (`uiIcons.ts`) | when it is greyed |
+|---|---|---|
+| **Add loop** | `loop-add`: the menu entry's loop glyph (`refresh`) with a plus in it | as before: no right to change the loops, or a write is running |
+| **Export loops** | `download` | the topic has no loops, or the list is still read; a viewer who may not change loops may export |
+| **Import loops** | `upload` | as Add loop |
+
+### 13.2 The file
+
+`<channel>-<topic8>-loops.yaml` (the channel only when it is a plain channel
+name, so a direct message's file names no person):
+
+```yaml
+version: 1
+loops:
+  - prompt: |-
+      # Daily check
+
+      - read the log
+    triggers:
+      - every_n_minutes
+    interval_min: 30
+    window_from: '08:00'
+    window_to: '17:00'
+    workdays_only: true
+    daily_tz: Europe/Helsinki
+    paused: false
+```
+
+- The fields are the loop JSON's config fields (7.1.2, 8.9, 11.1), each only
+  when it says something, plus `paused`. The list's order is the loops' order.
+- Not in the file: loop, topic or workspace ids, the author, due times, counts
+  or any run state.
+
+### 13.3 Import
+
+1. The file is read in the browser. A file over 5 MB, one that is no YAML (a
+   custom tag is no YAML here: `CORE_SCHEMA`), another `version` or no loops:
+   the whole file is refused with the reason, nothing is written.
+2. Each loop is checked with the form's own rules (`loopFormError`, the rules
+   of `store.ErrBadTopicLoop`) before any write. A loop with an unknown field,
+   a value of the wrong type, a field of another trigger or a broken rule is
+   skipped with its reason. So is one that is already in the list, or earlier
+   in the file, on or paused. A loop stored before v0.11 with several triggers
+   is exported as it is, and skipped here: the hub takes one trigger per loop.
+3. The preview lists the loops to add and the skipped ones. **Add loops**
+   writes them in file order through the add route (`POST`); the hub stores a
+   new loop as `on`, so a paused one is paused right after (`PUT`). Import only
+   adds: it never changes or deletes a loop.
+4. At the first refused write it stops, says how many went in and names the
+   loop. A second import of the same file skips those already in.
+5. **Ceiling:** the hub has none for the loops of a topic, so a topic's import
+   sets none. The caller gives one with `max` (channel loops: 20, 9.6).
+
+### 13.4 Shared, weight and tests
+
+- `csi-spl-wui/src/utils/loops-yaml.mjs` (the file's shape, the check, the
+  run), `LoopsFileButtons.vue` and `LoopsImportPreview.vue` take a list of
+  loops and the limits, never a topic. The channel loops dialog reuses them
+  unchanged: 9.8.3 and row C3b of 9.9.
+- Parser: `js-yaml` 4.3.2, 14.1 KB gzip in its own chunk, loaded on the first
+  export or import. First screen: 0 B (the strings wait in the second
+  catalogue, `ON_DEMAND_COMPONENTS`).
+- Unit: `tests/unit/loops-yaml.test.mjs`. E2E (the mock bundle, 1440 x 900 and
+  390 x 844): `tests/e2e/topic-loops-file.test.mjs`. **Red control:** on the
+  parent commit the footer has one text button and no `loops-export`.
+
+<!-- version: 0.22 · updated: 2026-12-30 · last-edit: 2026-12-30T07:20:00Z -->

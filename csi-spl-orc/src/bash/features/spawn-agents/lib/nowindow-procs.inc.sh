@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # nowindow-procs.inc.sh - the vendor programs of the process table, also behind
 # env, node, bun, deno or python (SPL-9999, spec 058 section 12.8). Sourced by
-# nowindow-alert.inc.sh; needs LANE_VENDOR_CLIS of spl-lane-map.func.sh.
+# nowindow-alert.inc.sh; needs LANE_VENDOR_CLIS and _lane_standin of
+# spl-lane-map.func.sh (a sleep named claude is no vendor program, SPL-10141).
 
 # The program ARGV runs, behind env, node, bun, deno or python: "<vendor cli>
 # <its file, - for a module>" in NWA_CLI; 1 = no vendor's. A script is known by
@@ -42,7 +43,7 @@ nwa_procs() {  # ROOT
   for f in "$1"/[0-9]*/cmdline; do
     [[ -r "$f" ]] || continue
     seen=1 pid="${f%/cmdline}" name=-
-    mapfile -d '' -t argv 2>/dev/null <"$f" && (( ${#argv[@]} )) && nwa_cli "${argv[@]}" || continue
+    mapfile -d '' -t argv 2>/dev/null <"$f" && (( ${#argv[@]} )) && nwa_cli "${argv[@]}" && ! _lane_standin "$1" "${pid##*/}" || continue
     for (( i = 1; i + 1 < ${#argv[@]}; i++ )); do
       [[ "${argv[i]}" != --name ]] || { name="${argv[i + 1]//[^A-Za-z0-9@._-]/-}"; break; }
     done

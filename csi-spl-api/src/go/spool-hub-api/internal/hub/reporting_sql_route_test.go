@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -296,6 +297,63 @@ func TestReportingSQLOwnQueries(t *testing.T) {
 	}
 }
 
+// The values TestReportingSQLBankRows stores and queries, all invented. Each
+// is too long to turn up by chance (SPL-10050): the access log writes a
+// request's time as a float of ms ("dur":2.003 holds "2.00") and a random
+// base64url request id (which can hold "k-1").
+const (
+	bankLit     = "spl9928-lit"
+	bankAccount = "spl9928-acct-70415"
+	bankTxn1    = "spl9928-txn-70416"
+	bankTxn2    = "spl9928-txn-70417"
+	bankAmount1 = "73105928.46"
+	bankAmount2 = "91640385.72"
+)
+
+// bankLogLeaks returns one entry per log line that carries a value of the
+// bank rows or the query literal: what it carries, and the line with every
+// such value cut out, so the failure names the line and repeats no value.
+func bankLogLeaks(logs string) []string {
+	needles := []struct{ name, value string }{
+		{"query literal", bankLit}, {"account number", bankAccount},
+		{"transaction key 1", bankTxn1}, {"transaction key 2", bankTxn2},
+		{"amount 1", bankAmount1}, {"amount 2", bankAmount2},
+	}
+	var out []string
+	for _, line := range strings.Split(logs, "\n") {
+		var names []string
+		for _, n := range needles {
+			if strings.Contains(line, n.value) {
+				names = append(names, n.name)
+				line = strings.ReplaceAll(line, n.value, "[cut]")
+			}
+		}
+		if len(names) > 0 {
+			out = append(out, strings.Join(names, ", ")+": "+line)
+		}
+	}
+	return out
+}
+
+// TestBankLogLeaksControl (SPL-10050): an access-log line whose time or
+// request id holds a short number is no leak; a line with a stored value or
+// the query literal is one, named, with the value cut out.
+// RED CONTROL: the old needles "2.00" and "k-1" hit the first two lines.
+func TestBankLogLeaksControl(t *testing.T) {
+	for _, c := range []struct{ line, want string }{
+		{`{"level":"info","request_id":"q3Zk0a9XbYc","path":"/v1/reporting/sql","status":200,"dur":2.003,"message":"http"}`, ""},
+		{`{"level":"info","request_id":"q3k-1a9XbYc","path":"/v1/reporting/sql","status":200,"dur":12.0049,"message":"http"}`, ""},
+		{`{"amount":"` + bankAmount2 + `","message":"x"}`, `amount 2: {"amount":"[cut]","message":"x"}`},
+		{`{"amount":` + bankAmount1 + `,"txn":"` + bankTxn1 + `"}`, `transaction key 1, amount 1: {"amount":[cut],"txn":"[cut]"}`},
+		{`{"error":"at or near '` + bankLit + `'"}`, `query literal: {"error":"at or near '[cut]'"}`},
+		{`{"txn":"` + bankTxn2 + `","acct":"` + bankAccount + `"}`, `account number, transaction key 2: {"txn":"[cut]","acct":"[cut]"}`},
+	} {
+		if got := strings.Join(bankLogLeaks("first line\n"+c.line+"\n"), "\n"); got != c.want {
+			t.Errorf("bankLogLeaks(%s) = %q, want %q", c.line, got, c.want)
+		}
+	}
+}
+
 // TestReportingSQLBankRows (SPL-9928 part 2; HUM-10, csitea d60edc91,
 // ca7e2e00; rule 42924894): the owner C reads the account_transactions rows
 // that name C; a second owner D and an admin of the same workspace read none.
@@ -316,7 +374,8 @@ func TestReportingSQLBankRows(t *testing.T) {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO account_transactions (tenant_id, owner_human_id, bank, account_number, transaction_key, booking_date, amount)
-			VALUES ($1, $2, 'bank-x', 'acct-1', 'k-1', DATE '2026-01-02', 1.00), ($1, $2, 'bank-x', 'acct-1', 'k-2', DATE '2026-01-03', 2.00)`, x.a, ownerC)
+			VALUES ($1, $2, 'bank-x', $3, $4, DATE '2026-01-02', $5::text::numeric), ($1, $2, 'bank-x', $3, $6, DATE '2026-01-03', $7::text::numeric)`,
+			x.a, ownerC, bankAccount, bankTxn1, bankAmount1, bankTxn2, bankAmount2)
 		return err
 	})
 	if err != nil {
@@ -335,16 +394,17 @@ func TestReportingSQLBankRows(t *testing.T) {
 	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, ownerC, map[string]any{"query": "SELECT count(*) FROM netvisor_settings"}); code != http.StatusBadRequest || body["error"] != "forbidden_relation" {
 		t.Errorf("C's netvisor_settings run: %d %v, want 400 forbidden_relation", code, body)
 	}
-	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, ownerC, map[string]any{"query": "SELECT 1 'spl9928-lit'"}); code != http.StatusBadRequest {
+	if code, body := call(t, x.e, x.a, http.MethodPost, sqlPath, ownerC, map[string]any{"query": "SELECT 1 '" + bankLit + "'"}); code != http.StatusBadRequest {
 		t.Errorf("C's syntax error: %d %v, want 400", code, body)
 	}
 	if got := x.auditRows(x.a, ownerC); len(got) != 3 || got[0] != "" || got[1] == "" || got[2] == "" {
 		t.Errorf("C's own log rows %v, want the clean run, then the two refusals", got)
 	}
-	for _, lit := range []string{"spl9928-lit", "k-1", "acct-1", "2.00"} {
-		if x.logs.contains(lit) {
-			t.Errorf("the server log carries %q of a query or a row", lit)
-		}
+	if !x.logs.contains(`"message":"reporting.sql"`) {
+		t.Fatal("CONTROL: the server log holds no reporting.sql line: the search below proves nothing")
+	}
+	for _, leak := range bankLogLeaks(x.logs.String()) {
+		t.Errorf("the server log carries a value of a query or a row: %s", leak)
 	}
 	logQ := map[string]any{"query": "SELECT count(*) FROM sql_query_audit WHERE human_id = '" + ownerC + "'"}
 	for who, h := range map[string]string{"owner D": ownerD, "admin": admin} {

@@ -1030,6 +1030,22 @@ that change" is built (SPL-8611 narrowed, owner HUM-10 t1 26fb2390 msg
 claim line names the tree it was read on. The ssh peer rows stay the
 fallback until that kind's hub path is on.
 
+**Built on the boxes, part 1 (SPL-8932).** Publish, enroll and fetch take
+the kind from the registry, `env.box.agent_cred_sync.<kind>.main`. A kind
+is on when its entry says `replicate: true`; only claude's does. A run is
+for the one kind that is on, or for the one `AUTH_REPLICA_KIND` names. An
+unknown kind, a kind that is off, no kind on, or two on with none named is
+refused with exit 2 before any hub call. `helper_ops: slot`, set only on
+claude, keeps claude on the login helper's own `stat`, `acct` and `probe`,
+so its calls are as before. Any other kind is read through the helper's
+file ops from its `files`, `expiry`, `account` and `proof`, and with no
+`account` key it gets the label described below. The test
+`csi-spl-orc/src/bash/tests/spl-auth-replica-kind.tst.sh` proves it with a
+fake kind. Not built yet: install, resume, trust and the cron entry per
+kind (part 2), and a state directory per kind (part 3, SPL-8933). Do not
+switch a second kind on before both are on master: the kinds would share
+one state directory.
+
 **Owner.** HUM-10, 2026-12-19, msg bc87d6db-c3e6-41fa-8bf7-61e13ca26511:
 "A — Yes: one lane adds grok and agy to the hub replicator (same sealed
 copy, same trust), and a grok cron row meanwhile". The factory order, msg
@@ -1041,9 +1057,8 @@ kinds of ai agents in every possible functoin where this will be used".
 any kind token that matches `^[a-z][a-z0-9-]{0,15}$`; migration 0411
 widens the two kind checks of 0386, which stays as it was. The status
 view (`GET /v1/auth-replica`) lists the kinds the store holds a copy of,
-claude first, then by name. Not built: the boxes still send `--kind
-claude` only, so in practice the store holds claude alone until the
-factory lands.
+claude first, then by name. The boxes send the kind the registry switches
+on, today claude alone, so in practice the store holds no other sign-in.
 
 On `78116aa80c54f3626af1166e9a74c65984e10a46` `grep -nF 'AuthReplicaKindRe = ' csi-spl-api/src/go/spool-hub-api/internal/store/auth_replica.go` -> 24:var AuthReplicaKindRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
@@ -1164,7 +1179,8 @@ share `fetched.sha` and `login.state`.
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'spl_var_app_subdir d auth-replica' csi-spl-orc/lib/bash/funcs/spl-auth-replica.func.sh` -> 1
 
-**Registry flags the code will read.** These keys are not in the cnf yet.
+**Registry flags the code will read.** `replicate` and `helper_ops` are in
+the cnf and read (part 1 above). The keys below are not in the cnf yet.
 `renewer` is `designated` for claude and `self` for agy and grok.
 `strip_refresh` lists the two refresh paths and is set only on claude.
 `resume` is set only on claude. `state_layout` is `flat` only on claude,
@@ -1202,8 +1218,9 @@ trust and revoke audit under (one audit row per kind the box holds, or a
 kind-neutral value that the same migration allows). Until then the audit
 names claude for every box. Built (SPL-8611 narrowed): the token
 pattern, migration 0411 and the malformed-token tests; see "Hub kind
-today". Not built: the factory, the registry flags, the per-kind state
-directory, the label publisher and the third pin, which stays `claude`.
+today". The label publisher and the first registry flags are built with
+part 1 (SPL-8932, above). Not built: the rest of the factory, the per-kind
+state directory and the third pin, which stays `claude`.
 
 **Qto.** The operator doc `66359115-0814-4979-a1f3-1681cb22c204` (workspace
 t1) section 1 still says Claude only. That line is the doc lane's. This

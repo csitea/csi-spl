@@ -472,6 +472,7 @@ spl-archived-seats-free.tst.sh 52
 spl-attach-name-repair-revoked.tst.sh 5
 spl-attach-name-repair.tst.sh 5
 spl-auth-replica-heal.tst.sh 2
+spl-auth-replica-kind.tst.sh 9
 spl-auth-replica-newest.tst.sh 26
 spl-auth-replica-resume.tst.sh 26
 spl-auth-replica-trust.tst.sh 30

@@ -182,7 +182,7 @@ _arn_locked() {
 # sign-in on another box spreads within one tick.
 _arn_hub_newer() {
   local r
-  r="$(spl_auth_replica_spool recipients --kind claude 2>/dev/null)" || return 1
+  r="$(spl_auth_replica_spool recipients --kind "$(spl_auth_replica_kind)" 2>/dev/null)" || return 1
   r="$(grep -m 1 '^{' <<<"$r")"
   [[ "$(_arn_switch "$1" "$2" "$r" 1 2>/dev/null)" == 1 ]] || return 1
   echo "auth-replicator: the hub holds a newer sign-in of another account ($(jq -r '.account_label' <<<"$r")): fetching at this tick"

@@ -22,7 +22,7 @@
 # @description   3. the same login sha AND the same recipients the stored copy
 # @description      is sealed to = up to date; else the probe (`claude -p`)
 # @description      must answer ok, then the cnf login files
-# @description      (env.box.agent_cred_sync.claude.main) are copied into a
+# @description      (env.box.agent_cred_sync.<kind>.main) are copied into a
 # @description      0700 tmpfs directory and `spool auth-replica publish` seals
 # @description      them with age to the replicas' desk keys: the hub never
 # @description      sees the login in the clear. The directory is removed on
@@ -46,6 +46,7 @@
 # @description Prints sha prefixes, the account label, box ids and times only.
 # @description Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
+# @param AUTH_REPLICA_KIND (optional) - the kind whose sign-in is published, default the one kind cnf env.box.agent_cred_sync.<kind>.main.replicate switches on; unknown or off = FATAL, exit 2
 # @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
 # @param AUTH_REPLICA_TENANT (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT, else cnf env.box.auth_replicator.fleet.tenant
 # @param AUTH_REPLICA_RECHECK_S (optional) - s between hub reads while the login is unchanged, default 600
@@ -63,13 +64,14 @@ _arp_tick() {
   local dry="${DRY_RUN:-1}" st stat sha exp label prev now rc rcp want have hexp ARP_USER sgen sat skind hl
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   ARP_USER="$(spl_auth_replica_agent_user 2>&1)" || { _arp_say "$ARP_USER"; return 2; }
+  local AR_KIND=""; AR_KIND="$(spl_auth_replica_kind 2>&1)" || { _arp_say "$AR_KIND"; return 2; }
   st="$(spl_auth_replica_state_dir 2>&1)" || { _arp_say "$st"; return 1; }
   mkdir -p "$st" 2>/dev/null || { _arp_say "FATAL cannot create $st"; return 1; }
   stat="$(_arp_cred stat 2>/dev/null)"; label="$(_arp_cred acct 2>/dev/null)"
   read -r sha exp _ <<<"$stat"
   [[ "$stat" == none ]] && _arn_none "$st" "$dry"
   [[ "$sha" =~ ^[0-9a-f]{12}$ && "$exp" =~ ^[1-9][0-9]*$ && "$label" =~ ^acct-[0-9a-f]{8}$ ]] ||
-    { _arp_say "nothing to publish: no Claude login with an account and an expiry here (${stat:-none}, ${label:-none})"; return 0; }
+    { _arp_say "nothing to publish: no ${AR_KIND^} login with an account and an expiry here (${stat:-none}, ${label:-none})"; return 0; }
   [[ "$(cat "$st/fetched.sha" 2>/dev/null)" == "$sha" ]] &&
     { _arp_say "up to date ($label $sha, fetched from the hub: never sent back)"; return 0; }
   now="$(date +%s)"; prev="$(cat "$st/publish.last" 2>/dev/null)"
@@ -78,7 +80,7 @@ _arp_tick() {
   if [[ "$prev" == "$sha "* ]] && (( now - ${prev##* } < ${AUTH_REPLICA_RECHECK_S:-600} )); then
     _arp_say "up to date ($label $sha, checked $(( (now - ${prev##* }) / 60 )) min ago)"; return 0
   fi
-  rcp="$(spl_auth_replica_spool recipients --kind claude 2>&1)"; rc=$?
+  rcp="$(spl_auth_replica_spool recipients --kind "$AR_KIND" 2>&1)"; rc=$?
   if ((rc != 0)); then
     [[ "$rcp" =~ refused:\ (untrusted|revoked) ]] && { _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (this box is not trusted)"; return 0; }
     _arp_say "FAILED the hub read: $(tail -n 1 <<<"$rcp")"; return 1
@@ -129,16 +131,16 @@ _arp_publish() {
   [[ "${pv%% *}" == ok ]] || { _arp_say "REFUSED the login here does not probe ok (${pv%% *}): nothing published"; return 1; }
   mapfile -t files < <(spl_auth_replica_files files)
   acct="$(spl_auth_replica_files account)"
-  [[ ${#files[@]} -ge 1 && -n "$acct" ]] || { _arp_say "FATAL no cnf env.box.agent_cred_sync.claude.main files and account"; return 1; }
+  [[ -n "${files[0]:-}" ]] || { _arp_say "FATAL no cnf env.box.agent_cred_sync.$AR_KIND.main files"; return 1; }
   d="$(spl_auth_replica_tmpdir)" || { _arp_say "FATAL no private temp directory"; return 1; }
   for f in "${files[@]}"; do
     mkdir -p "$d/$(dirname "$f")" && _arp_cred fget "$f" >"$d/$f" 2>/dev/null && [[ -s "$d/$f" ]] ||
       { rm -rf -- "$d"; _arp_say "FAILED reading $f of the login: nothing published"; return 1; }
   done
-  _arp_cred facctget "$acct" >"$d/$acct" 2>/dev/null && [[ -s "$d/$acct" ]] || { rm -rf -- "$d"; _arp_say "FAILED reading the account: nothing published"; return 1; }
+  [[ -z "$acct" ]] || { _arp_cred facctget "$acct" >"$d/$acct" 2>/dev/null && [[ -s "$d/$acct" ]]; } || { rm -rf -- "$d"; _arp_say "FAILED reading the account: nothing published"; return 1; }
   [[ "$(sha256sum "$d/${files[0]}" | cut -c1-12)" == "$1" ]] ||
     { rm -rf -- "$d"; _arp_say "the login changed while it was read: the next tick publishes it"; return 1; }
-  out="$(spl_auth_replica_spool publish --kind claude --dir "$d" --account "$3" --expires-at "$2" "${ARP_SIGNIN[@]}" 2>&1)"; rc=$?
+  out="$(spl_auth_replica_spool publish --kind "$AR_KIND" --dir "$d" --account "$3" --expires-at "$2" "${ARP_SIGNIN[@]}" 2>&1)"; rc=$?
   rm -rf -- "$d"
   if ((rc != 0)); then
     [[ "$out" =~ refused:\ (not_newer|other_account|no_blob) ]] && { ARP_RESULT="${BASH_REMATCH[1]}"; _arp_say "nothing to do: the hub answers ${BASH_REMATCH[1]} (a renewal never switches the account)"; return 0; }
@@ -151,15 +153,11 @@ _arp_publish() {
   _arp_say "published $3 $1$how to $(jq -r '"\(.sealed_to | join(",")) at \(.published_at)"' <<<"$ARP_OUT" 2>/dev/null)"
 }
 
-# spl_auth_replica_files files|account: the cnf claude main login's files
-# (one per line) or its account file (env.box.agent_cred_sync.claude.main).
+# spl_auth_replica_files files|account: the login's files of the kind (one per
+# line) or its account file, from the registry (cnf env.box.agent_cred_sync).
 spl_auth_replica_files() {
-  local cnf="${AUTH_REPLICA_CNF:-}"
-  if [[ -z "$cnf" && "$(basename "${PROJ_PATH:-}")" =~ ^([a-z]+-[a-z]+)-orc$ ]]; then
-    cnf="$APP_PATH/${BASH_REMATCH[1]}-cnf/${BASH_REMATCH[1]}/all.env.yaml"
-  fi
   case "$1" in
-    files) yq -r '.env.box.agent_cred_sync.claude.main.files // [] | .[]' "$cnf" 2>/dev/null ;;
-    account) yq -r '.env.box.agent_cred_sync.claude.main.account // ""' "$cnf" 2>/dev/null ;;
+    files) spl_auth_replica_slot '.files[]' ;;
+    account) spl_auth_replica_slot .account ;;
   esac
 }

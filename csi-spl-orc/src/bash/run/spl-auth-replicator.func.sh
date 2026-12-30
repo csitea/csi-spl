@@ -99,9 +99,10 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_FORCE (optional) - 1 = run now, whatever every_min says
 # @param AUTH_REPLICA_DEAD_SHA (optional) - set by the login check: the sha12 of the login here that probes expired; fetch now, unless another tick replaced it or fetched in the last 50 s
+# @param AUTH_REPLICA_KIND (optional) - the kind whose sign-in is fetched, default the one kind cnf env.box.agent_cred_sync.<kind>.main.replicate switches on; unknown or off = FATAL, exit 2
 # @param AUTH_REPLICA_ENV (optional) - dev or prd, default box.env SPOOL_FLEET_ENV, else cnf env.box.auth_replicator.fleet.env
 # @param AUTH_REPLICA_TENANT (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT, else cnf env.box.auth_replicator.fleet.tenant
-# @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind claude --dir <d>`
+# @param AUTH_REPLICA_HUB_CMD (optional, tests) - stands in for the hub: gets `auth-replica fetch --kind <kind> --dir <d>`
 # @param SPL_PRIVATE_CNF (optional) - the private overlay that holds claude_trusted_accounts, default the user's own
 # @param AUTH_REPLICA_SYNC_CMD (optional, tests) - the sync, default do_spl_agent_cred_sync
 # @param SPOOL_LOGIN_RENEW (optional) - box.env (key name: cnf env.box.auth_replicator.login_renew.box_env_key): 0 = another box renews, the renewal token is stripped before the install; unset = cnf login_renew.default
@@ -131,6 +132,7 @@ _ar_tick() {
   local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch sw go tr
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
+  local AR_KIND=""; AR_KIND="$(spl_auth_replica_kind 2>&1)" || { _ar_say "$AR_KIND"; return 2; }
   here="$(spl_box_key SPOOL_BOX_TAG)"
   [[ "$here" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$here" != auth-replica ]] || { _ar_say "FATAL box.env names no SPOOL_BOX_TAG"; return 2; }
   st="$(spl_auth_replica_state_dir 2>&1)" || { _ar_say "$st"; return 1; }
@@ -157,7 +159,7 @@ _ar_tick() {
   fi
   sw="$(_arn_switch "$st" "$user" "$out" "$dry")"
   go=""; tr=""; ((sw)) && { go="$(_ar_go)"; tr="$(_ar_trusted)"; }
-  CRED_AGENT_USER="$user" CRED_VENDOR=claude CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
+  CRED_AGENT_USER="$user" CRED_VENDOR="$AR_KIND" CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
     CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" \
     CRED_REPLACE_ACCOUNT="$go" CRED_REPLACE_TRUSTED="$tr" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
   rc=$?
@@ -407,7 +409,7 @@ _ar_expiring() {
 # fetch's to report.
 _ar_enroll() {
   local out
-  if out="$(spl_auth_replica_spool enroll --kind claude 2>&1)"; then
+  if out="$(spl_auth_replica_spool enroll --kind "$AR_KIND" 2>&1)"; then
     [[ "$out" == *'"state":"enrolled"'* ]] && _ar_say "registered this box's desk key with the hub"
   elif [[ ! "$out" =~ refused:\ (untrusted|revoked) ]]; then
     _ar_say "WARN this box's desk key is not registered: $(tail -n 1 <<<"$out")"
@@ -419,7 +421,7 @@ _ar_enroll() {
 # refusal on stdout and exit != 0.
 _ar_fetch() {
   local out
-  out="$(spl_auth_replica_spool fetch --kind claude --dir "$1" 2>&1)" || { printf '%s' "$out" | tail -n 1; return 1; }
+  out="$(spl_auth_replica_spool fetch --kind "$AR_KIND" --dir "$1" 2>&1)" || { printf '%s' "$out" | tail -n 1; return 1; }
   grep -m 1 '^{' <<<"$out"
 }
 

@@ -37,6 +37,8 @@ A brief that names an owner topic also quotes the owner's words; the launcher ad
 
 A brief that touches GCP follows the GCP brief checklist (`csi-spl-doc/specs/139-sa-least-privilege/spec.md` section 9).
 
+A brief whose change needs the owner's go to land, for a reason its files do not show, has a line `Needs-owner-go: <why>`. Terraform, access rights and key files are held without that line; no other word of a brief holds a finished change (`csi-spl-doc/specs/206-delivery-throughput/spec.md` section 2.19).
+
 <a id="ws-doc-5bb9f721-0d66-4318-9d3b-25e0fb637dea"></a>
 ## Verify before you post a "done/live" claim
 A WUI change is live only when `https://<workspace host>/build.json` serves a commit that contains the agent's sha (`git merge-base --is-ancestor <sha> <served>`); a hub change via `/version`. Not proven = send it back to the agent, do not post it.

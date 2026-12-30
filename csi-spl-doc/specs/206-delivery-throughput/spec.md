@@ -2000,7 +2000,9 @@ and by an explicit line in the job; single words no longer stop it".
   2. its author brief has a line `Needs-owner-go: <why>` (also as a list
      item, bold, or in a code fence).
 
-  No other word of the brief counts. The hold names the file or the line.
+  No other word of the brief counts. The hold names the file or the line. A
+  GO whose brief has one of the old words logs one WARN naming them, in the
+  log of the run, and goes out (SPL-10218, owner msg e5a70a0a).
 - **Released** only by a line `Owner-go: <msg id>` in the brief that names a
   message from HUM-<n> on this box, as before.
 - **Fails closed.** A range, a path list or a `yq` that cannot be read holds

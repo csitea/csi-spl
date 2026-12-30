@@ -18,6 +18,13 @@ contract sections below: each needs a body, as a `## <Field>` section or a
 bare "none" counts as missing; write "none (<why>)" when there is truly
 nothing. Check a brief before you queue it:
   cd csi-spl-orc && BRIEF_FILE=<brief> ./run -a do_spl_brief_header_check
+
+Does landing this change need the owner's go for a reason its files do not
+show? Then add the line `Needs-owner-go: <why>` to the header, at the start of
+a line (here it is not, so a copy of this comment holds nothing). It holds the
+automatic GO until the brief also has `Owner-go: <his message id>`.
+Terraform, access rights and key files are held without it; no other word of
+the brief holds a change (spec 206 section 2.19).
 -->
 
 ## Do

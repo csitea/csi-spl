@@ -77,7 +77,9 @@
 # @description       that id from HUM-<n> is in a dispatch seat's spool or desk
 # @description       spools. A range or a list that cannot be read holds. The
 # @description       words of the brief hold nothing (owner HUM-10, msg
-# @description       4e58b74e; spec 206 section 2.19, SPL-9744)
+# @description       4e58b74e; spec 206 section 2.19, SPL-9744): a GO whose
+# @description       brief has one of the old words logs one WARN naming them
+# @description       (msg e5a70a0a, SPL-10218)
 # @description   [6] the reviewer's log is on this box (do_spl_review_line_check
 # @description       exit 2: never fetched), [8] and that check passes: every
 # @description       module test named in ran: is a command in the log (a
@@ -1554,13 +1556,22 @@ _spl_review_go_owner_go() {
 # owner-go rule on a reviewed change, merge-base(origin/master, sha)..sha: its
 # rc, the reason in the caller's why. Not in a subshell: the fetch is once per
 # run (RG_MASTER). A failed fetch leaves an older origin/master, whose range
-# only holds more files, never fewer.
+# only holds more files, never fewer. RG_WORDS: the old hold words the brief
+# has, for the one WARN of a GO (_spl_review_go_send); they decide nothing.
 _spl_review_go_owner_scope() {
   local repo base
+  RG_WORDS="$(_spl_review_go_words "$1")"
   _spl_review_go_fetch "$3" "$4"
   repo="$(_spl_review_go_repo)"
   base="$(_SPL_RLC_MASTER=refs/remotes/origin/master _spl_review_line_base "$repo" "$3")"
   why="$(_spl_review_go_owner_go "$1" "$2" "$repo" "$base" "$3")"
+}
+
+# _spl_review_go_words <author brief>: the words that held a GO before SPL-9744
+# and are in the brief, each once, joined by ", "; nothing when there is none.
+_spl_review_go_words() {
+  LC_ALL=C grep -aoE '\b([Aa]pply|do-provision|do-tf-apply|PROBE_PRD_GO|DRY_RUN=0|ENV=prd|IAM|[Bb]illing|service account key)\b|/etc/' "$1" 2>/dev/null |
+    LC_ALL=C sort -u | paste -sd, | sed 's/,/, /g'
 }
 
 # _spl_review_go_human_msg <msg id | its first 8+> <holder> [<sha> <task>
@@ -2829,6 +2840,7 @@ _spl_review_go_send() {
     *) do_log "WARN msg $2: GO to $to failed (rc $src); the next run tries again"; return 9 ;;
   esac
   printf 'PASS %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" "$6" "$7" >>"$8"
+  [[ -z "${RG_WORDS:-}" ]] || do_log "WARN msg $2: the author brief of $4 has the word(s) $RG_WORDS: no hold, its files and its lines decide (spec 206 section 2.19)"
   spl_lane_phase_set "$4" wait-go "$5"
   if [[ "$_spl_review_go_gone" == map ]]; then
     do_log "WARN msg $2: $to is not live in the lane map: no GO sent, GO ${7:0:12} carried by the lander"; return 0

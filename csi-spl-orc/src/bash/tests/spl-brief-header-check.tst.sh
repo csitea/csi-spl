@@ -274,6 +274,12 @@ out="$(BRIEF_CONTRACT_CHECK=refuse ctr "$T/briefs/tpl-filled.md" "$RC")"; rc=$?
 [[ $rc == 0 ]] && pass "12. the template filled in passes the real cnf" || fail "12. filled template rc $rc" "$out"
 [[ "$(yq -r '.env.box.brief_contract.mode' "$RC")" == warn ]] && pass "12. the real cnf starts in warn (refuse is the holder's switch)" || fail "12. real cnf mode" "$(yq -r '.env.box.brief_contract' "$RC")"
 [[ "$(yq -r '.env.box.brief_contract.kinds | join(" ")' "$RC")" == "simple_coding complex_coding tests" ]] && pass "12. the real cnf checks simple_coding, complex_coding and tests" || fail "12. real kinds" "$(yq -r '.env.box.brief_contract.kinds' "$RC")"
+# the template names the owner-go line, and a brief that keeps its comment is not held by it (SPL-10218)
+grep -q 'Needs-owner-go: <why>' "$TPL" && pass "12. the template names the Needs-owner-go: line" || fail "12. the template does not name Needs-owner-go:"
+og() { (cd "$PROJ_ROOT" && bash -c 'source src/bash/run/spl-review-go.func.sh; _spl_review_go_owner_path() { return 1; }; _spl_review_go_owner_go "$1" c-002 . a b' _ "$1" 2>&1); }
+out="$(og "$TPL")" && pass "12. RED CONTROL: a brief with the template's comment is not held for the owner" || fail "12. the template's own text holds the GO" "$out"
+{ cat "$TPL"; echo 'Needs-owner-go: a sign-in change'; } >"$T/briefs/tpl-og.md"
+out="$(og "$T/briefs/tpl-og.md")" && fail "12. a filled Needs-owner-go: line is not held" "$out" || has "12. the line, written in, holds" "says 'Needs-owner-go: a sign-in change'" "$out"
 grep -q "csi-spl-orc/src/bash/run/assets/spl-brief-header-check/coding-brief-template.md" \
   "$APP_ROOT/csi-spl-doc/specs/193-skills-per-agent-kind/orchestration-actions.md" &&
   pass "12. the O3 doc (how a brief passes the check) points to the template" || fail "12. orchestration-actions.md has no template pointer"

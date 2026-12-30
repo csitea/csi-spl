@@ -29,11 +29,15 @@ import (
 // rollHub registers each hello as the real hub does (hub/ws.go register):
 // the box's previous socket is closed with 4409 before the new one is
 // welcomed. Hellos in noWelcome are then dropped unwelcomed; GET /v1/pins
-// answers 500 from hello pins500From on (0 = never).
+// answers 500 from hello pins500 on (0 = never) and takes pinsDelay. With
+// life set the hub ends each socket with 1012 max_life that long after its
+// welcome.
 type rollHub struct {
 	hellos     atomic.Int32
 	noWelcome  map[int32]bool
 	pins500    int32
+	pinsDelay  time.Duration
+	life       time.Duration
 	mu         sync.Mutex
 	live       *websocket.Conn
 	helloTimes []time.Time
@@ -43,6 +47,7 @@ func (h *rollHub) start(t *testing.T) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/pins", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(h.pinsDelay)
 		if h.pins500 > 0 && h.hellos.Load() >= h.pins500 && r.URL.Query().Get("probe") == "" {
 			http.Error(w, `{"error":"unavailable"}`, http.StatusInternalServerError)
 			return
@@ -74,6 +79,10 @@ func (h *rollHub) start(t *testing.T) string {
 		}
 		if wsjson.Write(ctx, conn, welcome) != nil {
 			return
+		}
+		if h.life > 0 {
+			end := time.AfterFunc(h.life, func() { conn.Close(websocket.StatusServiceRestart, "max_life") }) //nolint:errcheck
+			defer end.Stop()
 		}
 		for {
 			if _, _, err := conn.Read(ctx); err != nil {

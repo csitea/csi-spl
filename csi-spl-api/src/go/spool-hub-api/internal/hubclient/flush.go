@@ -562,7 +562,10 @@ func (c *Client) Run(ctx context.Context) error {
 			if time.Since(up) >= stableAfter {
 				b.reset()
 			}
-			if time.Since(up) < plannedMinUp {
+			// From the welcome, not from up: the hub's max life runs from there,
+			// and up comes after the dial's pin sync, so a slow sync made a full
+			// session look short and its sends waited out the backoff (SPL-9372).
+			if time.Since(sess.welcomed) < plannedMinUp {
 				planned = false // a hub that closes at once is backed off, 1012 or not
 			}
 		} else {

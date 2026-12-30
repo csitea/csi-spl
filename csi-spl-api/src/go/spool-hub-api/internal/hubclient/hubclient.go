@@ -417,6 +417,9 @@ type Session struct {
 	// handshake: on a stalled link that handshake costs up to 10 s more
 	// (SPL-4631).
 	dialCtx context.Context
+	// welcomed is when the hub's welcome was read, the start of the session's
+	// age (Run, plannedMinUp).
+	welcomed time.Time
 	// pinConflict is a local pin the hub has rotated and this box refused to
 	// overwrite. The daemon logs it and stays connected; hub-sync still
 	// returns it (exit 78).
@@ -478,11 +481,12 @@ func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating 
 		c.forgetTicket(err)
 		return nil, err
 	}
+	welcomed := time.Now()
 	c.keepTicket(box, wel.UnlockTicket)
 	s := &Session{
 		c: c, conn: conn, box: box, priv: priv, role: role, hubFeatures: wel.Features,
 		token: wel.UploadToken, replies: make(chan wire.Frame, 64), queueEnd: make(chan int, 1),
-		done: make(chan struct{}), dialCtx: ctx,
+		done: make(chan struct{}), dialCtx: ctx, welcomed: welcomed,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	// A stamp that fails to parse leaves the zero time: uploadToken then

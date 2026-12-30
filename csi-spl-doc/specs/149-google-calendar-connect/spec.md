@@ -9,9 +9,10 @@ to build on 2026-10-23 21:42Z ("Go, implement", msg `40744f59`, relayed by
 c-002 msg `a9c444bf`), so v1.0 did not wait for the agy seat, which had
 not been placed (agy out of quota); it did not review and does not sign
 (section 11). Build rows B1-B5 are landed on master (B1: 3d88cca60, B2: 2e3c1534c, B3: b02cd72bc, B4: bf5a169e4, B5: 01e3724d4); rows B6a-B10 not yet built.
-Section 2.11 (delete a synced entry, in Google too; SPL-6453, v1.1-draft
-revision SPL-6484) is a v1.1-draft plan incorporating the owner's answers to
-Q15-Q18 (HUM-10, t1 d51a95c5, msg `5f7d0b5d`), not built and not signed.
+Section 2.11 (delete a synced entry, in Google too; SPL-6453, SPL-6484,
+SPL-9964) is a v1.2-draft plan incorporating the owner's answers to Q15-Q18
+(HUM-10, t1 d51a95c5, msg `5f7d0b5d`) and the review `3f0e166a`, not built
+and not signed.
 
 Source: prd topic in the owner's workspace,
 `topic:838e3484-d09c-4cd8-b06a-0c211d00e535`. Issue: SPL-3098 (this panel),
@@ -375,15 +376,19 @@ The owner answered poll d93654e1 (HUM-10 msg ce137fef) with A and B
   spool-hub deletes it in that Google calendar too. Edits stay read-only.
 
 <a id="s2-11-delete-synced"></a>
-### 2.11 Delete a synced entry, in Google too (SPL-6453, v1.1-draft plan)
+### 2.11 Delete a synced entry, in Google too (SPL-6453, v1.2-draft plan)
 
-Status: **v1.1-draft plan (SPL-6484), not built, not signed.** Revised from
-the initial Q15-Q18 option-A draft to incorporate the owner's answers to
-form `a1df35e6` (HUM-10, t1 d51a95c5, msg `5f7d0b5d`, 2026-11-25 07:2xZ):
-Q15 A, Q16 B, Q17 A, Q18 B (2.11.8). Every `file:line` below was read on
-origin/master `208e5f757` with `sed -n` / `grep -n`. Paths as at the top of
-this spec. A claim about Google that is not quoted from Google's pages is
-marked "unchecked, I believe".
+Status: **v1.2-draft plan (SPL-9964), not built, not signed.** v1.1-draft
+(SPL-6484) took in the owner's answers to form `a1df35e6` (HUM-10, t1
+d51a95c5, msg `5f7d0b5d`, 2026-11-25 07:2xZ): Q15 A, Q16 B, Q17 A, Q18 B
+(2.11.8). v1.2-draft folds the review of v1.1 (msg `3f0e166a`, FAIL, W1-W9
+and N1-N7) and cuts the build into rows of about 200 changed lines. Every
+`file:line` below was read on origin/master `e312b998c` with `sed -n` /
+`grep -n`. Paths as at the top of this spec. A claim about Google that is
+not quoted from Google's pages is marked "unchecked, I believe". "Google's
+error page" is
+https://developers.google.com/workspace/calendar/api/guides/errors, read
+2026-12-30.
 
 #### 2.11.0 The owner's words
 
@@ -424,14 +429,15 @@ read-only (PATCH keeps its 409) unless the owner asks for it.
    "reconnect Google Calendar to delete" or "this calendar is read-only for
    you in Google". If Google refuses later (after the 10 s wait, e.g., a
    revoked grant, a demoted read-only calendar, or persistent Google 5xx),
-   spool-hub puts the entry back so the two calendars never drift apart.
+   spool-hub puts the entry back so the two calendars never drift apart, and
+   Settings -> Google Calendar keeps saying why (`last_delete_error`).
 5. Only the member who sees the entry can delete it: Google entries are
    private to the member who connected Google.
 6. In v1, deleting a repeating Google entry removes the whole series. A
-   later follow-up build (rows D7s-D7i, Q16 B) adds "only this occurrence".
+   later follow-up build (the D7 rows, Q16 B) adds "only this occurrence".
 7. Repo entries (goals, releases, specs) stay read-only, as today.
 
-#### 2.11.2 What exists on master (`208e5f757`)
+#### 2.11.2 What exists on master (`e312b998c`)
 
 Three kinds of entries carry a `source_key`. The WUI makes every one of them
 read-only, and the hub refuses to change any of them:
@@ -442,7 +448,7 @@ read-only, and the hub refuses to change any of them:
 | (b) an item of another calendar the member shows in Google | `gcal:<connection>:src.<12 hex of SHA-256(calendar id)>.<google id>` (`gcalSourceKey`, `hub/gcal_sync_sources.go:83`) | the read-only half, `sourceTake` (:239) | no | 409 `synced_read_only` |
 | (c) a repo-synced entry (spec 112) | `goal:`, `spec:`, `release:`, `db:` | the roadmap sync | - | 409 `synced_read_only` (unchanged by 2.11) |
 
-Each step of the path, as on master (`208e5f757`):
+Each step of the path, as on master (`e312b998c`):
 
 - Hub DELETE: `handleDeleteCalendarEvent` (`hub/calendar.go:1158`) reads the
   event and answers `calendarSyncedReadOnly()` (:1101-1104, 409
@@ -456,9 +462,11 @@ Each step of the path, as on master (`208e5f757`):
   (`wui/components/CalendarPhonePeek.vue:113`). There, Delete shows a 10 s
   Undo bar (`UndoSnackbar` at `:125-138`, `UNDO_MS = 10000` at `:171`), and
   Undo calls `calendarRestore` (`POST /v1/calendar/events/{id}/restore`,
-  `:330`). The desktop pop-over hides Edit for a synced entry
+  `:331`). A repeating entry's Delete goes through the peek's own
+  `deleteScoped` (`:290`), which drops the hub's error token and every answer
+  field but `event`. The desktop pop-over hides Edit for a synced entry
   (`wui/components/CalendarEventPopover.vue:61`); desktop Undo lives on
-  `CalendarMainView.vue:209-222` (`useCalendarMenus.ts:25-46`,
+  `CalendarMainView.vue:233-246` (`useCalendarMenus.ts:25-46`,
   `CAL_UNDO_MS = 10000`, calling `calendarRestore` at `:37`). `UndoSnackbar`
   holds its visual timer while hovered or focused (WCAG 2.2.1,
   `wui/components/UndoSnackbar.vue:6-10`, `:108-113`). The mock refuses as
@@ -467,7 +475,7 @@ Each step of the path, as on master (`208e5f757`):
   through Edit, so a synced entry never reaches it. The new Delete goes in
   the peek, not in the sheet.
 - The cnf asks Google for `openid email .../calendar.app.created
-  .../calendar.readonly` (`cnf/all.env.yaml:1198-1200`, one value for all
+  .../calendar.readonly` (`cnf/all.env.yaml:1281-1283`, one value for all
   envs; `grep -n gcal cnf/dev.env.yaml cnf/prd.env.yaml` -> none). There is
   no write scope on the member's other calendars. The hub reads the
   calendar list and those calendars with `calendar.readonly` or the full
@@ -478,7 +486,8 @@ Each step of the path, as on master (`208e5f757`):
   `hub/gcal_sync.go:237`).
 - Google client: `DeleteEvent` (`gcal/client.go:180`) treats 404 and 410
   as done (`isGone`, `:228`); it sends no `sendUpdates`. A 403 comes back as
-  `*HTTPError` with its status; there is no named 403 error
+  `*HTTPError` with its status and Google's reason (`Reason`,
+  `gcal/oauth.go:394-396`); there is no named 403 error
   (`gcal/oauth.go:37-57`, `(*HTTPError).Is` at `:411`). `Event` (`gcal/client.go:40-52`)
   has `RecurringEventID` (`:48`) but no `OriginalStartTime`, and `client.go`
   has no `events.instances` call yet.
@@ -493,11 +502,30 @@ Each step of the path, as on master (`208e5f757`):
   Google still has the item would come back** on the next sync if Google
   lists it (an edit at Google, or a 410 full list), unless the pending
   delete guards the upsert during the 10 s wait (2.11.4).
-- Background tickers start in `RunSweeper` (`hub/server.go:739`):
-  `go s.runGcalSync(ctx)` (`:750`, ticking every `gcalSyncEvery = 60s`,
+- Background tickers start in `RunSweeper` (`hub/server.go:840`):
+  `go s.runGcalSync(ctx)` (`:851`, ticking every `gcalSyncEvery = 60s`,
   `hub/gcal_sync.go:44`).
-- Latest migration on `208e5f757`: `ls rdb/ | tail -1` ->
-  `0323_fleet_ask_queue_order.sql`.
+- An item that is not written holds the sync token back in both halves, so
+  Google lists it again: `sourceList` answers the old token when an item
+  `failed` (`hub/gcal_sync_sources.go:229-230`), and `list` answers `""`
+  (`hub/gcal_sync_in.go:145-146`), on which `in` keeps the token it started
+  from (`:104-106`). Three paths lose an item today without failing it: `take`
+  returns nil for a mapped import that is in the trash (`:178-179`),
+  `cancelled` finds nothing to trash and drops the map row (`:238-254`), and
+  `trashSourced` finds nothing to trash (`hub/gcal_sync_sources.go:266`).
+- The connect refuses a grant that lacks any scope it asked for and revokes
+  it (`ExchangeFor`, `gcal/oauth.go:287-308`; a refresh token's revoke ends
+  the whole grant, `:352`).
+- A reconnect with another Google account keeps the `connection_id`
+  (`ConnectGcal`, `store/gcal_postgres.go:51-85`: map rows, tokens and
+  `source_sync` are replaced, the row stays).
+- A good cycle clears any `status_detail` that is not its own
+  (`hub/gcal_sync.go:226-230`), about 60 s after it was written.
+- A new table with `tenant_id` fails the build until two catalogues name it:
+  `internal/channelmove/catalogue.go` and `internal/workspacedel/catalogue.go`
+  (`TestCatalogueCoversEveryTenantTable` in each package).
+- Latest migration on `e312b998c`: `ls rdb/ | tail -1` ->
+  `0448_topic_box_pins.sql`.
 
 **Kind (a) and the 10 s Undo wait.** Today, the out half reads live events
 (`events`, `hub/gcal_sync.go:461`) and calls `remove` (`:518-525`, `:578`)
@@ -532,7 +560,10 @@ imports trashed by `sweepSources` (`:251`).
 - Phone: the peek (`CalendarPhonePeek.vue`) shows a Delete for such an
   entry: no Edit, Duplicate as today. Desktop: the pop-over
   (`CalendarEventPopover.vue`) shows a Delete beside Duplicate. Both ask
-  first, in place, as the sheet and the dialog do:
+  first, in place, as the sheet and the dialog do. While the hub has no
+  write scope (`delete_scope` is `off`, 2.11.5) a kind (b) entry shows no
+  Delete, so prd offers none before Google's approval (2.11.7); kind (a)
+  does:
   - "Delete this entry? It is also deleted in Google Calendar."
   - On a repeating entry (v1): "Delete every occurrence? They are also
     deleted in Google Calendar." (Q16 B's follow-up row D7w later adds an
@@ -540,7 +571,7 @@ imports trashed by `sweepSources` (`:251`).
   - Buttons: "Delete everywhere" and Cancel.
   - **10 s Undo bar (Q18 B):** once confirmed and the hub answers 200 with
     `"google": "pending"`, the existing 10 s `UndoSnackbar` appears
-    (`CalendarPhonePeek.vue:125-138` on phone, `CalendarMainView.vue:209-222`
+    (`CalendarPhonePeek.vue:125-138` on phone, `CalendarMainView.vue:233-246`
     on desktop, `10000 ms`). Clicking **Undo** calls `POST
     /v1/calendar/events/{id}/restore` (no new Undo route). Because
     `UndoSnackbar` holds its visual timer on hover/focus (WCAG 2.2.1,
@@ -557,7 +588,7 @@ imports trashed by `sweepSources` (`:251`).
 One new hub file (`hub/gcal_delete.go`) holds `gcalDeleteSynced` (called
 from `handleDeleteCalendarEvent` at `hub/calendar.go:1167` when `source_key`
 starts with `gcal:`) and the delayed-delete worker (`runGcalPendingDeletes`,
-started from `RunSweeper` at `hub/server.go:750`, plus `GcalPendingDeleteOnce`
+started from `RunSweeper` beside `hub/server.go:851`, plus `GcalPendingDeleteOnce`
 for deterministic fake-clock tests, mirroring `GcalSyncOnce` at
 `hub/gcal_sync.go:110`).
 
@@ -569,6 +600,7 @@ no `channel_id` column), NOT only in browser memory / `setTimeout`:
 
 ```sql
 CREATE TABLE gcal_pending_deletes (
+    pending_id      uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     event_id        uuid        NOT NULL,
     tenant_id       text        NOT NULL,
     connection_id   uuid        NOT NULL REFERENCES gcal_connections (connection_id) ON DELETE CASCADE,
@@ -576,6 +608,8 @@ CREATE TABLE gcal_pending_deletes (
     kind            text        NOT NULL CHECK (kind IN ('hub', 'source')),
     calendar_id     text        NOT NULL CHECK (length(calendar_id) BETWEEN 1 AND 255),
     google_id       text        NOT NULL CHECK (length(google_id) BETWEEN 1 AND 1024),
+    scope           text        NOT NULL DEFAULT 'all' CHECK (scope IN ('all', 'this')),
+    original_start  timestamptz NULL,
     send_updates    text        NOT NULL DEFAULT 'all' CHECK (send_updates IN ('all', 'none')),
     run_after       timestamptz NOT NULL,
     claimed_at      timestamptz NULL,
@@ -583,14 +617,48 @@ CREATE TABLE gcal_pending_deletes (
     attempts        int         NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     last_error      text        NOT NULL DEFAULT '' CHECK (length(last_error) <= 500),
     created_at      timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (tenant_id, event_id),
+    CHECK ((scope = 'this') = (original_start IS NOT NULL)),
     FOREIGN KEY (tenant_id, event_id) REFERENCES calendar_events (tenant_id, event_id) ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX gcal_pending_deletes_event ON gcal_pending_deletes
+    (tenant_id, event_id, coalesce(original_start, '-infinity'::timestamptz));
 CREATE INDEX gcal_pending_deletes_due ON gcal_pending_deletes (run_after);
 
 ALTER TABLE gcal_connections
-    ADD COLUMN source_roles jsonb NOT NULL DEFAULT '{}'::jsonb;
+    ADD COLUMN source_roles jsonb NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN last_delete_error text NOT NULL DEFAULT '' CHECK (last_delete_error IN
+        ('', 'read_only', 'calendar_gone', 'google_unavailable', 'sync_busy', 'not_allowed'));
 ```
+
+`pending_id`, `scope` and `original_start` are there from the start for the
+later D7 rows, so no primary key is replaced on a live table; v1 writes only
+`scope = 'all'`.
+
+`last_delete_error` is why the last delete was put back, as a token the WUI
+translates. It is its own column because a good sync cycle clears
+`status_detail` within about 60 s (2.11.2). The put-back writes it, the next
+delete the member queues and a reconnect clear it, and no sync cycle touches
+it.
+
+**A channel move** (spec 169) carries no pending row: an import has no topic
+(its PATCH is refused, 2.11.2), so none is in the move's set. The table is
+entered in `internal/channelmove/catalogue.go` beside `gcal_event_map`, as
+`Rewritten` with `event_id = ANY(@events)`: a row that did match goes with
+its event's delete (FK cascade). `internal/workspacedel/catalogue.go` lists
+it as a cascade.
+
+**One lock order.** A transaction that needs more than one of these rows
+locks the `gcal_connections` row first, then the `calendar_events` row, then
+the `gcal_pending_deletes` row. The worker's claim locks only the last, with
+`SKIP LOCKED`.
+
+**A reconnect with another Google account.** `ConnectGcal` keeps the
+`connection_id`, so a pending row would run with the new account's token,
+get a 404 and be reported gone while the entry is still in the old account.
+So `ConnectGcal` with a changed email deletes the connection's pending rows
+and resets `source_roles` in its own transaction. Such an entry stays in the
+spool-hub trash and in the old Google account, which spool-hub can no longer
+reach. A worker that was mid-call loses its lease there and writes nothing.
 
 Why in the store/hub:
 - **A closed tab or locked phone still deletes:** `DELETE` commits the soft
@@ -603,7 +671,7 @@ Why in the store/hub:
   pending row is shared in Postgres.
 - **Multi-instance Cloud Run safe:** `030-cloud-run-hub` runs 1..2 instances
   (`cnf/prd/tf/030-cloud-run-hub.vars.tfvars:19-20`) with `cpu_idle = false`
-  (`csi-spl-iac/src/terraform/030-cloud-run-hub/04-cloud-run-service.tf:167`).
+  (`csi-spl-iac/src/terraform/030-cloud-run-hub/04-cloud-run-service.tf:172`).
   Any instance can handle `DELETE`, any instance can handle `POST .../restore`,
   and any instance can claim due pending rows via `FOR UPDATE SKIP LOCKED` +
   `claimed_until`.
@@ -620,7 +688,7 @@ Why in the store/hub:
 ids `<series id>_<YYYYMMDDTHHMMSSZ>` (`store/calendar_series.go:99`). The
 store treats a DELETE with no `?scope=` on such an id as "this occurrence"
 (`planCalendarDelete`, `:249-251`), and `TrashCalendarEvent` passes `scope
-""` (`store/calendar_postgres.go:295-296`). So in v1 `gcalDeleteSynced`
+""` (`store/calendar_postgres.go:306-308`). So in v1 `gcalDeleteSynced`
 always trashes with `CalendarScopeAll` for an omitted `?scope=` and for
 `?scope=all`, on a series id and on an occurrence id alike, and queues the
 top-level series `event_id` in `gcal_pending_deletes`. `this` and `following`
@@ -650,7 +718,9 @@ Runs for both kind (a) and kind (b):
      409 `gcal_reconnect_to_delete`.
    - Kind (b): find calendar id by hashing `c.SourceSync` keys (2.11.2).
      None matches -> trash in spool-hub only, no pending row, answer 200
-     `"google": "calendar_not_read"`.
+     `"google": "calendar_not_read"`. Kind (a) with an empty
+     `c.CalendarID` (the hub calendar was deleted at Google and is not
+     created again yet) answers the same.
    - Kind (b): `c.SourceRoles[calendarID]` is `"reader"` or `"freeBusyReader"`
      -> 409 `gcal_calendar_read_only` ("This calendar is read-only for you
      in Google. Hide it in Google Calendar to stop seeing it here."), nothing
@@ -659,22 +729,25 @@ Runs for both kind (a) and kind (b):
    transaction (`inTenant`), soft-delete the event / whole series
    (`CalendarScopeAll`, `deleted_at = now`, `deleted_by = member`, checking
    `If-Match` under `FOR UPDATE`) AND insert into `gcal_pending_deletes`
-   with `kind = 'hub'` (a) or `'source'` (b), `calendar_id`, `google_id`,
-   `send_updates = 'all'` (Q17 A), `run_after = now + 10s`
+   with `kind = 'hub'` (a) or `'source'` (b), `calendar_id` (a: the
+   connection's `CalendarID`; b: the id found above), `google_id` (the part
+   of the `source_key` after `gcal:<connection>:`, for (b) after
+   `src.<12 hex>.` too, never the map row, which may be missing),
+   `last_delete_error` cleared, `send_updates = 'all'` (Q17 A), `run_after = now + 10s`
    (`gcalDeleteDelay = 10 * time.Second`). Because no Google call runs here,
    a running 60 s sync cycle does NOT block `DELETE` (no 409
    `sync_in_progress` to the user).
 3. Answer `200` with `{"event": <trashed event>, "google": "pending", "undo_until": "<run_after RFC3339>"}`.
 
 **Step B: Undo (`POST /v1/calendar/events/{id}/restore`, `hub/calendar.go:1184`).**
-No new Undo route: phone peek (`CalendarPhonePeek.vue:330`), desktop snackbar
+No new Undo route: phone peek (`CalendarPhonePeek.vue:331`), desktop snackbar
 (`useCalendarMenus.ts:37`), and Trash (`CalendarTrash.vue:73`) all already
 call `POST /v1/calendar/events/{id}/restore`.
-Inside `RestoreCalendarEvent` (`store/calendar_postgres.go:339-374`,
-`store/calendar_memory.go:204-227`), in ONE transaction:
+Inside `RestoreCalendarEvent` (`store/calendar_postgres.go:350-385`,
+`store/calendar_memory.go:209-232`), in ONE transaction:
 - For any non-`gcal:` event: unchanged.
-- For a `gcal:` event: lock the matching `gcal_pending_deletes` row
-  (`SELECT ... FOR UPDATE`) if one exists:
+- For a `gcal:` event: lock the event row, then the matching
+  `gcal_pending_deletes` row (`SELECT ... FOR UPDATE`) if one exists:
   - **Pending row exists AND `claimed_at IS NULL`:** atomically
     `DELETE FROM gcal_pending_deletes` AND clear `deleted_at = NULL,
     deleted_by = NULL` on `calendar_events`. Return `200 {"event": ...}`.
@@ -703,9 +776,9 @@ Inside `RestoreCalendarEvent` (`store/calendar_postgres.go:339-374`,
 - **A second spool-hub device** (e.g., desktop while the member deleted on
   the phone): `calendar_events.deleted_at` is set at `t = 0`, so the entry
   disappears on the second device's next calendar read
-  (`store/calendar_postgres.go:197`, `:420`; calendar writes send no live
+  (`store/calendar_postgres.go:208`, `:431`; calendar writes send no live
   WebSocket frame, `hub/calendar.go:34`). It appears in the member's
-  Calendar Trash (`GET /v1/calendar/trash`, `:377`) right away, so the
+  Calendar Trash (`GET /v1/calendar/trash`, `:388`) right away, so the
   member can even click **Restore** from the second device within the 10 s
   window to cancel the pending Google delete (after 10 s, Restore in Trash
   answers 409 `gcal_deleted_at_google`). If Undo succeeds on either device,
@@ -733,15 +806,34 @@ Inside `RestoreCalendarEvent` (`store/calendar_postgres.go:339-374`,
   Skipping `m.IsGcalImport` in `out()` closes both races at once while
   keeping Spool-created events (`IsGcalImport == false`) on `cy.remove`
   (`TestGcalSyncDeletesTrashedEvent`, `hub/gcal_sync_test.go:230`).
-- **Kind (a) and (b) in half (`store/gcal_import.go:141-142`, `:101-118`):**
-  `PutGcalImported` refuses to update/revive a row that has an entry in
-  `gcal_pending_deletes` (returning `store.ErrGcalPendingDelete`, which
-  `sourceTake` at `hub/gcal_sync_sources.go:246` and `put` at
-  `hub/gcal_sync_in.go:197` skip cleanly). Even a sync cycle already in
-  flight when the member clicked Delete cannot revive the entry mid-wait.
+- **Kind (a) and (b) in half, no revive (`store/gcal_import.go:132-172`,
+  memory `:76-119`):** `PutGcalImported` runs in one transaction:
+  `SELECT ... FOR UPDATE` on the event row by `source_key`, then a separate
+  statement reads `gcal_pending_deletes`, then the upsert. A pending row ends
+  it with `store.ErrGcalPendingDelete`, nothing written. The read must be its
+  own statement: as a `NOT EXISTS` inside today's one-statement upsert it
+  waits for the delete to commit, then checks with the snapshot it took
+  before, and revives the row (run by the review on Postgres 16, n=1; the
+  two-statement form refused correctly, n=1).
+- **The same for an item cancelled at Google:** a new
+  `TrashGcalImported(tenant, human, key, now)` locks the event row by its
+  key, reads the pending row in a second statement, and answers
+  `ErrGcalPendingDelete` when there is one; else it trashes a live import.
+  `sourceTake`'s cancelled branch (`hub/gcal_sync_sources.go:243-245`),
+  `forget` (`hub/gcal_sync_in.go:216`) and, for an import, `cancelled`
+  (`:238`, before it drops the map row) use it.
+- **No Google change is lost:** an item with a pending delete, cancelled ones
+  included, counts as not written, so the old sync token is kept and it is
+  listed again. `sourceList` and `list` already do that for any error but
+  `ErrInvalidCalendarEvent` (2.11.2), so `ErrGcalPendingDelete` is returned,
+  never swallowed; `take`'s "in the trash" branch
+  (`hub/gcal_sync_in.go:178-179`) returns it too when `m.IsGcalImport`. After
+  an Undo the next cycle brings Google's edit in, or trashes the entry Google
+  cancelled meanwhile; after the delete ran, Google lists the item as
+  cancelled and nothing is left to do.
 
 **Step C: Asynchronous execution after 10 s (`runGcalPendingDeletes`).**
-`RunSweeper` (`hub/server.go:750`) starts `go s.runGcalPendingDeletes(ctx)`
+`RunSweeper` (beside `hub/server.go:851`) starts `go s.runGcalPendingDeletes(ctx)`
 ticking every `gcalPendingPollEvery = 2 * time.Second` (no-op when
 `s.o.Gcal == nil || len(s.o.Gcal.Workspaces) == 0 || !s.o.Gcal.configured()`).
 Each tick loops up to `gcalPerTick` (50) calling `GcalPendingDeleteOnce(ctx)`:
@@ -749,8 +841,8 @@ Each tick loops up to `gcalPerTick` (50) calling `GcalPendingDeleteOnce(ctx)`:
 1. **Claim:** `ClaimGcalPendingDelete(ctx, now, 2*time.Minute)` (operator
    scope, listed in `store/operator_scope_test.go:19`): one atomic `UPDATE
    gcal_pending_deletes SET claimed_at = COALESCE(claimed_at, $1),
-   claimed_until = $2 WHERE (tenant_id, event_id) = (SELECT tenant_id,
-   event_id FROM gcal_pending_deletes WHERE run_after <= $1 AND
+   claimed_until = $2 WHERE pending_id = (SELECT pending_id
+   FROM gcal_pending_deletes WHERE run_after <= $1 AND
    (claimed_until IS NULL OR claimed_until < $1) ORDER BY run_after FOR
    UPDATE SKIP LOCKED LIMIT 1) RETURNING ...` (same subquery pattern as
    `ClaimGcalConnection`, `store/gcal_postgres.go:157-161`).
@@ -758,9 +850,9 @@ Each tick loops up to `gcalPerTick` (50) calling `GcalPendingDeleteOnce(ctx)`:
    `ClaimGcalMember` (`ClaimGcalMember` filters `status <> 'revoked'`,
    `store/gcal_postgres.go:179`, so calling it first would mistake a
    mid-wait revocation for a busy lease and defer forever):
-   - `ErrNotFound` (member disconnected mid-wait): drop the pending row
-     (`DeleteGcalPendingDelete`; `ON DELETE CASCADE` also removes it), no
-     Google call, audit `"not_connected"`.
+   - `ErrNotFound` (the member disconnected after the claim): stop. The
+     cascade has removed the pending row, so there is no Google call and no
+     audit row. A disconnect before the claim is never seen by the worker.
    - `c.Status == store.GcalRevoked` (revoked mid-wait, e.g., a 60 s cycle
      hit `invalid_grant` at `t0+5 s`): **heal immediately**
      (`HealGcalPendingDelete`: restore entry + delete pending row), log
@@ -773,13 +865,41 @@ Each tick loops up to `gcalPerTick` (50) calling `GcalPendingDeleteOnce(ctx)`:
      loops forever; otherwise defer 5 s (`DeferGcalPendingDelete`, clearing
      `claimed_until` and pushing `run_after = now + 5s`; `claimed_at` stays
      set and `attempts` is unchanged).
+   - With the lease held, the checks every sync cycle makes (section 14)
+     run before any Google call: the workspace is still on
+     (`s.o.Gcal.listed`) and the member still holds `self.keys`
+     (`gcalCycle.member`, `hub/gcal_sync.go:265`). If not, **heal** with
+     `not_allowed`: it undoes the member's own delete and takes nothing in
+     from Google. Another error of the member check defers 5 s, under the
+     same 5 min cap.
    From here on, a `defer` releases the sync lease with
-   `ReleaseGcalLease(l, nextDue)` (row D1s), never `FinishGcalSync`
-   (`store/gcal_postgres.go:334-336` would stamp `last_synced_at = now`).
+   `ReleaseGcalLease(cy.l, nextDue)` (row D1s-3), `cy.l` being the lease as
+   `call` last renewed it (`hub/gcal_sync.go:400-407`), not the one first
+   claimed, which no longer matches after a renewal; and never `FinishGcalSync`
+   (`store/gcal_postgres.go:329-339` would stamp `last_synced_at = now`).
 3. **Token:** get/refresh access token with `token` and `call`
    (`hub/gcal_sync.go:363`, `:400`).
 4. **Google call:** `DeleteEventWith(ctx, access, pd.CalendarID, pd.GoogleID,
-   pd.SendUpdates)` (`sendUpdates=all`, Q17 A).
+   pd.SendUpdates)` (`sendUpdates=all`, Q17 A). It answers a 404 and a 410
+   as errors (`DeleteEvent` goes on treating both as done):
+   - **410 is gone.** Google's error page: "This error can also occur if a
+     request attempts to delete an event that has already been deleted."
+   - **404 is gone only if the calendar can still be read.** The same page
+     lists two causes, a resource that "has never existed" and "accessing a
+     calendar that the user can not access". So one `ListEvents` with
+     `MaxResults: 1` on `pd.CalendarID` decides (both calendar scopes allow
+     it: the sync lists with it): 2xx -> gone; 404 or `ErrForbidden` ->
+     **heal** with `calendar_gone`; anything else -> the retry path.
+   - **403 is read-only only when it is not a quota.** `ErrForbidden` = 403
+     whose `Reason` is none of `rateLimitExceeded`, `userRateLimitExceeded`
+     and `quotaExceeded`; those three take the 429 path and leave
+     `source_roles` alone. Google's error page lists all three under 403 and
+     asks for exponential backoff on the first two.
+
+`HealGcalPendingDelete(ctx, pd, reason, now)` puts an entry back in one
+transaction, in the lock order above: `last_delete_error = reason`,
+`deleted_at = NULL, deleted_by = NULL`, the pending row deleted. It needs no
+lease.
 
 **What happens on hub restart / crash mid-wait.**
 - **Restart before `run_after` (mid-10 s wait):** the `gcal_pending_deletes`
@@ -790,11 +910,10 @@ Each tick loops up to `gcalPerTick` (50) calling `GcalPendingDeleteOnce(ctx)`:
 - **Crash after claim (mid-HTTP call to Google):** the row stays in
   `gcal_pending_deletes` with `claimed_at` set (so Undo stays refused) and
   `claimed_until = t + 2m`. Once `claimed_until` expires (2 min), another
-  instance reclaims the row and calls `DeleteEventWith` again. Because
-  `DeleteEventWith` treats `404` and `410` as done (`isGone`,
-  `gcal/client.go:228`), a delete that had already reached Google before the
-  crash finishes cleanly as `"gone"`; one that had not reached Google
-  executes now as `"deleted"`.
+  instance reclaims the row and calls `DeleteEventWith` again. A delete that
+  had already reached Google before the crash answers 410 (or a 404 on a
+  calendar that can still be read) and finishes as `"gone"`; one that had not
+  reached Google executes now as `"deleted"`.
 
 **Every failure row.**
 
@@ -809,22 +928,25 @@ Synchronous (`DELETE /v1/calendar/events/{id}`, before any Google call):
 | Kind (a) without calendar scope, or kind (b) grant lacks write scope / `""` | 409 `gcal_reconnect_to_delete` | unchanged |
 | Kind (b), cnf lacks write scope | 409 `gcal_delete_not_enabled` | unchanged |
 | Kind (b), cached `source_roles[calID]` is `reader` or `freeBusyReader` | 409 `gcal_calendar_read_only` | unchanged |
-| Orphan import (`not_connected` / `calendar_not_read`) | 200 `"google": "not_connected" \| "calendar_not_read"` | trashed in spool-hub only; no pending row (`not_connected` keeps Undo/restore; `calendar_not_read` shows no Undo bar) |
+| Orphan import (`not_connected` / `calendar_not_read`), or kind (a) with no hub calendar id (`calendar_not_read`) | 200 `"google": "not_connected" \| "calendar_not_read"` | trashed in spool-hub only; no pending row (`not_connected` keeps Undo/restore; `calendar_not_read` shows no Undo bar) |
 | Already in trash / another member | 404 `not_found` | unchanged |
 
 Asynchronous (after 10 s, in `runGcalPendingDeletes`):
 
 | Google / store outcome | spool-hub does | member sees |
 |---|---|---|
-| 2xx from `events.delete` (`sendUpdates=all`) | kind (a): `DeleteGcalEventMap`; both: delete pending row; Workspace audit row `calendar.gcal_deleted` (`deleted`); `ReleaseGcalLease(l, now)` | stays deleted in both places |
-| 404 or 410 (`isGone`) | same as 2xx; audit outcome `gone` | stays deleted in both places |
-| Connection disconnected mid-wait (`ON DELETE CASCADE` or `ErrNotFound`) | pending row gone; no Google call; audit outcome `not_connected` | stays trashed in spool-hub |
+| 2xx from `events.delete` (`sendUpdates=all`) | kind (a): `DeleteGcalEventMap`; both: delete pending row; Workspace audit row `calendar.gcal_deleted` (`deleted`); `ReleaseGcalLease(cy.l, now)` | stays deleted in both places |
+| 410, or 404 while the calendar can still be read (`ListEvents`, one item, answers 2xx) | same as 2xx; audit outcome `gone` | stays deleted in both places |
+| 404 on a calendar that can no longer be read | **heal** (`calendar_gone`); hub log warning; `ReleaseGcalLease` | entry returns; the reason stays in Settings until the next delete |
+| Connection disconnected mid-wait | the cascade removes the pending row; no Google call, no audit row | stays trashed in spool-hub |
+| Reconnected with another Google account mid-wait | `ConnectGcal` deletes the pending rows and resets `source_roles` | stays trashed in spool-hub; still in the old Google account |
+| Workspace switched off, or the member no longer holds `self.keys` | **heal** (`not_allowed`); no Google call; `ReleaseGcalLease` | entry returns |
 | Connection `revoked` mid-wait (checked before `ClaimGcalMember`) | **heal** (`HealGcalPendingDelete`: restore entry + delete pending row); hub log warning; no Google call | entry returns; Calendar banner (`CalendarGcalBanner.vue:13-16`) shows revoked + Reconnect |
-| Sync lease held by a running cycle | clear `claimed_until`, push `run_after = now + 5s` (`claimed_at` kept; `attempts` unchanged); capped at `gcalLease` (5 min past `claimed_at`), after which **heal** + log warning | transparent; executes once cycle ends (never loops forever) |
-| 403 (`gcal.ErrForbidden`, stale `source_roles` or calendar became read-only; unchecked, I believe, that Google answers 403 there) | **heal** (`HealGcalPendingDelete`: atomically restore `deleted_at = NULL, deleted_by = NULL` and delete pending row); record `reader` in `source_roles`; hub log warning (no Workspace audit row); `ReleaseGcalLease(l, c.DueAt)` | entry returns on next calendar read (never split); next delete attempt refuses immediately with 409 `gcal_calendar_read_only` |
-| 401 after the one refresh, or `invalid_grant` | `SetGcalStatus(..., store.GcalRevoked, ...)`; **heal** (restore entry + delete pending row); `ReleaseGcalLease(l, c.DueAt)` | entry returns; Calendar banner (`CalendarGcalBanner.vue:13-16`) shows revoked + Reconnect |
-| 429, 5xx, timeout (`attempts < 5`) | increment `attempts`, set `last_error`, clear `claimed_until`, defer with backoff (`10s, 30s, 60s, 120s`); entry stays trashed (`claimed_at` keeps Undo refused); `ReleaseGcalLease(l, c.DueAt)` | retried automatically |
-| 429, 5xx, timeout (`attempts >= 5`, exhausted) | **heal** (restore entry + delete pending row); `SetGcalStatus(..., store.GcalConnected, "google did not answer when deleting an entry: restored in spool-hub, try again")` (keeps `GcalConnected` like `hub/gcal_sync.go:218` so 60 s sync keeps running; `ClaimGcalConnection` only claims `connected`, `store/gcal_postgres.go:159`); hub log warning; `ReleaseGcalLease(l, c.DueAt)` | entry returns (nothing silently lost or split); detail shown in Settings -> Google Calendar (`settings/calendar-google.vue`) |
+| Sync lease held by a running cycle | clear `claimed_until`, push `run_after = now + 5s` (`claimed_at` kept; `attempts` unchanged); capped at `gcalLease` (5 min past `claimed_at`), after which **heal** (`sync_busy`) + log warning | transparent; executes once cycle ends (never loops forever) |
+| 403 that is not a quota (`gcal.ErrForbidden`: stale `source_roles` or the calendar became read-only; unchecked, I believe, that Google answers 403 there) | **heal** (`read_only`); record `reader` in `source_roles`; hub log warning (no Workspace audit row); `ReleaseGcalLease` with `c.DueAt` | entry returns on the next calendar read (never split), the reason stays in Settings; the next delete attempt is refused at once with 409 `gcal_calendar_read_only` |
+| 401 after the one refresh, or `invalid_grant` | `SetGcalStatus(..., store.GcalRevoked, ...)`; **heal** (restore entry + delete pending row); `ReleaseGcalLease(cy.l, c.DueAt)` | entry returns; Calendar banner (`CalendarGcalBanner.vue:13-16`) shows revoked + Reconnect |
+| 429, 403 with a quota reason (`rateLimitExceeded`, `userRateLimitExceeded`, `quotaExceeded`), 5xx, timeout (`attempts < 5`) | increment `attempts`, set `last_error`, clear `claimed_until`, defer with backoff (`10s, 30s, 60s, 120s`); entry stays trashed (`claimed_at` keeps Undo refused); `source_roles` unchanged; `ReleaseGcalLease` with `c.DueAt` | retried automatically |
+| the same, `attempts >= 5` (exhausted) | **heal** (`google_unavailable`); `status` and `status_detail` are not touched, so the 60 s sync keeps running; hub log warning; `ReleaseGcalLease` with `c.DueAt` | entry returns (nothing silently lost or split); Settings -> Google Calendar shows the reason, also after later good cycles |
 
 **Repeating entries (v1 and Q16 B follow-up D7).**
 An import of a Google series is the series itself (its `RRULE:` line);
@@ -834,7 +956,7 @@ changed occurrences (`recurringEventId`) are skipped both ways today (2.5,
   and the WUI does not show the This / Following / All picker for it. That
   `events.delete` on the series id removes every occurrence is unchecked, I
   believe: Google's `events.delete` page says only "Deletes an event."
-- **In the later build (Q16 B, rows D7s / D7h / D7w / D7i):** offer **"Only
+- **In the later build (Q16 B, the D7 rows):** offer **"Only
   this occurrence"** alongside **"Every occurrence"** (still no "This and
   following": Google has no atomic split-series endpoint, unchecked, I
   believe). Google's
@@ -859,39 +981,39 @@ changed occurrences (`recurringEventId`) are skipped both ways today (2.5,
      `PutGcalCancelledOccurrence` (narrow exception to
      `normalizeGcalImport`'s `RecurringEventID != ""` ban at
      `store/gcal_import.go:61`). Without this, a subsequent sync or 410 full
-     list would not preserve cancelled occurrences across devices.
-  3. **Pending occurrence cancels (`rdb/<next>_gcal_occurrence_cancel.sql`):**
-     add `scope text NOT NULL DEFAULT 'all' CHECK (scope IN ('all', 'this'))`
-     and `original_start timestamptz NULL` (with `CHECK ((scope = 'this') =
-     (original_start IS NOT NULL))`) to `gcal_pending_deletes`, plus a
-     surrogate `pending_id uuid` PK and unique key `(tenant_id, event_id,
-     coalesce(original_start, '-infinity'::timestamptz))` so two occurrences
-     of the same series can be pending within the same 10 s window.
+     list would not preserve cancelled occurrences across devices. An
+     occurrence restored in Google later comes as an item with
+     `recurringEventId`, `originalStartTime` and a status other than
+     `cancelled` (unchecked, I believe): it removes that cancelled exception
+     row, so the occurrence shows again.
+  3. **Pending occurrence cancels:** no migration. `gcal_pending_deletes`
+     has `scope`, `original_start` and its `pending_id` key from row D1s-1
+     on, and its unique index lets two occurrences of one series be pending
+     within the same 10 s window.
   4. **Same 10 s Undo + heal:** `DELETE /v1/calendar/events/{occ_id}?scope=this`
      atomically runs `planCalendarCancel` (`store/calendar_series.go:289-295`)
      + queues the pending row (`scope = 'this'`, `original_start = orig`).
      Undo (`POST /v1/calendar/events/{occ_id}/restore`,
-     `store/calendar_postgres.go:349`, `store/calendar_memory.go:210`)
+     `store/calendar_postgres.go:360`, `store/calendar_memory.go:215`)
      cancels an unclaimed (`claimed_at IS NULL`) pending row for `(series,
      orig)` and runs `planCalendarRestore` (`store/calendar_series.go:309-317`);
      after claim it returns `409 gcal_deleted_at_google`. On delayed failure
      (403, revoked, exhausted retries), the worker heals via
      `planCalendarRestore`.
-  5. **Open question for the holder:** the owner's Q16 B answer explicitly
-     reads `(a later build: single Google occurrences are not tracked today)`,
-     so this draft keeps v1 on whole-series delete (D0-D6) and puts
-     single-occurrence cancel in D7s-D7i. If the holder judges the owner
-     expects D7 before turning `calendar.events` on in prd (S9), confirm
-     with the owner before placing S9.
+  5. **D7 does not hold S9.** The owner's Q16 B answer reads `(a later
+     build: single Google occurrences are not tracked today)`, so v1 deletes
+     whole series and is switched on without the D7 rows.
 
 Audit:
 - One Workspace log row per delete Google accepted (`deleted`, `gone`), or
-  per spool-hub-only orphan delete (`not_connected`, `calendar_not_read`),
-  through `s.workspaceEvent` (`hub/rbac.go:96`). Written when the delete
+  per spool-hub-only orphan delete (`not_connected`, `calendar_not_read`,
+  written by the DELETE route), through `s.workspaceEvent`
+  (`hub/rbac.go:122`). A disconnect during the wait writes none: the cascade
+  removes the pending row, so the worker never sees it. Written when the delete
   actually completes (not when queued: an undone delete writes no audit row).
 - Kind `calendar.gcal_deleted`: a new constant in `store/log_events.go` and
   in `LogEventKinds` (`:71`), with `store/log_events_test.go`'s pinned list
-  (`TestLogEventKinds`, `:23-34`) updated in the same row (D1s). It matches
+  (`TestLogEventKinds`, `:23-34`) updated in the same row (D1-3). It matches
   rdb 0240's kind check, `^[a-z]+(\.[a-z_]+)+$`
   (`rdb/0240_workspace_system_events.sql:41`).
 - Actor: the member. Message: the kind (`hub` or `source`) and the Google
@@ -899,7 +1021,7 @@ Audit:
 - **Never the title, the Google id or the calendar id.** The import is
   private to its member, and the Workspace log is read by the owner and
   admins (`hub/log_events.go:123`).
-- Refusals (403, exhausted retries, revoked) and undone deletes are hub log
+- Put-backs (403, exhausted retries, revoked, `not_allowed`) and undone deletes are hub log
   lines only, not Workspace rows.
 
 #### 2.11.5 Scope: which Google permission
@@ -939,11 +1061,25 @@ The hub gains `GcalWriteScopes = [calendar.events, calendar]`, beside
 delete kind (b) entries when `gcal.HoldsAny(write, GrantedScopes)`
 (`gcal/oauth.go:92`).
 
+**The added scope is optional at connect.** Today a member who leaves only
+the new box unticked on Google's consent page could not connect at all, and
+on a reconnect the refusal's revoke would end the grant they already have
+(2.11.2). So `calendar.events` is an optional scope: the connect still asks
+for it, but `ExchangeFor` neither refuses nor revokes a grant that lacks only
+it. The connection is stored, everything but the kind (b) delete works, and
+`delete_scope` answers `reconnect`. A grant that lacks another asked scope
+is refused as today. This is live before cnf asks for the scope (row D1c-1
+before D4-dev).
+
 `GET /v1/me/google-calendar` (`hub/gcal_connect.go:366-391`) gains
 `delete_scope`:
 - `granted`: deletes work;
 - `reconnect`: cnf has the scope, the member's grant does not;
-- `off`: cnf has no write scope.
+- `off`: cnf has no write scope; the WUI then shows no Delete on a kind (b)
+  entry.
+
+It also gains `last_delete_error` (2.11.4), which the settings section shows
+in the member's language while the connection is `connected`.
 
 The settings section and the phone and desktop confirm show "Reconnect
 Google Calendar to delete Google entries" with the existing Reconnect button
@@ -955,17 +1091,17 @@ work and kind (b) answers `gcal_reconnect_to_delete`.
 Google classes calendar scopes as sensitive and reviews them (2.10, S8).
 That adding `calendar.events` needs a new review of the consent screen is
 unchecked, I believe. It is the owner's steps S9-S11 (section 7), never a
-lane.
+lane; the order is in 2.11.7.
 
 #### 2.11.6 Routes, changed
 
-| route | today (`208e5f757`) | after D1 (v1, Q18 B) | after D7h (later, Q16 B) |
+| route | today (`e312b998c`) | after D1-6 (v1, Q18 B) | after D7h-1 (later, Q16 B) |
 |---|---|---|---|
-| `DELETE /v1/calendar/events/{id}` on a `gcal:` import of the caller | 409 `synced_read_only` | 200 `{"event", "google": "pending", "undo_until"}` (kind (a) and (b): trashed locally, Google delete queued for `now + 10 s`, `sendUpdates=all`); or 200 `"google": "not_connected" \| "calendar_not_read"` (orphan, trashed locally only); or 409 `gcal_revoked`, `gcal_reconnect_to_delete`, `gcal_delete_not_enabled`, `gcal_calendar_read_only` (cached `source_roles`), stale `If-Match` (409 with current event); 400 `gcal_series_whole_only` (`this` / `following`); 503 `gcal_not_configured`. Omitted `?scope=` deletes the whole series, also on an occurrence id | also accepts `?scope=this` on an occurrence id (`"google": "pending"`, cancels that Google instance after 10 s); `following` still 400 |
+| `DELETE /v1/calendar/events/{id}` on a `gcal:` import of the caller | 409 `synced_read_only` | 200 `{"event", "google": "pending", "undo_until"}` (kind (a) and (b): trashed locally, Google delete queued for `now + 10 s`, `sendUpdates=all`); or 200 `"google": "not_connected" \| "calendar_not_read"` (orphan or no hub calendar, trashed locally only); or 409 `gcal_revoked`, `gcal_reconnect_to_delete`, `gcal_delete_not_enabled`, `gcal_calendar_read_only` (cached `source_roles`), stale `If-Match` (409 with current event); 400 `gcal_series_whole_only` (`this` / `following`); 503 `gcal_not_configured`. Omitted `?scope=` deletes the whole series, also on an occurrence id | also accepts `?scope=this` on an occurrence id (`"google": "pending"`, cancels that Google instance after 10 s); `following` still 400 |
 | the same on a repo-synced entry (c), or another member's import | 409 / 404 | unchanged | unchanged |
 | `PATCH /v1/calendar/events/{id}` on any synced entry | 409 `synced_read_only` | unchanged | unchanged |
 | `POST /v1/calendar/events/{id}/restore` on a `gcal:` import | 200 (unconditional) | 200 if an unclaimed (`claimed_at IS NULL`) `gcal_pending_deletes` row exists (cancels the pending Google delete, puts the entry back), or if no live `gcal_connections` row matches the key's `<connection>` (`not_connected` orphan); else 409 `gcal_deleted_at_google` | same on an occurrence id `{series}_{orig}` when a `scope=this` pending row is still unclaimed |
-| `GET /v1/me/google-calendar` | no `delete_scope` | `delete_scope`: `granted` \| `reconnect` \| `off` (row D1c) | unchanged |
+| `GET /v1/me/google-calendar` | no `delete_scope` | `delete_scope`: `granted` \| `reconnect` \| `off`, and `last_delete_error` (row D1c-2) | unchanged |
 | operator writes (`hub/calendar_operator_write.go:141-142`) | 409 | unchanged | unchanged |
 
 `calendarSyncedReadOnly`'s message ("synced from the repo") stays for (c).
@@ -973,38 +1109,72 @@ The `gcal:` refusals carry their own tokens.
 
 #### 2.11.7 Build rows
 
-Disjoint files per row. Author vendor per the fleet table; R7 reviewer
-cross-vendor (`csi-spl-doc/doc/md/rounds-rulebook.md` 2.7.2). "api tests" and
-"full tier" as in section 6.
+Each row lands alone and is meant to stay near the guide of 200 changed
+lines, tests included (cnf `prepush.diff_cap_lines`); the sizes are not
+measured, so a row that grows past it is split again, never squeezed. Rows of
+one family (D1s, D1, ...) share files and run in their order. Author vendor
+per the fleet table; R7 reviewer cross-vendor
+(`csi-spl-doc/doc/md/rounds-rulebook.md` 2.7.2). "api tests" and "full tier"
+as in section 6; a store or hub test runs on memory and Postgres with a fake
+clock and no `sleep` (dev guide 2.12.6).
 
-| row | area | files (only these) | after | test (red on `208e5f757`, green on the row) | author | R7 reviewer |
+The test column names what is red before the row and green on it. **A red
+control runs in a throwaway copy and is never pushed**: no row leaves
+master red for the next one to fix. "(Wn)" names the review finding a test
+guards (section 10, msg `3f0e166a`).
+
+| row | area | files (only these) | after | test (red before the row, green on it) | author | R7 reviewer |
 |---|---|---|---|---|---|---|
-| D0 client | api | `gcal/client.go` (new `DeleteEventWith(ctx, access, calendarID, eventID, sendUpdates)`; `DeleteEvent` keeps its signature and calls it with `""`, so its three callers, `hub/gcal_sync.go:580` and `hub/channel_move_steps.go:472`, `:480`, do not change), `gcal/oauth.go` (`ErrForbidden` beside `ErrUnauthorized`, `:37-57`, and its case in `(*HTTPError).Is`, `:411`), `gcal/client_test.go`, `gcal/oauth_test.go`, `gcal/fakegcal/fakegcal.go` (records `sendUpdates`; answers 403, 429 or 500 for a marked calendar) | - | `TestDeleteEventWithSendUpdates` (the fake saw `sendUpdates=all` and `none`; red: no such method); `TestDeleteEventForbidden` (`errors.Is(err, gcal.ErrForbidden)`; red: no such error); `DeleteEvent` with no `sendUpdates` sends none (C); the existing 404/410-is-done test unchanged; `go test ./internal/gcal/...`; api tests | claude | agy |
-| D1s store + migration | rdb, api | new `rdb/<next>_gcal_pending_deletes.sql` (`gcal_pending_deletes` table + RLS `tenant_scope` / `operator_scope` + `gcal_connections.source_roles`; `<next>` claimed with `do_rdb_migration_next`, after `0323_fleet_ask_queue_order.sql`), `store/calendar.go` (`ErrGcalImportRestore`, `ErrGcalPendingDelete`), `store/calendar_postgres.go` and `store/calendar_memory.go` (`RestoreCalendarEvent`, `:339-374` / `:204-227`: restores a `gcal:` row when it cancels an unclaimed (`claimed_at IS NULL`) `gcal_pending_deletes` row in the same tx or when no live `gcal_connections` row matches the key's `<connection>`, else `ErrGcalImportRestore`), `store/gcal.go`, `store/gcal_postgres.go`, `store/gcal_memory.go` (`GcalConnection.SourceRoles`, `GcalSyncDone.SourceRoles` written in `FinishGcalSync` `:334-336` via `source_roles = coalesce($8::jsonb, source_roles)`, `GcalEventMap.IsGcalImport` populated by `GcalEventMaps` `:136-148` joining `calendar_events`, `ReleaseGcalLease(l, nextDue)`, `TrashAndQueueGcalDelete`, `ClaimGcalPendingDelete`, `DeferGcalPendingDelete`, `DeleteGcalPendingDelete`, `HealGcalPendingDelete`, `SetGcalSourceRole`), `store/gcal_import.go` (`PutGcalImported`, `:141-142` / `:101-118`: refuses to revive a row with a `gcal_pending_deletes` entry, returning `ErrGcalPendingDelete`), `store/log_events.go` and `store/log_events_test.go` (`calendar.gcal_deleted`, `:71` / `:23-34`), `store/crosstenant_test.go` (seed `gcal_pending_deletes`, `:787`, `:813`), `store/operator_scope_test.go` (`ClaimGcalPendingDelete` in `operatorCallers`, `:19`), `store/calendar_test.go`, `store/gcal_test.go`, `store/gcal_import_test.go` | - | memory and Postgres: `TestGcalPendingDeleteQueueAndUndo` (atomic trash + queue; `RestoreCalendarEvent` before claim cancels the pending row and restores the event; **red control**: no table / method); `TestCalendarRestoreRefusesClaimedOrFinalizedGcalImport` (after `ClaimGcalPendingDelete` or with no pending row on a live connection: `ErrGcalImportRestore`, still trashed; **red control**: on master a trashed `gcal:` row restores); `TestCalendarRestoreAllowsDisconnectedOrphanImport` (no matching connection row -> restores); twin: plain and `goal:` events still restore (C); `TestGcalPendingDeleteClaimRace` (two goroutines claim one due row: exactly one wins; `claimed_until` expiry lets a restarted worker reclaim while `claimed_at` stays set); `TestGcalImportSkipsPendingDelete` (`PutGcalImported` returns `ErrGcalPendingDelete` and leaves `deleted_at` set); `TestGcalEventMapsMarksImport` (`IsGcalImport` true for `gcal:`, false for Spool event); `TestGcalFinishSyncStoresSourceRoles`; `TestGcalPendingDeleteHeal` (restores `deleted_at = NULL` and deletes pending row atomically); `TestGcalReleaseLease` and `TestGcalReleaseLeaseFenced` (`last_synced_at` unchanged); `TestCrossTenantEveryTable`, `TestOperatorScope`, `TestLogEventKinds`; full tier | claude | agy |
-| D1 hub | api | new `hub/gcal_delete.go`, new `hub/gcal_delete_test.go`; `hub/calendar.go` (DELETE branch at `:1167`; restore maps `ErrGcalImportRestore` to 409 `gcal_deleted_at_google` at `:1184`); `hub/server.go` (one line in `RunSweeper` beside `:750`: `go s.runGcalPendingDeletes(ctx)`); `hub/gcal_sync.go` (`out()` at `:518-525` skips `cy.remove` whenever `m.IsGcalImport` is true; passes `srcRoles` to `FinishGcalSync`, `:346`); `hub/gcal_sync_in.go` (`put` at `:197` skips `ErrGcalPendingDelete`); `hub/gcal_sync_sources.go` (`GcalWriteScopes` beside `:51-54`; `sourceCalendars` `:153` / `:176-180` records `AccessRole`; `sourceTake` `:246` skips `ErrGcalPendingDelete`) | D0, D1s | memory and Postgres (fake clock, zero `sleep`s per dev guide 2.12.6): `TestGcalDeleteQueuesAndExecutesAfter10s` (both kind (a) and (b): DELETE returns 200 `"google":"pending"` + `undo_until`, 0 Google calls before `now+10s`; advance fake clock +10 s and call `GcalPendingDeleteOnce`: fake saw 1 `events.delete` with `sendUpdates=all`, kind (a) map row gone, audit row written; **red control**: on master 409 `synced_read_only`); `TestGcalDeleteUndoWithin10s` (DELETE then `POST .../restore` at `+5s`: 200, entry live, advance clock +10 s + worker: 0 Google calls, 0 audit rows); `TestGcalDeleteUndoDuringSyncCycle` (kind (a): cycle reads `events()` at `+2s`, member clicks Undo at `+3s`, cycle finishes `out()`: 0 Google calls, map row kept, entry live; **red control**: removing the `m.IsGcalImport` skip calls `DeleteEvent`); `TestGcalDeleteUndoAfterClaimRefused` (advance +10 s, worker claims/runs, then `POST .../restore`: 409 `gcal_deleted_at_google`); `TestGcalDeleteSecondDeviceSeesTrashedAndCanUndo` (GET list hides event at `+2s`; Trash lists it; Restore brings it back); `TestGcalDeleteSurvivesRestartMidWait` (new `Server` on same store after `+10s` runs pending delete; also crash after claim -> reclaim after 2 m -> 404/410 treated as `"gone"`); `TestGcalDeleteSyncCycleDoesNotJumpOrRevive` (full `GcalSyncOnce` at `+3s` neither calls `remove` for kind (a) nor revives kind (b)); `TestGcalDeleteRevokedMidWaitHeals` (delete at `t0`, connection set `revoked` at `+5s`, worker at `+10s` heals immediately and restores entry, 0 Google calls, no defer loop); `TestGcalDeleteLeaseWaitCapHeals` (lease held past `gcalLease` 5 min -> heals); `TestGcalDeleteSeriesWholeOnly` (DELETE on occurrence id with no `?scope=` and `?scope=all` trashes series and queues series id; `this` / `following` -> 400); `TestGcalDeleteStaleIfMatch` (409 conflict, 0 pending rows, 0 Google calls); `TestGcalDeleteCachedReadOnlyRefusedSync` (cached `reader` role -> 409 `gcal_calendar_read_only` synchronously); `TestGcalDeleteDelayed403Heals` (stale role -> 403 after 10 s restores entry, caches `reader`, releases lease with `due_at` unchanged); `TestGcalDeleteDelayedInvalidGrantHeals` (sets `revoked`, restores entry, releases lease); `TestGcalDeleteDelayed5xxRetriesThenHeals` (500/429 retries up to 5 attempts with backoff, Undo refused during retry, 5th failure heals + sets `status_detail` keeping `GcalConnected`); `TestGcalDeleteDelayedWhileSyncRunsDefers` (lease held -> defers 5 s without burning retry budget, succeeds once released); `TestGcalDeleteDisconnectMidWaitCancels` (disconnect drops pending row, 0 Google calls); `TestGcalDeleteNeedsWriteGrant`, `TestGcalDeleteNotConfigured`, `TestGcalDeleteRevoked`, `TestGcalDeleteOrphanImport` (`not_connected` restores cleanly), `TestGcalDeleteKeepsLastSynced`, `TestGcalDeleteOtherMember`, `TestGcalDeleteAuditRowNoTitle`; (C) twins: PATCH import, DELETE `goal:`, operator DELETE still 409; api tests; full tier | claude | agy |
-| D1c status | api | `hub/gcal_connect.go` (`delete_scope` on `GET /v1/me/google-calendar`, `:366-391`), `hub/gcal_connect_test.go` (`TestGcalStatusDeleteScope`) | D1 | `TestGcalStatusDeleteScope` (`granted` when cnf + grant hold `calendar.events`, `reconnect` when cnf holds it and grant lacks it or is `""`, `off` when cnf lacks it; **red control**: on master GET has no `delete_scope` field); api tests | claude | agy |
-| D2 WUI | wui | `wui/utils/calendar-event-form.mjs` (`calGoogleDeletable(ev, viewer)`: `gcal:` key and viewer is creator; `calEditable` unchanged, `:176`), `wui/utils/calendar-events-api.mjs` (carry `google` and `undo_until` from DELETE alongside `event`, `:68-74`, keeping `err.token`), `wui/components/CalendarPhonePeek.vue` (Delete for `calGoogleDeletable` with in-place confirm; on `"google":"pending"` or `"not_connected"` shows 10 s `UndoSnackbar` `:125-138` calling `calendarRestore` `:330`; maps `gcal_deleted_at_google` on late Undo `:333` and `gcal_*` refusals on Delete; viewer id chain as `CalendarEventDialog.vue:314`), `wui/components/CalendarEventPopover.vue` (Delete beside Duplicate with same confirm; `:today` prop; emits `deleted` for Undo; "Change it in the repo" `:47-50` for repo-synced only, "From Google Calendar" for `gcal:`), `wui/components/CalendarMainView.vue` (pass `:today` and wire `@deleted="onDeleted"` on `CalendarEventPopover`, `:185`), `wui/composables/useCalendarMenus.ts` (`undoDelete` `:32-46` maps `gcal_deleted_at_google`), `wui/components/CalendarTrash.vue` (`gcal_deleted_at_google` message, `:77-78`), `wui/components/settings/calendar-google.vue` (`delete_scope` line + show `status_detail` when `connected` too, beside `:77`), `wui/utils/gcal-client.mjs`, `wui/utils/calendar-mock.mjs` (`gcal:` item deletes with `google: 'pending'` and 10 s mock Undo window; restore inside window succeeds, after window / finalized answers 409 `gcal_deleted_at_google`; read-only mock answers 409 `gcal_calendar_read_only`), `wui/types/calendar-shims.d.ts`, `csi-spl-wui/i18n/locales/en.json` (new keys only), `tests/unit/calendar-event-form.test.mjs`, `tests/e2e/calendar-phone-peek.test.mjs`, `tests/e2e/calendar-synced.test.mjs` | D1, D1c (their tokens; the mock lets D2 be tested first) | unit: `calGoogleDeletable` true for viewer's own `gcal:` import, false for `goal:` and another creator, `calEditable` still false for both (C). **Phone e2e** (`calendar-phone-peek.test.mjs`, 390 px): a Google entry's peek shows Delete, first tap asks with "also deleted in Google Calendar", second removes it and **shows the 10 s Undo bar**; tapping Undo restores it; clicking Undo after the mock window shows "Already deleted in Google Calendar"; repeating asks "every occurrence" with no This / Following / All; read-only mock shows the 403 message and stays (**red control**: on master the peek has no `calpeek-actions` for it). **Desktop e2e** (`calendar-synced.test.mjs`): pop-over Delete with the same confirm and 10 s Undo bar (and Undo restores it), no "Change it in the repo" on a Google entry; Trash shows the Google message on 409; repo-synced keeps no Delete and keeps that label (C). `pnpm run typecheck`; `BASE_URL=<mock bundle> pnpm run test:e2e`; `perf-budget.py` | claude | agy |
-| D3 i18n | wui | `csi-spl-wui/i18n/locales/*.json` except `en.json` (D2's keys only) | D2 | `i18n-parity.test.mjs`, `i18n-untranslated.test.mjs` (baseline never raised; **red control**: after D2 alone, `i18n-parity.test.mjs` fails on the new `en.json` keys missing from the other locales); `do_spl_lang_review_gct` before land | agy | claude |
-| D4 cnf text | cnf, iac | `csi-spl-cnf/csi-spl/dev.env.yaml` (a `gcal.scopes` override that adds `calendar.events`), its tpl-gen output; `csi-spl-iac/src/bash/tests/hub-gcal-030.tst.sh` (one more assertion); later the same in `all.env.yaml` for prd | D1 | `hub-gcal-030.tst.sh` (it already compares `SPOOL_HUB_GCAL_SCOPES` in each env's rendered 030 tfvars with the cnf, `:34-36`) gains: dev's rendered `030-cloud-run-hub.vars.tfvars` carries `https://www.googleapis.com/auth/calendar.events` (**red control**: on `208e5f757` dev's scopes lack it; green on D4); `ENV=dev ./run -a do_tpl_gen` then `git diff --exit-code`. That a nested `gcal.scopes` in `dev.env.yaml` overrides `all.env.yaml` is unchecked, I believe: the red control proves it | claude | agy |
-| D5 docs | doc | this spec (2.11 status to built), `google-review-submission.md` (the added scope and why), the calendar help page through its qto doc (`csi-spl-doc/doc/help/calendar.md:3`) | D2 | `cd csi-spl-iac && ./run -a do_check_dist_hygiene`; the qto doc drift check (**red control**: before D5, `spec.md` 2.11 reads `v1.1-draft plan, not built` and `google-review-submission.md` lacks `calendar.events`; both updated on D5) | agy | claude |
-| D6 public pages | wui | `csi-spl-wui/src/public/about.html` (`:61-62`, "never writes to, changes or deletes anything in a calendar other than the one it created"), `csi-spl-wui/src/public/privacy.html` (`:62-63`, "It never writes to, changes or deletes anything in any other calendar of yours"), `tests/unit/legal-pages.test.mjs` | D1 | both pages say instead: spool-hub changes nothing in your other calendars, except that it deletes an entry there when you delete it in spool-hub and confirm; `legal-pages.test.mjs` asserts that sentence on both pages (**red control**: on master both pages carry the "never ... deletes" sentence); `do_spl_lang_review_gct` if the pages carry other languages. Must be live on prd before S11: Google's review reads these pages (12.1) | claude | agy |
-| D7s later: occurrence client + store + migration (Q16 B) | rdb, api | new `rdb/<next>_gcal_occurrence_cancel.sql` (`scope`, `original_start`, surrogate `pending_id` PK + unique `(tenant_id, event_id, coalesce(original_start, '-infinity'))` on `gcal_pending_deletes`), `gcal/client.go` (`OriginalStartTime`, `ListInstances`, `CancelInstanceWith`), `gcal/client_test.go`, `gcal/fakegcal/fakegcal.go` (`instances` + instance cancel), `store/calendar_postgres.go`, `store/calendar_memory.go`, `store/calendar_series.go` (occurrence-level pending-delete Undo / 409 check on `RestoreCalendarEvent`, `:349` / `:210`), `store/gcal.go`, `store/gcal_postgres.go`, `store/gcal_memory.go` (scope + `original_start` on pending deletes), `store/gcal_import.go` (`PutGcalCancelledOccurrence`), and their tests | D0, D1s | memory and Postgres: `TestGcalClientListAndCancelInstance` (fake saw `events.instances` and `status: cancelled` with `sendUpdates=all`; red: no methods); `TestGcalPendingOccurrenceQueueUndoAndRefuse` (two occurrences of one series queued independently; Undo cancels one without touching the other; after claim -> `ErrGcalImportRestore`); `TestPutGcalCancelledOccurrence` (writes cancelled exception row for imported series, `ListCalendarEvents` omits that occurrence while keeping the rest); api tests; full tier | claude | agy |
-| D7h later: occurrence hub (Q16 B) | api | `hub/gcal_delete.go`, `hub/gcal_delete_test.go` (`?scope=this` on occurrence id queues pending instance cancel, worker calls `ListInstances` + `CancelInstanceWith`, heals via `planCalendarRestore` on 403/revoked/exhausted), `hub/gcal_sync_in.go`, `hub/gcal_sync_in_test.go` and `hub/gcal_sync_sources.go`, `hub/gcal_sync_sources_test.go` (ingest cancelled `recurringEventId` items via `PutGcalCancelledOccurrence`) | D1, D7s | memory and Postgres (fake clock): `TestGcalDeleteSingleOccurrence` (`?scope=this` hides only that occurrence, after 10 s fake sees instance `status: cancelled` + `sendUpdates=all` and series stays live; **red control**: on D1 `?scope=this` answers 400 `gcal_series_whole_only`); `TestGcalDeleteSingleOccurrenceUndoWithin10s` (occurrence returns, 0 Google calls); `TestGcalDeleteSingleOccurrence403Heals`; `TestGcalSyncInTakesCancelledOccurrence` (Google cancelled instance stays hidden after 410 full list); `?scope=following` stays 400; api tests; full tier | claude | agy |
-| D7w later: occurrence WUI (Q16 B) | wui | `wui/components/CalendarPhonePeek.vue`, `wui/components/CalendarEventPopover.vue` (two-choice picker on repeating `gcal:` entry: "Only this occurrence" / "Every occurrence", no "This and following", both with 10 s Undo), `wui/utils/calendar-events-api.mjs` (pass `?scope=` on `calendarDelete`), `wui/utils/calendar-mock.mjs` (mock single-occurrence cancel + Undo), `csi-spl-wui/i18n/locales/en.json`, `tests/e2e/calendar-phone-peek.test.mjs`, `tests/e2e/calendar-synced.test.mjs` | D2, D7h | phone and desktop e2e: repeating Google entry offers "Only this occurrence" and "Every occurrence" (no "This and following"); choosing "Only this occurrence" removes only that day and shows 10 s Undo (**red control**: on D2 repeating Google entry offers whole-series confirm only); `pnpm run typecheck`; `BASE_URL=<mock bundle> pnpm run test:e2e`; `perf-budget.py` | claude | agy |
-| D7i later: occurrence i18n (Q16 B) | wui | `csi-spl-wui/i18n/locales/*.json` except `en.json` (D7w's keys only) | D3, D7w | `i18n-parity.test.mjs`, `i18n-untranslated.test.mjs` (**red control**: after D7w alone, `i18n-parity.test.mjs` fails on the new `en.json` keys missing from the other locales); `do_spl_lang_review_gct` before land | agy | claude |
+| D0 client | api | `gcal/client.go` (new `DeleteEventWith(ctx, access, calendarID, eventID, sendUpdates)`, which answers a 404 and a 410 as errors; `DeleteEvent` keeps its signature and its 404/410-is-done, so its three callers, `hub/gcal_sync.go:580` and `hub/channel_move_steps.go:484`, `:492`, do not change), `gcal/oauth.go` (`ErrForbidden` beside `ErrUnauthorized`, `:37-57`, and its case in `(*HTTPError).Is`, `:411`: 403 and no quota reason), `gcal/client_test.go`, `gcal/oauth_test.go`, `gcal/fakegcal/fakegcal.go` (records `sendUpdates`; answers a given status and reason for a marked calendar) | - | `TestDeleteEventWithSendUpdates` (the fake saw `all` and `none`; red: no such method); `TestDeleteEventWithGone` (404 is `ErrNotFound`, 410 an `*HTTPError`; `DeleteEvent` still nil for both); `TestForbiddenReasons` (W3: 403 `forbidden` is `ErrForbidden`, 403 `rateLimitExceeded`, `userRateLimitExceeded`, `quotaExceeded` are not; red control: `ErrForbidden` = every 403); api tests | claude | agy |
+| D1s-1 schema | rdb, api | new `rdb/<next>_gcal_pending_deletes.sql` (2.11.4: the table with `pending_id`, `scope`, `original_start`, its RLS, and `gcal_connections.source_roles` and `last_delete_error`; `<next>` claimed with `do_rdb_migration_next`), `internal/channelmove/catalogue.go`, `internal/workspacedel/catalogue.go`, `store/crosstenant_test.go` (`seedGcal`, `:923`, and the two table lists, `:945`, `:971`) | - | `TestCrossTenantGcal` and `TestCrossTenantEveryTable` with the new table (red: no such table); `TestCatalogueCoversEveryTenantTable` in both packages (W7; red control: the migration without the two entries); full tier | claude | agy |
+| D1s-2 queue | api | new `store/gcal_pending.go` (types, the interface, `ErrGcalPendingDelete`), `store/gcal_pending_postgres.go`, `store/gcal_pending_memory.go`, `store/gcal_pending_test.go`: `TrashAndQueueGcalDelete`, `ClaimGcalPendingDelete`, `DeleteGcalPendingDelete`; `store/operator_scope_test.go` (`operatorCallers`, `:19`) | D1s-1 | `TestGcalPendingDeleteQueue` (trash and pending row in one transaction, `last_delete_error` cleared; a stale `If-Match` writes neither; red: no such method); `TestGcalPendingDeleteClaimRace` (two goroutines claim one due row, one wins; after `claimed_until` it is claimed again and `claimed_at` stays); `TestOperatorScope`; full tier. If it grows past the guide, the memory store and the Postgres store land as two rows | claude | agy |
+| D1s-3 defer, put back, account change | api | `store/gcal_pending*.go` (`DeferGcalPendingDelete`, `HealGcalPendingDelete` with its reason), `store/gcal.go`, `store/gcal_postgres.go`, `store/gcal_memory.go` (`ReleaseGcalLease`; `ConnectGcal`, `:51`: locks the connection row first, and with a changed email deletes the pending rows and resets `source_roles`; any connect clears `last_delete_error`), `store/gcal_pending_test.go` | D1s-2 | `TestGcalPendingDeleteHeal` (entry live, pending row gone, reason stored, in one transaction; red: no such method); `TestConnectGcalOtherAccountDropsPendingDeletes` (W4: another email: 0 pending rows, `source_roles` empty; the same email keeps both; red control: without the delete the row survives under the same `connection_id`); `TestGcalReleaseLease` (`last_synced_at` unchanged; a renewed lease releases, the first one is `ErrGcalLeaseLost`); full tier | claude | agy |
+| D1s-4 restore rule | api | `store/calendar.go` (`ErrGcalImportRestore`), `store/calendar_postgres.go` (`:350-385`) and `store/calendar_memory.go` (`:209-232`) (`RestoreCalendarEvent`, 2.11.4 step B), `store/calendar_test.go`, `hub/calendar.go` (`storeCalendarErr`, `:572`: 409 `gcal_deleted_at_google`, in this row, because an unknown store error answers 500), `hub/calendar_test.go`, `hub/openapi.json` | D1s-2 | `TestCalendarRestoreCancelsPendingGcalDelete` (before the claim: entry live, pending row gone); `TestCalendarRestoreRefusesFinalGcalImport` (after the claim, or no pending row on a live connection: still trashed; red: today a trashed `gcal:` row restores); `TestCalendarRestoreAllowsDisconnectedOrphan`; `TestCalendarRestoreGcalRefusalIs409` (W7: the route answers 409, not 500; red control: without the mapping); (C) plain and `goal:` events still restore; full tier | claude | agy |
+| D1s-5 import guard | api | `store/gcal_import.go` (`PutGcalImported` in one transaction, new `TrashGcalImported`), `store/gcal.go`, `store/gcal_postgres.go` (`GcalEventMaps`, `:136-148`: `IsGcalImport`), `store/gcal_memory.go`, `store/gcal_import_test.go` | D1s-2 | `TestGcalImportWaitsForDeleteThenRefuses` (W1, Postgres, two writers: the import starts before the delete commits, waits, then answers `ErrGcalPendingDelete` and `deleted_at` stays set; red control: the pending check as `NOT EXISTS` in the one-statement upsert revives the row); `TestTrashGcalImportedPending`; `TestGcalEventMapsMarksImport`; the existing import tests unchanged (C); full tier | claude | agy |
+| D1-1 sync protection | api | `hub/gcal_sync.go` (`out()`, `:518-525`, skips `cy.remove` for `m.IsGcalImport`), `hub/gcal_sync_in.go` (`take`, `forget`, `cancelled`) and `hub/gcal_sync_sources.go` (`sourceTake`) as in 2.11.4, new `hub/gcal_delete_sync_test.go` | D1s-4, D1s-5 | on the store calls, no route yet: `TestGcalPendingDeleteNotJumpedOrRevived` (a full `GcalSyncOnce` at `+3s`: 0 `events.delete`, both kinds still trashed); `TestGcalUndoDuringSyncCycle` (Undo between `events()` and the map loop: 0 Google calls, map row kept; red control: without the `IsGcalImport` skip); `TestGcalUndoTakesGoogleChange` (W2, both kinds, one item edited and one cancelled in the fake at `+3s`, a cycle at `+4s`, Undo at `+5s`: the next cycle shows Google's edit and trashes the cancelled one; red control: `ErrGcalPendingDelete` swallowed, the token moves on); `TestGcalSyncDeletesTrashedEvent` unchanged (C); full tier | claude | agy |
+| D1-2 roles | api | `store/gcal.go`, `store/gcal_postgres.go`, `store/gcal_memory.go` (`GcalConnection.SourceRoles`; `GcalSyncDone.SourceRoles` written by `FinishGcalSync`, `:329-339`, as `coalesce($8::jsonb, source_roles)`; `SetGcalSourceRole`), `hub/gcal_sync.go` (`finish`, `:345`), `hub/gcal_sync_sources.go` (`GcalWriteScopes` beside `:51-54`; `sourceCalendars`, `:153`, keeps `AccessRole`), `gcal/fakegcal/fakegcal.go` (a role per calendar, `:577` answers `owner` for all), `store/gcal_test.go`, `hub/gcal_sync_sources_test.go` | D1s-1 | `TestGcalSyncStoresSourceRoles` (a `reader` calendar is stored as such; a cycle that did not list the calendars keeps the stored roles; red: no such field); api tests; full tier | claude | agy |
+| D1-3 worker | api | new `hub/gcal_delete.go` (`GcalPendingDeleteOnce`, `runGcalPendingDeletes`: claim, the connection and section 14 checks, lease, the Google call, `deleted` and `gone`; until D1-4 every other outcome puts the entry back), new `hub/gcal_delete_test.go`, `hub/server.go` (one line beside `:851`), `store/log_events.go` (`:71`) and `store/log_events_test.go` (`:23-34`) (`calendar.gcal_deleted`) | D0, D1s-3, D1-1 | rows queued through the store: `TestGcalPendingDeleteRunsAfter10s` (both kinds: 0 Google calls before `+10s`, then 1 `events.delete` with `sendUpdates=all`, kind (a) map row gone, 1 audit row with no title or id; red: no such method); `TestGcalPendingDeleteSurvivesRestart` (a new `Server` on the same store; a crash after the claim is claimed again after 2 min and ends `gone` on the 410); `TestGcalPendingDelete404ReadableIsGone` (W4); `TestGcalPendingDeleteNotAMember` (0 Google calls, entry back, `not_allowed`); `TestLogEventKinds`; full tier | claude | agy |
+| D1-4 worker, refusals | api | `hub/gcal_delete.go`, new `hub/gcal_delete_fail_test.go` | D1-2, D1-3 | one table test over the outcomes of 2.11.4, plus: `TestGcalPendingDeleteQuota403Retries` (W3: 403 `rateLimitExceeded` retries, `source_roles` unchanged; red control: every 403 read as read-only); `TestGcalPendingDelete404UnreadableHeals` (W4: `calendar_gone`, no `gone` audit row; red control: 404 always gone); `TestGcalPendingDeleteErrorSurvivesGoodCycle` (W5: five 500s, entry back, one good cycle, `last_delete_error` still `google_unavailable`; red control: written to `status_detail` instead); `TestGcalPendingDeleteLeaseCap` (deferred without using a try, put back after 5 min); `TestGcalPendingDeleteRenewedLeaseReleased`; `TestGcalPendingDeleteRevokedMidWait`; `TestGcalPendingDeleteDisconnected` (0 Google calls, 0 audit rows); full tier. If it grows past the guide, the retry cases land as their own row | claude | agy |
+| D1-5 route, refusals | api | `hub/gcal_delete.go` (the checks of step A.1), `hub/calendar.go` (the branch at `:1167`), new `hub/gcal_delete_route_test.go`, `hub/openapi.json` | D1-2 | DELETE of the caller's own `gcal:` import answers its own refusal, and one that passes every check still answers today's 409 `synced_read_only`, nothing written: one table test `TestGcalDeleteRefusals` over `gcal_not_configured`, `gcal_revoked`, `gcal_reconnect_to_delete`, `gcal_delete_not_enabled`, `gcal_calendar_read_only`, `gcal_series_whole_only`, a stale `If-Match`, another member (red: today each is 409 `synced_read_only`); (C) PATCH of an import, DELETE of `goal:` and the operator DELETE still 409; api tests | claude | agy |
+| D1-6 route opens | api | `hub/gcal_delete.go` (step A.2 and the spool-hub-only orphan delete), `hub/gcal_delete_route_test.go`, `hub/openapi.json` | D1-4, D1-5 | **last of the hub rows, so nothing is queued before the worker and its refusals exist:** `TestGcalDeleteQueues` (both kinds: 200 `pending` + `undo_until`, `google_id` from the key; red: 409 `synced_read_only`); `TestGcalDeleteUndoWithin10s` (Undo at `+5s`, worker at `+10s`: 0 Google calls, 0 audit rows); `TestGcalDeleteUndoAfterClaimRefused`; `TestGcalDeleteSeriesWhole` (occurrence id, no `?scope=` and `all`: the series id is queued); `TestGcalDeleteOrphan` (`not_connected` restores; `calendar_not_read` also for kind (a) with an empty `calendar_id`); full tier | claude | agy |
+| D1c-1 optional scope | api | `gcal/oauth.go` (`Config.OptionalScopes`, left out of `ExchangeFor`'s check, `:302`), `gcal/oauth_test.go`, `api/cmd/spool/hub_gcal.go` (sets it to `calendar.events`), `hub/gcal_connect_test.go` | - | `TestGcalConnectWithoutWriteScopeKept` (W6: the grant lacks only `calendar.events`: the connection is stored, 0 revokes; red control: `scope_missing` and 1 revoke without the option); `TestGcalCallbackRefusesAMissingCalendarScope` (`hub/gcal_connect_test.go:455`) unchanged (C); api tests | claude | agy |
+| D1c-2 status | api | `hub/gcal_connect.go` (`gcalStatus`, `:366`, and `handleGcalGet`, `:376`), `hub/gcal_connect_test.go`, `hub/openapi.json` | D1-2, D1-4 | `TestGcalStatusDeleteScope` (`granted`, `reconnect` also for a `""` grant, `off`; red: no such field); `TestGcalStatusLastDeleteError` (W5: still answered after a good cycle, gone after the next queued delete); api tests | claude | agy |
+| D3 keys | wui | `csi-spl-wui/i18n/locales/*.json`, all 19 (the keys D2-1 to D2-3 use: the two questions, "Delete everywhere", "From Google Calendar", "Already deleted in Google Calendar." and the refusals; at most 9 keys), new `tests/unit/calendar-google-delete-keys.test.mjs` | - | lands **before** the first row that uses a key (W8): the new test lists the keys and fails while one is missing or empty in any of the 19 files (red before the row: none exists); `i18n-parity.test.mjs` and `i18n-untranslated.test.mjs` green, baseline never raised; `do_spl_lang_review_gct` | agy | claude |
+| D2-1 WUI helpers and mock | wui | `wui/utils/calendar-event-form.mjs` (`calGoogleDeletable(ev, viewer, deleteScope)`: a `gcal:` key, the viewer is the creator, and not kind (b) while `off`; `calEditable` unchanged, `:176`), `wui/utils/calendar-events-api.mjs` (`calendarDelete`, `:68-74`, takes a scope and answers `google` and `undo_until` beside the event), `wui/utils/calendar-mock.mjs` (a `gcal:` item deletes as `pending` with a 10 s window, then 409 `gcal_deleted_at_google`; a read-only calendar answers 409 `gcal_calendar_read_only`), `wui/utils/gcal-client.mjs` (the two status fields in its mock), `wui/types/calendar-shims.d.ts`, `tests/unit/calendar-event-form.test.mjs` and a new unit test of the mock | D1-6, D1c-2 | unit: `calGoogleDeletable` over own import, another creator, `goal:`, and kind (a) and (b) with `granted`, `reconnect`, `off`; the mock's window (red: no such function; the mock answers `synced_read_only`); `pnpm run typecheck` | claude | agy |
+| D2-2 phone | wui | `wui/components/CalendarPhonePeek.vue` (Delete with the question in place; its own `deleteScoped`, `:290`, which drops the error token, `google` and `undo_until`, is replaced by `calendarDelete` with a scope; the Undo bar on `pending` and `not_connected`; the refusal's text; viewer id as `CalendarEventDialog.vue:315`), `tests/e2e/calendar-phone-peek.test.mjs` | D2-1, D3 | e2e at 390 px: a Google entry shows Delete, asks "also deleted in Google Calendar", goes, shows the 10 s Undo bar, and Undo brings it back; Undo after the window says "Already deleted in Google Calendar."; a repeating one asks "every occurrence" with no This / Following / All; the read-only one shows the 409 `gcal_calendar_read_only` message and stays (red: no `calpeek-actions` for it today, `:113`); (C) a repo entry has no Delete; `pnpm run typecheck`; `BASE_URL=<mock bundle> pnpm run test:e2e`; `perf-budget.py` | claude | agy |
+| D2-3 desktop and Trash | wui | `wui/components/CalendarEventPopover.vue` (Delete beside Duplicate; "Change it in the repo", `:47-50`, for repo entries only, "From Google Calendar" for `gcal:`), `wui/components/CalendarMainView.vue` (`:209`: `:today`, `@deleted="onDeleted"`), `wui/composables/useCalendarMenus.ts` (`undoDelete`, `:32-46`) and `wui/components/CalendarTrash.vue` (`:77-78`) (the `gcal_deleted_at_google` text), `tests/e2e/calendar-synced.test.mjs` | D2-1, D3 | e2e: the pop-over's Delete with the same question and Undo bar; no "Change it in the repo" on a Google entry; Trash shows the Google text on the 409 (red: no Delete there today); (C) a repo entry keeps its label and has no Delete; the same three commands as D2-2 | claude | agy |
+| D2-4 settings | wui | `wui/components/settings/calendar-google.vue` (beside `:77`: the `delete_scope` line with Reconnect; the `last_delete_error` line while `connected`), its at most 3 keys in all 19 `csi-spl-wui/i18n/locales/*.json`, `tests/e2e/settings-calendar-google.test.mjs` | D2-1 | e2e: `reconnect` shows the line and the button; a put-back's reason shows on a `connected` status; neither shows on `granted` with no error (red: neither line exists); `i18n-parity.test.mjs` green in the same row (W8); `do_spl_lang_review_gct` | claude | agy |
+| D4-dev cnf | cnf, iac | `csi-spl-cnf/csi-spl/dev.env.yaml` (a `gcal.scopes` override that adds `calendar.events`), its tpl-gen output, `csi-spl-iac/src/bash/tests/hub-gcal-030.tst.sh` | D1-6, D1c-1, **and the owner ready to give S9's dev go** (W9: on master and not applied it is a pending change of dev's step 030, and the env-order gate then refuses every prd apply of 030) | `hub-gcal-030.tst.sh` (it compares each env's rendered scopes with the cnf, `:34-36`) gains: dev's rendered 030 tfvars carry `https://www.googleapis.com/auth/calendar.events` (red: they lack it); `ENV=dev ./run -a do_tpl_gen`, then `git diff --exit-code`. That a nested `gcal.scopes` in `dev.env.yaml` overrides `all.env.yaml` is unchecked, I believe: this test proves it | claude | agy |
+| D4-prd cnf | cnf, iac | `csi-spl-cnf/csi-spl/all.env.yaml` (`:1283`; dev's override goes), the tpl-gen output of both envs, `hub-gcal-030.tst.sh` | D5, D6, and (proposed) Google's approval; the owner ready to give S9's prd go | the same assertion for prd (red: prd lacks the scope); dev's rendered tfvars unchanged | claude | agy |
+| D5 review text | doc, iac | `google-review-submission.md`: 1.1 (says `calendar.events` is not needed), 2 (says the app "never reads, changes or lists any other calendar"), 6.3 (says it "never changes, creates or deletes anything on them"), and a justification for `calendar.events`; new `csi-spl-iac/src/bash/tests/gcal-review-text.tst.sh` | D1-6 | the new test (W9): the page has a justification section for `calendar.events` and none of the three old statements (red before the row: all three are there and the section is not); `do_check_dist_hygiene` | agy | claude |
+| D5h help | doc, iac | the calendar help page through its qto doc (`csi-spl-doc/doc/help/calendar.md:3`), this spec (2.11 status to built), `gcal-review-text.tst.sh` (one more assertion) | D2-2, D2-3 | the assertion: the help page says a deleted Google entry is also deleted in Google Calendar (red before the row); the qto doc drift check | agy | claude |
+| D6 public pages | wui | `csi-spl-wui/src/public/about.html` (`:57-58` "read-only ... and never changes them", `:61-62` "never writes to, changes or deletes anything in a calendar other than the one it created"), `csi-spl-wui/src/public/privacy.html` (`:59-60` "read-only ... and never changes them", `:62-63` "never writes to, changes or deletes anything in any other calendar of yours"), `tests/unit/legal-pages.test.mjs` | D1-6 | both pages say in all four places: spool-hub changes nothing in your other calendars, except that it deletes an entry there when you delete it in spool-hub and confirm. `legal-pages.test.mjs` asserts the exception on both pages and that neither holds a plain "never changes them" or "never writes to, changes or deletes" (W9; red before the row: all four are there). **Live on prd before S11 and before S9 on prd**: Google's review and the members read these pages | claude | agy |
+| D7s-1 later: occurrence client | api | `gcal/client.go` (`OriginalStartTime`, `ListInstances`, `CancelInstanceWith`), `gcal/client_test.go`, `gcal/fakegcal/fakegcal.go` | D0 | `TestListAndCancelInstance` (the fake saw `events.instances` and `status: cancelled` with `sendUpdates=all`; red: no such methods); api tests | claude | agy |
+| D7s-2 later: occurrence store | api | `store/gcal_pending*.go` (scope `this`), `store/calendar_postgres.go` (`:360`), `store/calendar_memory.go` (`:215`), `store/gcal_import.go` (`PutGcalCancelledOccurrence` and its removal), and their tests; no migration | D1s-4, D1s-5 | `TestGcalPendingOccurrence` (two occurrences of one series pending at once; Undo of one leaves the other; after the claim `ErrGcalImportRestore`; red: `this` is refused); `TestPutGcalCancelledOccurrence` (that occurrence is hidden, the rest stay; removing it shows it again); full tier. If it grows past the guide, the import part lands as its own row | claude | agy |
+| D7h-1 later: occurrence delete | api | `hub/gcal_delete.go`, `hub/gcal_delete_route_test.go`, `hub/gcal_delete_test.go`, `hub/openapi.json` | D1-6, D7s-1, D7s-2 | `TestGcalDeleteSingleOccurrence` (only that occurrence goes; after 10 s the fake saw its instance cancelled, the series is live; red: 400 `gcal_series_whole_only`), its Undo within 10 s and its put-back on 403; `following` still 400; full tier | claude | agy |
+| D7h-2 later: occurrence sync | api | `hub/gcal_sync_in.go`, `hub/gcal_sync_sources.go` and their tests | D1-1, D7s-1, D7s-2 | `TestGcalSyncTakesCancelledOccurrence` (hidden, also after a 410 full list; red: skipped today); `TestGcalSyncTakesRestoredOccurrence` (N1: restored in Google, it shows again); full tier | claude | agy |
+| D7i later: occurrence keys | wui | all 19 `csi-spl-wui/i18n/locales/*.json` (D7w's keys), `tests/unit/calendar-google-delete-keys.test.mjs` | D3 | lands **before** D7w (W8): the key test lists the new keys (red before the row); parity green; `do_spl_lang_review_gct` | agy | claude |
+| D7w later: occurrence WUI | wui | `wui/components/CalendarPhonePeek.vue`, `wui/components/CalendarEventPopover.vue` ("Only this occurrence" / "Every occurrence", no "This and following"), `wui/utils/calendar-mock.mjs`, `tests/e2e/calendar-phone-peek.test.mjs`, `tests/e2e/calendar-synced.test.mjs` | D2-2, D2-3, D7h-1, D7i | phone and desktop e2e: "Only this occurrence" removes that day only, with the 10 s Undo (red: only the whole-series question); the same three commands as D2-2 | claude | agy |
+
 Order:
 - **v1 (whole-series delete + 10 s Undo):**
-  - D0 and D1s at once, then D1, then D1c.
-  - D2 after D1 and D1c (its mock may start at once), then D3.
-  - D4 after D1; its 030 apply is the owner's S9.
-  - D6 after D1, and live on prd before S11.
-  - D5 after D2 (and updated again once D7w lands if D7 follows later).
-- **Later follow-up (Q16 B, "only this occurrence"):**
-  - D7s after D0 and D1s, then D7h after D1 and D7s, then D7w after D2 and D7h, then D7i after D3 and D7w.
+  - D0, D1s-1, D1c-1 and D3 may start at once.
+  - D1s-2 after D1s-1; then D1s-3, D1s-4 and D1s-5; D1-2 after D1s-1.
+  - D1-1, then D1-3 and D1-4 (the worker), D1-5, and **D1-6 last**: before
+    it no route queues anything.
+  - D1c-2, then D2-1, then D2-2, D2-3 and D2-4.
+  - D5 and D6 after D1-6; D5h after D2-2 and D2-3.
+- **Switching kind (b) on (proposed; open for HUM-10, 2.11.8):**
+  - dev: S10 for dev's project, D4-dev, S9 on dev. It does not wait for
+    Google's review.
+  - prd: D5 and D6 live on prd, S10 for prd's project, S11, **Google's
+    approval**, D4-prd, then S9 on prd.
+- **Later follow-up (Q16 B, "only this occurrence"):** D7s-1 and D7s-2, then
+  D7h-1 and D7h-2, D7i, D7w. It holds none of the steps above.
 
-D0, D1s and D1 alone make kind (a) deletable everywhere with the 10 s Undo,
-before any owner step. Kind (b) needs D4, D6 and S9-S11, plus each member's
-reconnect.
+The rows up to D1-6 and D2 make kind (a) deletable everywhere with the 10 s
+Undo, before any owner step. Kind (b) shows no Delete until S9 on that env,
+and then needs each member's reconnect.
 
 Which kind the owner's screenshot shows is unchecked: the picture does not
 show the calendar. Entries from the member's primary Google calendar are
@@ -1017,10 +1187,17 @@ Form `a1df35e6` in t1 `d51a95c5` (#spool-hub-bugs), answered by the owner
 
 | # | question | owner's answer (msg `5f7d0b5d`) | design impact in v1.1-draft |
 |---|---|---|---|
-| Q15 | Which Google permission? | **A** — Edit events on all my calendars (`calendar.events`) | **No design change:** matches the initial draft (2.11.5, D4, S9-S11). |
-| Q16 | Repeating Google entry: what does Delete remove? | **B** — Also offer "only this occurrence" (a later build: single Google occurrences are not tracked today) | v1 (D0-D6) keeps whole-series delete as written; later follow-up rows **D7s / D7h / D7w / D7i** add "only this occurrence" via Google's instance `status: cancelled` (2.11.4, 2.11.7). Open question for the holder: confirm whether D7 follows after S9 or gates it. |
+| Q15 | Which Google permission? | **A** — Edit events on all my calendars (`calendar.events`) | **No design change:** matches the initial draft (2.11.5, D4-dev, D4-prd, S9-S11). |
+| Q16 | Repeating Google entry: what does Delete remove? | **B** — Also offer "only this occurrence" (a later build: single Google occurrences are not tracked today) | v1 (D0-D6) keeps whole-series delete as written; the later **D7** rows add "only this occurrence" via Google's instance `status: cancelled` (2.11.4, 2.11.7). D7 does not hold S9: the answer itself says a later build. |
 | Q17 | Should Google send cancellation emails to guests? | **A** — Yes: Google sends its usual cancellation to the guests (`sendUpdates=all`) | **No design change:** matches the initial draft (2.11.4, D0). |
-| Q18 | After deleting a Google entry, is there an Undo? | **B** — A 10 s Undo: the Google delete waits 10 s before it runs (more to build) | **Revised throughout 2.11:** replaced "no Undo" with a 10 s server-side pending-delete queue (`gcal_pending_deletes`, `runGcalPendingDeletes`), Undo via `POST /v1/calendar/events/{id}/restore` (409 `gcal_deleted_at_google` only after claim/run), cached `source_roles` read-only pre-check, delayed-failure healing, and updated D1s / D1 / D2 rows (2.11.3, 2.11.4, 2.11.6, 2.11.7). |
+| Q18 | After deleting a Google entry, is there an Undo? | **B** — A 10 s Undo: the Google delete waits 10 s before it runs (more to build) | **Revised throughout 2.11:** replaced "no Undo" with a 10 s server-side pending-delete queue (`gcal_pending_deletes`, `runGcalPendingDeletes`), Undo via `POST /v1/calendar/events/{id}/restore` (409 `gcal_deleted_at_google` only after claim/run), cached `source_roles` read-only pre-check, delayed-failure healing, and updated D1s, D1 and D2 rows (2.11.3, 2.11.4, 2.11.6, 2.11.7). |
+
+**Open for HUM-10 (this plan's proposal, not asked yet).** Deleting is
+turned on in prd **after** Google approves the added permission, not before.
+Until the approval, members of prd may see Google's "unverified app" page
+when they reconnect (unchecked, I believe; `google-review-submission.md`
+6.2). dev can be tried at once. The proposal changes the order of v1.1-draft,
+which had S9 on prd before S11; S9 on prd is his step either way.
 
 Original poll text (for the record):
 
@@ -1236,9 +1413,9 @@ it, per env (dev first, then prd).
 | S6 | push domain, if Google asks | unchecked, I believe: Google may require the push address's domain to be verified; if B7's first watch call is refused for that, verifying the API host's domain is an owner step |
 | S7 | read scope (poll d93654e1 B) | append `https://www.googleapis.com/auth/calendar.readonly` to cnf `gcal.scopes` per env (dev first), `do_tpl_gen`, then a step-030 apply (owner go); add the scope to the consent screen; members reconnect |
 | S8 | Google app verification for `calendar.readonly` | submit the consent screen for Google's review (O2); until it passes only listed test users can grant the scope |
-| S9 | write scope (2.11, Q15) | after row D4 lands: the step-030 apply for dev with `calendar.events` (or Q15's answer) in `gcal.scopes` (owner go), members of dev reconnect and a delete is tried; then the same in `all.env.yaml` and the prd 030 apply. Dev first, prd after (dev equals or leads prd) |
-| S10 | consent screen (2.11) | add the Q15 scope to the OAuth consent screen of each env's project (S0) |
-| S11 | Google verification of the added scope (2.11) | after row D6 is live on prd (the public pages say spool-hub deletes there when asked), submit the consent screen again with the new scope and why (`google-review-submission.md`, row D5); until it passes only listed test users can grant it (unchecked, I believe, that the added scope reopens the review) |
+| S9 | write scope (2.11, Q15) | **dev:** S10 on dev's project first; row D4-dev lands when the owner is ready to give this go, then the step-030 apply for dev (owner go), members of dev reconnect and a delete is tried. **prd (proposed, 2.11.8: after Google's approval of S11):** rows D5 and D6 are live on prd, row D4-prd lands when the owner is ready to give this go, then the prd 030 apply (owner go) and members reconnect. Dev first, prd after (dev equals or leads prd) |
+| S10 | consent screen (2.11) | add the Q15 scope to the OAuth consent screen of each env's project (S0): dev's before S9 on dev, prd's with S11 |
+| S11 | Google verification of the added scope (2.11) | after rows D5 and D6, D6 live on prd (the public pages say spool-hub deletes there when asked), submit the consent screen again with the new scope and why (`google-review-submission.md`, row D5); until it passes only listed test users can grant it (unchecked, I believe, that the added scope reopens the review) |
 
 ## 8. Panel decisions
 
@@ -1299,6 +1476,8 @@ O2. Calendar access is a scope Google reviews. Until Google approves our app, on
 | 2026-11-25 | a-514 | revised section 2.11 to v1.1-draft on `208e5f757` (`d5ca55dbc`, SPL-6484): recorded Q15-Q18 answers, designed 10 s server-side pending delete + Undo for Q18 B, added later rows D7s/D7h/D7w/D7i for Q16 B; sent for cross-vendor review |
 | 2026-11-25 | c-532 (claude) | cross-vendor review of `d5ca55dbc` (msg `d25d64b3`): FAIL with W1 (Undo-vs-sync-cycle race on kind (a) `out()`), W2 (`ClaimGcalMember` revoked mid-wait defer loop), W3 (mistral named as backup R7 reviewer against rulebook 2.7.2), and N1-N10 |
 | 2026-11-25 | a-514 | folded `c-532` W1-W3 and N1-N10 (`GcalEventMap.IsGcalImport` skips `out()` `remove` for `gcal:` imports; `GcalConnection` checked before `ClaimGcalMember` + `gcalLease` defer cap; dropped mistral from R7 and aligned D3/D5/D7i authors to fleet table; valid subquery `UPDATE`, disconnected-orphan restore, D1c split, red controls, line fixes, N9 unchecked mark) |
+| 2026-12-29 | c-373 (claude) | review of 2.11 v1.1-draft on `e6f0ea14f` (msg `3f0e166a`): FAIL with W1-W9 and N1-N7; the design (10 s pending delete on the hub, Undo through restore) stands |
+| 2026-12-30 | c-648 (claude) | v1.2-draft on `e312b998c` (SPL-9964): W1-W9 and N1-N7 folded, the rows cut to about 200 changed lines, prd switched on after Google's approval as a proposal for HUM-10 (2.11.8). One line of the review did not hold and is not taken over: the In half also keeps its old token when an item fails (`hub/gcal_sync_in.go:104-106`) |
 
 ## 11. Signatures
 
@@ -1311,8 +1490,9 @@ v1.0 is signed by each seat's own message on that sha.
 | m-911@sat | mistral | none: voided by c-002 (msg `cb6c814b`); nothing of it is folded in |
 | agy seat | agy | none: not placed before the owner's go (agy out of quota, c-002 msg `9ec38fd7`); it did not review |
 
-Section 2.11 v1.1-draft (SPL-6484, Q15-Q18): authored by `a-514` (agy) on
-`208e5f757`; unsigned, awaiting cross-vendor review and holder GO.
+Section 2.11 v1.2-draft (SPL-9964): v1.1-draft by `a-514` (agy) on
+`208e5f757`, revised by `c-648` (claude) on `e312b998c`; unsigned, awaiting
+review and holder GO.
 
 ## 12. Google verification: the home page (SPL-6204)
 
@@ -1777,4 +1957,4 @@ Tests (`hub/gcal_sync_member_test.go`, memory and Postgres under
 taken out of `sync`: 2 Google calls) and
 `TestGcalSyncReadmittedMemberResumes`.
 
-<!-- version: v1.1-draft (section 2.11 revised for Q15-Q18, SPL-6484; sections 13 and 13.6 a plan) · updated: 2026-11-25 -->
+<!-- version: v1.2-draft (section 2.11 revised after review 3f0e166a, SPL-9964; sections 13 and 13.6 a plan) · updated: 2026-12-30 -->

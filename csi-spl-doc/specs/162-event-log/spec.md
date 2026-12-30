@@ -1028,3 +1028,21 @@ No question is open.
   copy, so the other-box proof and the CI run that `do_gcp_sa_key_rotate`
   needs for the one shared project SA key do not apply; `DRY_RUN=1` warns
   past `SA_KEY_MAX_AGE_DAYS` (30).
+
+## 11. A fixed event type leaves the log (SPL-10207)
+
+Owner HUM-10, t1 `90ff6ce7` (msg `8036c8d6`): "Once you have fixed a
+particular type of event, remove its entries from the event log". The action
+is `do_spl_events_clear` (csi-spl-orc). It takes ONE type, named exactly:
+table, level, kind, and the fingerprint (an error group) or the code (a
+person's error; one with no code cannot be named, so it is not cleared). It
+removes the type's entries up to `FIXED_AT`, on the hub's clock, in the named
+table only, in every workspace or for every person. An entry after that time
+means the fix did not work: it stays, with a WARN line, and so does a group
+row last seen after it, with its whole count. A dry run (the default) prints
+the count, the first and last time and the issue key. `DRY_RUN=0` needs the
+fix's issue to be done and writes the rows to a backup file (mode 0600,
+`$SPL_STATE_DIR/events-clear/`) before it deletes them;
+`do_spl_events_clear_undo` puts them back with every column. In the Workspace
+and System logs the delete leaves the `log.deleted` row of 3.1, its origin
+the issue. Test: `csi-spl-orc/src/bash/tests/events-clear.tst.sh`.

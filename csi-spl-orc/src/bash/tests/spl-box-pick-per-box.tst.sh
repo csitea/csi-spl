@@ -157,6 +157,8 @@ stats 1 60000000 "$ROOT"
 cnf '{box-a: {any_row: maybe}}'; out="$(run)"; want "5b. a bad any_row is a bad limit: not picked" box-b 'any_row is not true or false'
 cnf '{box-a: {order_here: true}}'; out="$(run)"; want "5b. CONTROL order_here changes no pick (SPL-9990)" box-a
 cnf '{box-a: {order_here: maybe}}'; out="$(run)"; want "5b. a bad order_here is a bad limit" box-b 'order_here is not true or false'
+cnf '{box-a: {reasons: true}}'; out="$(run)"; want "5b. CONTROL reasons changes no pick (SPL-10179)" box-a
+cnf '{box-a: {reasons: maybe}}'; out="$(run)"; want "5b. a bad reasons is a bad limit" box-b 'reasons is not true or false'
 
 # 6. the private overlay
 stats 1 60000000 "$ROOT"; lanes 2 0

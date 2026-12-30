@@ -385,6 +385,7 @@
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where <slug>.md (or c001-<slug>.md) is, default <spool root>/dispatch/briefs
 # @param SPAWN_PLACE_BOXES (optional) - more box ids a hand pin may name, comma or space separated, beside this box and lease.conf's LEASE_PRIORITY* / LEASE_INTERMITTENT (SPL-7944)
 # @param SPAWN_PLACE_CNF (optional) - the cnf whose mistral_ui_allowed and mistral_coding_allowed the UI and coding rules read, default <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml
+# @param SPAWN_PLACE_REASONS_LOG SPAWN_PLACE_REASONS_MAX_KB (optional) - with env.box.intake reasons on for this box (SPL-10179): the log of its rounds, default <spool root>/dispatch/intake-rounds.tsv, and the KB at which it becomes <log>.1, default 10240
 # @param SPAWN_PLACE_WORKDIR (optional) - the launcher's WORKDIR, default the checkout this action runs from
 # @param SPOOL_TMUX_SOCKET (optional) - the box's tmux server, whose agent windows are counted, else box.env's, else /tmp/tmux-<uid of the box user>/default
 # @param SPAWN_PLACE_WINDOWS_CMD SPAWN_PLACE_PICK_CMD SPAWN_PLACE_LAUNCH_CMD (optional, tests) - print the window count / the box pick / run the launch
@@ -423,6 +424,7 @@ declare -F spl_spawn_place_fill >/dev/null ||
 declare -F spl_spawn_place_floor_pick >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-floor.func.sh"
 declare -F spl_spawn_place_flight_left >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-flight.func.sh"
 declare -F spl_spawn_place_clock >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-round.func.sh"
+declare -F spl_spawn_place_reason >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-reasons.func.sh"
 declare -F spl_spawn_place_failed_hold >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-failed.func.sh"
 declare -F spl_spawn_place_acked_free >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
@@ -430,8 +432,17 @@ declare -F spl_spawn_place_land_pass >/dev/null || source "$(dirname "${BASH_SOU
 declare -F spl_spawn_place_land_fits >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-land-places.func.sh"
 
 do_spl_spawn_place() {
+  local rc=0
   spl_asks_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet hub here: no spawn queue to place"; return 0; }
+  spl_spawn_place_reasons_start
+  spl_spawn_place_run || rc=$?
+  spl_spawn_place_reasons_write
+  return "$rc"
+}
+
+# One run, as the orch holder's box, the home placer or the box's own run.
+spl_spawn_place_run() {
   local holder own
   SPAWN_PLACE_SHARE="" SPAWN_PLACE_ANY_ROW=""
   own=" $(spl_spawn_place_own_runs) "
@@ -441,10 +452,10 @@ do_spl_spawn_place() {
   local -x BOX_PICK_OWN_RUNS=""  # SPL-9989: the holder's picks, the launcher's too, leave these boxes out
   if [[ "${holder##*@}" == "$ASKS_BOX" ]]; then BOX_PICK_OWN_RUNS="$(xargs <<<"${own/" $ASKS_BOX "/ }")"
   elif [[ "$own" == *" $ASKS_BOX "* ]]; then SPAWN_PLACE_ANY_ROW=1; fi
-  [[ -n "$holder$SPAWN_PLACE_ANY_ROW" ]] || { do_log "INFO nobody holds the orch role right now: nothing placed"; return 0; }
+  [[ -n "$holder$SPAWN_PLACE_ANY_ROW" ]] || { SPAWN_PLACE_ENDED="nobody holds the orch role"; do_log "INFO nobody holds the orch role right now: nothing placed"; return 0; }
   if [[ "${holder##*@}" != "$ASKS_BOX" ]]; then
     local me; me="$(spl_spawn_place_home_by)" ||
-      { do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places"; return 0; }
+      { SPAWN_PLACE_ENDED="only the orch holder's box ${holder##*@} places"; do_log "INFO the orch role is held on ${holder##*@} ($holder): its machine places"; return 0; }
     exec 6>>"$(spool_asks_dir)/.place.lock"
     flock -n 6 || { do_log "INFO another placer tick is running: skipped"; return 0; }
     if [[ -n "$SPAWN_PLACE_ANY_ROW" ]]; then do_log "INFO own run (SPL-9989): $me takes any queued row it may run here; the orch role: ${holder:-held by nobody}"
@@ -505,12 +516,15 @@ spl_spawn_place_own_runs() {  # [KEY]
 # (10) ago, whose brief is here; a row this placer BY acked. With
 # SPAWN_PLACE_ANY_ROW: queued from any box, at once.
 spl_spawn_place_home_rows() {  # BY ROWS
-  local id slug mine=()
-  while IFS=$'\t' read -r id slug; do
-    spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] && mine+=("$id")
+  local id slug no mine=()
+  while IFS=$'\t' read -r id slug no; do
+    [[ -n "$no" ]] || { spl_spawn_place_brief_r "$slug"; [[ -n "$REPLY" ]] || no="its brief is not on this box"; }
+    if [[ -n "$no" ]]; then spl_spawn_place_reason "$id" "$no"; else mine+=("$id"); fi
   done < <(jq -r --arg box "$ASKS_BOX" --arg any "${SPAWN_PLACE_ANY_ROW:-}" --argjson min "$(( ${SPAWN_PLACE_HOME_MIN:-10} * 60 ))" '.[]
-    | select(.state == "queued" and (.placement // "") != "" and ($any != "" or ((.writer_box // "") == $box and (.wait_s // 0) >= $min)))
-    | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$2")
+    | select(.state == "queued") | "\(.ask_id)\t\(.placement // "" | sub("^[^:]*:"; "") | if . == "" then "-" else . end)\t" +
+      if (.placement // "") == "" then "it has no placement: the orch holder places it by hand" elif $any != "" then ""
+      elif (.writer_box // "") != $box then "queued on \(.writer_box // "another box"): only the orch holder takes it, the own run of this box is off"
+      elif (.wait_s // 0) < $min then "queued here under \($min / 60) min ago: the orch holder goes first" else "" end' <<<"$2")
   jq -c --arg by "$1" --argjson m "$(spl_spawn_place_json_ids "${mine[@]}")" \
     '[.[] | select((.state == "acked" and (.acked_by // "") == $by) or (.ask_id as $i | $m | index($i) != null))]' <<<"$2"
 }
@@ -557,6 +571,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   # shellcheck disable=SC2034 # read by spl_spawn_place_fill_next
   SPAWN_PLACE_ONLY_BOX="${home:+$ASKS_BOX}" SPAWN_PLACE_FILL_KEPT=""  # SPL-8809, SPL-9542
   spl_spawn_place_clock "the queue read"
+  SPAWN_PLACE_ENDED="the hub did not answer"  # until the rows are read (SPL-10179)
   spl_ww_state
   [[ -n "$home" ]] || spl_spawn_group_feed "$holder"
   all="$(spl_spawn_q_rows)" || { do_log "WARN the hub did not answer: nothing placed this tick"; return 0; }
@@ -572,7 +587,8 @@ spl_spawn_place_tick() {  # HOLDER [home]
   if [[ -z "$home" ]] && spl_spawn_place_stalled "$holder" "$all"; then
     all="$(spl_spawn_q_rows)" || return 0
   fi
-  rows="$all"
+  # shellcheck disable=SC2034 # SPL-10179: read by spl_spawn_place_reasons_write
+  rows="$all" SPAWN_PLACE_SEEN="$all" SPAWN_PLACE_ENDED=""
   [[ -z "$home" ]] || rows="$(spl_spawn_place_home_rows "$holder" "$all")"
   spl_spawn_place_clock "PRIO-01 and the barrier"
   spl_spawn_q_p1_r "$all" || :  # the exemption holds whatever the return: a stuck priority-1 row's prerequisites too (R7 c-839 W1)
@@ -637,6 +653,7 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
       return 0
     fi
     [[ -z "${SPAWN_PLACE_FILL_MORE:-}" ]] || return 0; spl_spawn_place_room_wait "$(jq -r '.ask_id' <<<"$head")" "$why"
+    SPAWN_PLACE_ENDED="no room: $why"
     spl_spawn_place_seat_take "$holder" "$lead" "$why" && return 0
     [[ -z "$home" ]] && spl_spawn_place_preempt_take "$holder" "$head" "$lead" "$why" && return 0
     [[ "$lead" == "$rows" ]] || { spl_spawn_place_seat_take "$holder" "$(jq -c '[.[] | select(._pp)]' <<<"$rows")" "$why" && return 0; }
@@ -645,7 +662,8 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
     return 0
   fi
   spl_spawn_place_room_wait "" ""
-  [[ "$lead" != "[]" ]] || { do_log "INFO PRIO-01 first (SPL-9429): there is room, so the priority-1 row goes first and the review row(s) wait"; return 0; }
+  # shellcheck disable=SC2034 # read by spl_spawn_place_reasons_rest
+  [[ "$lead" != "[]" ]] || { SPAWN_PLACE_ENDED="PRIO-01 first: there is room for the priority-1 row, a review row waits (SPL-9429)"; do_log "INFO PRIO-01 first (SPL-9429): there is room, so the priority-1 row goes first and the review row(s) wait"; return 0; }
   why="$head"; head="$(spl_spawn_place_band "$head" "$lead" "$holder")"
   spl_spawn_place_head_hand "$holder" "$why" "$head" "$lead"
   spl_spawn_place_take_next "$holder" "$head" "$lead"
@@ -850,13 +868,15 @@ spl_spawn_place_json_ids() {  # ID...
 # _h) blocks nothing (SPL-9542). A handed ask that came back (stalled)
 # waits behind every ask the placer can launch.
 spl_spawn_place_line() {  # MARKED ROWS
-  local held
+  local held out
   held="$(jq -r '[.[] | select(.state == "acked" and (._l != true or ._h == true)) | .ask_id[0:8]] | join(" ")' <<<"$1")"
   [[ -z "$held" ]] || do_log "INFO ask $held is with the holder: placing only an ask the placer launches itself, $(jq '[.[] | select(.state == "queued" and ._l)] | length' <<<"$1") of $(jq '[.[] | select(.state == "queued")] | length' <<<"$1") queued" >&2
-  jq -c 'any(.[]; .state == "acked" and (._l != true or ._h == true)) as $held | any(.[]; .state == "queued" and ._l) as $any_l
+  out="$(jq -c 'any(.[]; .state == "acked" and (._l != true or ._h == true)) as $held | any(.[]; .state == "queued" and ._l) as $any_l
     | [.[] | select(.state == "queued")
        | select(if $held then ._l elif $any_l then ._l or (._h | not) else true end)]
-    | sort_by(.position)' <<<"$1"
+    | sort_by(.position)' <<<"$1")"
+  spl_spawn_place_reason_gone "$1" "$out" '"no brief or no placement here: the orch holder places it by hand, after the rows the placer can start"'
+  printf '%s\n' "$out"
 }
 
 # The effective priority of a row, as jq: a ci row is 1 (trunk red never
@@ -1163,7 +1183,7 @@ spl_spawn_place_prio_unblock() {  # HOLDER LINE STRICT BAR ALL
 # rows only the grace time lets start (INFO, ONE note to the holder; not for
 # the home placer: HOME set), then drops the rows the barrier holds.
 spl_spawn_place_tier_line() {  # HOLDER LINE ALL [HOME]
-  local strict
+  local strict out
   set -- "$1" "$2" "$(spl_spawn_place_filed "$3")" "${4:-}"
   spl_spawn_place_prio_hold_track "$3"
   strict="$(spl_spawn_place_barrier "$3" "$(spl_spawn_place_p1_stuck_ids "$3")")"
@@ -1171,7 +1191,10 @@ spl_spawn_place_tier_line() {  # HOLDER LINE ALL [HOME]
   if [[ -z "${4:-}" && "$SPAWN_PLACE_BARRIER" != "$strict" ]]; then
     spl_spawn_place_prio_unblock "$1" "$2" "$strict" "$SPAWN_PLACE_BARRIER" "$3"
   fi
-  spl_spawn_place_barrier_line "$2" "$SPAWN_PLACE_BARRIER" "$3"
+  out="$(spl_spawn_place_barrier_line "$2" "$SPAWN_PLACE_BARRIER" "$3")"
+  spl_spawn_place_reason_gone "$2" "$out" 'if (._ph // "") != "" then "it waits for \(._ph), where a pinned row of a higher priority goes first (SPL-9956)"
+    else "priority barrier: a queued row of a higher priority that can start goes first (the barrier is at '"$SPAWN_PLACE_BARRIER"')" end'
+  printf '%s' "$out"
 }
 
 # 0. The supply blocker: refactor or bug under the owner's 24 h band floor
@@ -2762,9 +2785,9 @@ spl_spawn_place_take() {  # HOLDER HEAD
   spl_spawn_place_drop_archived "$holder" "$2" && return 10
   # spec 179 5.2 row 5: paused since the tick's hold read -> held, the next row
   [[ "$(spl_spawn_place_paused_hold "[$2]" take)" != "[]" ]] || return 10
-  id="$(jq -r '.ask_id' <<<"$2")"
+  id="$(jq -r '.ask_id' <<<"$2")"; SPAWN_PLACE_TRIED+=" $id"
   spl_spawn_place_full_box "$2" ||
-    { do_log "INFO ask ${id:0:8} waits: ${SPAWN_PLACE_FULL_HERE:+$SPAWN_PLACE_FULL_HERE is at its agent window ceiling and }no other box takes this row (SPL-9352$(sed 's/..*/; it stays off &, SPL-9542/' <<<"$(spl_spawn_place_failed_boxes "$2")"))"; return 10; }
+    { spl_spawn_place_reason "$id" "no box that may take this row has room (SPL-9352)"; do_log "INFO ask ${id:0:8} waits: ${SPAWN_PLACE_FULL_HERE:+$SPAWN_PLACE_FULL_HERE is at its agent window ceiling and }no other box takes this row (SPL-9352$(sed 's/..*/; it stays off &, SPL-9542/' <<<"$(spl_spawn_place_failed_boxes "$2")"))"; return 10; }
   local full_box="$REPLY"
   IFS=$'\x1f' read -r place hub_place < <(jq -r '[.placement // "", ._hp // .placement // ""] | join("\u001f")' <<<"$2")
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
@@ -4621,6 +4644,7 @@ spl_spawn_place_dark_alarm() {  # HOLDER MARKED ROWS
 # line per ask in <asks dir>/.place.wait; WHY "" drops the ask's line.
 spl_spawn_place_wait() {  # ASK_ID WHY
   local f tmp l
+  spl_spawn_place_reason "$1" "$2"
   f="$(spool_asks_dir)/.place.wait"; tmp="$f.$$"
   # builtins but the mv: it runs once per held row (SPL-7555)
   { if [[ -r "$f" ]]; then while IFS= read -r l || [[ -n "$l" ]]; do [[ "$l" == "$1"$'\t'* ]] || printf '%s\n' "$l"; done <"$f"; fi
@@ -4761,6 +4785,7 @@ spl_spawn_place_p1sent_due() {  # SENT
 spl_spawn_place_hand() {  # HOLDER ROW WHY
   local id8
   id8="$(jq -r '.ask_id[0:8]' <<<"$2")"
+  spl_spawn_place_reason "$(jq -r '.ask_id' <<<"$2")" "the orch holder places it by hand: $3"
   if spl_spawn_q_send "$1" "$1" blocker spawn-queue "$(jq -r --arg why "$3" --arg room "${SPAWN_PLACE_ROOM:-}" --arg lock "${SPAWN_PLACE_LOCK_MIN:-30}" '
     "**SPAWN QUEUE: place ask \(.ask_id[0:8]) now** - it is next and the box has room (\($room)). It needs you: \($why).\n\n"
     + "- from \(.from), topic \(.topic), in line \((.wait_s // 0) / 60 | floor) min: \(.summary)\n\n"

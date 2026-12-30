@@ -191,6 +191,17 @@
 # refused (exit 10, SPL-4380 W4); a respawn of an id (SPAWN_REUSE_ID=1: the
 # watchdog restart, the rotation) stays on its own box.
 #
+# WEEKLY MARK AT THE START (SPL-9959): the pick leaves out a box whose weekly
+# reading of KIND is at or over its mark, but a pin on this box and a request
+# served for another box start with no pick. A NEW auto id there reads the
+# pick's line of this box first: at or over the mark -> exit 10, "HOLD ...
+# waiting: <kind> weekly N% >= M% on <box>", nothing claimed; a review seat
+# then goes to the next vendor (spl_spawn_place_review_next). A SPAWN_BOX pin
+# the far box holds for this exits 10 too, not 8. Not judged: a named or fixed
+# id, a respawn, a role seat, no fleet, SPAWN_BOX_PICK=0; no reading is a WARN.
+# SPAWN_WEEKLY_OK=1 starts it all the same (also on a far box), with a WARN and
+# a row in <spool root>/dispatch/weekly-override.log.
+#
 # ASK CLAIM (SPL-7233): a lane of a spawn request starts only once this
 # placer holds the ask at the hub (do_spl_spawn_claim: the hub's ack, which
 # refuses a second placer and a closed ask). The ask is SPAWN_ASK_ID (the
@@ -648,6 +659,24 @@ sw_here_full() {  # HERE
   [ -n "$why" ] || return 1
   printf '%s' "$why"
 }
+# WEEKLY MARK AT THE START (header): 10 and the HOLD line, else 0.
+sw_weekly_check() {  # HERE
+  local line over
+  [ "$TITLE" = auto ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] && [ "${SPAWN_BOX_PICK:-1}" != 0 ] || return 0
+  [ -n "${LANE_FLEET:-$(_spool_fleet_conf LEASE_FLEET)}" ] && ! sw_picks_box || return 0
+  line="$(BOX_PICK_KIND="$KIND" sw_pick_out | grep -E "^BOX $1 " | tail -1)"
+  [ -n "$line" ] || { echo "spawn-window: WARN no pick line of $1: ${KIND}'s weekly mark is not judged" >&2; return 0; }
+  over="$(grep -oE " ${KIND} weekly [0-9]+% >= [0-9]+%: not picked" <<<"$line")" || return 0
+  over="${over# }" over="${over%: not picked}"
+  if [ "${SPAWN_WEEKLY_OK:-0}" = 1 ]; then
+    echo "spawn-window: WARN ${over} on $1, started all the same (SPAWN_WEEKLY_OK=1)" >&2
+    [ "${SPAWN_DRY_RUN:-0}" = 1 ] || printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$over" "${SPAWN_REQUESTER:--}" "${SW_SLUG:--}" 2>/dev/null >>"$SPOOL_ROOT/dispatch/weekly-override.log" ||
+      echo "spawn-window: WARN no row in $SPOOL_ROOT/dispatch/weekly-override.log" >&2
+    return 0
+  fi
+  echo "spawn-window: HOLD ${TITLE}: waiting: ${over} on $1: queue the lane, nothing was spawned (SPAWN_WEEKLY_OK=1 starts it all the same)" >&2
+  return 10
+}
 # 0 when place_box asks the load pick for a box: a new lane with no pin, in a
 # fleet whose orch lease is held here (or by nobody).
 sw_picks_box() {
@@ -899,6 +928,9 @@ if [ -n "$TARGET" ]; then
     echo "spawn-window: REFUSED ${SW_SLUG:-$TITLE}: the spawn on ${TARGET} was refused there: another placer holds or already placed its ask (hub claim, SPL-7233); nothing was spawned" >&2
     exit 16
   fi
+  if [ "$rc" -eq 10 ] && [ -n "${SPAWN_BOX:-}" ]; then
+    echo "spawn-window: HOLD ${TITLE}: $(sed -n 's/^hold //p' <<<"$out" | tail -1)" >&2; exit 10
+  fi
   [ -z "${SPAWN_BOX:-}" ] || { echo "spawn-window: the spawn on SPAWN_BOX=${TARGET} did not start (spawn-remote exit ${rc})" >&2; exit 8; }
   SW_REMOTE_BOX="$TARGET" SW_REMOTE_OUT="$out"
   sw_withdraw_remote "$TARGET" "$out"
@@ -921,8 +953,9 @@ if [ -n "$TARGET" ]; then
     echo "spawn-window: HOLD ${TITLE}: the spawn on ${TARGET} did not start (spawn-remote exit ${rc}) and $(spool_fleet_box) takes none: ${full} (SPL-9730). Queue it; nothing was spawned." >&2
     exit 10
   fi
-  echo "spawn-window: WARN the spawn on ${TARGET} did not start (spawn-remote exit ${rc}: 3 not sent, 4 refused, 5 no answer within ${SPAWN_REMOTE_WAIT:-300}s): starting here instead" >&2
+  echo "spawn-window: WARN the spawn on ${TARGET} did not start (spawn-remote exit ${rc}: 3 not sent, 4 refused, 5 no answer within ${SPAWN_REMOTE_WAIT:-300}s, 10 its weekly mark): starting here instead" >&2
 fi
+[ -n "$TARGET" ] || sw_weekly_check "$(spool_fleet_box)" || exit $?
 # CODEX OFF (spec 161, owner HUM-10 msg 9c70e4f7): a codex lane starts here
 # only when the agent user has the codex CLI and its login (spool_codex_ready);
 # else one REFUSED line and exit 13, before any claim or window.

@@ -514,6 +514,19 @@ weekliy limit". Built 2026-11-13.
   (`spl-lane-map.func.sh`).
 - A logged review seat's mark (`review_seat_max_pct`) is never under the
   vendor's own mark.
+- **The start on the target box reads the mark too** (SPL-9959). A pin on
+  this box (`SPAWN_BOX`) and a request served for another box start with no
+  pick, so between 2026-12-23 and 12-26 five grok review seats started on a box
+  whose week was used up. `spawn-window.sh` (`sw_weekly_check`) now reads the
+  pick's line of its own box before a new auto id: at or over the mark ->
+  exit 10, `HOLD ... waiting: <vendor> weekly N% >= M% on <box>`, and a review
+  seat goes to the next vendor. A pinned start that the far box holds exits 10
+  on the asking box as well. A named id, a respawn and a role seat (failover)
+  start; so does a box with no reading, since a deliberate start makes the
+  first one. `SPAWN_WEEKLY_OK=1` starts it all the same, logged in
+  `<spool root>/dispatch/weekly-override.log`. The request carries the
+  review seat (`seat: 1`) and that override (`weekly_ok: 1`); one from a box on
+  older code carries neither, so its review seat meets the lane mark.
 - The `#alerts` weekly line names the mark that applies
   (`env.box.quota.vendor_weekly_max_pct.grok`). The disagree and lapse alarms,
   and the re-read of a kept claude hold, compare a vendor's readings to its

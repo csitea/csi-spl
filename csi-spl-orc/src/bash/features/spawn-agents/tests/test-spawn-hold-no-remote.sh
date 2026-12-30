@@ -123,4 +123,72 @@ here_at 4; reset_box
 OUT="$(bash "$SW" claude auto "$T_TMP/wd" 2>&1)"; RC=$?
 has "4. CONTROL 25 % of its cores: it starts here, as before" "starting here instead" "$OUT"
 
+# 5. SPL-9959: a start with no pick (a pin, or a request served for another box:
+#    the orch lease is there) reads this box's weekly mark first. No tmux here,
+#    so a lane that goes on exits 5.
+wk_at() { export PICK_OUT="BOX $HERE_BOX  load5 4  cpus 16  25%  under  band 70..80 (box)  $1
+pick=hold reason=x"; }
+over="grok weekly 100% >= 90%"
+sw5() { OUT="$(env "$@" 2>&1)"; RC=$?; }
+held5() {  # LABEL
+  eq "$1: exit 10" 10 "$RC"
+  has "$1: the line a review seat's next vendor is read from" "spawn-window: HOLD auto: waiting: $over on $HERE_BOX: queue the lane, nothing was spawned" "$OUT"
+}
+wk_at "$over: not picked"
+for b in local "$HERE_BOX"; do
+  sw5 "SPAWN_BOX=$b" bash "$SW" grok auto "$T_TMP/wd"; held5 "5. RED (5 before SPL-9959) SPAWN_BOX=$b at 100 %"
+done
+echo "c-001@$OTHER 1" > "$SPOOL_ROOT/dispatch/lease.orch"
+sw5 bash "$SW" grok auto "$T_TMP/wd"; held5 "5. RED (5 before SPL-9959) the orch lease on another box (a served request) at 100 %"
+sw5 bash "$SW" claude auto "$T_TMP/wd"
+eq "5. CONTROL claude, with no weekly line over its mark: goes on" 5 "$RC"
+for t in g-001 g-333; do
+  sw5 SPAWN_BOX=local bash "$SW" grok "$t" "$T_TMP/wd"
+  eq "5. $t (a role seat, a named id) at 100 %: goes on" 5 "$RC"
+done
+sw5 SPAWN_BOX=local SPAWN_REUSE_ID=1 bash "$SW" grok g-334 "$T_TMP/wd"
+eq "5. a respawn at 100 %: goes on" 5 "$RC"
+sw5 SPAWN_BOX=local SPAWN_WEEKLY_OK=1 bash "$SW" grok auto "$T_TMP/wd"
+eq "5. SPAWN_WEEKLY_OK=1: goes on" 5 "$RC"
+eq "5. ... and one row is logged" "$HERE_BOX $over" "$(cut -f2,3 "$SPOOL_ROOT/dispatch/weekly-override.log" | tr '\t' ' ')"
+wk_at "grok weekly unknown, its own mark 90%: not picked"
+sw5 SPAWN_BOX=local bash "$SW" grok auto "$T_TMP/wd"
+eq "5. a deliberate pin on a box never measured: goes on, it makes the first reading" 5 "$RC"
+
+# 6. a pin on the other box, held there: 10 here too, and the seat and the
+#    override cross. The far box: this spool served with the lease on box-a.
+echo "c-001@$HERE_BOX 1" > "$SPOOL_ROOT/dispatch/lease.orch"
+cat > "$T_TMP/bin/remote" << STUB
+#!/usr/bin/env bash
+echo "hold waiting: $over on $OTHER: queue the lane, nothing was spawned"; exit \$FAR_RC
+STUB
+cat > "$T_TMP/bin/farwin" << STUB
+#!/usr/bin/env bash
+echo "seat=\${BOX_PICK_REVIEW_SEAT:-} ok=\${SPAWN_WEEKLY_OK:-}" > "$T_TMP/far.env"
+echo "spawn-window: HOLD auto: waiting: $over on $OTHER: queue the lane, nothing was spawned" >&2; exit 10
+STUB
+chmod +x "$T_TMP/bin/remote" "$T_TMP/bin/farwin"
+sw5 "SPAWN_BOX=$OTHER" FAR_RC=10 "SPAWN_REMOTE_CMD=$T_TMP/bin/remote" bash "$SW" grok auto "$T_TMP/wd"
+eq "6. RED (8 before SPL-9959) a pin on $OTHER held there: exit 10" 10 "$RC"
+has "6. ... with the far box's line" "spawn-window: HOLD auto: waiting: $over on $OTHER" "$OUT"
+sw5 "SPAWN_BOX=$OTHER" FAR_RC=4 "SPAWN_REMOTE_CMD=$T_TMP/bin/remote" bash "$SW" grok auto "$T_TMP/wd"
+eq "6. CONTROL refused there for another reason: exit 8, as before" 8 "$RC"
+far6() {  # [VAR=VALUE ...] -> the far launcher's env; RC, OUT = the --reply read
+  local task
+  reset_box; rm -f "$T_TMP/far.env"
+  task="$(env "$@" bash "$SR" --box "$OTHER" --wait 0 grok auto "$T_TMP/wd" 2>/dev/null | sed -n 's/^task //p')"
+  env SPAWN_REMOTE_WINDOW_CMD="$T_TMP/bin/farwin" bash "$SR" --serve >/dev/null 2>&1
+  FAR="$(cat "$T_TMP/far.env" 2>/dev/null)"
+  # the reply as serve writes it: the last line of what the far launcher said
+  jq -n --arg t "$task" --arg f "c-001@$OTHER" --arg b $'spawn-reply v1\nstatus: failed\nreason: spawn-window rc=10: '"$(bash "$T_TMP/bin/farwin" 2>&1)" \
+    '{v:1, msg_id:"reply-6-0000", task_id:$t, ts:"x", from:$f, to:"c-001", kind:"result", body:$b, files:[]}' > "$SPOOL_ROOT/c-001/inbox/reply-6.json"
+  OUT="$(bash "$SR" --reply --box "$OTHER" --task "$task" 2>/dev/null)"; RC=$?
+}
+far6 BOX_PICK_REVIEW_SEAT=1 SPAWN_WEEKLY_OK=1
+eq "6. the review seat and the override reach the far launcher" "seat=1 ok=1" "$FAR"
+eq "6. its weekly HOLD: spawn-remote exits 10" 10 "$RC"
+has "6. ... and prints the reason" "hold waiting: $over on $OTHER" "$OUT"
+far6
+eq "6. CONTROL neither set: neither crosses" "seat= ok=" "$FAR"
+
 t_done

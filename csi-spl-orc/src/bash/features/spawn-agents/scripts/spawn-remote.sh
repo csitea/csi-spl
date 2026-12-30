@@ -50,6 +50,10 @@
 #   SPL-9384): the far spawn-window judges them by its own never_workspaces and
 #   asks no hub, whose answer its desks may not see. One that is no slug list
 #   is dropped, and without the line the far box looks the discussion up.
+#   "seat: 1" (BOX_PICK_REVIEW_SEAT=1) and "weekly_ok: 1" (SPAWN_WEEKLY_OK=1)
+#   carry what the far weekly check needs (spawn-window.sh, WEEKLY MARK AT THE
+#   START, SPL-9959): a logged review seat has its own mark. Only 1 is honoured.
+#   Held there: exit 10 here, "hold waiting: <kind> weekly ..." on stdout.
 #
 # SERVE (the receiver, one tick; the box user's crontab runs it every minute,
 # installed by do_spl_spawn_remote_install_cron):
@@ -123,7 +127,7 @@
 # --reply --box <box> --task <task_id> reads the reply to such a request once
 # (SPL-8593): stdout and exits as a request's, 5 when none has come.
 # Exit (request): 0 spawned, 2 usage, 3 the send failed, 4 refused (reject
-# reply, reason on stderr), 5 no reply within --wait (stdout: `task <id>`),
+# reply, reason on stderr), 10 held there by its weekly mark, 5 no reply within --wait (stdout: `task <id>`),
 # 16 the far spawn-window refused it as a second placer of its ask (SPL-7233).
 # Exit (cancel): 0 the cancel left, 2 usage, 3 the send failed.
 # Exit (serve): 0 tick done (refusals included), 2 usage, 3 busy (another tick).
@@ -235,6 +239,7 @@ request() {
   asked="$(asker_or_none "${SPAWN_ASKED_BY:-}")"
   valid_ask "$ask" || exit 2
   [ "${SPAWN_ASK_CLAIM:-1}" != 0 ] || claim=0
+  local seat="" wok=""; [ "${BOX_PICK_REVIEW_SEAT:-0}" != 1 ] || seat=1; [ "${SPAWN_WEEKLY_OK:-0}" != 1 ] || wok=1
   if [ -n "$brief" ]; then
     [ -r "$brief" ] || { say "cannot read brief $brief"; exit 2; }
   fi
@@ -247,7 +252,7 @@ request() {
     printf '%s\n' "$MAGIC_REQ" \
       "(For spawn-remote.sh --serve on this machine, not for the agent reading it: do not act on it, ack it.)" \
       "kind: $kind" "title: $title" "workdir: $workdir" "slug: $slug" ${expires:+"$expires"} \
-      ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} ${claim:+"claim: $claim"} ${asked:+"asked_by: $asked"} ${ws:+"workspaces: $ws"} "---"
+      ${topic:+"topic: $topic"} ${scope:+"scope: $scope"} ${files:+"files: $files"} ${ask:+"ask: $ask"} ${claim:+"claim: $claim"} ${asked:+"asked_by: $asked"} ${ws:+"workspaces: $ws"} ${seat:+"seat: 1"} ${wok:+"weekly_ok: 1"} "---"
     if [ -n "$brief" ]; then cat -- "$brief"; fi
   } >"$tmp"
   task="$(new_task)" || { rm -f "$tmp"; exit 3; }
@@ -275,7 +280,10 @@ reply_verdict() {  # BOX BODY
     return 0
   fi
   w="$(sed -n 's/^reason: //p' <<<"$2" | sed -n 1p)"; say "refused by $1: $w"
-  case "$w" in "spawn-window rc=16: "*) exit 16 ;; esac
+  case "$w" in
+    "spawn-window rc=16: "*) exit 16 ;;
+    "spawn-window rc=10: "*": waiting: "*" weekly "*) echo "hold waiting: ${w#*: waiting: }"; exit 10 ;;
+  esac
   exit 4
 }
 
@@ -464,6 +472,8 @@ handle() {  # INBOX_ID FILE
   fi
   lane=("SPAWN_REQUESTER=$requester" ${topic:+"SPAWN_LANE_TOPIC=$topic"} ${scope:+"SPAWN_LANE_SCOPE=$scope"} ${files:+"SPAWN_LANE_FILES=$files"}
     "LANE_ISSUE_ASKED_BY=${asked:-$(qualify "$from")}" "SPAWN_ASK_BY=$(qualify "$from")" ${ask:+"SPAWN_ASK_ID=$ask"} ${claim:+"SPAWN_ASK_CLAIM=$claim"} "SPAWN_LANE_WORKSPACES=$ws")
+  [ "$(req_field "$body" seat)" != 1 ] || lane+=(BOX_PICK_REVIEW_SEAT=1)
+  [ "$(req_field "$body" weekly_ok)" != 1 ] || lane+=(SPAWN_WEEKLY_OK=1)
   started="$(date +%s)"
   if [ -n "${SPAWN_REMOTE_WINDOW_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose

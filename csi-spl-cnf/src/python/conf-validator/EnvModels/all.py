@@ -2,7 +2,18 @@
 # UNDER <env>.env.yaml by do_spl_merged_cnf). It holds THE domain and the hub
 # env-var names; everything env-specific is in <env>.env.yaml.
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, conint, constr, root_validator, validator
+from zoneinfo import available_timezones
+
+from pydantic import (
+    BaseModel,
+    Extra,
+    Field,
+    confloat,
+    conint,
+    constr,
+    root_validator,
+    validator,
+)
 from pydantic_yaml import YamlModel
 
 from .agent_split import Box
@@ -93,6 +104,35 @@ class Rhythm(BaseModel):
         return v
 
 
+class LaneEstimate(BaseModel, extra=Extra.forbid):
+    """spec 199 section 2.3: what one lane uses, for a lane its box has not sampled yet."""
+
+    cpu_cores: confloat(gt=0, allow_inf_nan=False)
+    ram_mb: conint(gt=0)
+
+
+class ClusterShare(BaseModel, extra=Extra.forbid):
+    """spec 199 row B2 (SPL-7152): the engine settings of the workspace
+    shares. The share is CPU and RAM only: an unknown key is refused, so no
+    token, cost, budget or agent-share key gets in (section 2.4). Every key is
+    required: all.env.yaml is the one home of the values."""
+
+    enabled: bool
+    timezone: str
+    lane_estimate: LaneEstimate
+    sample_max_age_s: conint(gt=0)
+    waiting_max_age_s: conint(gt=0)
+    min_owed_stall_tries: conint(gt=0)
+    min_owed_stall_min: conint(gt=0)
+    fail_open: bool
+
+    @validator("timezone")
+    def timezone_exists(cls, v):
+        if v not in available_timezones():
+            raise ValueError(f"timezone {v!r} is not in the tz database")
+        return v
+
+
 class Env(YamlModel):
     dns: Dns
     cloud: Cloud = Cloud()
@@ -102,6 +142,7 @@ class Env(YamlModel):
     mail: Any
     box: Box
     rhythm: Rhythm = Rhythm()
+    cluster_share: Optional[ClusterShare] = None
 
 
 class CnfModel(YamlModel):

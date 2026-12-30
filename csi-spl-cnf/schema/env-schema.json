@@ -79,6 +79,59 @@
       "title": "Box",
       "type": "object"
     },
+    "ClusterShare": {
+      "additionalProperties": false,
+      "description": "spec 199 row B2 (SPL-7152): the engine settings of the workspace\nshares. The share is CPU and RAM only: an unknown key is refused, so no\ntoken, cost, budget or agent-share key gets in (section 2.4). Every key is\nrequired: all.env.yaml is the one home of the values.",
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "fail_open": {
+          "title": "Fail Open",
+          "type": "boolean"
+        },
+        "lane_estimate": {
+          "$ref": "#/definitions/LaneEstimate"
+        },
+        "min_owed_stall_min": {
+          "exclusiveMinimum": 0,
+          "title": "Min Owed Stall Min",
+          "type": "integer"
+        },
+        "min_owed_stall_tries": {
+          "exclusiveMinimum": 0,
+          "title": "Min Owed Stall Tries",
+          "type": "integer"
+        },
+        "sample_max_age_s": {
+          "exclusiveMinimum": 0,
+          "title": "Sample Max Age S",
+          "type": "integer"
+        },
+        "timezone": {
+          "title": "Timezone",
+          "type": "string"
+        },
+        "waiting_max_age_s": {
+          "exclusiveMinimum": 0,
+          "title": "Waiting Max Age S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enabled",
+        "timezone",
+        "lane_estimate",
+        "sample_max_age_s",
+        "waiting_max_age_s",
+        "min_owed_stall_tries",
+        "min_owed_stall_min",
+        "fail_open"
+      ],
+      "title": "ClusterShare",
+      "type": "object"
+    },
     "EnvModels__all__Cloud": {
       "description": "spec 076: the cloud provider the env runs on; gcp unless the cnf says otherwise.",
       "properties": {
@@ -141,6 +194,16 @@
             "provider": "gcp"
           },
           "title": "Cloud"
+        },
+        "cluster_share": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClusterShare"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dns": {
           "$ref": "#/definitions/EnvModels__all__Dns"
@@ -614,6 +677,28 @@
         "backup"
       ],
       "title": "KindRow",
+      "type": "object"
+    },
+    "LaneEstimate": {
+      "additionalProperties": false,
+      "description": "spec 199 section 2.3: what one lane uses, for a lane its box has not sampled yet.",
+      "properties": {
+        "cpu_cores": {
+          "exclusiveMinimum": 0,
+          "title": "Cpu Cores",
+          "type": "number"
+        },
+        "ram_mb": {
+          "exclusiveMinimum": 0,
+          "title": "Ram Mb",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cpu_cores",
+        "ram_mb"
+      ],
+      "title": "LaneEstimate",
       "type": "object"
     },
     "ReviewGo": {

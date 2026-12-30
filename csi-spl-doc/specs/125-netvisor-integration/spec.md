@@ -963,13 +963,12 @@ prepare, send or confirm a payment, and no part 1 row asks for the
 | `3acba3ee`, `cbae4271` | "не върши механичната работа , казвай му какво да прави , той да си ги попълва и само накрая му ги одобрявай" ("don't do the mechanical work, tell it what to do, it fills them in, and only at the end you approve them") | an agent ENTERS, a person APPROVES |
 | `f268fd30`, `cbae4271` | "If the api function does not exist and CAN be coded in our api , spawn another discussion - a tecnical one , in the spool-hub channel of this workspace with the issues to create it" | discussion `2cc8ded0`, one issue per row |
 | `6ce21860`, `2cc8ded0` | "yes , add them and ad the end tell [`HUM-24`] how-to use the prompt to use those functions" | row W10, last |
-| `9995129b`, `2cc8ded0` | "and she should be able to call them ,but the api calls shuld happen only on the [main] box , aka if the [main] box is offline a msg tag to me , do not transfer the calls on the [satellite] box" | R10..R13 |
+| `9995129b`, `2cc8ded0` | "and she should be able to call them ,but the api calls shuld happen only on the [main] box , aka if the [main] box is offline a msg tag to me , do not transfer the calls on the [satellite] box" | R10, R11, R13; the queue side: `SPL-10169`, `SPL-10170` |
 | `e3f7c28a`, `b71ced9e` | "so the same principle as before - the agents do most of the cognitive and mechanical work - the humans the last decision with minimun effort !!!" | 13.5: the person's steps are counted |
 
 ### 13.2 Scope of part 1
 
-1. **The guard** (W1) every write goes through; the queue and the offline
-   message for box-only requests (W8, W9).
+1. **The guard** (W1) every write goes through.
 2. **Find** the same supplier + invoice number in Netvisor (W2, reads).
 3. **Enter** a purchase invoice with its PDF, status `open` (W3,
    `purchaseinvoice.nv`); **attach** a PDF later (W4); **name** checker
@@ -978,7 +977,9 @@ prepare, send or confirm a payment, and no part 1 row asks for the
 
 Out: approving, posting or `readyforaccounting` by API
 (`purchaseinvoicepostingdata.nv`), every payment resource (part 2), any
-other write resource.
+other write resource. The queue side (a box-only request held while its
+box is off, one post that tags `HUM-10`) is `SPL-10169` and `SPL-10170`,
+described in [spec 157](../157-dispatch-automation/spec.md); no row here waits for it.
 
 ### 13.3 What exists (read 2026-12-30)
 
@@ -989,23 +990,22 @@ name ([research.md](research.md) section 6), so it is not on csi-spl's
 (dry run, go id, 0600 record before the send, call lock), is W1's start;
 no action checks its box, and no code calls `purchaseinvoice.nv`.
 
-### 13.4 Requirements (R2, the payments, is part 2)
+### 13.4 Requirements (R2, the payments, is part 2; R12 left with the queue side, 13.2)
 
 | # | requirement | red test (row) |
 |---|---|---|
 | R1 | **An agent enters, a person approves**: status `open` only, an allow-list: a request whose status is not exactly `open` (missing, empty, another case, `approved`, `accepted`), or that carries `readyforaccounting`, is refused before the call ("If given (and invoices status is approved/accepted), interface will approve / accept it and form a voucher for accounting", S33) | `approved`, `accepted`, `readyforaccounting`, status missing, empty, `Approved` -> refused, 0 calls each (W3) |
 | R3 | **No approve or posting right is asked for**: `purchaseinvoicepostingdata` is in no row | review of 13.6 |
-| R4 | **Never entered twice**: Netvisor is read for the supplier + number, and W1's record by that business key; either hit refuses | same pair in a fixture -> 0 POSTs (W2, W3); two go ids, one pair -> 1 call (W1); two runs of one business key started at once (the stub POST blocks until both are in) -> 1 call, the second refused (W1) |
+| R4 | **Never entered twice**: Netvisor is read for the supplier + number, and W1's record by that business key; either hit refuses. The records and the call lock sit in ONE directory and ONE lock file per box that no env value moves (plan 5.1 item 5); the record is read, checked and moved to `sending` under the same hold of the call lock that covers the POST, also out of `cleared` | same pair in a fixture -> 0 POSTs (W2, W3); two go ids, one pair -> 1 call (W1); two runs of one business key started at once (the stub POST of the first run blocks until the second run has exited) -> 1 call, the second refused (W1); record `sent`, the run started with another `HOME` or an `NVS_*` record or lock override -> 0 calls (W1); `cleared`, two runs with two new go ids started at once -> 1 call (W1) |
 | R5 | **Dry run by default; a send needs a person's go for THIS request, as it is sent**: W1 reads the go message on the hub; its author is in the askers list, it is in the request's discussion and answers the go form naming this request key and this request's digest (the sha256 of the whole request as sent, JSON with the PDF inside); right before the POST W1 recomputes the digest from the bytes it is about to send, and a mismatch refuses | no `DRY_RUN=0` -> 0 calls; an agent's message; another key's form; a free-text go; the request or its PDF edited after the go -> 0 calls each (W1) |
 | R6 | **No key, amount or name in a public place**: logs hold resource, status, request id, counts | planted amount -> the log test fails (W1) |
 | R7 | **Keys stay in the 0600 file** (C6) | 0644 settings -> 0 calls (W1) |
 | R8 | **Test company first**; `--env prd` after the row's right (13.6) and the owner's go | the row's `--env test` proof |
 | R9 | **The fee is counted** in each entry's summary | summary fixture (W3) |
-| R10 | **`HUM-24` may ask for every function, as `HUM-10` may**; another person's ask is refused | third person -> refused (W8) |
-| R11 | **The calls run only on the main box**: the box is told by a value a caller cannot set per call (the machine id, against a non-secret file of the private repository, plan 5.1 item 1), refused on any other box before the keys are read; no queue, placer or fall-over moves a request | `SPOOL_DESK_BOX=<main>` on a machine that is not the main box -> exit 14, 0 calls (W1); W8's three red tests (tasks 9): a `Box-only:` brief with no hand pin -> refused at enqueue; a `Box-only:` review seat, its box past the seat mark and another box with room -> held, 0 launches elsewhere; main box offline over N ticks (no BOX line for it, or its line DEGRADED) -> queued, 0 launches elsewhere |
-| R12 | **Main box offline = ONE post that tags `HUM-10`** in the asker's discussion, sent by the placer of the box holding the dispatch lease; the request runs there when the box is back, or not at all | offline over N ticks -> 1 post; marker removed -> N posts, fails (W9) |
-| R13 | **After an outage a waiting request runs once**; after `--resolve not-booked` (state `cleared`, R14) a send needs a NEW go | replay -> refused, 1 call in all (W1, W9); `cleared`, the old go replayed -> 0 calls; `cleared`, a new go -> 1 call (W1) |
-| R14 | **Who clears `unconfirmed`**: only `HUM-10` (the settings' resolvers list, separate from the askers list), by a go checked as in R5 that answers a resolve form naming this one key, or a read-back that FINDS the record; `sending` with no live run counts as `unconfirmed`. `--resolve booked:<netvisor key>` leaves `sent:<netvisor key>`; `--resolve not-booked` leaves `cleared`, and a send from `cleared` needs a NEW go: a message id not yet in the record | a clearing by `HUM-24`, by an agent, and a read-back that finds nothing; a `HUM-10` resolve go in another topic, for another key, or as free text -> still `unconfirmed`, 0 calls each; one resolve go used for two keys -> only the first key cleared (W1) |
+| R10 | **`HUM-24` may ask for every function, as `HUM-10` may**; another person's ask is refused by W1's go check (plan 5.1 item 4) | third person's go -> refused, 0 calls (W1) |
+| R11 | **The calls run only on the main box**: the box is told by a value a caller cannot set per call (the machine id, against a non-secret file of the private repository, plan 5.1 item 1), refused on any other box before the keys are read | `SPOOL_DESK_BOX=<main>` on a machine that is not the main box -> exit 14, 0 calls (W1) |
+| R13 | **After an outage a waiting request runs once**; after `--resolve not-booked` (state `cleared`, R14) a send needs a NEW go | replay -> refused, 1 call in all (W1); `cleared`, the old go replayed -> 0 calls; `cleared`, a new go -> 1 call (W1) |
+| R14 | **Who clears `unconfirmed`**: only `HUM-10` (the settings' resolvers list, separate from the askers list), by a go checked as in R5 that answers a resolve form naming this one key and the outcome, or a read-back that FINDS the record; `sending` with no live run counts as `unconfirmed`. `--resolve booked:<netvisor key>` leaves `sent:<netvisor key>`; `--resolve not-booked` leaves `cleared`, and a send from `cleared` needs a NEW go: a message id not yet in the record, newer on the hub than the resolve go | a clearing by `HUM-24`, by an agent, and a read-back that finds nothing; a `HUM-10` resolve go in another topic, for another key, or as free text, and a `HUM-10` go answering `booked:<key>` used with `--resolve not-booked` -> still `unconfirmed`, 0 calls each; one resolve go used for two keys -> only the first key cleared (W1) |
 
 ### 13.5 The person's steps per invoice (`e3f7c28a`)
 
@@ -1035,7 +1035,7 @@ on the test company. The holder puts this count to `HUM-10`.
 
 | row | right switched on (Netvisor's API rights page, company and integration column) |
 |---|---|
-| W1, W2, W8, W9, W10 | none (W2 reads `purchaseinvoicelist`, `getpurchaseinvoice`, already allowed) |
+| W1, W2, W10 | none (W2 reads `purchaseinvoicelist`, `getpurchaseinvoice`, already allowed) |
 | W3 | `purchaseinvoice`, before its first `--env prd` run: the **first right** |
 | W4 | `purchaseinvoiceattachment` |
 | W5 | `purchaseinvoicecirculation`, only if needed |
@@ -1054,4 +1054,10 @@ Netvisor (no vendor page, W4 reads it on the test company first); whether
 an imported invoice reaches a person's list by itself (decides W5);
 whether an API-entered invoice arrives posted (13.5 step 3).
 
-Part 2 (payments) adds its section after this one.
+Part 2 (payments) adds its section after this one. Before its first row
+it closes these review findings, left open here:
+
+- r1 W2: paying twice (paid, part-paid or a waiting transfer, checked by payee, amount and reference against W3's record).
+- r2 W3: an invoice changed after its approval, or entered by hand with no W3 record.
+- r2 W4: a person's own waiting transfer that no read sees.
+- r2 N1: an unconfirmed transfer cannot be found again.

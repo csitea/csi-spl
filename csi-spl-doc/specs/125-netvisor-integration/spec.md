@@ -966,6 +966,21 @@ the design per row is in [plan.md](plan.md) section 5.
 | `msg:f268fd30` | the same topic | "If the api function does not exist and CAN be coded in our api , spawn another discussion - a tecnical one , in the spool-hub channel of this workspace with the issues to create it" | the technical discussion `2cc8ded0` and one issue per row (13.6) |
 | `msg:6ce21860` | `csitea` topic `2cc8ded0` | "yes , add them and ad the end tell [`HUM-24`] how-to use the prompt to use those functions" | row W10, the last: a how-to for `HUM-24` |
 | `msg:9995129b` | the same topic | "and she should be able to call them ,but the api calls shuld happen only on the [main] box , aka if the [main] box is offline a msg tag to me , do not transfer the calls on the [satellite] box" | requirements R10..R13 |
+| `msg:e3f7c28a` | topic `b71ced9e` | "so the same principle as before - the agents do most of the cognitive and mechanical work - the humans the last decision with minimun effort !!!" | the person's part below: one click per invoice, one per payment |
+
+**The person's part** (`msg:e3f7c28a`, `msg:3acba3ee`). The agent reads,
+fills in, checks and prepares; the person only decides:
+1. **One click per invoice**: the green approve button on the entered
+   invoice, page Purchases > Purchase invoices > Open purchase invoices
+   ([research.md](research.md) 3.3, S36, S37; the vendor's pages also
+   give a second path, so W3 records the real one on the test company).
+2. **One click per payment**: approve the prepared transfer, page
+   Purchases > Open and Paid Bank Transfers (S35); then, once per batch
+   and not per payment, "Authenticate to confirm payments" in Ready for
+   payment, which asks for strong identification (S35). So a payment
+   costs one click plus a share of one sign-in, not one click alone. W6
+   records both pages on the test company; W10 tells `HUM-24` which page
+   is which.
 
 ### 13.2 Scope
 
@@ -979,7 +994,12 @@ In scope, and only this:
    reaches no person's approval list by itself (13.5).
 4. **Prepare a payment** of an invoice a person has approved
    (`payment.nv`): a bank transfer that waits in Netvisor until a person
-   confirms it.
+   confirms it. Source: the vendor's page, "Bank transfers can be imported
+   via the API but they must be accepted or paid in Netvisor"
+   ([research.md](research.md) 3.3, S32). This sentence is the safety
+   ground of the whole plan, and a vendor page is not a proof: **W6 does
+   not run on the company's own books until its first run on the test
+   company has shown the transfer waiting for a person.**
 5. **Read whether a prepared payment still waits**
    (`unprocessedoutgoingpayments.nv`).
 
@@ -1004,11 +1024,11 @@ vendors), and every read that sections 3 to 11 already cover.
 
 | # | requirement | the test that proves it (row) |
 |---|---|---|
-| R1 | **An agent enters, a person approves** (`msg:3acba3ee`): an invoice is entered only in the status a person still approves; the code never sends an approved or accepted status | a fixture whose status is approved: the request builder refuses, nothing is sent (W3) |
-| R2 | **A person confirms each payment**: the code only prepares a transfer; it never confirms or sends one, and it prepares one only for an invoice a person has approved | a fixture invoice still `open` in approval: the payment action refuses (W6) |
+| R1 | **An agent enters, a person approves** (`msg:3acba3ee`): an invoice is entered only in the status `open`; the code never sends `approved` or `accepted`, which the API itself would take (S33) | a fixture whose status is approved: the request builder refuses, nothing is sent (W3) |
+| R2 | **A person confirms each payment, and nothing is paid twice**: the code only prepares a transfer, never confirms or sends one, and prepares one only for an invoice a person has approved. It refuses an invoice that Netvisor shows paid, part-paid beyond its open sum, or with a transfer of ours still waiting (`unprocessedoutgoingpayments.nv`, read first); it pays at most the open sum; for an invoice W3 entered, the payee account, amount and reference must equal W3's record | one red fixture each: not approved, paid, part-paid, a transfer waiting, sum above the open sum, another payee account, another reference -> refused, 0 calls (W6a) |
 | R3 | **No approve or posting right is asked for** unless a row shows why it is needed: `purchaseinvoicepostingdata` is in no row's rights list | the rights table of 13.5; review |
-| R4 | **The same invoice is never entered twice**: before an entry, Netvisor is read for the same supplier and invoice number, and the local record is checked; either hit refuses the entry | a fixture list holding the same supplier + number: refused before any POST (W2, W3) |
-| R5 | **A dry run is the default**: every write action builds its request and a summary and sends nothing unless `DRY_RUN=0` and the id of the asker's go message are given | no `DRY_RUN`: the stub transport counts 0 calls (W1) |
+| R4 | **The same invoice is never entered twice**: before an entry, Netvisor is read for the same supplier and invoice number, and the local record, keyed by that pair, is checked; either hit refuses the entry | a fixture list holding the same supplier + number: refused before any POST (W2, W3); two go ids for one supplier + number -> 1 call (W1) |
+| R5 | **A dry run is the default, and a send needs a person's go**: every write action builds its request and a summary and sends nothing unless `DRY_RUN=0` and the id of a go message are given; W1 reads that message from the hub and sends only if a person in the askers list wrote it, in the request's discussion, as the answer to the go form that carries this request's key (plan 5.1 item 4) | no `DRY_RUN`: 0 calls; **red test**: the id of a message an agent wrote -> 0 calls; a go form answered for another key -> 0 calls (W1) |
 | R6 | **Every write is logged without a key, an amount or a name** in any public place (console, log, spool post, issue, git): resource, status, request id and counts only; the request and the summary go to 0600 files on the main box | a planted amount in the log line: the log-hygiene test fails (W1) |
 | R7 | **Keys stay in the 0600 file on the main box** (C6); a write action refuses a settings file of any other mode | a 0644 test settings file: refused before any call (W1) |
 | R8 | **The test company first**: each write row is proven with `--env test`; `--env prd` only after the admin switched that row's right on (13.5) and the owner's go | the row's `--env test` proof (W3..W7) |
@@ -1016,7 +1036,7 @@ vendors), and every read that sections 3 to 11 already cover.
 | R10 | **`HUM-24` may ask for every function, as `HUM-10` may** (`msg:9995129b`): a request from either is queued and run the same way; another person's is refused with a reason | two asks, from `HUM-10` and `HUM-24`, queue the same row; a third person's is refused (W8) |
 | R11 | **The calls run only on the main box**: every write action, and every read action W2 and W7 add, refuses on any other box before it reads the keys; no queue, placer or fall-over moves such a request to another box | **red test**: the action run with the box id of another box exits non-zero with 0 transport calls (W1); **red test**: a queued request pinned to the main box, main box offline, stays queued over N placer ticks and is launched nowhere else (W8) |
 | R12 | **Main box offline = one post that tags `HUM-10`**: when a request comes while the main box is offline, ONE post in the asker's discussion tags `HUM-10` and says the request waits; it runs when the main box is back, or not at all, never elsewhere. The post is sent by the spawn placer of the box that holds the dispatch lease (never the main box, which is down). Not checked: how soon the lease moves off a box that stops renewing it | **red test**: main box offline over N ticks -> exactly 1 post, from the placer of the other box; without the once-marker the test sees N posts and fails (W9) |
-| R13 | **After an outage a waiting request runs once, never twice**: the queue row is launched once, and the write action's local record refuses a second run of the same request id | replay the same request after the outage: the second run is refused and the transport counts 1 call in all (W1, W9) |
+| R13 | **After an outage a waiting request runs once, never twice**: the queue row is launched once, and the write action's local record, keyed by the business key, refuses a second run of the same request id or of any request for the same invoice | replay the same request after the outage: the second run is refused and the transport counts 1 call in all (W1, W9) |
 
 ### 13.5 Rights and fees
 
@@ -1028,7 +1048,11 @@ production (`purchaseinvoicelist`, `getpurchaseinvoice`).
 Netvisor's page "Rajapintaresurssien käyttöoikeudet" (Company menu > Access
 rights for interface resources): `purchaseinvoice` from blocked to
 "Sallittu" (allowed), in the company's column and in the integration's own
-column. That is the whole list for W3; nothing else is switched on before a
+column. The page's name, the value "Sallittu" and "per integration too"
+come from the read-only look `99348bb8` (2026-12-30), the menu path from
+[research.md](research.md) S7; that look did not read the integration's
+column, so that a second column exists is that look's word, **not
+checked**. That is the whole list for W3; nothing else is switched on before a
 later row needs it.
 
 | row | right switched on (the name on Netvisor's page) | when |
@@ -1037,8 +1061,8 @@ later row needs it.
 | W3 | `purchaseinvoice` | before W3's first `--env prd` run |
 | W4 | `purchaseinvoiceattachment` | before W4's first `--env prd` run |
 | W5 | `purchaseinvoicecirculation` | only if W5 is needed (13.2 item 3) |
-| W6 | `payment` | before W6's first `--env prd` run |
-| W7 | `unprocessedoutgoingpayments` | before W7's first `--env prd` run |
+| W7 | `unprocessedoutgoingpayments` | before W7's first `--env prd` run, so before W6a |
+| W6a, W6b | `payment` | before W6b's first `--env prd` run (W6a only reads) |
 | never | `purchaseinvoicepostingdata`, `accounting`, `escan` | R3 |
 
 **The fee per invoice**: every purchase invoice imported with
@@ -1054,10 +1078,16 @@ fees on `accounting.nv` with attachment, `purchaseinvoice.nv` and
 
 **Not checked** (each needs a person in Netvisor, or a page not yet read):
 the API user's profile and rights; the integration-specific rights column;
-whether confirming an API payment in Netvisor needs a bank sign-in; whether
-`purchaseinvoicelist.nv` filters by invoice number (W2 compares in code if
-not); whether `payment.nv` links the transfer to the purchase invoice (W6
-records the link locally if not).
+whether `purchaseinvoicelist.nv` filters by invoice number (W2 compares in
+code if not); **whether editing an approved purchase invoice resets its
+approval** (the vendor's pages do not say; S35 says an edited approved
+bank transfer loses its approvals; W3 proves it on the test company, and
+until then W6a re-reads the invoice right before each payment); whether
+`purchaseinvoiceattachment.nv` exists as its own resource (no vendor page
+found, S33). **Read since**: paying a transfer asks for strong
+identification once per batch (S35, the person's part in 13.1);
+`payment.nv` has no element that links the transfer to the invoice (S32),
+so W6b keeps that link in its own record.
 
 ### 13.6 Rows and their issues
 
@@ -1065,5 +1095,7 @@ The rows, in order, are [tasks.md](tasks.md) section 9 (W1..W10), each one
 lane and one issue under epic `SPL-2400`, linked to the discussion
 `2cc8ded0`. Against the six issues first planned there: issue 1 is W1;
 issue 2 is cut in two, W2 (the duplicate check, a read) and W3 (the entry
-with its PDF); issues 3 to 6 are W4 to W7; W8 and W9 are new (R10 to R13);
+with its PDF); issues 3 to 6 are W4 to W7 (W6 runs as two lanes on its
+one issue: W6a, the checks before a payment, and W6b, the send; the read
+of waiting transfers, W7, now comes before them); W8 and W9 are new (R10 to R13);
 W10 is the how-to for `HUM-24`, last.

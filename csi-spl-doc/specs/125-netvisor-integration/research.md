@@ -195,6 +195,18 @@ of them, and none of their access rights (section 1.2 step 5).
 chose to write them too (`msg:23761980`); the plan is
 [spec.md](spec.md) section 13 (`SPL-10153`).
 
+**The four write resources, read on the vendor's public pages on
+2026-12-30** (an agent's fetch of the pages; no Netvisor call):
+
+| resource | what the page says | source |
+|---|---|---|
+| `purchaseinvoice.nv` (POST) | the status element (`purchaseinvoiceonround`) "Can be open, approved or accepted": the API lets a caller send an approved invoice, so only our code keeps it to `open` (spec R1); "An e-invoice transaction payment will be charged for each purchase invoice imported to Netvisor via API"; "Purchase invoice attachments have to be in PDF-format", "InvoiceSource must be finvoice to import an attachment" | [S33] |
+| `purchaseinvoiceattachment.nv` | **no page of its own found**: the overview page has no row for it; a PDF goes inside `purchaseinvoice.nv` (`purchaseinvoiceattachments`, Base64 `documentdata`). That the name on the rights page adds a PDF to an invoice already in Netvisor: **not checked** | [S10b][S33] |
+| `purchaseinvoicecirculation.nv` (POST) | "setting, editing or deleting purchase invoice circulation"; the API user needs "a right for setting purchase invoice's approval circulation"; "If the purchase invoice already has circulation and a user has accepted or factually verified the invoice, the circulation can not be edited via API" | [S34] |
+| `payment.nv` (POST) | "Bank transfers can be imported via the API but they must be accepted or paid in Netvisor"; "Payments can be edited in Netvisor after import"; fields `destinationbankaccountnumber` (a SEPA IBAN), `amount`, `bankpaymentmessage` (the reference), `duedate`; **no element links the transfer to a purchase invoice** | [S32] |
+| a person approves and pays a transfer | approve under "Purchases > Open and Paid Bank Transfers"; pay under "> Ready for payment", button "Authenticate to confirm payments", then strong identification; "When editing approved bank transfers, previous approvals are removed" | [S35] |
+| a person approves a purchase invoice | the invoice's green button approves it "directly"; "Only one person can approve the purchase invoice"; the pages give two menu paths (Purchases > Purchase invoices > Open purchase invoices; Financial management > Accounts payable > Purchase invoices). Whether editing an approved invoice resets its approval: **the pages do not say** | [S36][S37] |
+
 ## 4. Use case 1: end-of-month cash, route C (CHOSEN)
 
 **Owner decision, csitea topic fc0119cd, msg 70b69575: "C"** (option C of the
@@ -503,7 +515,7 @@ them.**
 10. **A short section on this as a product?** (poll item 9)
     **Answered: "Yes"** [HUM-10, 2026-10-16, msg 125a5387]: section 6.2.
 
-## 9. Sources (all read 2026-10-10)
+## 9. Sources (read 2026-10-10; S32..S37 on 2026-12-30)
 
 | key | page | URL |
 |---|---|---|
@@ -538,6 +550,12 @@ them.**
 | S29 | paymentlist.nv | https://support.netvisor.fi/en/support/solutions/articles/77000554233-get-purchase-payment-list-paymentlist-nv |
 | S30 | unprocessedoutgoingpayments.nv (search snippet) | https://support.netvisor.fi/en/articles/769745-get-unprocessed-outgoing-payments-unprocessedoutgoingpayments-nv |
 | S31 | tripexpense.nv (search snippet) | https://support.netvisor.fi/en/support/solutions/articles/77000554279 |
+| S32 | Import bank transfer payment.nv (read 2026-12-30) | https://support.netvisor.fi/en/articles/769748-import-bank-transfer-payment-nv |
+| S33 | Import purchase invoice purchaseinvoice.nv (read 2026-12-30) | https://support.netvisor.fi/en/articles/769758-import-purchase-invoice-purchaseinvoice-nv |
+| S34 | Import purchase invoice circulation purchaseinvoicecirculation.nv (read 2026-12-30) | https://support.netvisor.fi/en/articles/769770-import-purchase-invoice-circulation-purchaseinvoicecirculation-nv |
+| S35 | Approval and payment of bank transfers (read 2026-12-30) | https://support.netvisor.fi/en/articles/766490-approval-and-payment-of-bank-transfers |
+| S36 | Approving and verifying invoices (read 2026-12-30; its last part as a summary) | https://support.netvisor.fi/en/articles/766453-approving-and-verifying-invoices |
+| S37 | Open purchase invoices (read 2026-12-30) | https://support.netvisor.fi/en/articles/766451-open-purchase-invoices |
 
 Read from a search snippet only, not first-hand: S18's VAT page body, S21,
 S28, S30, S31. Re-read them before the spec relies on their exact wording.

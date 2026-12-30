@@ -15,7 +15,7 @@
 # build value because it decides which routes carry a locale prefix.
 # Base images come through mirror.gcr.io, Google's Docker Hub mirror (same
 # tags): anonymous Docker Hub pulls from the CI runners hit its rate limit.
-FROM mirror.gcr.io/library/node:20-alpine AS build
+FROM mirror.gcr.io/library/node:22-alpine AS build
 WORKDIR /app
 ENV NUXT_TELEMETRY_DISABLED=1 CI=1
 RUN corepack enable

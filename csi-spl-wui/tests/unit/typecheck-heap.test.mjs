@@ -33,7 +33,7 @@ const REPO = join(WUI, '..')
 // ships 4096 (~60%).
 const MIN_HEAP_MB = 3072
 
-const SCRIPT_RX = /^NODE_OPTIONS="\$\{NODE_OPTIONS:---max-old-space-size=(\d+)\}" nuxt typecheck$/
+const SCRIPT_RX = /^\. src\/node\/pick-node\.sh && NODE_OPTIONS="\$\{NODE_OPTIONS:---max-old-space-size=(\d+)\}" nuxt typecheck$/
 const DIRECT_RX = /\b(nuxt|nuxi)\s+typecheck\b|\bvue-tsc\b/
 const NODE_OPTIONS_RX = /\bNODE_OPTIONS\s*[:=]/
 

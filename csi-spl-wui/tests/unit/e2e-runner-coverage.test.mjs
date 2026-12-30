@@ -28,7 +28,7 @@ console.log('e2e-runner-coverage (the gate that guards the e2e gate)')
 
 // --- package.json: one script, no list, no per-file scripts ------------------
 const scripts = JSON.parse(readFileSync(join(WUI, 'package.json'), 'utf8')).scripts ?? {}
-check('scripts.test:e2e is the discovering runner', scripts['test:e2e'] === `node ${RUNNER_REL}`, `got: ${scripts['test:e2e']}`)
+check('scripts.test:e2e is the discovering runner', scripts['test:e2e'] === `. src/node/pick-node.sh && node ${RUNNER_REL}`, `got: ${scripts['test:e2e']}`)
 const perFile = Object.keys(scripts).filter((k) => k.startsWith('test:e2e:'))
 check('no per-file test:e2e:<name> scripts (use `pnpm test:e2e <name>`)', perFile.length === 0, perFile.join(', '))
 const listed = Object.entries(scripts).filter(([k, v]) => k !== 'test:live' && /tests\/e2e\/[\w.-]+\.test\.mjs/.test(v))

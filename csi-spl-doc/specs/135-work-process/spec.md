@@ -548,6 +548,8 @@ Tests: `api/internal/hub/issue_attr_defaults_internal_test.go`
   or `parent` (`parent_number`), `issueAnchorDiscussion` names `discussions`
   when it links none (an empty list, or no list and no `/t/<id>` link in the
   description or in `attr_anchor`).
+  A workspace with no open epic or feature of its own has none to choose, so
+  there a create is not refused for its epic (`hasOpenEpic`).
 - **WUI:** the new-issue template's fourth line, `Traceability anchor: `;
   "Turn into an issue" (12.1) fills it with the message's link.
 - **Agents:** `do_spl_lane_issue` writes it from `LANE_ISSUE_ANCHOR`, else

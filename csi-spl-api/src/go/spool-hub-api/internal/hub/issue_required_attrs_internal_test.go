@@ -246,7 +246,7 @@ func TestIssueAttrsSwitch(t *testing.T) {
 		}
 	}
 	s := &Server{o: Options{IssueAttrs: IssueAttrsRequired}}
-	if ie := s.checkIssueAttrs(context.Background(), "t1", issueRequest{Title: sp("t")}); ie == nil || ie.status != 400 || ie.token != "issue_attrs_required" {
+	if ie := s.checkIssueAttrs(context.Background(), "t1", issueRequest{Title: sp("t"), Epic: sp("SPL-1")}); ie == nil || ie.status != 400 || ie.token != "issue_attrs_required" {
 		t.Fatalf("refusal: %v", ie)
 	}
 	if ie := (&Server{o: Options{IssueAttrs: IssueAttrsOptional}}).checkIssueAttrs(context.Background(), "t1", issueRequest{Title: sp("t")}); ie != nil {

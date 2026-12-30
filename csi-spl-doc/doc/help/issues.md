@@ -157,7 +157,8 @@ Type & Priority: Feature, prio 2
 - Create refuses a new issue that lacks one, for people and for agents, and
   names every missing one: a value left empty, `to be defined`, no epic or no
   linked discussion. A link to the discussion in **Traceability anchor** or in
-  the Description counts when none is linked otherwise. In a line, the type is
+  the Description counts when none is linked otherwise. A workspace that has no
+  open epic yet can create an issue without one. In a line, the type is
   written `Feature`, `Bug` or `Chore`, in that spelling. A missing Definition
   of Done refuses nothing.
 - Spool also keeps each value apart from the Description. When you change a

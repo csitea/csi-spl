@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -52,7 +53,8 @@ var issueAttrChecks = []issueAttrCheck{
 
 // issueAnchorEpic: the anchor is real only with a parent (parent_number):
 // the epic the create names as epic or parent. That it is an epic is the
-// store's check (ErrBadEpic).
+// store's check (ErrBadEpic). A workspace with no open epic has none to
+// choose: checkIssueAttrs then drops the name.
 func issueAnchorEpic(q issueRequest, _ string) string {
 	for _, p := range []*string{q.Epic, q.Parent} {
 		if p != nil && strings.TrimSpace(*p) != "" {
@@ -378,6 +380,21 @@ func (s *Server) isSubtaskCreate(ctx context.Context, tenant string, q issueRequ
 	return ok && !p.IsEpic()
 }
 
+// hasOpenEpic: tenant has a live epic or feature that is not closed (done,
+// diss). Only a create that names no epic or parent asks.
+func (s *Server) hasOpenEpic(ctx context.Context, tenant string) (bool, *issueErr) {
+	is, ie := s.issueStore()
+	if ie != nil {
+		return false, ie
+	}
+	all, err := issueLister(is, issueFilter{sheet: true})(ctx, tenant)
+	if ie := storeIssueErr(err); ie != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("issue create: open epics")
+		return false, ie
+	}
+	return slices.ContainsFunc(all, func(i store.Issue) bool { return i.IsEpic() && !store.IssueClosed(i.Status) }), nil
+}
+
 // checkIssueAttrs is the door's check: one 400 issue_attrs_required naming
 // every missing field, or nil.
 func (s *Server) checkIssueAttrs(ctx context.Context, tenant string, q issueRequest) *issueErr {
@@ -385,6 +402,15 @@ func (s *Server) checkIssueAttrs(ctx context.Context, tenant string, q issueRequ
 		return nil
 	}
 	miss := missingIssueAttrs(q, IssueAttrLines, issueAttrChecks)
+	if n := slices.Index(miss, "epic"); n >= 0 {
+		open, ie := s.hasOpenEpic(ctx, tenant)
+		if ie != nil {
+			return ie
+		}
+		if !open {
+			miss = slices.Delete(miss, n, n+1)
+		}
+	}
 	if len(miss) == 0 {
 		return nil
 	}

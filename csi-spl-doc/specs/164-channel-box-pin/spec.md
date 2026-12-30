@@ -1,6 +1,6 @@
 # 164 Channel Box Pin: Pin a Channel to Chosen Boxes (Default: Any Box of the Fleet)
 
-Version: v1.4.3 (2026-12-30).
+Version: v1.4.4 (2026-12-30).
 Status: **Draft v1.3**, rows B1 (SPL-4438), B2 (SPL-4866), B3 (SPL-4899), B4 (SPL-5559) and B6 (SPL-5560) built, B5, B7 and B8 planned; section 11 (discussion pins, SPL-9040): row D1 (SPL-9335) built, D2..D6 planned (Placement slug `c003-channel-box-pin-spec`, Issue SPL-4171, Epic SPL-2398).
 Class: feature.
 Kind: specs_and_docs.
@@ -333,7 +333,7 @@ Status: row D1 (table and store, SPL-9335) is built, D2..D6 are **Planned**; no 
 - **The effective list** of a message is worked out per topic, once, by one hub helper (11.3):
   1. the topic has no rows -> the channel's list (section 3.3: no channel rows = any box);
   2. the topic has rows and the channel has none -> the topic's rows;
-  3. both have rows -> decided by owner question QD2 (11.9): (A) the topic's rows replace the channel's, or (B) only the boxes in both lists; with (B), when the two lists share no box, the discussion runs on no box (fail closed) and the WUI says so (11.7).
+  3. both have rows -> only the boxes in both lists (decided, owner QD2, 11.9: "Only on boxes that are in both lists"); when the two lists share no box, the discussion runs on no box (fail closed) and the WUI says so (11.7). The topic's rows never replace the channel's.
 - **Fail closed, as 3.3**: an error reading either list is "pinned to nobody", never "unpinned".
 - A reply thread inside a topic uses its topic's list: the readers key on the envelope's `parent_task_id`, not on the reply's own id.
 - **Who may set it**: the same right as a channel pin, `rbac.TenantSettings` (`api/internal/rbac/rbac.go:27`), on a topic the setter can read (the topic's read door).
@@ -385,7 +385,7 @@ CREATE INDEX IF NOT EXISTS topic_box_pins_box ON topic_box_pins (tenant_id, box_
   A reader with no topic stays on the channel list. `channelBoxAllowed` and `channelBoxRefusal` take the topic as a new argument; `pinsAllow` (`hub/channels.go:271`) is unchanged, so the browser box is never filtered.
 - **D2, the routes** (human session, the WUI):
   1. `GET /v1/topics/{task_id}/box-pins` -> `{"task_id": "<t>", "channel": "<c>", "box_pins": [...], "is_pinned": bool, "channel_box_pins": [...], "effective": [...]}`;
-  2. `PUT /v1/topics/{task_id}/box-pins`, body `{"box_pins": [...]}`; `[]` clears it (back to the channel's list). The PUT refuses, in this order: `404 unknown_topic` (no such topic, or the setter cannot read it), `403 forbidden` (no `TenantSettings`), `400 unknown_box` (`store.GetPin`, as 4.1), `400 channel_default_unpinnable` (only if QD1 = B), `400 topic_box_outside_channel` (only if QD2 = B and a box is not in a pinned channel's list);
+  2. `PUT /v1/topics/{task_id}/box-pins`, body `{"box_pins": [...]}`; `[]` clears it (back to the channel's list). The PUT refuses, in this order: `404 unknown_topic` (no such topic, or the setter cannot read it), `403 forbidden` (no `TenantSettings`), `400 unknown_box` (`store.GetPin`, as 4.1), `400 topic_box_outside_channel` (the channel is pinned and a box is not in its list: owner QD2, 11.9). A discussion in a default channel may be pinned (owner QD1, 11.9), so this route never answers `channel_default_unpinnable`;
   3. every topic row the WUI lists (the Flow list and a channel's list of discussions) carries `box_pins` (`[]` = no topic pin), read with `ListTopicBoxPins` for the page's topics, so the badge needs no extra call;
   4. `hub/openapi.json` names each new operation (`TestOpenAPIRoutes`, `hub/openapi_routes_test.go:314`).
 
@@ -405,8 +405,8 @@ Section 6.2 (row B7, planned) reads the effective list of the post's topic inste
   3. **touch**: the same card menu from its menu button (`MessageCard.vue:225`, `openMenuFromButton`), which is also how the open topic pane's header card is reached on a phone (`TopicPane.vue`, `LiveTopicPane.vue`).
 
   The items show only with `TenantSettings` (the gate of the channel Properties Boxes choice, B6); without it, a pinned discussion shows its badge only.
-- **The dialog** (`wui/components/TopicBoxPinsDialog.vue`): "Same as the channel (default)" or "Only these boxes", with a checkbox per box of the workspace from B6's `listPins(uploadToken)` (`GET /v1/pins` with the WS upload token, never the view token, 4.4), plus a pinned box that left the workspace; it shows the channel's own list read-only above the boxes, and with QD2 = B greys out the boxes outside it. Save sends `PUT /v1/topics/{task_id}/box-pins`; a refusal shows its own line (`unknown_box`, `channel_default_unpinnable`, `topic_box_outside_channel`, `forbidden`). **Unpin** sends `[]` with no dialog.
-- **The badge**: a pinned discussion shows a small `server` icon (`UiIcon`) with the box ids in its title and aria-label, on its Flow line, on its row in the channel's list, and in the topic pane header next to the priority chooser (`TopicPane.vue:38`). With QD2 = B and no shared box it shows the warning form: "runs on no box: its boxes and the channel's share none".
+- **The dialog** (`wui/components/TopicBoxPinsDialog.vue`): "Same as the channel (default)" or "Only these boxes", with a checkbox per box of the workspace from B6's `listPins(uploadToken)` (`GET /v1/pins` with the WS upload token, never the view token, 4.4), plus a pinned box that left the workspace; it shows the channel's own list read-only above the boxes, and, when the channel is pinned, greys out the boxes outside it (owner QD2, 11.9). Save sends `PUT /v1/topics/{task_id}/box-pins`; a refusal shows its own line (`unknown_box`, `topic_box_outside_channel`, `forbidden`; no `channel_default_unpinnable`, owner QD1). **Unpin** sends `[]` with no dialog.
+- **The badge**: a pinned discussion shows a small `server` icon (`UiIcon`) with the box ids in its title and aria-label, on its Flow line, on its row in the channel's list, and in the topic pane header next to the priority chooser (`TopicPane.vue:38`). With no box in both lists it shows the warning form: "runs on no box: its boxes and the channel's share none".
 - **Client**: `getTopicBoxPins(taskId)` and `setTopicBoxPins(taskId, boxes)` in `wui/utils/spool-client-lazy.mjs` (stubs in `LAZY_METHODS`, `wui/utils/spool-client.mjs`), the mock in `wui/utils/spool-client-mock.mjs` keeping D2's refusals.
 - Every string is a translation key in every locale (`csi-spl-wui/i18n/locales/`), language-checked with `do_spl_lang_review_gct`.
 
@@ -416,7 +416,7 @@ Each row is one small lane with its own issue. Files are disjoint across rows; e
 | Row | Status | Kind | What | Files (only these) | Needs | Tests and red control |
 |---|---|---|---|---|---|---|
 | **D1** | Built (SPL-9335) | complex_coding | Table and store | `rdb/0448_topic_box_pins.sql`<br>`store/store.go`<br>`store/topic_box_pins.go`<br>`store/memory.go`<br>`store/topic_box_pins_test.go`<br>`store/crosstenant_test.go` (the per-tenant seed)<br>`internal/channelmove/catalogue.go` (one `Rewritten` line)<br>`store/topic_archive_postgres.go`, `store/topic_archive.go` (topic delete, 11.2)<br>`internal/workspacedel/catalogue.go`, `store/rls_test.go`, `store/change_stamp_test.go` (the gates' table lists) | none (no owner answer changes the table) | `TestTopicBoxPinsStore`, `TestRLSTopicBoxPins`, `TestRLSCoversEveryTenantTable`, `TestCrossTenantEveryTable`, on PostgreSQL (`PRE_PUSH_TIER=full`).<br>**Red**: pins written in tenant A, read through the runtime login in A's scope -> the same rows, in B's scope -> 0; a box with no `pins` row -> FK error; a deleted topic keeps a row; `[]` leaves a row. |
-| **D2** | Planned | complex_coding | Hub REST routes, list field | `hub/topic_box_pins.go`<br>`hub/topic_box_pins_test.go`<br>`hub/server.go` (route lines)<br>`hub/openapi.json`<br>the topic-list view file(s) that add `box_pins` | D1 on master; QD1 and QD2 answered | `TestTopicBoxPinsAPI`.<br>**Red**: a member without `TenantSettings` -> 403, not 200; a topic the caller cannot read -> 404; an unknown or revoked box -> 400; a topic list row without `box_pins`; the QD1 / QD2 refusal as answered. |
+| **D2** | Planned | complex_coding | Hub REST routes, list field | `hub/topic_box_pins.go`<br>`hub/topic_box_pins_test.go`<br>`hub/server.go` (route lines)<br>`hub/openapi.json`<br>the topic-list view file(s) that add `box_pins` | D1 on master; QD1 and QD2 answered (11.9) | `TestTopicBoxPinsAPI`.<br>**Red**: a member without `TenantSettings` -> 403, not 200; a topic the caller cannot read -> 404; an unknown or revoked box -> 400; a topic list row without `box_pins`; a topic in a default channel refused with `channel_default_unpinnable` (QD1 = yes: it is 200); a box outside a pinned channel's list -> 400 `topic_box_outside_channel` (QD2 = both lists), not stored. |
 | **D3** | Planned | complex_coding | Hub enforcement: `boxPinsFor` at every reader of 11.3 | `hub/channels.go`<br>`hub/ws.go`<br>`hub/dispatch.go`<br>`hub/fallback.go`<br>`hub/box_archive.go`<br>`hub/tail_count_door.go`<br>`hub/topic_box_pins_route_test.go` | D2 on master | `TestRouteTopicBoxPin`, `TestSendTopicBoxPin`, `TestDispatchTopicBoxPin`, `TestRecvTopicBoxPin`, `TestFallbackTopicBoxPin`, `TestAgentInTopicBoxPin`; every B3 test stays green (channel pins unchanged).<br>**Red**: a topic pinned to box-y in an unpinned channel is queued for a box-x member; a reply in that topic from box-x is accepted; a row queued for box-x before the topic pin reaches it; a fallback picks box-x; a topic-pin lookup error delivers or allows; a topic with no rows in a pinned channel stops obeying the channel's list. |
 | **D4** | Planned | simple_coding | Box read `--topic` | `api/cmd/spool/channel_pins.go`<br>`api/cmd/spool/channel_pins_test.go`<br>`api/internal/action/channel_pins.go`<br>`hub/box_channel_pins.go`<br>`hub/box_channel_pins_test.go`<br>`hub/box_lane.go` (one dispatch line) | D3 on master | `TestBoxTopicPins`, `TestChannelPinsCLI`.<br>**Red**: a box of tenant B reads tenant A's topic pins; the CLI exits 0 on no hub or on an unknown topic; the answer is the topic's rows, not the effective list. |
 | **D5** | Planned | complex_coding | Placer and launcher read the topic | `orc/run/spl-spawn-place.func.sh`<br>`orc/features/spawn-agents/scripts/spawn-window.sh`<br>`orc/tests/spl-spawn-place-topic-pin.tst.sh` | B5 built, D4 served | `spl-spawn-place-topic-pin.tst.sh` (a stub `spool channel-pins`).<br>**Red**: a brief whose `Topic:` is pinned to box-y launches on box-x; an unreadable topic pin launches; `spawn-window.sh` with `SPAWN_BOX` outside the topic's list exits 0 instead of 15. |
@@ -424,8 +424,12 @@ Each row is one small lane with its own issue. Files are disjoint across rows; e
 
 D1 was not built in the lane that wrote this section (SPL-9040): it is the B1 shape (a claimed migration number, eight files, the RLS, cross-tenant and channel-move gates, PostgreSQL tests), not a small change, so it goes to its own lane. It needs no owner answer and may be placed at once.
 
-### 11.9 Owner Questions (one form)
-Two questions. D1 does not wait on them; D2, D3 and D6 do. The form:
+### 11.9 Owner Questions (one form): Answered
+Both are decided (owner HUM-10, prd t1 topic `5457039c`, msg `80ecfc2d-db24-4299-b171-06780c42933c`, 2026-12-24 11:48:26Z, on form `7ff472a6`):
+- **QD1 = yes**: a single discussion in a default channel (#lobby, #alerts, #feedback, #public) may be pinned. The channels themselves stay unpinnable; the topic route has no `channel_default_unpinnable` refusal.
+- **QD2 = "Only on boxes that are in both lists"**: a box outside a pinned channel's list is refused with `400 topic_box_outside_channel`, and a pin that shares no box with the channel's list runs on no box.
+
+**Read the words, not the letters**: the form he answered listed QD2's two options the other way round than the draft below, so his "A" there is option (B) here. The draft, kept as written:
 
 ```poll
 QD1. May a discussion in a default channel (#lobby, #alerts, #feedback, #public) be pinned to chosen boxes? (The channels themselves stay unpinnable, your Q1 = A.)
@@ -467,5 +471,6 @@ Decided here, no owner question (a later spec may reverse each):
 | v1.4.1 | Bug SPL-9880: a post in a channel pinned to one box reached no agent while the role lease was held on another box (the pin dropped the holder's box, the lease dropped the role agent on the listed one). 5.1 says the order: pins first, then leases (`pinnedMembers` in `hub/channels.go`, `narrow` in `hub/role_group.go`). |
 | v1.4.2 | Section 5.5 item 6 (SPL-9384): the workspace of the lane's discussion on the hub counts beside the brief's words; an unknown one is kept off every box with a list; the answer travels with a remote spawn, and a standing reviewer seat gets no such round. |
 | v1.4.3 | Row D1 built (SPL-9335): `rdb/0448_topic_box_pins.sql`, `store/topic_box_pins.go`. **As built**, beyond the plan: the table grants `spool_workspace_counter` SELECT (rdb 0414), the channel move deletes the moved topics' rows itself (no foreign key to a topic), a set takes a per-topic lock, and the workspace-delete, RLS and change-stamp table lists name the table. |
+| v1.4.4 | Owner answers folded (HUM-10, msg `80ecfc2d`, form `7ff472a6`): QD1 = yes, a discussion in a default channel may be pinned; QD2 = only the boxes in both lists. 11.1, 11.3, 11.7, 11.8 (D2) and 11.9 say so in words, because the form he answered lists QD2's options in the other order than 11.9's draft. |
 
-<!-- version: 1.4.3 · updated: 2026-12-30 -->
+<!-- version: 1.4.4 · updated: 2026-12-30 -->

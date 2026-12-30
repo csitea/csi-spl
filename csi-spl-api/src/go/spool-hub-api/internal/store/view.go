@@ -95,6 +95,9 @@ type TopicRow struct {
 	// Tags are the topic's tag slugs, sorted (spec 196 2.4, rdb 0328), read
 	// in the list's own statement; empty when untagged.
 	Tags []string
+	// BoxPins are the topic's own box pins, sorted (spec 164 11.2, rdb 0448),
+	// read in the list's own statement; empty when unpinned.
+	BoxPins []string
 }
 
 // TopicTagCount is one tag of GET /v1/view/topic-tags: its slug and how many
@@ -346,6 +349,7 @@ func (s *Memory) ViewTopics(_ context.Context, tenant string, q TopicQuery) ([]T
 		}
 		r.Pause = s.topicPauseLocked(tenant, id)
 		r.Tags = s.topicTagsLocked().slugs(tenant, strings.ToLower(id))
+		r.BoxPins = slices.Clone(s.topicBoxPins[[2]string{tenant, strings.ToLower(id)}])
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool { return newer(out[i].LastAt, out[i].TaskID, out[j].LastAt, out[j].TaskID) })

@@ -148,7 +148,7 @@ func scanTopicRows(out *[]TopicRow) func(pgx.Rows) error {
 		var r TopicRow
 		var pausedAt *time.Time
 		if err := rows.Scan(&r.TaskID, &r.Channel, &r.Parent, &r.FirstAt, &r.LastAt, &r.Count,
-			&r.Kinds, &r.Parties, &r.FirstMsg, &r.Priority, &r.Pause.PausedBy, &pausedAt, &r.Pause.Reason, &r.Tags); err != nil {
+			&r.Kinds, &r.Parties, &r.FirstMsg, &r.Priority, &r.Pause.PausedBy, &pausedAt, &r.Pause.Reason, &r.Tags, &r.BoxPins); err != nil {
 			return err
 		}
 		r.Pause = topicPauseOf(r.TaskID, r.Pause, pausedAt)
@@ -487,13 +487,15 @@ func (b *topicsSQL) listed(walk string) string {
 // key probe of topic_priorities per row (spec 150 3.3, TopicPriorityDefault when unset), in the
 // list's own statement, so it costs no round trip of its own; so is the
 // pause, a LEFT JOIN of topic_pauses (spec 179 6.1, rdb 0297), and so are
-// the tags (topicTagsColSQL, spec 196 2.4).
+// the tags (topicTagsColSQL, spec 196 2.4) and the topic's own box pins
+// (topicBoxPinsColSQL, spec 164 11.3).
 func (b *topicsSQL) summary(aggDoor string) string {
 	return `
 		SELECT w.task_id::text, f.channel, f.parent, f.first_at, w.received_at, a.n, a.kinds, a.parties, f.first_msg,
 			COALESCE((SELECT tp.priority FROM topic_priorities tp WHERE tp.tenant_id = ` + b.tn + ` AND tp.task_id = w.task_id), ` + topicPriorityDefaultSQL + `),
 			` + topicPauseColsSQL + `,
-			` + topicTagsColSQL(b.tn, "w.task_id") + `
+			` + topicTagsColSQL(b.tn, "w.task_id") + `,
+			` + topicBoxPinsColSQL(b.tn, "w.task_id") + `
 		FROM w LEFT JOIN topic_pauses tpz ON tpz.tenant_id = ` + b.tn + ` AND tpz.task_id = w.task_id CROSS JOIN LATERAL (
 			SELECT count(*)::int AS n,
 				array_agg(m.kind ORDER BY m.received_at, m.msg_id::text) AS kinds,

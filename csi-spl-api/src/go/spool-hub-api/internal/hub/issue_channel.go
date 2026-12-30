@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -113,9 +114,21 @@ func (s *Server) listIssueTopics(w http.ResponseWriter, r *http.Request, t store
 		c := encCursor(rows[len(rows)-1].LastAt, rows[len(rows)-1].TaskID)
 		body.Next = &c
 	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.TaskID)
+	}
+	pins, err := s.o.Store.ListTopicBoxPins(r.Context(), t.ID, ids)
+	if err != nil {
+		s.o.Log.Error().Err(err).Msg("issue topics box pins")
+		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
+		return
+	}
 	body.Topics = make([]viewTopic, 0, len(rows))
 	for _, row := range rows {
-		body.Topics = append(body.Topics, issueTopicView(row))
+		v := issueTopicView(row)
+		v.BoxPins = boxList(pins[strings.ToLower(row.TaskID)])
+		body.Topics = append(body.Topics, v)
 	}
 	writeJSON(w, http.StatusOK, body)
 }

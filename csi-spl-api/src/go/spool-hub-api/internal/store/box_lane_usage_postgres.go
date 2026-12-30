@@ -17,6 +17,7 @@ func (s *Postgres) PutBoxLaneUsage(ctx context.Context, box, writerBox string, a
 	if err != nil {
 		return err
 	}
+	at = at.Truncate(time.Microsecond) // the at of rows
 	return s.asOperator(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('box_lane_usage:' || $1::text))`, box); err != nil {
 			return err

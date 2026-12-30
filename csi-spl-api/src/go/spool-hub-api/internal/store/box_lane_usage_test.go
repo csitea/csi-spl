@@ -87,6 +87,43 @@ func TestBoxLaneUsagePrune(t *testing.T) {
 	})
 }
 
+// TestBoxLaneUsageMicrosecond: at, since, now and before finer than the
+// table's microsecond, in any zone, are cut to it the same way in both stores.
+func TestBoxLaneUsageMicrosecond(t *testing.T) {
+	laneStores(t, func(t *testing.T, us BoxLaneUsageStore) {
+		ctx, lane := context.Background(), BoxLaneUsage{AgentID: "c-101"}
+		cut := laneNow.Add(-5*time.Minute + time.Microsecond)
+		fine, finest := cut.Add(time.Nanosecond).In(time.FixedZone("", 2*3600)), cut.Add(999*time.Nanosecond)
+		putLanes(t, us, "box-a", fine, lane)
+		putLanes(t, us, "box-a", finest, lane) // the same tick
+		want := lane
+		want.Box, want.At = "box-a", cut
+		for _, c := range []struct {
+			why        string
+			since, now time.Time
+			want       []BoxLaneUsage
+		}{
+			{"a tick exactly at since and now", cut, cut, []BoxLaneUsage{want}},
+			{"since and now 1 ns finer, in another zone", fine, fine, []BoxLaneUsage{want}},
+			{"since and now 999 ns finer", finest, finest, []BoxLaneUsage{want}},
+			{"since 1 us after the tick", cut.Add(time.Microsecond), laneNow, nil},
+			{"now 1 ns before the tick", laneNow.Add(-time.Hour), cut.Add(-time.Nanosecond), nil},
+		} {
+			if got, err := us.LatestBoxLaneUsage(ctx, c.since, c.now); err != nil || !slices.Equal(got, c.want) {
+				t.Errorf("%s:\n got %+v (%v)\nwant %+v", c.why, got, err, c.want)
+			}
+		}
+		for _, c := range []struct {
+			before time.Time
+			want   int
+		}{{cut, 0}, {fine, 0}, {finest, 0}, {cut.Add(time.Microsecond), 1}} {
+			if n, err := us.PruneBoxLaneUsage(ctx, c.before); err != nil || n != c.want {
+				t.Errorf("prune before %v: %d (%v), want %d", c.before, n, err, c.want)
+			}
+		}
+	})
+}
+
 func TestBoxLaneUsageRefused(t *testing.T) {
 	laneStores(t, func(t *testing.T, us BoxLaneUsageStore) {
 		for name, bad := range map[string]BoxLaneUsage{

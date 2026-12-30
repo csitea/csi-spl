@@ -32,6 +32,7 @@ func (s *Memory) PutBoxLaneUsage(_ context.Context, box, writerBox string, at ti
 
 // LatestBoxLaneUsage implements BoxLaneUsageStore.
 func (s *Memory) LatestBoxLaneUsage(_ context.Context, since, now time.Time) ([]BoxLaneUsage, error) {
+	since, now = since.Truncate(time.Microsecond), now.Truncate(time.Microsecond) // as pgx cuts them
 	memLaneUsage.Lock()
 	defer memLaneUsage.Unlock()
 	newest := map[string]time.Time{}
@@ -54,6 +55,7 @@ func (s *Memory) LatestBoxLaneUsage(_ context.Context, since, now time.Time) ([]
 
 // PruneBoxLaneUsage implements BoxLaneUsageStore.
 func (s *Memory) PruneBoxLaneUsage(_ context.Context, before time.Time) (int, error) {
+	before = before.Truncate(time.Microsecond) // as pgx cuts it
 	memLaneUsage.Lock()
 	defer memLaneUsage.Unlock()
 	had := len(memLaneUsage.m[s])

@@ -150,6 +150,10 @@ cnf; a="$(run)"; cnf '{box-z: {max_lanes: 1, min_free_gb: 99, disk_mounts: [/hom
 stats 1 60000000 "$ROOT"; lanes 2 0; cnf '{box-a: {any_row: true}}'
 out="$(run)"; want "5b. CONTROL any_row alone changes no pick" box-a
 out="$(run BOX_PICK_OWN_RUNS=box-a)"; want "5b. BOX_PICK_OWN_RUNS=box-a -> box-b" box-b '^BOX box-a .*  OWN RUN takes its rows itself: not picked'
+jq -c '.rows[0].agents_live = 40' "$T/stats.json" >"$T/s5b" && mv "$T/s5b" "$T/stats.json"
+out="$(run BOX_PICK_OWN_RUNS=box-a SPOOL_AGENT_CEILING=40)"; grep -q '^BOX box-a .*  AGENTS 40 >= the ceiling 40: not picked' <<<"$out" && ! grep -q 'OWN RUN' <<<"$(grep '^BOX box-a' <<<"$out")" &&
+  pass "5b. SPL-10080: an own-run box at its window ceiling says so, OWN RUN does not hide it" || fail "5b. own run at the ceiling: $out"
+stats 1 60000000 "$ROOT"
 cnf '{box-a: {any_row: maybe}}'; out="$(run)"; want "5b. a bad any_row is a bad limit: not picked" box-b 'any_row is not true or false'
 cnf '{box-a: {order_here: true}}'; out="$(run)"; want "5b. CONTROL order_here changes no pick (SPL-9990)" box-a
 cnf '{box-a: {order_here: maybe}}'; out="$(run)"; want "5b. a bad order_here is a bad limit" box-b 'order_here is not true or false'

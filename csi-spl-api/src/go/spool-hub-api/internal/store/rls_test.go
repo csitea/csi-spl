@@ -90,6 +90,8 @@ var rlsTables = []string{
 	"topic_pauses", "topic_pause_issues",
 	// rdb 0448, spec 164 D1 (SPL-9335): the boxes a discussion is pinned to
 	"topic_box_pins",
+	// rdb 0449, spec 143 T070 (SPL-9965): the tokens each commit used, operator only
+	"commit_token_burn",
 	// rdb 0301, spec 182 L1: a discussion's loops; rdb 0368, spec 182 v0.18: silent loop runs
 	"topic_loops", "topic_loop_runs",
 	// rdb 0309, spec 184 H1: a workspace's model per agent kind, its boxes' readings

@@ -1013,12 +1013,14 @@ Owner Q3 (msg `54d01e8c`): "We should implement a human time counter per discuss
 ### 8.7 Implementation Architecture: Database Ledger, Hub API & WUI Integration
 
 1. **Database Schema: `commit_token_burn` Ledger**:
-   Querying minute-by-minute `fleet_token_burn_events` across a 90-day window on every UI request is computationally prohibitive, and `events` are pruned after 30 days. Because landed commits and historical lane token burns are immutable, a forward-only migration (the next free number at build time, e.g. `NNNN_commit_token_burn.sql`) introduces a persistent token ledger:
+   Querying minute-by-minute `fleet_token_burn_events` across a 90-day window on every UI request is computationally prohibitive, and `events` are pruned after 30 days. Because landed commits and historical lane token burns are immutable, a forward-only migration (`0449_commit_token_burn.sql`, T070) introduces a persistent token ledger. A commit is named by `release_notes`' key `(tenant_id, repo_slug, sha)` (rdb `0281`; [releases-projects.md](releases-projects.md) A2): `sha` alone is not unique there, so no foreign key can name it alone.
 
    ```sql
-   -- NNNN_commit_token_burn.sql (the next free number at build time) - landed commit token ledger (spec 143 addendum §8.7, SPL-3893)
+   -- 0449_commit_token_burn.sql - landed commit token ledger (spec 143 addendum §8.7, SPL-3893)
    CREATE TABLE commit_token_burn (
-       sha                text        NOT NULL REFERENCES release_notes (sha) ON DELETE CASCADE,
+       tenant_id          text        NOT NULL,
+       repo_slug          text        NOT NULL,
+       sha                text        NOT NULL,
        vendor             text        NOT NULL CHECK (vendor IN ('claude', 'mistral', 'grok', 'agy', 'qwen')),
        day_bucket         date        NOT NULL,
        part               text        NOT NULL CHECK (part IN ('slice', 'tail', 'prior_lane')),
@@ -1027,10 +1029,13 @@ Owner Q3 (msg `54d01e8c`): "We should implement a human time counter per discuss
        tokens_metered     bigint      NOT NULL CHECK (tokens_metered >= 0),
        tokens_cache_read  bigint      NOT NULL DEFAULT 0 CHECK (tokens_cache_read >= 0),
        slice_from         timestamptz NOT NULL,
-       slice_to           timestamptz NOT NULL CHECK (slice_to >= slice_from),
+       slice_to           timestamptz NOT NULL,
        commit_time_source text        NOT NULL CHECK (commit_time_source IN ('push_log', 'committer_date')),
        created_at         timestamptz NOT NULL DEFAULT now(),
-       PRIMARY KEY (sha, vendor, day_bucket, part)
+       PRIMARY KEY (tenant_id, repo_slug, sha, vendor, day_bucket, part),
+       CONSTRAINT commit_token_burn_slice_order CHECK (slice_to >= slice_from),
+       CONSTRAINT commit_token_burn_note_fk FOREIGN KEY (tenant_id, repo_slug, sha)
+           REFERENCES release_notes (tenant_id, repo_slug, sha) ON DELETE CASCADE
    );
 
    CREATE INDEX commit_token_burn_issue ON commit_token_burn (issue_key);
@@ -1044,15 +1049,16 @@ Owner Q3 (msg `54d01e8c`): "We should implement a human time counter per discuss
    CREATE POLICY operator_write ON commit_token_burn FOR ALL
        USING (current_setting('app.rls_scope', true) = 'operator')
        WITH CHECK (current_setting('app.rls_scope', true) = 'operator');
+   GRANT SELECT ON commit_token_burn TO spool_workspace_counter;  -- the workspace delete's counting door (rdb 0414)
    ```
 
-   Tokens are stored permanently per `(sha, vendor, day_bucket, part)`: `slice` is written when the commit lands, `tail` onto the lane's last commit when the lane closes, `prior_lane` onto an issue's first landed commit for a lane that landed nothing (§8.3.1, §8.2). `slice_from` / `slice_to` keep the cut, so any row can be audited against the minute rows while they last. A tracked commit whose slice holds no burn minute keeps one `slice` row with `tokens_metered = 0` (vendor of its lane, day of its commit time): a commit is tracked when it has a row. Currency amounts are computed dynamically at read time for ended days using S3's paid-AI rate logic (`AIPaidMonthRead`), guaranteeing that late-arriving FX rates or edits to `fleet_token_paid` immediately update currency costs without data drift.
+   Tokens are stored permanently per `(tenant_id, repo_slug, sha, vendor, day_bucket, part)`: `slice` is written when the commit lands, `tail` onto the lane's last commit when the lane closes, `prior_lane` onto an issue's first landed commit for a lane that landed nothing (§8.3.1, §8.2). `slice_from` / `slice_to` keep the cut, so any row can be audited against the minute rows while they last. A tracked commit whose slice holds no burn minute keeps one `slice` row with `tokens_metered = 0` (vendor of its lane, day of its commit time): a commit is tracked when it has a row. Currency amounts are computed dynamically at read time for ended days using S3's paid-AI rate logic (`AIPaidMonthRead`), guaranteeing that late-arriving FX rates or edits to `fleet_token_paid` immediately update currency costs without data drift.
 
 2. **Access Control & Audience (Operator Admins Only)**:
    In strict accordance with Spec 143 §0 Poll 4 (Choice A, msg `a8bfcdd0`, restricting token burn telemetry to operator admins only), §5.1, and rdb `0229`:
    - **Both token burn and currency costs are operator-admins-only** (`operatorActor` / `operatorsOnly: true`). Commit tokens represent internal estate engineering labor (`work_tenant IS NULL`). Standard customer workspace members never see estate token burns or currency figures.
    - For standard customer workspace members, `tokens_*` and `usd_micros_*` fields in the reporting API responses are omitted (`null`), and the WUI Releases view renders standard label counts without token or cost badges (e.g. `[ feat 42 ]`).
-   - On the database layer, `commit_token_burn` enforces operator-only RLS (`app.rls_scope = 'operator'`), preventing cross-tenant leakage.
+   - On the database layer, `commit_token_burn` enforces operator-only RLS (`app.rls_scope = 'operator'`), preventing cross-tenant leakage. **Open:** a later policy opens a workspace's own rows to its signed-in members, before the reader row T073, as the owner's later answer Q5 (msg `331b339b`, [spec 171](../171-workspace-own-repo/spec.md) §3.3.3) decides.
 
 3. **Hub API Route Extensions**:
    - `GET /v1/reporting/releases/daily`: Adds optional query parameter `currency` (valid ISO 4217 code; invalid code returns HTTP 400 `bad_currency`, a new validation code).
@@ -1097,7 +1103,7 @@ The implementation is structured into seven discrete, test-guarded lane tasks:
 
 | ID | Status | Area | Lane | Summary, Gate & Red Control |
 |---|---|---|---|---|
-| **T070** | **Planned** | `rdb` | `reporting-label-cost` | **Database schema migration: `commit_token_burn`** (§8.7). Forward-only migration `NNNN_commit_token_burn.sql` (the next free number at build time) creating table `commit_token_burn` (`sha`, `vendor`, `day_bucket`, `part`, `issue_key`, `agent_id`, `tokens_metered`, `tokens_cache_read`, `slice_from`, `slice_to`, `commit_time_source`, `created_at`, PK `(sha, vendor, day_bucket, part)`). Table with operator-only RLS (`operator_select`, `operator_write`).<br>• *Gate*: `psql` applies migration cleanly; foreign key enforces valid SHA in `release_notes`.<br>• *Red Control*: Inserting duplicate `(sha, vendor, day_bucket, part)` fails primary key constraint; a `part` outside `slice`, `tail`, `prior_lane` fails its CHECK. |
+| **T070** | **Implemented**<br>(SPL-9965) | `rdb` | `reporting-label-cost` | **Database schema migration: `commit_token_burn`** (§8.7). Forward-only migration `0449_commit_token_burn.sql` creating table `commit_token_burn` (`tenant_id`, `repo_slug`, `sha`, `vendor`, `day_bucket`, `part`, `issue_key`, `agent_id`, `tokens_metered`, `tokens_cache_read`, `slice_from`, `slice_to`, `commit_time_source`, `created_at`, PK `(tenant_id, repo_slug, sha, vendor, day_bucket, part)`). Table with operator-only RLS (`operator_select`, `operator_write`).<br>• *Gate*: `psql` applies migration cleanly; foreign key enforces valid `(tenant_id, repo_slug, sha)` in `release_notes`.<br>• *Red Control*: Inserting duplicate `(tenant_id, repo_slug, sha, vendor, day_bucket, part)` fails primary key constraint; a `part` outside `slice`, `tail`, `prior_lane` fails its CHECK. Test: `TestRLSCommitTokenBurn`. |
 | **T071** | **Planned** | `api` | `reporting-label-cost` | **Store implementation & token attribution engine** (§8.2, §8.3, §8.4). Implement Go store in `internal/store/commit_token_burn.go` computing lane token burn from the minute rows of `fleet_token_burn_events` (never the daily rollup, which cannot be cut by time), cutting each lane's minute rows into time slices (§8.3.1: commit $c_j$ takes the minutes from the lane's previous landed commit up to its commit time, the first from the lane's start, the tail after the last landing goes to the last commit, a reviewer seat's minutes stay with the reviewer), and dynamically pricing USD micros per commit-day for ended days via S3 `AIShareSplit` using denominator $T(\text{all})$.<br>• *Gate*: Unit test asserts (1) per lane and vendor, $\sum_j T(c_j) = T_{\text{lane}}$ (every minute row lands on exactly one commit) and (2) the invariant $\sum_K \text{Cost}(K) = \sum_A \text{Cost}(A) \le \sum_{d} \text{estate paid AI}(d)$ on test fixtures.<br>• *Red Control*: (1) A lane with 2 commits whose minute rows fall 90/10 in time (90% of the tokens before the first commit time, 10% between the first and the second) must read 90/10; an engine that reads 50/50 fails. (2) A test fixture where the sum of lane shares exceeds item micros ($\sum \text{lane shares} > \text{item micros}$) fails. |
 | **T072** | **Planned** | `orc`/`api` | `reporting-label-cost` | **Ingestion hook in `issue-close-landed.py` & historical backfill** (§8.2, §8.7). Extend `issue-close-landed.py` to compute and write a commit's `slice` rows of `commit_token_burn` when it lands (and its `prior_lane` rows on an issue's first landed commit), and the last commit's `tail` rows when the lane closes (§8.3.1). Provide backfill routine for historical commits within 365-day daily rollup retention (a backfilled commit older than the 30-day minute retention has no minute rows to slice: it reads untracked, §8.6, never a split of the daily rollup).<br>• *Gate*: Test verifies closing issue triggers insertion of exact token rows into `commit_token_burn`, and a lane close writes the tail onto its last landed commit.<br>• *Red Control*: Re-closing an already processed issue is idempotent and does not overwrite existing rows. |
 | **T073** | **Planned** | `api` | `reporting-label-cost` | **Hub read route extensions & operator privacy gate** (§8.7). Extend `GET /v1/reporting/releases/daily` and `commits` with token and cost fields; validate `currency` parameter. Mask token, currency, `tracked`, `tracked_by_*` and `lane_id` fields for non-operator callers (§8.7: all are read from the operator-only `commit_token_burn` ledger).<br>• *Gate*: Endpoint test asserts returned label token sums match sum of constituent commit tokens and operator callers receive valid currency micros, `tracked`, `tracked_by_*` and `lane_id`, while non-operator callers receive null/absent `tokens_*`, `usd_micros_*`, `tracked`, `tracked_by_*` and `lane_id`.<br>• *Red Control*: (1) A non-operator caller receiving any non-null `tokens_*`, `usd_micros_*`, `tracked`, `tracked_by_*` or `lane_id` fails the test; (2) Querying with invalid currency parameter returns HTTP 400 `bad_currency`. |

@@ -115,7 +115,7 @@ var cascadeTables = concat(
 		"topic_heads", "topic_labels", "topic_loop_runs", "topic_loops", "topic_pause_issues", "topic_pauses",
 		"topic_priorities", "topic_tag_links", "topic_tag_stamps", "topic_tags"),
 	cascade("issues, tasks, projects and the calendar",
-		"calendar_events", "calendar_guests", "calendar_tags", "commit_human_time", "estate_deploys",
+		"calendar_events", "calendar_guests", "calendar_tags", "commit_human_time", "commit_token_burn", "estate_deploys",
 		"gcal_event_map", "issue_counters", "issue_discussion_closes", "issue_discussions", "issue_events",
 		"issue_labels", "issue_opens", "issues", "release_notes", "scheduled_task_runs", "software_projects",
 		"spec_sync_map", "workspace_repos"),

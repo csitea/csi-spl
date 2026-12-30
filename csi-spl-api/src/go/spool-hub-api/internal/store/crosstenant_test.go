@@ -407,6 +407,11 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if err := pg.asOperator(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO commit_human_time (tenant_id, repo_slug, sha, day_bucket, currency, issue_key, minutes, amount_micros)
 			VALUES ($1, $2, $3, $4::date, 'EUR', 'SPL-1', 30, 30000000)`, s.tenant, "csitea/repo-"+s.tenant, noteSHA, now.Format("2006-01-02"))
+		if err != nil {
+			return err
+		}
+		// commit_token_burn (rdb 0449, spec 143 T070): that commit's tokens
+		_, err = tx.Exec(ctx, insertBurn, s.tenant, "csitea/repo-"+s.tenant, noteSHA, "claude", "slice", 1, 0, now, "push_log")
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1123,9 +1128,10 @@ var tenantReadOnlyTables = map[string]bool{"tenant_agent_caps": true, "software_
 	"release_notes": true, "estate_deploys": true, "commit_human_time": true, "workspace_cancellations": true}
 
 // operatorOnlyTables have an operator_scope policy and no tenant_scope one
-// (rdb 0414 workspace_deletion_journal, spec 203 3.5): A's scope reads none
-// of its own rows either, and its unscoped writes reach none.
-var operatorOnlyTables = map[string]bool{"workspace_deletion_journal": true}
+// (rdb 0414 workspace_deletion_journal, spec 203 3.5; rdb 0449
+// commit_token_burn, spec 143 8.7): A's scope reads none of its own rows
+// either, and its unscoped writes reach none.
+var operatorOnlyTables = map[string]bool{"workspace_deletion_journal": true, "commit_token_burn": true}
 
 // TestCrossTenantEveryTable: with A and B seeded in every tenant table, A's
 // scope sees none of B's rows in any of them, and A's unscoped UPDATE /

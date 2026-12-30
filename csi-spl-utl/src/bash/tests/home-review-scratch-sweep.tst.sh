@@ -50,16 +50,41 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../scripts/home-review-scratch-sweep.sh"
 T="$(mktemp -d)"
-trap 'kill "${hp:-}" "${hp2:-}" ${cpids[*]:-} 2>/dev/null; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
+trap 'kill "${hp:-}" "${hp2:-}" "${hp3:-}" ${cpids[*]:-} 2>/dev/null; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 bash -n "$SCRIPT" || { echo "FAIL bash -n"; exit 1; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-q() { git -C "$@" >/dev/null 2>&1; }
+# SPL-10231: no auto maintenance. git 2.5x leaves one running, detached, after
+# each commit and fetch; its worktree prune can drop the admin dir of a
+# `git worktree add` that is half way (2 of 12000 adds lost on git 2.56.1), and
+# q hid the error: the fixture had no review-wt. A git that fails is noted
+printf '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n' >"$T/gitconfig"
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+q() { local e; e="$(git -C "$@" 2>&1)" || { echo "git -C $*: $e" >>"$T/git.err"; return 1; }; }
 commit() { echo "$3" >"$1/$2"; q "$1" add "$2"; q "$1" commit -m "$2 $3"; }
-clone() { git clone -q "$T/origin.git" "$1" 2>/dev/null; [[ -n "${2:-}" ]] && q "$1" switch "$2"; return 0; }
+clone() { q "$T" clone -q "$T/origin.git" "$1"; [[ -n "${2:-}" ]] && q "$1" switch "$2"; return 0; }
+
+# SPL-10231: the sweeps below run side by side on one home, and each reads the
+# cwd and fds of every process: the git of one inside rv-snap made it "in-use"
+# for another. run marks each sweep (SWEEP_OF_TEST, inherited by all it starts)
+# and hands it this find, which leaves marked processes out of the /proc scan
+# (one with no environ is ending or in an exec; the holders above have one).
+# The script is not touched; any other process still counts
+export SWEEP_TEST_DIR="${T##*/}"
+find() {
+  [[ "$1" == /proc && -z "${SWEEP_SEES_ALL:-}" ]] || { command find "$@"; return; }
+  local at to
+  command find "${@:1:$#-1}" '%p %l\n' | while read -r at to; do
+    if [[ "$to" == *"/$SWEEP_TEST_DIR/"* ]]; then
+      at="${at#/proc/}"; at="$(tr '\0' '\n' 2>/dev/null <"/proc/${at%%/*}/environ")"
+      [[ -n "$at" && $'\n'"$at" != *$'\n'SWEEP_OF_TEST=* ]] || continue
+    fi
+    printf '%s\n' "$to"
+  done
+}
+export -f find
 
 git init -q --bare -b master "$T/origin.git"
 git clone -q "$T/origin.git" "$T/main" 2>/dev/null
@@ -122,6 +147,7 @@ ln -s "$H" "$T/homelink"
 mkdir -p "$T/systmp" "$T/wt"
 clone "$H/rev-lender-tmp" review/a; git clone -q --shared "$H/rev-lender-tmp" "$T/systmp/borrower" 2>/dev/null
 clone "$H/rev-lender-wt" review/a; git clone -q --shared "$H/rev-lender-wt" "$T/wt/lane-x" 2>/dev/null
+[[ ! -s "$T/git.err" ]] && pass "0. every git of the fixture worked" || fail "0. the fixture is not whole ($(cat "$T/git.err"))"
 find "$H" -exec touch -h -d '3 days ago' {} +
 chmod 000 "$H/rv-unread/hidden"; chmod 555 "$H/review-ro/ro"
 touch "$H/rv-recent/base" "$H/rv-c100/.git/index" "$H/rv-c100/.git"
@@ -131,16 +157,20 @@ echo '{"hub":"down","lanes":[]}' >"$T/lanes-down.json"
 # the in-use holders live as long as this test (tail --pid=$$ ends with it, even
 # on a SIGKILL; the EXIT trap kills them first), never a wall-clock budget: a
 # 300 s holder ended before step 6 on a loaded box (SPL-7448). Wait on the
-# event, both cwds set, not a nap
+# event, every cwd set and tail started, not a nap
 (cd "$H/rv-held" && exec tail --pid=$$ -f /dev/null) & hp=$!
 (cd "$H/tmp/rv-held2" && exec tail --pid=$$ -f /dev/null) & hp2=$!
+# hp3 stands for the git of another sweep of this test inside rv-snap (SPL-10231)
+(cd "$H/rv-snap" && SWEEP_OF_TEST=1 exec tail --pid=$$ -f /dev/null) & hp3=$!
 for _ in $(seq 600); do
-  [[ "$(readlink "/proc/$hp/cwd")" == "$(readlink -f "$H/rv-held")" && "$(readlink "/proc/$hp2/cwd")" == "$(readlink -f "$H/tmp/rv-held2")" ]] && break
+  [[ "$(readlink "/proc/$hp/cwd")" == "$(readlink -f "$H/rv-held")" && "$(readlink "/proc/$hp2/cwd")" == "$(readlink -f "$H/tmp/rv-held2")" &&
+    "$(readlink "/proc/$hp3/cwd")" == "$(readlink -f "$H/rv-snap")" ]] && tr '\0' '\n' <"/proc/$hp3/environ" | grep -x SWEEP_OF_TEST=1 >/dev/null &&
+    [[ "$(cat "/proc/$hp/comm" "/proc/$hp2/comm")" == tail$'\n'tail ]] && break
   sleep 0.1
 done
 
 # the link-root default's temp dirs and lane worktree root are the sandbox's (never the box's /tmp)
-run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
+run() { env SWEEP_OF_TEST=1 HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
   HOME_SCRATCH_TMP_ROOTS="$T/systmp $T/nope" SPL_WT_ROOT="$T/wt" SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"${OUT:-$T/out}" 2>&1; }
 # a control copy sits in a tree of its own, so it finds the paths library
 C="$T/ctree/csi-spl-utl/src/bash/scripts"; mkdir -p "$C"; ln -s "$(cd "$HERE/../../../.." && pwd)/csi-spl-orc" "$T/ctree/csi-spl-orc"
@@ -184,6 +214,7 @@ git clone -q "$T/origin.git" "$T/broken" 2>/dev/null; q "$T/broken" remote set-u
 run HOME_SCRATCH_REPO="$T/broken"
 [[ $? == 2 ]] && has "REFUSE cannot read origin's branches" && pass "1. an origin that cannot be read is refused" || fail "1. ls-remote ($(cat "$T/out"))"
 
+bg_run sees-all SWEEP_SEES_ALL=1
 bg_run nogit HOME_SCRATCH_NOGIT=1
 bg_run link-roots HOME_SCRATCH_LINK_ROOTS="$H"
 bg_run w5-slash HOME_SCRATCH_ROOTS="$H/ $H/scratch/"
@@ -221,6 +252,7 @@ has "DONE would-remove=19 " && pass "2. the dry run counts 19" || fail "2. count
 [[ -d "$H/rv-c100" && -d "$H/review-wt" ]] && pass "2. the dry run removed nothing" || fail "2. the dry run removed something"
 run; has "KEEP recent [0-9]+MB $H/rv-c100$" && fail "2. the dry run left a fresh mtime in rv-c100" || pass "2. a second dry run still plans rv-c100 (no mtime left behind)"
 
+bg_wait sees-all && { OUT="$o" has "KEEP in-use [0-9]+MB $H/rv-snap$" && pass "5. control: a sweep that sees the test's other sweeps keeps rv-snap as in-use" || fail "5. control sees-all ($(grep rv-snap "$o"))"; }
 bg_wait nogit && { OUT="$o" has "PLAN remove [0-9]+MB $H/rv-nogit kind=nogit proof=- wt=0$" && pass "4. HOME_SCRATCH_NOGIT=1 plans a dir with no git repo" || fail "4. nogit ($(grep rv-nogit "$o"))"; }
 # SPL-7288: an explicit HOME_SCRATCH_LINK_ROOTS wins over the default (c-014's probe: the borrower is not seen)
 bg_wait link-roots && { OUT="$o" has "PLAN remove [0-9]+MB $H/rev-lender-tmp kind=git:1 proof=on-origin wt=0$" && OUT="$o" has " START .* link_roots=$H age_h=" &&
@@ -354,10 +386,10 @@ if cmp -s "$SCRIPT" "$C/ctl.sh"; then fail "5. control f1-container: pattern mat
 else S="$C/ctl.sh" run; has "KEEP loose-files [0-9]+MB $H/rv-box$" && ! has "$H/rv-box/" && pass "5. control: without the F1 descent, rv-box is kept whole, rv-box/clean gets no line" || fail "5. control f1-container ($(grep rv-box "$T/out"))"; fi
 run DRY_RUN=0; rc=$?
 [[ $rc == 0 ]] && pass "6. real run exits 0" || fail "6. real run rc=$rc ($(tail -3 "$T/out"))"
-gone=1; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review \
-  rv-wrap/clean rv-box/clean rv-borrower r7-sub rv-snap rv-del review-wtdel rv-brokenwt rv-hl; do [[ -e "$H/$d" ]] && gone=0; done
-[[ "$(id -u)" != 0 && -e "$H/rv-unread/clean" ]] && gone=0
-(( gone )) && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the 19 planned dirs are removed" || fail "6. not removed ($(ls "$H" "$H/tmp"))"
+left=""; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review \
+  rv-wrap/clean rv-box/clean rv-borrower r7-sub rv-snap rv-del review-wtdel rv-brokenwt rv-hl; do [[ -e "$H/$d" ]] && left+=" $d"; done
+[[ "$(id -u)" != 0 && -e "$H/rv-unread/clean" ]] && left+=" rv-unread/clean"
+[[ -z "$left" ]] && has "REMOVE [0-9]+MB $H/review-wt " && pass "6. the 19 planned dirs are removed" || fail "6. not removed, still there:${left:- none}; review-wt: $(grep -E " $H/review-wt( |$)" "$T/out" || echo no line)$(for d in $left; do grep -E " $H/$d( |$)" "$T/out"; done)"
 git -C "$H/rv-guest" status --porcelain >/dev/null 2>&1 && [[ -f "$H/rv-guest/untracked" ]] && pass "6. F2 the kept host's dirty worktree still reads" || fail "6. F2 rv-guest orphaned"
 git -C "$T/systmp/borrower" fsck --connectivity-only >/dev/null 2>&1 && git -C "$T/wt/lane-x" fsck --connectivity-only >/dev/null 2>&1 && pass "6. SPL-7288 the temp-dir and worktree-root borrowers still read their objects" || fail "6. SPL-7288 a borrower lost its objects"
 git -C "$H/rev-lender" status >/dev/null 2>&1 && pass "6. F2 the lender is still there" || fail "6. F2 rev-lender gone"

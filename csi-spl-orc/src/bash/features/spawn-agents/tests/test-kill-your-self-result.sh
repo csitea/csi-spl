@@ -116,4 +116,14 @@ bash "$T_SCRIPTS/spool-send.sh" --from c-007 --to c-001 --kind result --body-fil
 eq "the documented send of that summary file sends nothing (exit 2)" 2 "$rc"
 check "no message reached the reporter's inbox" [ -z "$(ls -A "$SPOOL_ROOT/c-001/inbox" 2>/dev/null)" ]
 [ "$(id -u)" = 0 ] || chmod 0644 "$U/c-007.md"
+# (c) The first write works, the append of an over-long outcome is refused: the
+# same loud failure. A file size limit refuses it, for root too; 2 blocks (1 or
+# 2 KiB, by the shell's block size) hold the short detail, not the 6000 chars.
+A="$T_TMP/append-reports" SUM="$T_TMP/append-summary.txt"
+( trap '' XFSZ; ulimit -f 2 || exit 99
+  printf 'short detail\n' | REPORT_DIR="$A" bash "$R" --result --outcome "$long" --numbers "$long" --sha a1 --detail - "$W" >"$SUM" 2>"$T_TMP/append-err" ); rc=$?
+eq "the first write worked: the file opens with the detail" "short detail" "$(head -n 1 "$A/c-007.md" 2>/dev/null)"
+eq "a refused append fails the result step (exit 1)" 1 "$rc"
+check "a refused append prints no result" [ ! -s "$SUM" ]
+has "a refused append is loud too" "FAILED to write the detail file $A/c-007.md; NO result printed" "$(cat "$T_TMP/append-err")"
 t_done

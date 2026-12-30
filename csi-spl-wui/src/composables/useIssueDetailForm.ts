@@ -202,9 +202,13 @@ function createBody(draft: IssueDraft, title: string): Record<string, unknown> {
 
 function useCreate(o: IssueDetailFormOpts, draft: IssueDraft) {
   const { busy, saveError } = o
+  /* the hub refuses an issue with no Why (SPL-9355); an epic or a feature needs none */
+  const noWhy = computed(() => !isTopKind(draft.kind) && !draft.attrs.attr_context.trim())
+  const canCreate = computed(() => Boolean(draft.title.trim()) && !noWhy.value)
   async function createIssue() {
     const title = draft.title.trim()
     if (!title || busy.value) return
+    if (noWhy.value) { document.querySelector<HTMLElement>('[data-test=issues-new-attr_context]')?.focus(); return }
     /* SPL-1593: the hub refuses an issue that links no discussion */
     if (!draft.discussions.length) {
       o.saveReason.value = ''
@@ -236,7 +240,7 @@ function useCreate(o: IssueDetailFormOpts, draft: IssueDraft) {
     const epics = o.epics.value
     draft.epic = o.epicF.value || epics.find((e) => e.status !== 'done' && e.status !== 'diss')?.key || epics[0]?.key || ''
   }
-  return { createIssue, resetDraft }
+  return { canCreate, createIssue, resetDraft }
 }
 
 /* SPL-18 level 3: the open issue's subtasks (parent=), re-read after a
@@ -271,9 +275,9 @@ function useSubtasks(o: IssueDetailFormOpts) {
 export function useIssueDetailForm(o: IssueDetailFormOpts) {
   const draft = reactive(newDraft())
   const view = useFormView(o, draft)
-  const { createIssue, resetDraft } = useCreate(o, draft)
+  const { canCreate, createIssue, resetDraft } = useCreate(o, draft)
   return {
-    draft, ...view, createIssue, resetDraft, ...useSubtasks(o),
+    draft, ...view, canCreate, createIssue, resetDraft, ...useSubtasks(o),
     ...useTextInputs(o, draft, createIssue),
     ...useFieldInputs(o, draft, view.activeLabels),
   }

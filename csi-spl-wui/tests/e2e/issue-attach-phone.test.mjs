@@ -53,6 +53,7 @@ async function openIssue(browser, base, theme, title) {
   await applyViewport(p, VP)
   await (await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })).tap()
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-detail-title]', title)
   await (await p.waitForSelector('[data-test=issues-create]')).tap()
   await must(p, `the created issue "${title}" to be shown`, (name) => {

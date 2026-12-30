@@ -157,6 +157,7 @@ try {
       await p.click('[data-test=issues-new]')
       await p.waitForSelector('[data-test=issues-newrow-discussions] [data-test=issue-discussion-draft]', { visible: true, timeout: 8000 })
       const chip = await p.$eval('[data-test=issues-newrow-discussions] [data-test=issue-discussion-draft]', (e) => e.textContent.trim())
+      await p.type('[data-test=issues-new-attr_context]', 'why')
       await p.type('[data-test=issues-newrow-title]', 'linked by default')
       await p.keyboard.press('Enter')
       const key = await p.waitForFunction(() => {

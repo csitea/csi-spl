@@ -60,6 +60,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function createDesktop(p, title) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', title)
   await p.keyboard.press('Enter')
   await p.waitForFunction((want) => [...document.querySelectorAll('[data-test=issues-row] .issues-title')].some((e) => e.textContent === want), { timeout: 5000 }, title)
@@ -158,6 +159,7 @@ try {
       for (const title of ['Rotate the relay key', 'Mobile issues card list']) {
         await p.click('[data-test=issues-new]')
         await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+        await p.type('[data-test=issues-new-attr_context]', 'why')
         await p.type('[data-test=issues-detail-title]', title)
         await p.click('[data-test=issues-create]')
         await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 5000 })

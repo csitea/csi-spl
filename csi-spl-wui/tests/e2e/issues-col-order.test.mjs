@@ -90,6 +90,7 @@ async function addRows(p) {
   for (const title of ['Column order one', 'Column order two']) {
     await p.click('[data-test=issues-new]')
     await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-newrow-title]', title)
     await p.keyboard.press('Enter')
     await p.waitForFunction((want) => [...document.querySelectorAll('[data-test=issues-row] .issues-title')].some((x) => x.textContent.trim() === want), { timeout: 5000 }, title)

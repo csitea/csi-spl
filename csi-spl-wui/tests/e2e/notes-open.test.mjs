@@ -352,6 +352,7 @@ async function openNewIssue(p, title) {
   let key
   if (await p.evaluate(() => window.innerWidth > 820)) {
     await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-newrow-title]', title)
     await p.keyboard.press('Enter')
     key = await p.waitForFunction((want) => {
@@ -361,6 +362,7 @@ async function openNewIssue(p, title) {
     await p.click(`[data-test=issues-row][data-key="${key}"] .issues-c-key`)
   } else {
     await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-detail-title]', title)
     await p.click('[data-test=issues-create]')
     await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 8000 })

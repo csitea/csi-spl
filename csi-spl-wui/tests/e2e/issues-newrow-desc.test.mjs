@@ -7,6 +7,8 @@
 //   1 the description is empty and the five inputs are there, by name
 //   2 @ in a field opens the people list; nothing scrolls the page sideways
 //   3 an epic and a feature have no such inputs; back on an issue the text is kept
+//   5 the Why is marked as required; with it empty Create is off and Enter in the
+//     title sends nothing and goes to the Why
 //   4 the created issue has the typed description and fields, the rest unset
 //
 // Red control: on origin/master before row P2-06b the form has no such input
@@ -76,6 +78,17 @@ async function formCase(browser, base, width, height) {
   await p.waitForSelector('[data-test=issues-detail-body]', { visible: true, timeout: 8000 })
   const f = await p.evaluate(formOf)
   ok(`1 ${width}: an empty description and the five inputs, by name`, f.desc === '' && f.names.join() === NAMES.join(), f)
+  const titleBox = phone ? '[data-test=issues-detail-title]' : '[data-test=issues-newrow-title]'
+  await p.type(titleBox, TITLE)
+  if (!phone) await p.keyboard.press('Enter')
+  await p.waitForNetworkIdle({ idleTime: 200 })
+  const why = await p.evaluate(() => {
+    const el = document.querySelector('[data-test=issues-new-attr_context]')
+    return { marked: [...document.querySelectorAll('[data-test^=issues-new-attr_]')].filter((e) => e.required && getComputedStyle(e.labels[0], '::after').content.includes('*')).map((e) => e.dataset.test),
+      off: document.querySelector('[data-test=issues-create]')?.disabled, focused: document.activeElement === el }
+  })
+  ok(`5 ${width}: the Why is marked, an empty one is not sent`, why.marked.join() === 'issues-new-attr_context' && why.off && (phone || why.focused)
+    && (await p.evaluate(rowsTitled, TITLE)).length === 0, why)
   if (f.names.length) {
     await p.type('[data-test=issues-new-attr_scope]', 'ask @')
     const list = await p.waitForSelector('[data-test=mention-list]', { visible: true, timeout: 5000 }).then(() => true, () => false)
@@ -94,7 +107,6 @@ async function formCase(browser, base, width, height) {
   }
   await p.$eval('[data-test=issues-detail-body]', (el) => { el.focus(); el.select() })
   await p.type('[data-test=issues-detail-body]', DESC)
-  await p.type(phone ? '[data-test=issues-detail-title]' : '[data-test=issues-newrow-title]', TITLE)
   await p.click('[data-test=issues-create]')
   if (!phone) {
     await p.waitForFunction((t) => [...document.querySelectorAll('[data-test=issues-row] .issues-title')].some((e) => e.textContent.trim() === t), { timeout: 10000 }, TITLE)

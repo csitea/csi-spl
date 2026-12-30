@@ -327,7 +327,7 @@
               </template>
               <td class="issues-c-act">
                 <span class="issues-newrow__acts">
-                  <button type="button" class="issues-iconbtn" data-test="issues-create" :disabled="busy || !draft.title.trim()" :aria-label="t('issues.create')" :title="t('issues.create')" @click="createIssue">
+                  <button type="button" class="issues-iconbtn" data-test="issues-create" :disabled="busy || !canCreate" :aria-label="t('issues.create')" :title="t('issues.create')" @click="createIssue">
                     <UiIcon name="check" :size="16" />
                   </button>
                   <button type="button" class="issues-iconbtn" data-test="issues-newrow-cancel" :aria-label="t('common.cancel')" :title="t('common.cancel')" @click="cancelCreate">
@@ -350,7 +350,7 @@
                   @submit="onDescriptionSubmit"
                 />
                 <div v-if="!isTopKind(draft.kind)" class="issues-new-attrs">
-                  <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" @submit="onDescriptionSubmit" />
+                  <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" :required="f === 'attr_context'" @submit="onDescriptionSubmit" />
                 </div>
               </td>
             </tr>
@@ -806,12 +806,12 @@
             @detached="onFilesDetached"
           />
           <div v-if="creating && !isTopKind(draft.kind)" class="issues-new-attrs">
-            <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" @submit="onDescriptionSubmit" />
+            <IssueAttrInput v-for="f in ISSUE_ATTRS" :key="f + newSeq" v-model="draft.attrs[f]" :field="f" :required="f === 'attr_context'" @submit="onDescriptionSubmit" />
           </div>
           <!-- SPL-9355: the 11 fields, each edited in place; on a phone they fold with the description -->
           <LazyIssueFields v-if="detail && !creating && !isTopKind(detail.kind)" v-show="!phoneFolded.desc" :key="detail.key" :issue="detail" :save="saveField" @failed="showPart('desc')" />
           <p v-if="saveError" class="issues-error" role="alert" data-test="issues-save-error">{{ t(saveError, { reason: saveReason }) }}</p>
-          <button v-if="creating" type="button" class="btn issues-detail-create" data-test="issues-create" :disabled="busy || !draft.title.trim()" @click="createIssue">{{ busy ? t('issues.creating') : t('issues.create') }}</button>
+          <button v-if="creating" type="button" class="btn issues-detail-create" data-test="issues-create" :disabled="busy || !canCreate" @click="createIssue">{{ busy ? t('issues.creating') : t('issues.create') }}</button>
         </div>
         <!-- the property panel: one property per row, label | control, aligned.
              CLE-77806: on a phone it stacks right under the description (owner:
@@ -1481,7 +1481,7 @@ const {
 })
 /* the issue form's inputs and the new-issue draft: composables/useIssueDetailForm */
 const {
-  draft, activeAssignee, activeReviewer, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft, createIssue, resetDraft,
+  draft, activeAssignee, activeReviewer, activeLabels, form, parentDiscussions, detailCalendarHref, detailOverdue, detailOrDraft, canCreate, createIssue, resetDraft,
   detailTitleEdit, onDraftInput, onTitle, onDescriptionSubmit, onDescriptionDraft, saveDescription, saveField,
   toggleKind, editKind, onDetailPriority, applyDeadline, removeLabel, removeLastLabel,
   subtasks, subtaskOpen, loadSubtasks, onSubtaskCreated, openParent,

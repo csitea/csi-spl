@@ -157,6 +157,7 @@ try {
   await go(p, '[data-testid=sidebar-tab-issues]', '/issues')
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 }).catch(() => null)
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', 'Exit check')
   await p.keyboard.press('Enter')
   await p.waitForSelector('[data-test=issues-row]', { visible: true, timeout: 8000 }).catch(() => null)

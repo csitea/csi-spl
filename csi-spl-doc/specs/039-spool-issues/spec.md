@@ -271,6 +271,8 @@ Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.m
   issue, over its own box socket, as itself (the agent must be one its box
   announced). Talk stays in topics and messages. Front ends: `spool issue`,
   the MCP tool, `do_spl_issue_*` desk actions.
+- **FR-008a** A new issue carries its five required attributes, as
+  [spec 135](../135-work-process/spec.md) section 12 says.
 - **FR-009** Delete (SPL-1027, revises "no delete"): a row action, confirmed
   with the one destructive confirm (UiConfirm, SPL-1001). The hub soft
   deletes (rdb 0071 `deleted_at` / `deleted_by`; the number stays taken, the

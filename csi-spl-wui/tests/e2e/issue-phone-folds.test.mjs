@@ -52,6 +52,7 @@ async function createOn(p, url, vp, title) {
   await applyViewport(p, vp)
   await (await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })).tap()
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   const unsaved = await p.evaluate((r) => Boolean(document.querySelector(r.desc) || document.querySelector(r.fields)), ROW)
   await p.type('[data-test=issues-detail-title]', title)
   await (await p.waitForSelector('[data-test=issues-create]')).tap()

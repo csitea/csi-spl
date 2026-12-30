@@ -195,6 +195,7 @@ async function listLinkMore(p, base) {
   await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV })
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', 'an archived issue')
   await p.keyboard.press('Enter')
   const key = await p.waitForFunction(() => [...document.querySelectorAll('[data-test=issues-row]')]

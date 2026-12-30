@@ -50,11 +50,13 @@ async function openNewIssue(p, W, title) {
   await p.click('[data-test=issues-new]')
   if (W <= 820) {
     await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-detail-title]', title)
     await p.click('[data-test=issues-create]')
     await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 5000 })
   } else {
     await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-newrow-title]', title)
     await p.keyboard.press('Enter')
     const key = await p.waitForFunction((want) => {

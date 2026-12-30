@@ -20,6 +20,10 @@
 #      whose environ cannot be read (an INFO line); null when tmux or /proc
 #      was not read; the BOX-0 row carries noid= before live=. RED on master:
 #      no such function, no noid=
+#   2c. SPL-10141: a test's stand-in (a sleep or a shell named claude) is in
+#      neither list, also when only its owner can read its exe; listed: a real
+#      agent with another SPOOL_ROOT, one whose comm alone says sleep, one
+#      whose exe or comm cannot be read
 #   3. the list is the UNION of windows, processes and lane rows on every box:
 #      a window with no lane row is listed, a lane row with no window is
 #      listed and flagged, a process with no window is listed and flagged,
@@ -153,6 +157,23 @@ grep -q 'environment of codex (pid 67) cannot be read' "$T/noid.err" && pass "2b
 printf '#!/usr/bin/env bash\n[[ " $* " != *" --agent "* ]] || printf "%%s\\n" "$@" >>%q\nexec %q "$@"\n' "$T/put" "$T/bin/hub" >"$T/bin/hub-put"; chmod +x "$T/bin/hub-put"
 on do_spl_lane_map LANE_PROC_ROOT="$N" LANE_PANE_PIDS_CMD="cat $T/pane-pids" LANE_HUB_CMD="$T/bin/hub-put" >/dev/null 2>&1
 grep -qE ' noid=claude:ad-hoc:w,qwen:my-qwen:w,grok:grok:n,grok:grok-2:n live=' "$T/put" && pass "2b the BOX-0 row carries noid= before live=" || fail "2b row: $(cat "$T/put" 2>/dev/null)"
+
+# 2c. the stand-ins, on a /proc of their own: PID ENV COMM EXE ("-": unreadable)
+S="$T/proc-standin"
+sproc() { mkdir -p "$S/$1"; printf 'PPid:\t1\n' >"$S/$1/status"; printf '%s\0' "$2" >"$S/$1/environ"; printf '%s\0' claude 600 >"$S/$1/cmdline"
+  [[ "$3" == - ]] || echo "$3" >"$S/$1/comm"; if [[ "$4" == - ]]; then : >"$S/$1/exe"; else ln -s "$4" "$S/$1/exe"; fi; }
+C=/x/claude/versions/2.1.357
+sproc 21 SPOOL_AGENT_ID=c-321 sleep /usr/bin/sleep; sproc 22 SPOOL_AGENT_ID=c-322 bash /usr/bin/bash; sproc 23 X=1 sleep /usr/bin/sleep
+sproc 24 SPOOL_AGENT_ID=c-324 claude "$C"; printf 'SPOOL_ROOT=/tmp/other\0' >>"$S/24/environ"
+sproc 25 SPOOL_AGENT_ID=c-325 sleep "$C"; sproc 26 SPOOL_AGENT_ID=c-326 sleep -; sproc 27 SPOOL_AGENT_ID=c-327 - /usr/bin/sleep; sproc 28 X=1 claude "$C"
+sp() { on "$1" LANE_PROC_ROOT="$S" LANE_PANE_PIDS_CMD=true "${@:2}" 2>/dev/null; }
+s="$(sp spl_lane_procs_here)"
+[[ "$s" == '["c-324","c-325","c-326","c-327"]' ]] && pass "2c a sleep or a shell named claude is no agent; another SPOOL_ROOT, a comm alone, an unread exe or comm hide none" || fail "2c procs: $s"
+s="$(sp spl_lane_idless_here)"
+[[ "$s" == '[{"name":"claude","vendor":"claude","window":false}]' ]] && pass "2c the same for the agents with no id" || fail "2c idless: $s"
+printf '#!/usr/bin/env bash\n[[ "$2" != readlink ]] || echo /usr/bin/sleep\n' >"$T/bin/hop"; chmod +x "$T/bin/hop"
+s="$(sp spl_lane_procs_here SPOOL_OWNER_HOP=force SPOOL_OWNER_HOP_CMD="$T/bin/hop")"
+[[ "$s" == '["c-324","c-325","c-327"]' ]] && pass "2c an exe only its owner can read is read through the owner" || fail "2c hop: $s"
 
 # 3. the union
 doc="$(on do_spl_live_agents LIVE_AGENTS_FORMAT=json 2>/dev/null)"; rc=$?

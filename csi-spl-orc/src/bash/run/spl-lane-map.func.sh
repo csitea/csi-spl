@@ -738,8 +738,21 @@ _lane_proc_libs() {
   declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
 }
 
+# 0 when PID, named like a vendor CLI, runs a plain tool: a test's stand-in,
+# `exec -a claude sleep 600` (SPL-10141). Its program file (exe) is the proof, not
+# its variables: a real agent with another SPOOL_ROOT stays listed, and a CLI a
+# shell starts is a process of its own. comm, which every user may read, keeps
+# the owner's sudo to the suspects. Either one unread: no stand-in, it counts.
+_lane_standin() {  # ROOT PID
+  local c="" x
+  { read -r c <"$1/$2/comm"; } 2>/dev/null
+  case "$c" in sleep | sh | bash | dash) ;; *) return 1 ;; esac
+  x="$(readlink "$1/$2/exe" 2>/dev/null)" || x="$(spool_proc_as_owner "$1" "$2" readlink "$1/$2/exe")"
+  case "${x##*/}" in sleep | sh | bash | dash) ;; *) return 1 ;; esac
+}
+
 # "<pid> <cli> <its --name, - for none>" of each running vendor CLI process
-# under ROOT; 1 when the process table cannot be read.
+# under ROOT, no stand-in; 1 when the process table cannot be read.
 _lane_vendor_procs() {  # ROOT
   local f pid b i name seen=0
   local -a argv=()
@@ -751,7 +764,7 @@ _lane_vendor_procs() {  # ROOT
     b="${argv[0]:-}"; b="${b##*/}"
     case "$b" in node|nodejs|bun|deno|python|python[0-9]*) b="${argv[1]:-}"; b="${b##*/}" ;; esac
     b="${b// /-}"
-    [[ -n "$b" && " $LANE_VENDOR_CLIS " == *" $b "* ]] || continue
+    [[ -n "$b" && " $LANE_VENDOR_CLIS " == *" $b "* ]] && ! _lane_standin "$1" "$pid" || continue
     name=""
     for (( i = 1; i + 1 < ${#argv[@]}; i++ )); do
       [[ "${argv[i]}" == --name ]] && { name="${argv[i + 1]//[^A-Za-z0-9@._-]/-}"; break; }

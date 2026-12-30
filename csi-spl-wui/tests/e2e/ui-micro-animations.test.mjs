@@ -265,10 +265,12 @@ async function openNewIssue(p, phone, title) {
   await p.click('[data-test=issues-new]')
   if (phone) {
     await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-detail-title]', title)
     await p.click('[data-test=issues-create]')
   } else {
     await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-newrow-title]', title)
     await p.keyboard.press('Enter')
     const key = await p.waitForFunction((want) => {

@@ -80,6 +80,7 @@ async function openIssues(p, base, mode) {
 async function createIssue(p, title) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 8000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', title)
   await p.keyboard.press('Enter')
   const key = await p.waitForFunction((want) => {

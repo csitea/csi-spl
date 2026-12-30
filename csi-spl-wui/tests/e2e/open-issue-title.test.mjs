@@ -96,6 +96,7 @@ async function openNew(p, title) {
   await p.click('[data-test=issues-new]')
   const box = p.phone ? FIELD : '[data-test=issues-newrow-title]'
   await p.waitForSelector(box, { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type(box, title)
   let key
   if (p.phone) {

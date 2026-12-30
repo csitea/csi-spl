@@ -17,16 +17,17 @@ const { useIssueDetailForm } = await importTsStubbed('src/composables/useIssueDe
 function openForm() {
   const sent = []
   const pokes = []
+  const asked = []
   const f = vue.effectScope().run(() => useIssueDetailForm({
     api: { createIssue: async (body) => { sent.push(body); return { issue: { key: 'SPL-2', ...body } } } },
     phone: vue.computed(() => false), detail: vue.ref(null), creating: vue.ref(true), busy: vue.ref(false),
     saveError: vue.ref(''), saveReason: vue.ref(''), epics: vue.ref([]), epicF: vue.computed(() => ''),
     defaultDiscussion: vue.ref('d1'), failKey: String, save: async () => {}, hold: () => {}, created: () => {},
-    poke: (p) => pokes.push(p), openIssueKey: async () => {},
+    poke: (p) => pokes.push(p), openIssueKey: async () => {}, askWhy: () => asked.push(1),
   }))
   f.resetDraft()
   f.draft.title = 'T'
-  return { ...f, sent, pokes }
+  return { ...f, sent, pokes, asked }
 }
 const attrsOf = (body) => Object.fromEntries(Object.entries(body).filter(([k]) => k.startsWith('attr_')))
 
@@ -59,8 +60,18 @@ describe('the new-issue form: one input per attribute (SPL-9355)', () => {
   it('a mention in a field is in the text that notifies', async () => {
     const f = openForm()
     f.draft.description = 'Text'
-    Object.assign(f.draft.attrs || {}, { attr_acceptance: 'ask @c-002@box-a' })
+    Object.assign(f.draft.attrs || {}, { attr_context: 'why', attr_acceptance: 'ask @c-002@box-a' })
     await f.createIssue()
-    assert.equal(f.pokes[0].text, 'T\nText\nask @c-002@box-a')
+    assert.equal(f.pokes[0].text, 'T\nText\nwhy\nask @c-002@box-a')
+  })
+  it('an issue with no Why is not sent, its input is asked for; an epic needs none', async () => {
+    const f = openForm()
+    f.draft.attrs.attr_context = ' \n'
+    await f.createIssue()
+    assert.deepEqual([f.canCreate.value, f.sent.length, f.asked.length], [false, 0, 1])
+    f.draft.kind = 'epic'
+    assert.equal(f.canCreate.value, true)
+    await f.createIssue()
+    assert.equal(f.sent.length, 1)
   })
 })

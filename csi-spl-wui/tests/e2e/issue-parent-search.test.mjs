@@ -43,6 +43,7 @@ const GREEK = 'ΑΣΤΕΡΙ Παρατηρητήριο'
 async function createDesktop(p, title, kindClicks) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   for (let i = 0; i < kindClicks; i++) await p.click('[data-test=issues-newrow] [data-test=issues-kind]')
   await p.type('[data-test=issues-newrow-title]', title)
   await p.keyboard.press('Enter')
@@ -51,6 +52,7 @@ async function createDesktop(p, title, kindClicks) {
 async function createPhone(p, title, kindClicks) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   for (let i = 0; i < kindClicks; i++) await p.click('[data-test=issues-kind]')
   await p.type('[data-test=issues-detail-title]', title)
   await p.click('[data-test=issues-create]')

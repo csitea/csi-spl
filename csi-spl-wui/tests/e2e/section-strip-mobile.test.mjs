@@ -331,6 +331,7 @@ try {
     await p.waitForSelector('[data-test=issues-new]', { visible: true })
     await p.click('[data-test=issues-new]')
     await p.waitForSelector('[data-test=issues-detail-title]', { visible: true })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-detail-title]', 'Section strip check')
     await p.click('[data-test=issues-create]')
     await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 10000 }).catch(() => null)

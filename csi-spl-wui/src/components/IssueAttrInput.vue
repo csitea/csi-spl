@@ -2,10 +2,10 @@
      of a new issue, named as on the open issue (IssueFields); there, `labelledby`
      is the id of the name already shown, and the input takes the focus. The type
      is a pick, the hub takes three words; the others are text with the @ picker,
-     as the description. -->
+     as the description. `required` marks the label and the input. -->
 <template>
   <div class="issue-attr mention-anchor" :class="{ 'issue-attr--open': labelledby }">
-    <label v-if="!labelledby" :for="id">{{ t(`issues.field_${field}`) }}</label>
+    <label v-if="!labelledby" :for="id" :class="{ 'issue-attr__req': required }">{{ t(`issues.field_${field}`) }}</label>
     <select v-if="field === 'attr_type'" :id="id" ref="area" :data-test="testId" :aria-labelledby="labelledby" :value="modelValue" @keydown.stop @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)">
       <option value="">{{ t('issues.field_unset') }}</option>
       <option v-for="v in ISSUE_TYPES" :key="v" :value="v">{{ v }}</option>
@@ -17,6 +17,7 @@
         v-model="text"
         :data-test="testId"
         :aria-labelledby="labelledby"
+        :required="required"
         rows="2"
         dir="auto"
         @input="emit('update:modelValue', mp.encode(text)); mp.sync()"
@@ -36,7 +37,7 @@ import { useMentionPicker } from '~/composables/useMentionPicker'
 import { ISSUE_TYPES } from '~/utils/issue-attrs'
 import type { IssueField } from '~/utils/issues.mjs'
 
-const props = defineProps<{ field: IssueField, modelValue: string, labelledby?: string }>()
+const props = defineProps<{ field: IssueField, modelValue: string, labelledby?: string, required?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string], submit: [] }>()
 const { t } = useI18n({ useScope: 'global' })
 const { onKeydown: onSubmitKey } = useSubmitKey()
@@ -52,6 +53,7 @@ onMounted(() => { if (props.labelledby) area.value?.focus() })
 <style scoped>
 .issue-attr { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .issue-attr label { font-size: 0.8125rem; color: var(--color-muted); }
+.issue-attr__req::after { content: ' *'; color: var(--color-danger); }
 .issue-attr textarea, .issue-attr select {
   width: 100%;
   min-width: 0;

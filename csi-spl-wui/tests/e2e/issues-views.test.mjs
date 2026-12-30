@@ -73,6 +73,7 @@ try {
   async function createRow(title, status) {
     await p.click('[data-test=issues-new]')
     await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-newrow-title]', title)
     await p.keyboard.press('Enter')
     const key = await p.waitForFunction((want) => {
@@ -144,6 +145,7 @@ try {
   /* V4: a group's + */
   await p.click('[data-test=issues-group][data-status="onhold"] [data-test=issues-group-add]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   const draftStatus = await p.$eval('[data-test=issues-newrow-status]', (el) => el.getAttribute('data-status'))
   await p.type('[data-test=issues-newrow-title]', 'Waiting on purpose')
   await p.keyboard.press('Enter')
@@ -218,6 +220,7 @@ try {
     const addEpicRow = async (title) => {
       await ap.click('[data-test=issues-new]')
       await ap.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+      await ap.type('[data-test=issues-new-attr_context]', 'why')
       await ap.type('[data-test=issues-newrow-title]', title)
       await ap.keyboard.press('Enter')
       return ap.waitForFunction((want) => {
@@ -316,6 +319,7 @@ try {
     const addMobile = async (title) => {
       await mp.click('[data-test=issues-new]')
       await mp.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+      await mp.type('[data-test=issues-new-attr_context]', 'why')
       await mp.type('[data-test=issues-detail-title]', title)
       await mp.click('[data-test=issues-create]')
       await mp.waitForSelector('[data-test=issues-detail-back]', { visible: true, timeout: 5000 })

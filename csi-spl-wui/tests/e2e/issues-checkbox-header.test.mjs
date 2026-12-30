@@ -67,6 +67,7 @@ try {
   /* the mock tenant's issues live in the page: make one the phone way */
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-detail-title]', 'Square checkbox card')
   await p.click('[data-test=issues-create]')
   await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 5000 })
@@ -121,6 +122,7 @@ try {
   await openIssues(p, desk)
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', 'Desktop row box')
   await p.keyboard.press('Enter')
   await p.waitForSelector('[data-test=issues-row] input.issues-check', { visible: true, timeout: 5000 })

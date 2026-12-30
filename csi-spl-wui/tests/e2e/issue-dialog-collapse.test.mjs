@@ -52,6 +52,7 @@ async function gotoIssues(p, base, vp) {
 async function newIssue(p, title) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', title)
   await p.keyboard.press('Enter')
   return p.waitForFunction((want) => {
@@ -186,6 +187,7 @@ async function phoneCase(browser, base, shot) {
   await gotoIssues(p, base, vp)
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-detail-title]', 'phone')
   await p.click('[data-test=issues-create]')
   await wait(p, () => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''))

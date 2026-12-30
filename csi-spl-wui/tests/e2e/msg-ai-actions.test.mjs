@@ -383,6 +383,7 @@ try {
   await sleep(400)
   await v.click('[data-test=issues-new]')
   await v.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 8000 })
+  await v.type('[data-test=issues-new-attr_context]', 'why')
   await v.type('[data-test=issues-newrow-title]', 'AI actions on a comment')
   await v.keyboard.press('Enter')
   const key = await v.waitForFunction(() => {

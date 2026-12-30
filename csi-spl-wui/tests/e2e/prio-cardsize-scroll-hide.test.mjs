@@ -154,6 +154,7 @@ async function createIssue(p) {
   await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-detail-title]', 'Card size on a phone')
   await p.click('[data-test=issues-create]')
   await p.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 5000 })

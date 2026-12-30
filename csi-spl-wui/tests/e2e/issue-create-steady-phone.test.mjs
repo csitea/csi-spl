@@ -69,6 +69,7 @@ async function newIssueForm(browser, base, { width, theme, title, onBlock }) {
   await applyViewport(p, vp)
   await (await p.waitForSelector('[data-test=issues-new]', { visible: true, timeout: NAV_TIMEOUT })).tap()
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-detail-title]', title)
   return { p, errors }
 }

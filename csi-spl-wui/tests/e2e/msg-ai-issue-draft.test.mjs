@@ -133,6 +133,7 @@ try {
   const before = await p.evaluate(rowsTitled, TITLE).catch(() => ['?'])
   ok('nothing is created before Create', before.length === 0, before)
 
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.click('[data-test=issues-newrow] [data-test=issues-create]')
   const created = await until(p, (t) => [...document.querySelectorAll('[data-test=issues-row]')].some((r) => r.querySelector('.issues-title')?.textContent.trim() === t), TITLE, 10000)
   const keys = await p.evaluate(rowsTitled, TITLE).catch(() => [])

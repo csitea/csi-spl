@@ -54,6 +54,7 @@ async function gotoIssues(p, base, vp) {
 async function openNewIssue(p, title) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', title)
   await p.keyboard.press('Enter')
   const key = await p.waitForFunction((want) => {
@@ -214,6 +215,7 @@ async function phoneCase(browser, base) {
   const { p } = await openPage(browser, base, vp, 'light')
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-detail-title]', 'phone')
   await p.click('[data-test=issues-create]')
   if (!(await counts(p, 0))) { ok('14 390: the section is there', false); await p.close(); return }

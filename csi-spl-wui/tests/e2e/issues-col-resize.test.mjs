@@ -88,6 +88,7 @@ try {
   for (const title of ['A short one', 'A much longer issue title that needs a lot of room on the sheet to be read in full']) {
     await p.click('[data-test=issues-new]')
     await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+    await p.type('[data-test=issues-new-attr_context]', 'why')
     await p.type('[data-test=issues-newrow-title]', title)
     await p.keyboard.press('Enter')
     await p.waitForFunction((want) => [...document.querySelectorAll('[data-test=issues-row] .issues-title')].some((x) => x.textContent.trim() === want), { timeout: 5000 }, title)
@@ -163,6 +164,7 @@ try {
     if (!has) {
       await p.click('[data-test=issues-new]')
       await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+      await p.type('[data-test=issues-new-attr_context]', 'why')
       await p.type('[data-test=issues-newrow-title]', title)
       await p.keyboard.press('Enter')
       await sleep(300)

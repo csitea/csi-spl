@@ -91,6 +91,7 @@ async function topic(browser, base, width, ids) {
 async function issue(browser, base, at, want) {
   const p = await open(browser, `${base}/issues`, at)
   await (await has(p, '[data-test=issues-new]')).click()
+  await (await has(p, '[data-test=issues-new-attr_context]')).type('why')
   await (await has(p, '[data-test=issues-newrow-title]')).type('kind-archived issue')
   await p.keyboard.press('Enter')
   await has(p, 'tr.issues-row[data-key="SPL-2"]')

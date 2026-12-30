@@ -37,6 +37,7 @@ async function launch() {
 async function newIssue(p, title) {
   await p.click('[data-test=issues-new]')
   await p.waitForSelector('[data-test=issues-newrow-title]', { visible: true, timeout: 5000 })
+  await p.type('[data-test=issues-new-attr_context]', 'why')
   await p.type('[data-test=issues-newrow-title]', title)
   await p.keyboard.press('Enter')
   return p.waitForFunction((want) => {
@@ -260,6 +261,7 @@ try {
   for (const title of ['Swipe me left', 'Swipe me right']) {
     await ph.click('[data-test=issues-new]')
     await ph.waitForSelector('[data-test=issues-detail-title]', { visible: true, timeout: 5000 })
+    await ph.type('[data-test=issues-new-attr_context]', 'why')
     await ph.type('[data-test=issues-detail-title]', title)
     await ph.click('[data-test=issues-create]')
     await ph.waitForFunction(() => /^SPL-\d+$/.test(document.querySelector('[data-test=issues-detail-key]')?.textContent.trim() || ''), { timeout: 5000 })

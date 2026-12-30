@@ -9,6 +9,8 @@
 //   AC5 a long box name gives way, its agent id does not.
 // Also: the crowded card (typed-by, seat, edited), Hebrew (right to left) and
 // text at 200 %, where the recipient wraps under the sender with its arrow.
+// No expectation depends on a font's width: whether two ids fit side by side is
+// computed from what the page measures; one row surely fits, one surely does not.
 //
 // Run: BASE_URL=<generated bundle> pnpm run test:e2e phone-card-header
 //      SHOTS=<dir> also keeps the screenshots
@@ -21,11 +23,16 @@ const NAV_TIMEOUT = Number(process.env.NAV_TIMEOUT ?? 60000)
 const SHOTS = process.env.SHOTS || ''
 const TOPIC = '/t/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const LONG = 'e0860001-0000-4000-8000-000000000001'
+const WIDE = LONG.slice(0, -1) + 3
+/* longer than the header at any font, so it is always the part that gives way */
+const BOX = 'box-desk-with-a-name-that-is-longer-than-the-whole-header-of-a-card'
 const row = (n, more) => ({ v: 1, msg_id: LONG.slice(0, -1) + n, task_id: `e0860002-0000-4000-8000-00000000000${n}`,
   ts: `2026-09-18T10:1${n}:00Z`, kind: 'note', body: 'a long box name', files: [], channel: 'lobby', parent_task_id: null, ...more })
 const EXTRA = [
-  row(1, { from: 'CLE-07', from_box: 'box-desk-long-name', to: 'CLE-77804', to_box: 'box-desk-long-name' }),
+  row(1, { from: 'CLE-07', from_box: BOX, to: 'CLE-77804', to_box: BOX }),
   row(2, { from: 'HUM-1', from_box: 'box-wui', via: 'CLE-07', to: 'CLE-11', to_box: 'box-desk', responsible: 'CLE-11@box-desk', edited_at: '2026-09-18T10:20:00Z' }),
+  /* at 200 % each id fits the line (under its 70vw cap), the two together never do */
+  row(3, { from: 'CLE-70000001', from_box: BOX, to: 'CLE-70000002', to_box: BOX }),
 ]
 
 const results = []
@@ -43,7 +50,7 @@ const cardsOf = (p) => p.evaluate(() => [...document.querySelectorAll('article.m
     const at = el.querySelector('.msg-author__box')
     return { text: el.textContent, at: box(el), id: box(id), box: box(at), idCut: cut(id || el), boxCut: cut(at) }
   })
-  return { id: c.dataset.msgId, card: box(c), names, arrow: box(c.querySelector('.msg-to-arrow')), time: box(c.querySelector('.msg-time')),
+  return { id: c.dataset.msgId, card: box(c), room: box(c.querySelector('.msg-meta')).w, names, arrow: box(c.querySelector('.msg-to-arrow')), time: box(c.querySelector('.msg-time')),
     emoji: box(c.querySelector('[data-testid=msg-emoji-btn]')), menu: box(c.querySelector('[data-testid=msg-menu-btn]')),
     count: c.querySelector('[data-test=topic-replies]:not([data-zero])')?.textContent.trim() }
 }))
@@ -73,6 +80,17 @@ function judge(tag, cards) {
   ok(`${tag} the header stays inside the card`, !bad(inside).length, bad(inside))
 }
 
+/** The recipient stands beside the sender when both whole ids fit the line, else under it; `sure`: the form this row must have. */
+function placed(tag, c, sure) {
+  const [from, to] = c.names
+  const gap = Math.max(to.at.l - c.arrow.r, c.arrow.l - to.at.r) /* the same in both forms, mirrored in Hebrew */
+  const need = from.id.w + 2 + c.arrow.w + gap + to.id.w /* 2: the 4 px gap less the arrow's -2 px margin */
+  const under = need > c.room
+  const isUnder = to.at.t >= from.at.b - 0.5
+  ok(`${tag} the recipient is ${under ? 'under' : 'beside'} the sender, the arrow with it`,
+    isUnder === under && (sure === undefined || under === sure) && c.arrow.t < to.at.b && c.arrow.b > to.at.t, { need, sure, ...c })
+}
+
 const server = await startServer()
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: CHROME_LAUNCH_ARGS })
 try {
@@ -86,12 +104,9 @@ try {
       if (long) {
         const [from, to] = long.names
         ok(`${tag} AC5 a long box name gives way, small, right after its whole agent id`,
-          from.boxCut && !from.idCut && !to.idCut && from.box?.l >= from.id?.r - 0.5 && from.text === 'CLE-07@box-desk-long-name', long)
-        const wrapped = to.at.t >= from.at.b - 0.5
-        /* at 200 % both ids just fit beside each other at 390, not at 360 */
-        const under = Boolean(scale) && vp.width === 360
-        ok(`${tag} the recipient is ${under ? 'under' : 'beside'} the sender, the arrow with it`,
-          wrapped === under && long.arrow.t < to.at.b && long.arrow.b > to.at.t, long)
+          from.boxCut && !from.idCut && !to.idCut && from.box?.l >= from.id?.r - 0.5 && from.text === `CLE-07@${BOX}`, long)
+        placed(`${tag} short ids:`, long, scale ? undefined : false)
+        placed(`${tag} long ids:`, cards.find((c) => c.id === WIDE), scale ? true : undefined)
       }
       if (name === 'lobby') console.log(`  INFO ${tag}: ${cards.filter((c) => c.card.b > 0 && c.card.t < vp.height).length} cards on screen`)
       if (name === 'topic') ok(`${tag} AC4 a task card shows the arrow and the recipient`, cards.some((c) => c.arrow && c.names.length === 2), cards)

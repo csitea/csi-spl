@@ -140,7 +140,7 @@ standards](csi-spl-doc/doc/md/developer-guide.md#ws-doc-5396f07f-c552-4cc4-a2e1-
   version with `do_release_version`: a `v<X.Y.Z>` git tag, one odometer step
   past the highest tag, claimed by pushing it (the remote is the lock). The hub
   image tag, `/version` and the WUI footer + `build.json` all show it.
-  `.version` = cnf `hub.image.tag` is only the FLOOR: raise it (all 9 files,
+  `.version` = cnf `hub.image.tag` is only the FLOOR: raise it (all 10 files,
   still 0-9 digits) only for a deliberate jump such as 2.0.0. What is live:
   `git ls-remote --tags origin 'v*'`.
 - Commits: `Yordan Georgiev <yordan.georgiev@csitea.net>`, as author and

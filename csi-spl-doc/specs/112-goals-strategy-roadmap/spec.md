@@ -589,7 +589,7 @@ epic only once on the calendar in 13.6) are restated by `L13` and `L14`.
      - `milestone_id uuid NULL`
      - **One-time backfill of existing epic `deadline` rows** (2 rows measured across prd on `2026-11-25T02:24Z`):
        `UPDATE issues SET end_date = (deadline AT TIME ZONE 'UTC')::date, deadline = NULL WHERE kind IN ('epic', 'feature') AND deadline IS NOT NULL;`
-     - Constraints:
+     - Constraints (rdb `0451` adds its four `NOT VALID`: no old row is scanned under the table lock, every new row is checked):
        - `CONSTRAINT issues_date_range_check CHECK (start_date IS NULL OR end_date IS NULL OR end_date >= start_date)`
        - `CONSTRAINT issues_epic_dates_check CHECK ((start_date IS NULL AND end_date IS NULL) OR kind IN ('epic', 'feature'))`
        - `CONSTRAINT issues_epic_no_deadline_check CHECK (deadline IS NULL OR kind = 'issue')` — **epics and features have ONE due/end date (`end_date`), never a second `deadline`**, eliminating duplicate calendar markers and `next_due` ambiguity; level-2/3 issues keep timed `deadline` (`0047_issues.sql:61`).

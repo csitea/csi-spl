@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -117,5 +119,97 @@ func TestMilestonesAndEpicDates0451(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestMilestones0451NotValid: the four rules on issues are NOT VALID (no old
+// row is scanned while the table is locked), and a wrong new row is still
+// refused by each; with the rule dropped the same INSERT passes.
+func TestMilestones0451NotValid(t *testing.T) {
+	pg := rlsStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := newTenant(t, pg)
+	epic := testEpic(t, pg, a, now)
+	iss, err := pg.CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: a, Title: "child", TaskID: uuid4(), CreatedBy: "HUM-1", Parent: epic}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ms string
+	if err := pg.inTenant(ctx, a, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, msInsert+` RETURNING milestone_id::text`, a, "m").Scan(&ms)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A new row: a copy of issue $1 under a free number and thread, with the
+	// fields of $2.
+	const insert = `INSERT INTO issues SELECT (jsonb_populate_record(i, jsonb_build_object('number', 900001, 'task_id', gen_random_uuid()) || $2::jsonb)).* FROM issues i WHERE number = $1`
+	for _, c := range []struct {
+		rule, fields string
+		from         int
+	}{
+		{"issues_date_range_check", `{"start_date": "2027-02-02", "end_date": "2027-02-01"}`, epic},
+		{"issues_epic_dates_check", `{"start_date": "2027-02-01"}`, iss.Number},
+		{"issues_milestone_epic_check", `{"milestone_id": "` + ms + `"}`, iss.Number},
+		{"issues_milestone_fkey", `{"milestone_id": "` + uuid4() + `"}`, epic},
+	} {
+		var valid bool
+		if err := pg.pool.QueryRow(ctx, `SELECT convalidated FROM pg_constraint
+			WHERE conrelid = 'issues'::regclass AND conname = $1`, c.rule).Scan(&valid); err != nil {
+			t.Fatalf("%s: %v", c.rule, err)
+		}
+		if valid {
+			t.Errorf("%s is validated: adding it scanned every old row under the table lock", c.rule)
+		}
+		if got := msTry(t, pg, a, "", insert, c.from, c.fields); got != c.rule {
+			t.Errorf("new row %s: refused by %q, want %s", c.fields, got, c.rule)
+		}
+		if got := msTry(t, pg, a, `ALTER TABLE issues DROP CONSTRAINT `+c.rule, insert, c.from, c.fields); got != "" {
+			t.Errorf("control is void: without %s, new row %s is still refused by %s", c.rule, c.fields, got)
+		}
+	}
+}
+
+// msSchema lists what 0451 builds: the columns, constraints, indexes,
+// policies, row security and grants of milestones and issues.
+const msSchema = `WITH r AS (SELECT oid, relname, relrowsecurity, relforcerowsecurity, relacl FROM pg_class
+	WHERE oid IN ('milestones'::regclass, 'issues'::regclass))
+SELECT string_agg(line, E'\n' ORDER BY line) FROM (
+	SELECT concat_ws(' ', 'table', relname, relrowsecurity, relforcerowsecurity, relacl) AS line FROM r
+	UNION ALL SELECT concat_ws(' ', 'column', relname, attnum, attname, format_type(atttypid, atttypmod), attnotnull,
+		(SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = attrelid AND adnum = attnum))
+		FROM pg_attribute JOIN r ON r.oid = attrelid WHERE attnum > 0 AND NOT attisdropped
+	UNION ALL SELECT concat_ws(' ', 'constraint', relname, conname, pg_get_constraintdef(c.oid)) FROM pg_constraint c JOIN r ON r.oid = conrelid
+	UNION ALL SELECT pg_get_indexdef(indexrelid) FROM pg_index JOIN r ON r.oid = indrelid
+	UNION ALL SELECT concat_ws(' ', 'policy', relname, polname, polcmd, polpermissive, polroles::text,
+		pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) FROM pg_policy JOIN r ON r.oid = polrelid
+) s`
+
+// TestMilestones0451AppliesTwice: the file run again by hand gives no error
+// and leaves the schema as the first run did.
+func TestMilestones0451AppliesTwice(t *testing.T) {
+	pg := rlsStore(t)
+	ctx := context.Background()
+	sql, err := os.ReadFile(filepath.Join(sqlDir(t), "0451_milestones_and_epic_dates.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pg.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var once, twice string
+	if err := tx.QueryRow(ctx, msSchema).Scan(&once); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(sql)); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if err := tx.QueryRow(ctx, msSchema).Scan(&twice); err != nil {
+		t.Fatal(err)
+	}
+	if once != twice {
+		t.Errorf("the second run changed the schema\nonce:\n%s\ntwice:\n%s", once, twice)
 	}
 }

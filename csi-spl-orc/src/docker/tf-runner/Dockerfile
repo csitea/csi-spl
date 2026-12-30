@@ -206,9 +206,6 @@ RUN echo 'export PATH=$PATH:$HOME/.local/bin/' >> $HOME/.bashrc
 ENV PATH="${PATH}:/home/${APPUSR}/.local/bin/"
 # STOP  ::: install-poetry
 
-#install anbible plugin
-RUN ansible-galaxy collection install cloud.terraform
-
 
 # Derive ORG and APP from ORG_APP at runtime
 RUN echo "export ORG_APP=$ORG_APP" >> $DOCKER_HOME/.bashrc && \

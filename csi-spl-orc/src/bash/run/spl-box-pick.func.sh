@@ -306,7 +306,7 @@ spl_box_pick_run() {  # DIR
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
   gate="$(spl_box_gate_line_from_rows "$cnf" "$rows" "$LANE_BOX_ROW_ID" "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows" "$stats")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" --argjson g "$gate" '. + {own: $o, held: $h, agents_unk: $u, gate: $g}' <<<"$lcap")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows" "$stats")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_own "$stats" "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" --argjson g "$gate" '. + {own: $o, held: $h, agents_unk: $u, gate: $g}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_kept "$1" spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_kept "$1" spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
@@ -411,17 +411,26 @@ spl_box_pick_held() {
 # ceiling, SPOOL_AGENT_CEILING (40), each held only by its own count (SPL-9352):
 # the boxes BOX_PICK_FULL names (the placer's live window count of its own box)
 # and, for every box but this one (LANE_BOX), its latest sample's agents_live.
-# A box BOX_PICK_OWN_RUNS names starts its rows itself (SPL-9989): left out too.
 # Held like a full disk: review seats and the degraded fallback included. A
 # reason already in HELD stays.
 spl_box_pick_full() {
-  jq -c --argjson h "${2:-{\}}" --arg full "${BOX_PICK_FULL:-}" --arg own "${BOX_PICK_OWN_RUNS:-}" --arg here "${LANE_BOX:-}" --argjson ceil "${SPOOL_AGENT_CEILING:-40}" '
+  jq -c --argjson h "${2:-{\}}" --arg full "${BOX_PICK_FULL:-}" --arg here "${LANE_BOX:-}" --argjson ceil "${SPOOL_AGENT_CEILING:-40}" '
     [$full | splits("[ ,]+") | select(length > 0)] as $f
     | [.rows | group_by(.box)[] | max_by(.at)
-      | .box as $b | if ($own | [splits("[ ,]+")] | index([$b])) then {key: $b, value: "OWN RUN takes its rows itself"}
-        elif ($f | index([$b])) then {key: $b, value: "WINDOWS at the ceiling \($ceil) on this box"}
+      | .box as $b | if ($f | index([$b])) then {key: $b, value: "WINDOWS at the ceiling \($ceil) on this box"}
         elif .box != $here and (.agents_live // 0) >= $ceil then {key: .box, value: "AGENTS \(.agents_live) >= the ceiling \($ceil)"}
         else empty end]
+    | from_entries + ($h | with_entries(select(.value != null)))' <<<"$1"
+}
+
+# spl_box_pick_own STATS HELD -> HELD plus the boxes BOX_PICK_OWN_RUNS names:
+# each starts its rows itself (SPL-9989), so the holder's pick leaves it out.
+# Last of all: a reason that keeps the box's own run from starting a lane stays
+# to be read (SPL-10080; before, the ceiling and the throttle were hidden).
+spl_box_pick_own() {
+  jq -c --argjson h "$2" --arg own "${BOX_PICK_OWN_RUNS:-}" '
+    [$own | splits("[ ,]+") | select(length > 0)] as $o
+    | [.rows[].box | select(. as $b | $o | index([$b])) | {key: ., value: "OWN RUN takes its rows itself"}]
     | from_entries + ($h | with_entries(select(.value != null)))' <<<"$1"
 }
 

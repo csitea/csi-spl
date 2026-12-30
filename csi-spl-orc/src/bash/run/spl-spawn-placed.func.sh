@@ -22,11 +22,23 @@ do_spl_spawn_placed() {
   spl_spawn_q_init || return 1
   by="$(spl_asks_by)" || return 1
   id="$(spl_spawn_q_resolve)" || return 1
-  spl_spawn_placed_close "$id" "$by" "$as"
+  spl_spawn_placed_close "$id" "$by" "$as" || return
+  spl_spawn_placed_record "$REPLY" "$as"
+}
+
+# SPL-10219: a review seat placed by hand gets the placer's record of a claude
+# seat on a claude author too (spl_spawn_place_review_fallthrough). Never fails.
+spl_spawn_placed_record() {  # PLACEMENT AS
+  local place="$1" brief pin
+  [[ "$place" == *:* && "$2" == c-* ]] || return 0
+  declare -F spl_spawn_place_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
+  brief="$(spl_spawn_place_brief "${place#*:}")"
+  spl_spawn_place_pin_r "${place#*:}"; pin="$REPLY"
+  spl_spawn_place_review_fallthrough "$brief" claude "" "$2" "${place#*:}" "$pin" || :
 }
 
 # done "placed: AS" on the hub, the sender told, the inbox file archived; an
-# R7 seat's issue gets AS as its reviewer (SPL-7202, below).
+# R7 seat's issue gets AS as its reviewer (SPL-7202, below). REPLY: its placement.
 spl_spawn_placed_close() {  # ID BY AS
   local row rc=0
   row="$(spl_spawn_q_op "done" "$1" "$2" "placed: $3")" || rc=$?
@@ -35,6 +47,7 @@ spl_spawn_placed_close() {  # ID BY AS
   spl_asks_archive_msg "$1"
   spl_spawn_reviewer_set "$1" "$(jq -r '.placement // ""' <<<"$row")" "$3"  # SPL-7202: an R7 seat's agent
   do_log "OK ask ${1:0:8} placed: $3"
+  REPLY="$(jq -r '.placement // ""' <<<"$row")"
 }
 
 # SPL-7202 (spec 039 section Reviewer; owner HUM-10, owner topic 283e1d2c,

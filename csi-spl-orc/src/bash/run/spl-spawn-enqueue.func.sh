@@ -459,6 +459,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_header "$brief" || return 1  # spec 193 O3
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_review_line "$place" "$brief" || return 1  # SPL-8443
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_author_summary "$place" "$brief" || return 1  # spec 208 part 9
+    [[ -z "$brief" ]] || { place="$(spl_spawn_q_enqueue_cross "$place" "$brief")" || return 1; }  # SPL-10219
     local closed; closed="$([[ -z "$brief" ]] || li_brief_epic_closed "$brief")"
     [[ "$closed" != *$'\t'auto-closed ]] || { spl_spawn_q_enqueue_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}"; closed=""; }
     [[ -z "$closed" ]] || { do_log "FATAL ask not queued: $closed" >&2; return 1; }
@@ -487,6 +488,27 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
   fi
   do_log "OK ask ${id:0:8} queued ($class${flag:+, $flag}): position $(jq -r '.position // 0' <<<"$row") of $(jq -r '.queue_len // 0' <<<"$row")${place:+, placement $place}" >&2
   printf '%s\n' "$row"
+}
+
+# SPL-10219: the placement a review seat queues as, on stdout. PLACE as it is,
+# unless its vendor wrote the change (spl_spawn_place_review_same): then the
+# first vendor of the review precedence that is in, one INFO line; every
+# vendor out: as it is, the placer judges again. An R7 seat whose brief names a
+# 40-hex sha to review but no author, neither an "Author:" line nor a lane id,
+# is refused.
+spl_spawn_q_enqueue_cross() {  # PLACE BRIEF
+  local v="${1%%:*}" slug="${1#*:}" to
+  if [[ "$slug" == *-reviewer ]] && grep -qE '\b[0-9a-f]{40}\b' "$2" && ! grep -qiE '^Author:' "$2" && [[ -z "$(spl_spawn_place_authors "$2")" ]]; then
+    do_log "FATAL ask not queued: R7 seat $1: brief $2 has no 'Author: <ID>@<box>' line, so its vendor cannot be checked against the author's (SPL-10219)" >&2
+    return 1
+  fi
+  if spl_spawn_place_review_any "$2" && spl_spawn_place_review_same "$2" "$v"; then
+    spl_spawn_place_pin_r "$slug"
+    to="$(spl_spawn_place_review_pick "$2" "" "$REPLY")" || to="$v"
+    [[ "$to" == "$v" ]] || do_log "INFO review seat $1: $v wrote the change, queued as $to, the next vendor of the review precedence (SPL-10219)" >&2
+    v="$to"
+  fi
+  printf '%s:%s\n' "$v" "$slug"
 }
 
 # spl_spawn_after_enqueue (spec 157 4.2), which writes SPAWN_AFTER into

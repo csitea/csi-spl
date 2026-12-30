@@ -2121,7 +2121,8 @@ jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" 
 #      the slug, the author and both outs
 #   2. a secret-class (Kind: orchestration) seat, grok held -> claude: a row,
 #      agy named as no step on secret-class work (the SPL-8884 case)
-#   CONTROL 3: the same claude author placed as claude, every step in -> no row
+#   CONTROL 3: the same claude author placed as claude, every step in: it goes
+#      to agy (SPL-10219; before, it launched as claude with no row) -> no row
 #   CONTROL 4: an agy author, grok held -> claude: no row (no claude author)
 # RED on origin/master a7aa33766e: 1 and 2 write no row (no record exists).
 FT42e="$T/pc/spool/dispatch/review-fallthrough.tsv"
@@ -2129,26 +2130,79 @@ printf '# Lane brief: the R7 reviewer of c-881\nKind: orchestration\nAuthor: c-8
 rm -f "$FT42e"
 p42c pr42c-c861-reviewer grok c-882 LAUNCH_HOLD_VENDORS="grok agy"
 [[ "$(st42c)" == "done placed: c-882@box-desk" && "$(lv42c)" == "grok agy claude" ]] &&
-  grep -qP "^[0-9T:-]+Z\tc-882@box-desk\tpr42c-c861-reviewer\tc-861\tagy out: the launcher's answer; grok out: the launcher's answer$" "$FT42e" 2>/dev/null &&
+  grep -qP "^[0-9T:-]+Z\tc-882@box-desk\tpr42c-c861-reviewer\tc-861\tagy out: the launcher's answer; grok out: the launcher's answer; allowed by HUM-10 e4e58645$" "$FT42e" 2>/dev/null &&
   grep -q "review seat c-882@box-desk (pr42c-c861-reviewer) launched as claude on its claude author c-861: every earlier step .*(SPL-8960)" <<<"$out" &&
   pass "42e.1 grok and agy held, claude on a claude author: the fall-through is recorded for review-go" ||
   fail "42e.1 placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
 rm -f "$FT42e"
 p42c pr42e-c881-reviewer grok c-883 LAUNCH_HOLD_VENDORS=grok
 [[ "$(st42c)" == "done placed: c-883@box-desk" && "$(lv42c)" == "grok claude" ]] &&
-  grep -qP "^[0-9T:-]+Z\tc-883@box-desk\tpr42e-c881-reviewer\tc-881\tagy is no step on secret-class work; grok out: the launcher's answer$" "$FT42e" 2>/dev/null &&
+  grep -qP "^[0-9T:-]+Z\tc-883@box-desk\tpr42e-c881-reviewer\tc-881\tagy is no step on secret-class work; grok out: the launcher's answer; allowed by HUM-10 e4e58645$" "$FT42e" 2>/dev/null &&
   pass "42e.2 a secret-class seat, grok held -> claude: recorded, agy named as no step on secret-class work" ||
   fail "42e.2 placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
 rm -f "$FT42e"
 p42c pr42c-c861-reviewer claude c-884
-[[ "$(st42c)" == "done placed: c-884@box-desk" && "$(lv42c)" == "claude" && ! -e "$FT42e" ]] &&
-  pass "42e.3 control: placed as claude with every earlier step in: no fall-through row" ||
+[[ "$(st42c)" == "done placed: c-884@box-desk" && "$(lv42c)" == "agy" && "$(jq -r .placement <<<"$(hubrow "$id42c")")" == agy:* && ! -e "$FT42e" ]] &&
+  pass "42e.3 control: placed as claude with every earlier step in: queued and launched as agy, no fall-through row" ||
   fail "42e.3 control: placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null)"
 p42c pr42c-a862-reviewer grok c-885 LAUNCH_HOLD_VENDORS=grok
 [[ "$(st42c)" == "done placed: c-885@box-desk" && "$(lv42c)" == "grok claude" && ! -e "$FT42e" ]] &&
   pass "42e.4 control: an agy author, grok held -> claude: no row (no claude author)" ||
   fail "42e.4 control: placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null)"
 jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"
+
+# 42f. SPL-10219: a review row placed as its author's own vendor.
+#   1. claude on a claude author, agy and grok held -> agy, grok, claude: a row
+#   2. the same, Kind: orchestration, grok held -> grok, claude: a row
+#   3. a vendor that changes after the enqueue: queued as claude (every earlier
+#      step out), agy back at the placement -> agy, no row
+#   4. the dispatch lease on another box: the row goes there as a note too
+#   5. placed by hand (do_spl_spawn_placed): the row, with the real seat id,
+#      when every box is at grok's and agy's weekly mark
+#   6. an R7 seat whose brief names a head but no author: refused, one FATAL line
+#   CONTROL 7: placed by hand with grok in -> no row
+# RED on origin/master 7e6173a549: 1-3 launch claude at once, no row; 4 no
+# note; 5 no row; 6 queued.
+rm -f "$FT42e"
+p42c pr42c-c861-reviewer claude c-831 LAUNCH_HOLD_VENDORS="grok agy"
+[[ "$(st42c)" == "done placed: c-831@box-desk" && "$(lv42c)" == "agy grok claude" ]] && grep -qP "\tc-831@box-desk\tpr42c-c861-reviewer\tc-861\t" "$FT42e" 2>/dev/null &&
+  pass "42f.1 placed as claude on a claude author, agy and grok out: claude after both, recorded" ||
+  fail "42f.1 placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
+rm -f "$FT42e"
+: >"$T/send.log"
+p42c pr42e-c881-reviewer claude c-832 LAUNCH_HOLD_VENDORS=grok SPAWN_SHARE_DISPATCH=c-002@box-far
+[[ "$(st42c)" == "done placed: c-832@box-desk" && "$(lv42c)" == "grok claude" ]] && grep -qP "\tc-832@box-desk\tpr42e-c881-reviewer\tc-881\tagy is no step" "$FT42e" 2>/dev/null &&
+  pass "42f.2 secret-class, grok out: grok, then claude, recorded" ||
+  fail "42f.2 placed: $(st42c) | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
+grep -q "c-002@box-far.*review-fallthrough: .*c-832@box-desk" <(tr '\n' ' ' <"$T/send.log") &&
+  pass "42f.4 the lease on another box: its holder gets the row as a note" || fail "42f.4 sends: $(sends)"
+rm -f "$FT42e"
+mkdir -p "$T/pc/spool/dispatch/wd/ctx1/g-874"; echo 'HIT S2 kind=limit You hit your weekly limit' >"$T/pc/spool/dispatch/wd/ctx1/g-874/out.s2"
+id42f=42f00003-0000-4000-8000-000000000003
+put "$id42f" c-002@box-desk dispatch-45c362c9-q "SPAWN REQUEST q"
+on pc do_spl_spawn_enqueue ASK_ID="$id42f" SPAWN_CLASS=bug SPAWN_PLACE=claude:pr42e-c881-reviewer LANE_MIX_INSTANCE=0 >/dev/null 2>&1
+q42f="$(jq -r .placement <<<"$(hubrow "$id42f")")"
+rm -rf "$T/pc/spool/dispatch/wd/ctx1/g-874"; rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(on pc do_spl_spawn_place LAUNCH_ID=g-833 LANE_MIX_INSTANCE=0 2>&1)" || true
+[[ "$q42f" == claude:* && "$(lv42c)" == grok && ! -e "$FT42e" ]] &&
+  pass "42f.3 queued as claude while grok was out, grok back at the placement: launched as grok, no row" ||
+  fail "42f.3 queued as $q42f | launches: $(lv42c) | tsv: $(cat "$FT42e" 2>/dev/null) | $out"
+printf '#!/usr/bin/env bash\necho "BOX box-desk  load5 1.0  cpus 16  6%%  under  band 50..85 (box)  $BOX_PICK_KIND weekly ${W42F:-100}%% >= 90%%: not picked"\necho pick=hold\n' >"$T/bin/pick-42f"; chmod +x "$T/bin/pick-42f"
+sed 's/  $BOX_PICK_KIND weekly.*picked"/"/' "$T/bin/pick-42f" >"$T/bin/pick-42f-in"; chmod +x "$T/bin/pick-42f-in"
+for r in "834 pick-42f 1" "835 pick-42f-in 0"; do
+  read -r n pk want <<<"$r"; rm -f "$FT42e"
+  id42f="42f00$n-0000-4000-8000-000000000003"; put "$id42f" c-002@box-desk dispatch-45c362c9-h "SPAWN REQUEST h"
+  on pc do_spl_spawn_enqueue ASK_ID="$id42f" SPAWN_CLASS=bug SPAWN_PLACE=claude:pr42e-c881-reviewer LANE_MIX_INSTANCE=0 >/dev/null 2>&1
+  out="$(on pc do_spl_spawn_placed ASK_ID="$id42f" PLACED_AS="c-$n@box-desk" ASK_BY=c-001@box-desk LANE_MIX_INSTANCE=0 SPAWN_PLACE_PICK_CMD="$T/bin/$pk" 2>&1)"
+  [[ "$(jq -r .reason <<<"$(hubrow "$id42f")")" == "placed: c-$n@box-desk" && "$(grep -c "c-$n@box-desk" "$FT42e" 2>/dev/null || :)" == "${want/#0/}" || ( "$want" == 0 && ! -e "$FT42e" ) ]] &&
+    pass "42f.5/7 placed by hand, $pk: $want record row(s)" || fail "42f.5/7 $pk want $want: $(cat "$FT42e" 2>/dev/null) | $out"
+done
+printf '# Lane brief: an R7 with no author\nKind: code_review\nHead: %040d\nReview only.\n%s\n' 7 "$ES" >"$T/briefs/pr42f-reviewer.md"
+id42f=42f00006-0000-4000-8000-000000000003; put "$id42f" c-002@box-desk dispatch-45c362c9-n "SPAWN REQUEST n"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$id42f" SPAWN_CLASS=bug SPAWN_PLACE=agy:pr42f-reviewer 2>&1)"; rc=$?
+[[ $rc == 1 && "$(jq -r .state <<<"$(hubrow "$id42f")")" == open && "$(grep -c "has no 'Author: <ID>@<box>' line" <<<"$out")" == 1 ]] &&
+  pass "42f.6 an R7 seat whose brief names no author: refused, one line" || fail "42f.6 rc=$rc $out"
+clr42f() { jq '(.[] | select(.state == "queued")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"; }; clr42f
 
 # 42d. SPL-8301 R7 (c-293, W1 and W2 on 14e8ec28c). The vendor of a review seat
 # is judged on the box it launches on, before the pin and the agy box holds:
@@ -3095,7 +3149,7 @@ done
 sumq 51515151-0000-4000-8000-000000000003 sum-good-reviewer "$SA" "$SB"
 (( rc == 0 )) && [[ "$st" == queued ]] && ! grep -q FATAL <<<"$out" &&
   pass "51b. control: the same brief with a valid block is queued" || fail "51b. rc=$rc st=$st $out"
-sumq 51515151-0000-4000-8000-000000000004 sum-postland-reviewer "docs-only: post-land review" ""
+sumq 51515151-0000-4000-8000-000000000004 sum-postland-reviewer $'Author: c-845@box-desk (claude)\ndocs-only: post-land review' ""
 (( rc == 0 )) && [[ "$st" == queued ]] && grep -q "INFO R7 seat claude:sum-postland-reviewer: .*names no READY msg <id>" <<<"$out" &&
   pass "51c. control: a seat with no author READY and no block is queued, INFO line" || fail "51c. rc=$rc st=$st $out"
 jq '(.[] | select(.state == "queued" or .state == "acked")) |= (.state = "dead")' "$T/hub/main.json" >"$T/hub/main.json.new" && mv "$T/hub/main.json.new" "$T/hub/main.json"

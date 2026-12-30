@@ -469,6 +469,43 @@ cases, and the box map cases of 5.6), `desk-live-proof.tst.sh` case 10
 (`LIVE_REPO` through the map) and `spl-issue-close-landed.tst.sh` case 18,
 each with a control.
 
+### 5.7 Moving issues to their workspace (SPL-10083)
+
+Owner HUM-10, csitea msg b69140b3: "you MUST use the CSI code - move them all
+here". Issues filed in the lease's tenant before 5.1b, for work of another
+workspace, move with `do_spl_issue_move`:
+
+```bash
+cd csi-spl-orc && ISSUE_KEY=<KEY>,<KEY> TO_TENANT=<tenant> DRY_RUN=1 ./run -a do_spl_issue_move
+```
+
+- `DRY_RUN=1` (the default) reads only: one line per key, its status, its
+  comment count, its epic and its title.
+- `DRY_RUN=0`, epics first whatever the list order: each issue is created in
+  `TO_TENANT` by its map desk with its title, priority, labels, kind,
+  deadline, the five attributes and its epic (the epic's new key; a child
+  whose epic is not moved yet is refused), its description headed by where it
+  came from, its creator and time, assignee and reviewer; then every comment
+  (the posts of its own discussion) in time order, each headed by its author
+  and time; then its status. The old issue gets "Moved to workspace <tenant>
+  as <new key>" first, then an open one goes to `diss`, and it is archived,
+  never deleted. An old epic with open children still in the source keeps its
+  note and stays open (one WARN names them); run it again once they moved.
+  One line per key: `<old key> -> <new key>`.
+- A second run makes no copy: the journal `$SPOOL_ROOT/dispatch/issue-moves.tsv`
+  (one row per step) resumes a move where it stopped, and an old issue whose
+  comments say "Moved to workspace <tenant> as <key>" is moved already.
+- Refused before any write: `TO_TENANT` with no box-map row, a key the source
+  hub does not answer for. A refusal mid-move is one FATAL line that says what
+  was done; the next run resumes.
+- The new issue links `TO_DISCUSSION`, else the first topic the old issue
+  names that `TO_TENANT` reads, else `TO_TENANT`'s backlog topic.
+- An assignee or labels the target refuses: created without them, and the
+  description says so.
+
+Test: `csi-spl-orc/src/bash/tests/spl-issue-move.tst.sh` (a fake hub; the
+resume and the epic order each have a control).
+
 <a id="ws-doc-762a542f-cde2-4349-b6be-e7da90a3ce9a"></a>
 ## 6. One issue line per instruction to a lane (spec 206 F7, R15)
 

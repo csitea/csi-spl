@@ -1,6 +1,6 @@
 # Spec 137 addendum: the wiki publish map, built from the Qto tree
 
-Status: **v0.2** (2026-12-09; lane `c-578`; issue `SPL-7511` pieces 2 and 3; epic `SPL-2398`).
+Status: **v0.3** (2026-12-30; lane `c-661`; issues `SPL-7511` pieces 2 and 3, `SPL-10056`; epic `SPL-2398`).
 Authority: this file for `do_spl_doctree_wiki_map`; [spec.md](spec.md) for the Qto editor; [macros.md](macros.md) for the index macros (piece 1).
 
 Every page id, folder id and title below is a placeholder; no customer or estate data appears here.
@@ -22,7 +22,13 @@ cd csi-spl-orc && ENV=prd TENANT_ID=<workspace> DESK_AGENT=<seat> QTO_WIKI_FOLDE
 
 ## 3. The tree rule
 
-A Qto folder owned by wiki page P lists P's own doc **first**, then P's children in the wiki's order: a doc for a child with no children, the folder that child owns for one with children. Each imported page's doc keeps its wiki identity on its root item, `attrs.wiki {page_id, version, parent_id, ...}`.
+A Qto folder owned by wiki page P lists P's own doc and P's children in the wiki's order: a doc for a child with no children, the folder that child owns for one with children. Each imported page's doc keeps its wiki identity on its root item, `attrs.wiki {page_id, version, parent_id, ...}`.
+
+**Which doc is the folder's own.** The hub lists a folder in the order its nodes were placed (`lft`, SPL-7489), so a sub-folder can stand before the own doc. The map decides like this:
+
+1. The first node is a doc: that doc.
+2. A sub-folder is first: the one doc whose page id is the `attrs.wiki.parent_id` of every other doc in the folder and of at least one page there (a doc, or the page that owns a sub-folder), while no sub-folder's page names another doc of the folder.
+3. Anything else (a page moved in, a new doc with no wiki page, no page that names one): not sure, so the folder is a problem (section 5). Moving the own doc to the first place in Qto settles it.
 
 From that, per page:
 
@@ -31,7 +37,7 @@ From that, per page:
 | `page_id`, `version` | the doc's `attrs.wiki` |
 | `title` | the doc's Qto title (a Qto rename is a wiki rename, piece 3) |
 | `parent_id` | the page that owns the folder it is listed in (not `attrs.wiki.parent_id`) |
-| `position` | its index among its folder's children (piece 4) |
+| `position` | its index among its folder's other nodes, the own doc not counted (piece 4) |
 | `wiki_parent_id` | the doc's `attrs.wiki.parent_id`: the wiki's parent at the last sync (piece 3) |
 
 ## 4. Outputs
@@ -48,7 +54,7 @@ doc-hub's `do_confluence_post_md` reads a `master: qto` map as Qto being the mas
 
 A page in `problems` is left out of the map, never guessed, and the run exits 4:
 
-- a folder whose first node is not a doc (no owner page);
+- a folder with no sure own doc (section 3), its whole subtree;
 - one page id on two docs;
 - a page with no `attrs.wiki.version`.
 
@@ -66,3 +72,4 @@ Found by comparing that map with the write log of the pages re-written on the wi
 |---|---|---|---|
 | v0.1 | 2026-12-08 | c-578 | first version: `do_spl_doctree_wiki_map` (SPL-7511 piece 2). |
 | v0.2 | 2026-12-09 | c-578 | the map says `master: qto` and each row keeps `wiki_parent_id`, so doc-hub writes a Qto rename or move to the wiki (SPL-7511 piece 3). |
+| v0.3 | 2026-12-30 | c-661 | a folder that lists its sub-folders before its own doc is mapped when the wiki parents name that doc surely; else it stays a problem (SPL-10056). |

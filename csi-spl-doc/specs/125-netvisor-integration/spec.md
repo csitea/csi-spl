@@ -993,19 +993,19 @@ no action checks its box, and no code calls `purchaseinvoice.nv`.
 
 | # | requirement | red test (row) |
 |---|---|---|
-| R1 | **An agent enters, a person approves**: status `open` only; a request with status `approved` or `accepted`, or with `readyforaccounting`, is refused before the call ("If given (and invoices status is approved/accepted), interface will approve / accept it and form a voucher for accounting", S33) | each of the three -> refused, 0 calls (W3) |
+| R1 | **An agent enters, a person approves**: status `open` only, an allow-list: a request whose status is not exactly `open` (missing, empty, another case, `approved`, `accepted`), or that carries `readyforaccounting`, is refused before the call ("If given (and invoices status is approved/accepted), interface will approve / accept it and form a voucher for accounting", S33) | `approved`, `accepted`, `readyforaccounting`, status missing, empty, `Approved` -> refused, 0 calls each (W3) |
 | R3 | **No approve or posting right is asked for**: `purchaseinvoicepostingdata` is in no row | review of 13.6 |
-| R4 | **Never entered twice**: Netvisor is read for the supplier + number, and W1's record by that business key; either hit refuses | same pair in a fixture -> 0 POSTs (W2, W3); two go ids, one pair -> 1 call (W1) |
-| R5 | **Dry run by default; a send needs a person's go for THIS request**: W1 reads the go message on the hub; its author is in the askers list, it is in the request's discussion and answers the go form naming this request key | no `DRY_RUN=0` -> 0 calls; an agent's message; another key's form; a free-text go -> 0 calls each (W1) |
+| R4 | **Never entered twice**: Netvisor is read for the supplier + number, and W1's record by that business key; either hit refuses | same pair in a fixture -> 0 POSTs (W2, W3); two go ids, one pair -> 1 call (W1); two runs of one business key started at once (the stub POST blocks until both are in) -> 1 call, the second refused (W1) |
+| R5 | **Dry run by default; a send needs a person's go for THIS request, as it is sent**: W1 reads the go message on the hub; its author is in the askers list, it is in the request's discussion and answers the go form naming this request key and this request's digest (the sha256 of the whole request as sent, JSON with the PDF inside); right before the POST W1 recomputes the digest from the bytes it is about to send, and a mismatch refuses | no `DRY_RUN=0` -> 0 calls; an agent's message; another key's form; a free-text go; the request or its PDF edited after the go -> 0 calls each (W1) |
 | R6 | **No key, amount or name in a public place**: logs hold resource, status, request id, counts | planted amount -> the log test fails (W1) |
 | R7 | **Keys stay in the 0600 file** (C6) | 0644 settings -> 0 calls (W1) |
 | R8 | **Test company first**; `--env prd` after the row's right (13.6) and the owner's go | the row's `--env test` proof |
 | R9 | **The fee is counted** in each entry's summary | summary fixture (W3) |
 | R10 | **`HUM-24` may ask for every function, as `HUM-10` may**; another person's ask is refused | third person -> refused (W8) |
-| R11 | **The calls run only on the main box**: refused on any other box before the keys are read; no queue, placer or fall-over moves a request | other box id -> exit 14, 0 calls (W1); main box offline over N ticks -> queued, 0 launches elsewhere (W8) |
+| R11 | **The calls run only on the main box**: the box is told by a value a caller cannot set per call (the machine id, against a non-secret file of the private repository, plan 5.1 item 1), refused on any other box before the keys are read; no queue, placer or fall-over moves a request | `SPOOL_DESK_BOX=<main>` on a machine that is not the main box -> exit 14, 0 calls (W1); W8's three red tests (tasks 9): a `Box-only:` brief with no hand pin -> refused at enqueue; a `Box-only:` review seat, its box past the seat mark and another box with room -> held, 0 launches elsewhere; main box offline over N ticks (no BOX line for it, or its line DEGRADED) -> queued, 0 launches elsewhere |
 | R12 | **Main box offline = ONE post that tags `HUM-10`** in the asker's discussion, sent by the placer of the box holding the dispatch lease; the request runs there when the box is back, or not at all | offline over N ticks -> 1 post; marker removed -> N posts, fails (W9) |
-| R13 | **After an outage a waiting request runs once** | replay -> refused, 1 call in all (W1, W9) |
-| R14 | **Who clears `unconfirmed`**: only `HUM-10` (the settings' resolvers list, separate from the askers list), by a go checked as in R5, or a read-back that FINDS the record; `sending` with no live run counts as `unconfirmed` | a clearing by `HUM-24`, by an agent, and a read-back that finds nothing -> still `unconfirmed`, 0 calls (W1) |
+| R13 | **After an outage a waiting request runs once**; after `--resolve not-booked` (state `cleared`, R14) a send needs a NEW go | replay -> refused, 1 call in all (W1, W9); `cleared`, the old go replayed -> 0 calls; `cleared`, a new go -> 1 call (W1) |
+| R14 | **Who clears `unconfirmed`**: only `HUM-10` (the settings' resolvers list, separate from the askers list), by a go checked as in R5 that answers a resolve form naming this one key, or a read-back that FINDS the record; `sending` with no live run counts as `unconfirmed`. `--resolve booked:<netvisor key>` leaves `sent:<netvisor key>`; `--resolve not-booked` leaves `cleared`, and a send from `cleared` needs a NEW go: a message id not yet in the record | a clearing by `HUM-24`, by an agent, and a read-back that finds nothing; a `HUM-10` resolve go in another topic, for another key, or as free text -> still `unconfirmed`, 0 calls each; one resolve go used for two keys -> only the first key cleared (W1) |
 
 ### 13.5 The person's steps per invoice (`e3f7c28a`)
 
@@ -1023,7 +1023,10 @@ plus the posting if Netvisor leaves it to the person. **The one change that
 cuts it**: one go form per ask, covering all its invoices, and the
 person's bulk "factually verify and approve" from the menu next to
 "Process x invoices" (S37); a batch then costs three clicks, not three per
-invoice. Not checked: whether the green button approves an unverified
+invoice, plus the clicks to select the invoices and open that menu (not
+counted), plus one posting per invoice if Netvisor does not pre-post it
+(not checked; W3 records it): "Posting is not possible in bulk" (S37), and
+the bulk approval does not post. Not checked: whether the green button approves an unverified
 invoice for a person with both rights (S36 says both "verified or approved
 directly" and "only possible when ... factual verified"); W3 records it
 on the test company. The holder puts this count to `HUM-10`.

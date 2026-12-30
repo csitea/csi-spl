@@ -658,7 +658,7 @@ onUnmounted(() => offFrame())
 .topic-loops__prompt { margin: 2px 0 0; overflow-wrap: anywhere; }
 .topic-loops__meta { margin: 4px 0; font-size: var(--omnibox-fs); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 /* R7 a-099 N2: a locked or busy row's icon buttons look disabled */
-.topic-loops__row-actions .icon-btn:disabled, .topic-loops__actions .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.topic-loops__row-actions .icon-btn:disabled, .topic-loops__actions :deep(.icon-btn:disabled) { opacity: 0.4; cursor: default; }
 .topic-loops__row-actions, .topic-loops__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 /* spec 182 "On a phone" (SPL-7622): below 600 px UiDialog is a full-screen
    sheet; here every tap target is 44 px, the triggers are one column, nothing
@@ -679,7 +679,7 @@ onUnmounted(() => offFrame())
   .topic-loops__grip { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   .topic-loops__row { padding-inline-end: 8px; }
   .topic-loops__row-actions { gap: 4px; }
-  .topic-loops__row-actions .icon-btn, .topic-loops__actions .icon-btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
+  .topic-loops__row-actions .icon-btn, .topic-loops__actions :deep(.icon-btn) { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   .topic-loops__actions {
     position: sticky;
     bottom: var(--kb-inset, 0px);

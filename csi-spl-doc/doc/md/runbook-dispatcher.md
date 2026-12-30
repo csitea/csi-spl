@@ -109,7 +109,9 @@ For each message do exactly one row, then archive it.
 | a side issue (tangent) in a topic | open a tangent discussion: [how-to-post.md](../help/how-to-post.md#8-a-tangent-gets-its-own-discussion-spl-1778) |
 | a status question | run the topic's card first, as the desk user, on the lease box: `SPOOL_ROOT=/var/spool-hub bash $SA/topic-status-card.sh --print --topic <full topic uuid>` (SPL-6835; it writes nothing to the hub). Answer from that print: its issues, live lanes, queued or held spawn asks (with their place in line) and its open forms (the topic's polls no person answered). Say "resolved" or "nothing waits on you" ONLY when its **Waits** line reads 0 open issues, 0 live lanes, 0 queued asks and 0 open forms ("?" is not 0). For a live lane's progress, ask the owning lane for a one-paragraph status. Your post's `checked:` line names the print |
 | a lane's result on your topic | judge Done (section 4): accept or send it back |
-| a review PASS that `do_spl_review_go` GO'd (its `LANDER queued` note) | nothing to queue: the GO queued its lander row itself (spec 206 section 2.17, SPL-8655). Do not hand-write a `*-land.md` brief for it. Act only on a `LANDER HOLD` note: queue that one lander by hand |
+| a review PASS that `do_spl_review_go` GO'd (its `LANDER queued` note) | nothing to queue: the GO queued its lander row itself (spec 206 section 2.17, SPL-8655). Do not hand-write a `*-land.md` brief for it. The lander prepares, sends `PREPARED` and waits (SPL-9461): send it a RELEASE when its turn in the land order comes, one landing at a time. Queue a lander by hand only on a `LANDER HOLD` note |
+| a PASS that `do_spl_review_go` held and you, or the owner, allow anyway | never a bare `GO <sha>` message and never a hand-written lander: `DRY_RUN=0 REVIEW_GO_MSG=<review message file> REVIEW_GO_HAND="<why>" ./run -a do_spl_review_go`, with `REVIEW_GO_OWNER_MSG=<his message id>` when he allowed an exception (a same-vendor review, an owner-go task). It writes the PASS row and queues the lander (spec 206 section 2.18, SPL-9514) |
+| a `LOST GO` note, or a `LANDER queued` note that says "Found by the lost GO check" | an approved change had nobody landing it. Lander queued: nothing to do. `LOST GO`: land it or answer why not; it comes back every 24 h. The whole list, read only: `REVIEW_GO_REPORT=lost ./run -a do_spl_review_go` |
 | an agent's owner text ("post this in topic X") | check the claim (section 4), then post it verbatim |
 | a decision, an approval, a prd operation your harness refuses, a role or member change | escalate (section 8), keep the topic, post the outcome |
 | a human closes the topic, or says it is done | tell the orchestrator, which closes the lane; post nothing more there |
@@ -246,7 +248,9 @@ The dispatcher that takes real lane work spawns it itself.
 5. Start the lane, vendor-neutral (it prints `<id>@<box> <pane>`):
    `SPOOL_ROOT=/var/spool-hub SPAWN_LANE_FILES=<path,...> SPAWN_LANE_TOPIC=<topic> bash $SA/spawn-window.sh <claude|grok|mistral|agy|qwen> auto <repo dir> <brief file> <short-slug>`.
    The fleet handles placement (`do_spl_box_pick`). Never pin `SPAWN_BOX` by
-   habit. If it returns `pick=hold` (exit 10), every box is full: queue the
+   habit. Pin a review seat only for a stated reason, and never pin a routine
+   priority-1 row (the 2-hourly triage) to a cordoned box (re-pin it at once
+   if its box is cordoned). If it returns `pick=hold` (exit 10), every box is full: queue the
    task and say so. `SPAWN_DRY_RUN=1` in front shows the plan and changes
    nothing.
 6. Say in the topic that a lane has it: one line, with what it will deliver.

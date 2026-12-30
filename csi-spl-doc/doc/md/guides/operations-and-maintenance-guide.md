@@ -337,6 +337,7 @@ Puts the journaled rows back with every column they had and clears the archive s
 cd <CHECKOUT>/csi-spl-orc && ENV=<env> JOURNAL=<file.undo.tsv> DRY_RUN=0 ./run -a do_spl_msg_purge_undo
 ```
 
+<a id="ws-doc-fe780015-779b-47ea-b98c-a5c2223148f0"></a>
 ## 9.4 Replace one name in a whole workspace
 
 `do_spl_workspace_name_redact` (SPL-10019) replaces one name in every text of one workspace: messages, issues, queue rows and every other text, list, JSON or byte column of a table with a `tenant_id`, found in the database's own catalog. The name comes from a file (`NAME_FILE`, one line), so it is on no command line and in no log. Matching ignores upper and lower case; the rest of a text stays byte for byte. Message ids in `DELETE_IDS_FILE` are deleted instead, and their topics are not archived.
@@ -358,6 +359,7 @@ A lane that is still running writes its own scope, branch and repo again from it
 
 The files in the state directory hold the old text (mode 0600). Delete the directory once the result is accepted; after that there is no undo.
 
+<a id="ws-doc-3984b8de-d619-496a-9815-c998c80c9a32"></a>
 ## 9.5 Replace the name in the stored briefs of queue rows
 
 `do_spl_workspace_brief_redact` is the second half of 9.4. A queue row's brief is a file of the hub's files bucket, named by its own sha256 in `fleet_asks.brief_sha`, so a changed brief is a new file. The action puts the new file, moves `brief_sha` in one transaction and deletes the old file last, and only when no row and no message names it. A row that is being placed is skipped and printed as `SKIPPED`, rc 1: run it again a few minutes later.

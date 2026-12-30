@@ -167,6 +167,7 @@ When you click on a message or its **Replies** button in the Middle Pane, the Ri
 - **Closing the Pane**: Clicking the close button (`✕`) collapses Pane 3 and expands the Middle Pane to fill the remaining space. On a phone the browser Back (or a right swipe) closes it.
 - **Changing section closes it**: On a wide screen, opening another section from the rail or a link (Issues, Archive, People, Calendar, Monitoring, Reporting, Help, Docs, Workspace settings) or running a search closes the right pane, whatever it holds: a topic, a channel's topic, or the operator console. Its rail button opens the console again. Moving between channels and direct messages keeps the pane, and the browser **Back** never closes it. Opening a topic link (`/?topic=<id>`) opens that topic instead.
 
+<a id="ws-doc-9867fca9-3e7b-4221-ba15-445020f73928"></a>
 ### 5.1 Beside or below the messages
 
 On a tablet or computer the topic pane can sit **beside** the message list

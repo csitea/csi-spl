@@ -185,6 +185,7 @@ on stdin EOF and on SIGTERM, and that `IDLE_SEC=0` starts no watchdog.
 bash csi-spl-orc/src/bash/features/mcp-bot/tests/run-all-tests.sh
 ```
 
+<a id="ws-doc-6b19379f-5eb4-4fc2-a8c5-4634c45b5fdb"></a>
 ## 6. A CDP port for a browser started by hand
 
 The MCP seats above talk to their browser over a pipe and open no port. A
@@ -216,6 +217,7 @@ port and needs neither `ss` nor `lsof`. With no `tcp6` table (IPv6 off)
 nothing can listen on [::1], so that half counts as free and it says so in
 one `INFO` line.
 
+<a id="ws-doc-66e43d79-d91e-4259-a887-6c9e9e089c71"></a>
 ## 7. Named profiles after a reboot
 
 A browser started by hand (section 6) is not relaunched by anything after a

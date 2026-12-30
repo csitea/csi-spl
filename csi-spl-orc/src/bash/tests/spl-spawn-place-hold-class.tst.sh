@@ -174,5 +174,13 @@ got="$(place 'spl_spawn_place_seat_hold "$L" && echo may-pass; spl_spawn_place_s
 # 7. the queue's own order: behind a pinned row of a higher priority (SPL-9956)
 stats '{}'; wrote 'spl_spawn_place_failed_silent() { :; }; spl_spawn_place_failed_hold "$R"' R="$(row claude:hand-box-b-lane '{"_pb": ["box-b"]}')"
 is "7. a row pinned to a box where another goes first" "PRIO-01 first" never never "it stays off box-b, where a pinned row of a higher priority goes first"
+
+# 8. an unknown workspace: the row keeps who was asked (SPL-10081) ---------------
+why=""; out="spawn-window: HOLD x: a lane whose workspace is unknown never runs on box-b (its never_workspaces). Queue it; nothing was spawned."
+line="$(grep -m1 "why=.*queue the lane, spawn nothing" "$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh")"
+eval "$line"
+[[ "$why" == *"never runs on box-b (its never_workspaces)" ]] && pass "8. CONTROL no reason given: as before" || fail "8. control: $why"
+out+=" Why unknown: the hub names none for discussion d1 (asked: the desks)."; eval "$line"
+[[ "$why" == *"(its never_workspaces). Why unknown: the hub names none for discussion d1 (asked: the desks)." ]] && pass "8. the reason stays, the launcher's words go" || fail "8. reason: $why"
 echo "n=$((passes + fails)) checks"
 if (( fails == 0 )); then echo "ALL PASS"; else echo "FAILED: $fails"; exit 1; fi

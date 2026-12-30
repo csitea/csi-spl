@@ -470,13 +470,19 @@ rm -f "$T/post.fail" "$T/archived.$DISC"
   ! grep -q "re-raised on a live topic" <<<"$out$(cat "$T/send.log" 2>/dev/null)" && grep -q "NOT re-raised, no lane .*SPL-10[12] SPL-10[12]" "$T/send.log" &&
   pass "13. the post fails: rc 3, no ask closed, the ERROR line and the ONE note say NOT re-raised" ||
   fail "13. post fails: rc $rc close $(count do_spl_ask_close) note $(cat "$T/send.log" 2>/dev/null) $out"
-# N3: an #alerts alert whose own topic is live re-raises on that topic, no new post
+# N3, SPL-10077: the lane of an #alerts alert is asked for and queued on the
+# alert's own topic, so an archived ALERT_ISSUE_DISCUSSION does not touch it
+# (RED on c9b464b3b6: refused there, then re-raised); its own one archived: a fresh topic
 reset; rm -f "$T/posts" "$T/send.log"; : >"$S/disk.ndjson"; : >"$S/gcp.txt"; jq '.topics = [.topics[3]]' "$T/alerts.keep" >"$S/alerts.json"
 archive "$DISC"; out="$(tick DRY_RUN=0 ALERT_ISSUE_SEND="$T/send")"; rc=$?; rm -f "$T/archived.$DISC"
 O=0b9e4c1a-1111-4aaa-8bbb-000000000004
-[[ $rc == 3 && "$(count do_spl_desk_post)" == 0 && "$(count do_spl_ask_close)" == 1 ]] && grep -q "^do_spl_spawn_enqueue .* adisc=$O " "$T/calls.log" &&
-  grep -q "^do_spl_ask_put .* topic=$O .* adisc=$O " "$T/calls.log" &&
-  pass "13. an #alerts alert with a live own topic: re-raised there, no fresh post" || fail "13. own topic: rc $rc $(cat "$T/calls.log")"
+[[ $rc == 0 && "$(count do_spl_desk_post)" == 0 && "$(count do_spl_ask_close)" == 0 && "$(count do_spl_spawn_enqueue)" == 1 ]] &&
+  grep -q "^do_spl_spawn_enqueue .* adisc=$O " "$T/calls.log" && grep -q "^do_spl_ask_put .* topic=$O .* adisc=$O " "$T/calls.log" &&
+  pass "13. an #alerts alert with a live own topic: queued there at once, no re-raise" || fail "13. own topic: rc $rc $(cat "$T/calls.log")"
+reset; rm -f "$T/posts" "$T/send.log"
+archive "$O"; out="$(tick DRY_RUN=0 ALERT_ISSUE_SEND="$T/send")"; rc=$?; rm -f "$T/archived.$O"
+[[ $rc == 3 && "$(count do_spl_desk_post)" == 1 && "$(count do_spl_ask_close)" == 1 ]] && grep -q "^do_spl_spawn_enqueue .* adisc=$F1 " "$T/calls.log" &&
+  pass "13. its own topic archived: re-raised on a fresh one" || fail "13. own topic archived: rc $rc $(cat "$T/calls.log")"
 # W1: any other enqueue refusal stays the WARN: no close, no post, no note, rc 0
 reset; rm -f "$T/posts" "$T/send.log"; : >"$S/alerts.json"; cp "$T/disk.keep" "$S/disk.ndjson"; gcp_at 2026-11-02T11:00Z; touch "$T/refuse.other"
 out="$(tick DRY_RUN=0 ALERT_ISSUE_SEND="$T/send")"; rc=$?; rm -f "$T/refuse.other"

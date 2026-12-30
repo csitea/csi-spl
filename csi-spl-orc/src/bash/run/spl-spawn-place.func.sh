@@ -918,16 +918,19 @@ spl_spawn_place_held_jq() {
 # spl_spawn_q_p1_r) sets it to 1. In the caller's shell.
 # SPL-9956: a row pinned to one box that can start is left out too: it holds the
 # higher numbers on its box only (SPL_SPAWN_TIER_PINS, spl_spawn_place_pin_mark).
+# SPL-10077: so is one with no pin whose brief this box refuses
+# (spl_spawn_brief_kept_off): another box starts it, so it holds none here.
 spl_spawn_place_tier_stuck() {  # ALL
   local id row REPLY ids=""
   SPL_SPAWN_TIER_STUCK_IDS="" SPL_SPAWN_TIER_PINS=""
   [[ -z "${SPL_SPAWN_P1_AHEAD:-}" ]] || return 0
   declare -F spl_spawn_q_p1_stuck >/dev/null || return 0  # ./run loads it; sourcing it here would redefine the caller's queue functions
+  declare -F spl_spawn_brief_kept_off >/dev/null || source "${BASH_SOURCE[0]%/*}/spl-spawn-brief-fetch.func.sh"
   while IFS=$'\x1f' read -r id row; do
     [[ -n "$id" ]] || continue
     if ! spl_spawn_place_unlaunchable "$row" && ! spl_spawn_q_p1_stuck "$row"; then
-      spl_spawn_place_pin_line_r "$row" || break
-      SPL_SPAWN_TIER_PINS+="$REPLY"$'\n'
+      if spl_spawn_place_pin_line_r "$row"; then SPL_SPAWN_TIER_PINS+="$REPLY"$'\n'
+      else spl_spawn_brief_kept_off "$id" || break; fi
     fi
     ids+="${ids:+$'\n'}$id"
   done < <(jq -r "$(spl_spawn_place_prio_jq)"' [.[] | select(.state == "queued")] | (map(eprio) | max) as $mx | [.[] | select(eprio >= 2 and eprio < $mx)] | sort_by(eprio, .position // 0) | .[] | [.ask_id, tojson] | join("\u001f")' <<<"$1" 2>/dev/null)

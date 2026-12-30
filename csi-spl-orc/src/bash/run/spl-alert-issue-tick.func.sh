@@ -432,7 +432,10 @@ spl_ai_lane() {
   local a="$1" key="$2" h slug brief id out topic
   h="$(jq -r '.hash' <<<"$a")"
   # the lane's discussion: the #alerts topic, else ALERT_ISSUE_DISCUSSION; a
-  # full uuid as the ask topic gives the lane row its link (spec 153 3.4)
+  # full uuid as the ask topic gives the lane row its link (spec 153 3.4). The
+  # ask names the same one, as the brief does: a box with a never_workspaces
+  # list fetches the brief only when the hub knows the workspace of the ask's
+  # discussion, and ALERT_ISSUE_DISCUSSION's it did not know (SPL-10077)
   topic="$(jq -r '.topic' <<<"$a")"
   [[ "$topic" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || topic="$ALERT_ISSUE_DISCUSSION"
   slug="alert-$h-$(date -u -d "@$now" +%Y%m%d%H%M 2>/dev/null || date -u +%Y%m%d%H%M)"
@@ -442,10 +445,10 @@ spl_ai_lane() {
   fi
   id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   out="$(spl_ai_run ASK_ID="$id" ASK_KIND=task ASK_FROM="$AI_HOLDER" ASK_TOPIC="$topic" \
-    ASK_SUMMARY="alert investigation $key: $(jq -r '.text[0:120]' <<<"$a")" ASK_DISCUSSION="$ALERT_ISSUE_DISCUSSION" -- do_spl_ask_put)" ||
+    ASK_SUMMARY="alert investigation $key: $(jq -r '.text[0:120]' <<<"$a")" ASK_DISCUSSION="$topic" -- do_spl_ask_put)" ||
     { do_log "WARN the ask for $key was not recorded: no lane ($(tail -1 <<<"$out" | cut -c1-200))"; return 0; }
   out="$(spl_ai_run ASK_ID="$id" SPAWN_CLASS=bug SPAWN_PLACE="claude:$slug" ASK_BY="$AI_HOLDER" \
-    ASK_DISCUSSION="$ALERT_ISSUE_DISCUSSION" -- do_spl_spawn_enqueue)" || {
+    ASK_DISCUSSION="$topic" -- do_spl_spawn_enqueue)" || {
     # the SPL-5671 refusal only (spl_spawn_q_enqueue_archived's FATAL line);
     # any other refusal stays the WARN below
     if grep -q 'not queued: its topic .* was archived at ' <<<"$out"; then spl_ai_relane "$a" "$key" "$id" "$slug" "$brief" "$out"; return 0; fi

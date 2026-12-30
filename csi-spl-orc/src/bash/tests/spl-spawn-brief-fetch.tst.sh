@@ -59,6 +59,15 @@
 #  19. a brief edited after its enqueue and copied to box-a by hand: the hub's
 #      copy wins there (the edit kept as .old), the writer's box keeps the edit
 #      and names it; queued again, the edit reaches box-a (RED as 14)
+# SPL-10077, an alert's row (8392c44b) that one box could not start held 35 others there:
+#  20. the row do_spl_alert_issue_tick queues (its own spl_ai_lane, the real
+#      enqueue): its brief is on the hub, and box-a, which refuses an unknown
+#      workspace, fetches it, because the row names the alert's own topic, as its
+#      brief does (RED on c9b464b3b6: the row named ALERT_ISSUE_DISCUSSION, whose
+#      workspace box-a cannot read)
+#  21. a priority 3 row whose brief box-a refuses holds no priority 4 row there
+#      (RED on c9b464b3b6). CONTROLS, the priority 4 row waits: the refused row is
+#      priority 1; its workspace is not read yet; its brief is on box-a
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -488,6 +497,35 @@ cmp -s "$A/edited.md" "$T/queued.md" && cmp -s "$A/edited.md.old" "$T/edit.md" &
   pass "19. edited after the enqueue: the hub's copy wins on box-a, box-b keeps the edit and names it" || fail "19. $(tail -1 "$A/edited.md") / $(tail -1 "$B/edited.md") / $(cat "$T/send.log")"
 DISC="$DA" queue box-b "$(id 92)" edited 0; bf box-a >/dev/null
 cmp -s "$A/edited.md" "$B/edited.md" && [[ "$(tail -1 "$A/edited.md")" == "an edit after the enqueue" ]] && pass "19. the same ask queued again: the edit reaches box-a" || fail "19. again: $(tail -1 "$A/edited.md") $(cat "$T/enq.out")"
+
+# SPL-10077 -------------------------------------------------------------------
+# 20.
+DN=0e000000-0000-4000-8000-00000000000e  # the hub names no workspace for it
+export BOX_PICK_CNF="$T/list.yaml"
+reset; mkdir -p "$T/box-b/spool/dispatch"
+# shellcheck disable=SC2016 # expanded in the child shell
+on box-b 'source "$PROJ_PATH/src/bash/run/spl-ask-put.func.sh"; source "$PROJ_PATH/src/bash/run/spl-alert-issue-tick.func.sh"
+  spl_ai_run() { ( while [[ "$1" != -- ]]; do export "$1"; shift; done; "$2" ); }
+  root="$SPOOL_ROOT" now="$(date +%s)" AI_HOLDER=c-001@box-b
+  spl_ai_lane "$(jq -nc --arg t "$TOPIC" "{hash: \"22621a33\", topic: \$t, text: \"an alert\", src: \"alerts\", fp: \"alerts|x\", refs: []}")" SPL-77' \
+  TOPIC="$DA" ALERT_ISSUE_DISCUSSION="$DN" ALERT_ISSUE_BRIEF_DIR="$B" ALERT_ISSUE_EPIC=SPL-8 ALERT_ISSUE_SPEC=csi-spl-doc/specs/135-work-process >"$T/enq.out" 2>&1
+r="$(jq -c '.[0]' "$T/hub/main.json")"; slug="$(jq -r '.placement | sub("^claude:"; "")' <<<"$r")"; sha="$(jq -r '.brief_sha // "none"' <<<"$r")"
+[[ "$slug" == alert-22621a33-* && "$sha" == "$(sha256sum <"$B/$slug.md" | cut -d' ' -f1)" ]] &&
+  pass "20. the alert's row names its brief on the hub (brief_sha ${sha:0:12})" || fail "20. row: $r $(cat "$T/enq.out")"
+o1="$(tick box-a 2>&1)"
+[[ -s "$A/$slug.md" && "$(launches "$slug")" == 1 ]] && pass "20. box-a, which refuses an unknown workspace, fetches that brief and starts the lane" ||
+  fail "20. box-a: $(ls "$A") discussion=$(jq -r .discussion <<<"$r") $(grep -i 'brief' <<<"$o1" | sed -n 1,3p)"
+
+# 21.
+low() {  # PRIORITY-OF-THE-FAR-ROW DISCUSSION [env...]: does low-row (priority 4) start on box-a?
+  reset; : >"$T/launch.log"; row box-b "$(id 101)" far-row "$2"; row box-a "$(id 102)" low-row "$DA"
+  setf "$(id 101)" "{\"priority\": $1}"; setf "$(id 102)" '{"priority": 4}'
+  o1="$(tick box-a "${@:3}" 2>&1)"; launches low-row
+}
+[[ "$(low 3 "$DN")" == 1 ]] && pass "21. a priority 3 row whose brief box-a refuses holds no priority 4 row there" || fail "21. refused: $(low 3 "$DN") $(tick box-a 2>&1 | grep barrier)"
+[[ "$(low 1 "$DN")" == 0 ]] && pass "21. CONTROL: at priority 1 it still holds it" || fail "21. priority 1: it started"
+[[ "$(low 3 "$DN" SPAWN_BRIEF_WS_BUDGET=0)" == 0 ]] && pass "21. CONTROL: its workspace not read yet, it still holds it" || fail "21. not read yet: it started"
+[[ "$(low 3 "$DA")" == 0 && "$(launches far-row)" == 1 ]] && pass "21. CONTROL: its brief comes to box-a: it starts first" || fail "21. fetched: $(cat "$T/launch.log")"
 
 echo "spl-spawn-brief-fetch: $fails failure(s)"
 (( fails == 0 ))

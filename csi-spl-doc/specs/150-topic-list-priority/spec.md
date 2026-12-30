@@ -1484,7 +1484,9 @@ principle applies for bigger number having of prio jobs" (msg `9edd5141`).
   priority 2..4 row nobody can launch (no placement, or its brief is missing on
   the box that queued it: `spl_spawn_place_unlaunchable`, SPL-9674): the picks
   pass it (`spl_spawn_place_top`), and at the head it goes to the holder in the
-  same round a lower row starts (`spl_spawn_place_head_hand`). A row on a
+  same round a lower row starts (`spl_spawn_place_head_hand`). Nor, on that box
+  only, does an unpinned priority 2..4 row whose brief the box refuses
+  (`never_workspaces`, SPL-10077). A row on a
   room hold, a far box's hold, box health or disk still holds.
 - **A pinned row holds on its own box only (SPL-9956).** A row hand-pinned to
   one box that can start, priority 1 included, holds the lower priorities on

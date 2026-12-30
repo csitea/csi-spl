@@ -145,8 +145,12 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   installs; it names the alert text, source, fingerprint and issue). The
   brief names the alert issue as `Origin-Issue:`, never `Issue:`, so the
   placer files the lane its own issue and the alert issue stays open for the
-  fix lane; the ask topic is the #alerts topic uuid (else
-  `ALERT_ISSUE_DISCUSSION`), so the lane row gets its discussion link.
+  fix lane; the ask's topic and its discussion are the #alerts topic uuid
+  (else `ALERT_ISSUE_DISCUSSION`), as in the brief, so the lane row gets its
+  discussion link. Before SPL-10077 the discussion was always
+  `ALERT_ISSUE_DISCUSSION`: a box with a `never_workspaces` list could not read
+  that topic's workspace, so it fetched no alert brief (spec 157,
+  `queued-row-brief-blob.md` section 2.1).
 - **Done issue**: reopened (`todo`, a comment, a lane) only for an alert newer
   than the fix: the committer time of the newest origin/master commit that
   closes the key by the closer's rule (`issue-close-landed.py --keys`). An
@@ -180,8 +184,8 @@ of `ALERT_ISSUE_GCP_ENVS` runs by its own project key (SPL-5164):
   `ALERT_ISSUE_DISCUSSION` topic was archived at 13:19Z and two alert lanes
   (SPL-6706, SPL-6707) were refused with a log WARN only, for about 8 h. Now
   a live tick that meets that refusal (that FATAL line only; any other
-  refusal stays a WARN) re-raises the ask and the lane on a live topic: the
-  alert's own #alerts topic when it is live, else a fresh #alerts topic
+  refusal stays a WARN) re-raises the ask and the lane on a live topic, a fresh
+  #alerts topic
   opened for the alert (`do_spl_desk_post`, a post that starts
   `Alert investigation <KEY>:`, which the fold never reads as an alert).
   Only after that enqueue succeeds is the refused ask closed and the new

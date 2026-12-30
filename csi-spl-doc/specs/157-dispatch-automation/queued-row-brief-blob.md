@@ -61,7 +61,10 @@ deleted there came back while the row was queued.
   slug; the queue view's WAIT line `its brief is kept off <box>: ...` (hold
   class `workspace box rule`), and no BRIEF-MISSING.
 - **The row**: it holds on this box only (`spl_spawn_place_away_hold`) and
-  blocks no row behind it. The box that queued it places it (its home
+  blocks no row behind it: at priority 2 to 4 and with no pin it is left out of
+  this box's priority barrier too (`spl_spawn_brief_kept_off`, SPL-10077; on
+  2026-12-30 one priority 3 row held 35 lower ones for 4 hours). A priority 1
+  row, or one whose workspace is only not read yet, still holds. The box that queued it places it (its home
   placer), or the next orch holder that may have the brief. A row this box
   queued itself, its brief gone, waits for such a holder and is not handed
   off to be declined. PRIO-01 still reads its After: hold and its issue key.
@@ -125,3 +128,5 @@ still has the old text, and the cron would bring that back.
   a local brief is kept; an old hub queues the row without the two fields.
   Cases 7 to 13 are section 2.1, with a count of the workspace reads. Cases 14
   to 19 are section 2.2 (RED CONTROL: on a tree without it the old file stays).
+  Case 20 is an alert's row as `do_spl_alert_issue_tick` queues it, case 21 the
+  barrier of section 2.1 (both SPL-10077).

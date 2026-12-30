@@ -272,6 +272,12 @@ spl_spawn_brief_skipped() {
   return 0
 }
 
+# 0 = this box refused the brief of ask ID on the last tick (SPL-10077); not
+# one whose workspace is only not read yet: the next tick may fetch it.
+spl_spawn_brief_kept_off() {  # ID
+  awk -F'\t' -v i="$1" '$1 == i && $4 == 1 && $6 !~ /not read from the hub yet/ { f = 1 } END { exit !f }' "$(spool_asks_dir)/.place.brief-skip" 2>/dev/null
+}
+
 # spl_spawn_brief_fetch_one SHA DEST: the blob SHA from the hub into DEST,
 # written only when its bytes hash to SHA (never a partial or foreign file).
 # On failure prints why and returns 1.

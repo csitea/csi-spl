@@ -152,9 +152,9 @@ _spl_lander_state() {
   local s; s="$(_spl_review_go_bare "$2")"
   [[ -n "$asks" ]] || asks="$(spl_asks_init >/dev/null 2>&1 && spl_asks_hub_list 2>/dev/null)" || asks=unread
   [[ -n "$lanes" ]] || lanes="$(_spl_review_go_lanes 2>/dev/null)" || lanes=unread
-  state="$(printf '%s\n' "${asks:=unread}" "${lanes:=unread}" | jq -rs --arg i "$1" --arg s "$s" --arg a "$3" --argjson t "$4" '
+  state="$(printf '%s\n' "${asks:=unread}" "${lanes:=unread}" | TZ=UTC jq -rs --arg i "$1" --arg s "$s" --arg a "$3" --argjson t "$4" '
     def named: . == $s or endswith("-" + $s);
-    def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
+    def secs: sub("\\.[0-9]+"; "") | fromdateiso8601; # TZ=UTC jq
     ($i | ascii_downcase | gsub("-"; "")) as $n | .[1].lanes as $lanes
     | [.[0][] | select(.ask_id == $a or ((.placement // "") | sub("^[^:]*:"; "") | named))] as $m
     | [$m[] | select(.state == "done") | . as $r | (.reason // "" | capture("^placed: (?<id>[^@ ]+)@(?<box>[^ ]+)")) + {at: $r.updated_at}] as $p

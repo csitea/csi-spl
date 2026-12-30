@@ -108,6 +108,10 @@ reset_hub; run ISSUE_KEY=SPL-2,SPL-1
   grep -qP '^SPL-2\tdone\t3 comments\tepic <new key of SPL-1>\tSample child$' "$T/o" &&
   pass "1. dry run: one line per key (status, comment count, epic, title), nothing written" || fail "1. dry (rc=$rc): $(cat "$T/o")"
 
+run ISSUE_KEY=SPL-2
+[[ $rc -eq 0 && ! -d "$H/acme" ]] && grep -qP '^SPL-2\tdone\t3 comments\tepic SPL-1 NOT MOVED: refused on DRY_RUN=0\tSample child$' "$T/o" &&
+  pass "1. dry run, its epic not in the list: the line says it would be refused, the run goes on" || fail "1. dry unmoved epic (rc=$rc): $(cat "$T/o")"
+
 # 2. A child whose epic is not moved: refused, nothing written.
 reset_hub; run ISSUE_KEY=SPL-2 DRY_RUN=0
 [[ $rc -ne 0 && "$(creates)" == 0 ]] && grep -q 'FATAL refused: SPL-2 is under epic SPL-1, which is not moved to acme yet' "$T/o" &&

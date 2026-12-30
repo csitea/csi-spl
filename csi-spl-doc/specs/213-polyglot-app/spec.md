@@ -150,6 +150,9 @@ The table file names carry the topic: `csi-spl-polyglot/src/tables/<topic NN>-<e
 - The WUI deploy copies `csi-spl-polyglot/dist/` into the hosting output under `polyglot/`
   (one step next to the existing blog and docs sync steps), so `spool-hub.ai/polyglot` is the
   same Firebase site: no new domain, no new route service. Deploy dev, then prd (fleet rule).
+- CI: the job `polyglot-suite` of `.github/workflows/10_ci-quality.yml` runs the unit tests,
+  typecheck, build and browser check when a `csi-spl-polyglot/` file changed (part `polyglot` of
+  `csi-spl-orc/src/bash/scripts/ci-doc-only.sh`) and on every full gate.
 - The Firebase CSP of the site applies; the page loads nothing from outside the site.
 
 ## 6. Build rows

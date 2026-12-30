@@ -281,7 +281,7 @@ dispatch() {  # <express_base> <express_full>: what classify writes, sorted, on 
     CI_WUI_EXTERNAL="" GITHUB_OUTPUT="$T/gho3" GITHUB_STEP_SUMMARY=/dev/null bash "$T/cls.sh") >/dev/null 2>&1
   sort "$T/gho3" | paste -sd' '
 }
-ORC_PARTS="run_cnf=true run_hub=true run_iac=true run_orc=true run_wui=false"
+ORC_PARTS="run_cnf=true run_hub=true run_iac=true run_orc=true run_polyglot=false run_wui=false"
 got=$(dispatch "$B" false)
 [[ "$got" == 'orc_plan={"n":1,'*" $ORC_PARTS wui_base=$B" ]] && pass "6. a dispatch with a base alone: the range's parts, mapped, as before" \
   || fail "6. a dispatch with a base alone" "$got"
@@ -290,7 +290,7 @@ got=$(dispatch "$B" true)
   || fail "6. base + express_full" "want '$ORC_PARTS', got '$got'"
 for b in "" "${B:0:12}" "$(printf '%040d' 0)"; do
   got=$(dispatch "$b" true)
-  [[ "$got" == "${ORC_PARTS/run_wui=false/run_wui=true}" ]] && pass "6. express_full with base '${b:-<none>}': the full gate" \
+  [[ "$got" == "${ORC_PARTS//=false/=true}" ]] && pass "6. express_full with base '${b:-<none>}': the full gate" \
     || fail "6. express_full with base '${b:-<none>}'" "$got"
 done
 [[ "$(yq '.on.workflow_dispatch.inputs.express_full | .type + " " + (.default | tostring)' "$W10")" == "boolean false" \

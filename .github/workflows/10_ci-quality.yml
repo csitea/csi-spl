@@ -46,8 +46,8 @@ name: "10 ci: quality gate"
 # seat C), which grew out of the EXPRESS DOCS LANE (owner, t1 a477c187, msgs
 # 50a349f4 + 31e00aee; reverses spec 075 O6). Still no `paths:` filter: every
 # push starts this gate, and the first job (classify) decides by FILES, never
-# by author, which PARTS (hub, wui, iac, orc, cnf) the push needs. Each part
-# has its OWN base: the head sha of the newest finished master run where all
+# by author, which PARTS (hub, wui, iac, orc, cnf, polyglot) the push needs.
+# Each part has its OWN base: the head sha of the newest finished master run where all
 # of that part's jobs were green. A part runs unless every file changed since
 # its base is outside its inputs (the map is in
 # csi-spl-orc/src/bash/scripts/ci-doc-only.sh): a wui-only push skips hub,
@@ -225,6 +225,7 @@ jobs:
       run_iac: ${{ steps.cls.outputs.run_iac }}
       run_orc: ${{ steps.cls.outputs.run_orc }}
       run_cnf: ${{ steps.cls.outputs.run_cnf }}
+      run_polyglot: ${{ steps.cls.outputs.run_polyglot }}
       # A2: the wui part's base on a push (_ppe_ci_base, the rule --select
       # applies), the range the wui-e2e-plan job maps; empty = the full suite
       wui_base: ${{ steps.cls.outputs.wui_base }}
@@ -315,7 +316,7 @@ jobs:
           elif [[ "$EVENT" == workflow_dispatch && -n "$BASE" ]]; then
             line=$(bash "$cls" "$BASE" "$HEAD_SHA") || line=parts=all
             if [[ "$EXPRESS_FULL" == true && ! "$BASE" =~ ^[0-9a-f]{40}$ ]]; then line=parts=all; fi
-            for p in cnf hub iac orc wui; do
+            for p in cnf hub iac orc polyglot wui; do
               if [[ "$line" == parts=all || " ${line#parts=} " == *" $p "* ]]; then out+="run_$p=true"$'\n'; else out+="run_$p=false"$'\n'; fi
             done
             # SPL-9608: express_full keeps the parts and maps nothing
@@ -344,7 +345,7 @@ jobs:
             echo "**orc plan**: the full hermetic suite on 5 shards" >>"$GITHUB_STEP_SUMMARY"
           fi
           sum="**parts** (${HEAD_SHA:0:12}, $EVENT):"
-          for p in cnf hub iac orc wui; do
+          for p in cnf hub iac orc polyglot wui; do
             v=true
             grep -qx "run_$p=false" <<<"$out" && v=false
             echo "run_$p=$v" >>"$GITHUB_OUTPUT"
@@ -809,6 +810,64 @@ jobs:
 
       - name: Typecheck
         run: pnpm run typecheck
+
+
+  # ===========================================================================
+  # The polyglot page's own tests (SPL-9022, spec 213): csi-spl-polyglot is an
+  # app of its own (package.json, lockfile), so no wui job covers it. The steps
+  # are wui-suite's, their reasons are there; the browser check drives the
+  # Chrome the wui-e2e shards use. run_polyglot is true on every
+  # csi-spl-polyglot/** path (ci-doc-only.sh part_of).
+  # ===========================================================================
+  polyglot-suite:
+    name: "polyglot: unit tests, typecheck, build, browser check"
+    needs: classify
+    if: ${{ !cancelled() && needs.classify.outputs.run_polyglot != 'false' }}
+    runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: csi-spl-polyglot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Temp files on the runner's disk, not the shared /tmp tmpfs
+        run: echo "TMPDIR=$RUNNER_TEMP" >>"$GITHUB_ENV"
+
+      - name: Set up pnpm (version from package.json packageManager)
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: csi-spl-polyglot/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - name: pnpm store in the runner tool cache (persists across jobs)
+        run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/pnpm-store" >> "$GITHUB_ENV"
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: pnpm install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        run: pnpm run test
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Browser check of the built page (no Chrome is a failure, not a skip)
+        run: |
+          set -euo pipefail
+          CHROME_PATH=$(command -v google-chrome || command -v google-chrome-stable) \
+            || { echo "::error::no google-chrome on the runner: the page was not checked"; exit 1; }
+          export CHROME_PATH
+          "$CHROME_PATH" --version
+          pnpm run test:e2e
 
 
   # ===========================================================================
@@ -2102,7 +2161,7 @@ jobs:
   # ===========================================================================
   gate-health:
     name: "gate health: what else has been failing"
-    needs: [hub-suite, hub-pg, hub-live, wui-suite, wui-generate, wui-e2e, iac-suite, orc-suite, orc-features, cnf-suite, delivery-graph, no-ysg-box-ref, distribution-hygiene, pr-sec-scan]
+    needs: [hub-suite, hub-pg, hub-live, wui-suite, wui-generate, wui-e2e, polyglot-suite, iac-suite, orc-suite, orc-features, cnf-suite, delivery-graph, no-ysg-box-ref, distribution-hygiene, pr-sec-scan]
     if: failure()
     runs-on: ${{ inputs.runner && fromJSON(inputs.runner) || vars.SPOOL_CI_RUNNER && fromJSON(vars.SPOOL_CI_RUNNER) || github.repository == 'csitea/csi-spl' && fromJSON('["self-hosted","spool-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5

@@ -20,6 +20,8 @@
 #      cron-heartbeat-snitch, and standalone _chs_send lazy-load (r10-02)
 #  15. REBOOT_CHECK_TZ names the zone of the window; unset, empty or unknown
 #      reads the box zone (spec 207 T07)
+#  16. A REBOOT_CHECK_TZ that is no time zone file (a path out of the zone
+#      folder, a table in it, a folder, an unreadable file) -> WARN, box zone
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -289,11 +291,12 @@ tz_case() {
   ); rc=$?
   [[ -s "$SEND_LOG" ]] && got=sent
   if [[ $rc -eq 1 && "$got" == "$want" && "$out" == *"$text"* ]]; then
-    pass "15. $label: $want"
+    pass "$tz_no. $label: $want"
   else
-    fail "15. $label (rc=$rc, want=$want, got=$got, out=$out)"
+    fail "$tz_no. $label (rc=$rc, want=$want, got=$got, out=$out)"
   fi
 }
+tz_no=15
 am=2026-12-27T03:07:00Z   # 04:07 in Amsterdam, 05:07 in Helsinki
 hel=2026-12-27T02:07:00Z  # 04:07 in Helsinki, 21:07 the day before in New York
 tz_case "zone unset, 04:07 tick of an Amsterdam box" "$am" Europe/Amsterdam - sent
@@ -301,6 +304,38 @@ tz_case "zone empty is the box zone, not UTC" "$am" Europe/Amsterdam "" sent
 tz_case "zone Helsinki on a New York box at 04:07 Helsinki" "$hel" America/New_York Europe/Helsinki sent
 tz_case "zone New York on a Helsinki box at 04:07 Helsinki" "$hel" Europe/Helsinki America/New_York quiet "outside the advisory window (hour 21,"
 tz_case "unknown zone warns and reads the box zone" "$am" Europe/Amsterdam No/Such_Zone sent "WARN unknown time zone REBOOT_CHECK_TZ='No/Such_Zone'"
+
+# 16. Only a time zone file is a zone. A throwaway zone folder; the box zone is
+# a POSIX rule (CET-1, EET-2), which needs no file in it.
+tz_no=16
+ZONES="$T/usr/share/zoneinfo"
+mkdir -p "$ZONES/America" "$T/etc"
+cp -L "${TZDIR:-/usr/share/zoneinfo}/America/New_York" "$ZONES/ny-target"
+cp -L "${TZDIR:-/usr/share/zoneinfo}/UTC" "$ZONES/UTC"
+ln -s ../ny-target "$ZONES/America/New_York"
+echo 'root:x:0:0:root:/root:/bin/bash' > "$T/etc/passwd"
+echo '# tzdb table' > "$ZONES/zone.tab"
+printf 'T\0Zif' > "$ZONES/nul-bytes"
+echo 'locked' > "$ZONES/locked" && chmod 000 "$ZONES/locked"
+export TZDIR="$ZONES"
+for bad in ../../../etc/passwd ../zoneinfo/America/New_York /America/New_York "$ZONES/UTC" America zone.tab nul-bytes locked; do
+  tz_case "no zone: ${bad/#"$T"/<tmp>}" "$am" CET-1 "$bad" sent "WARN unknown time zone REBOOT_CHECK_TZ='$bad'"
+done
+tz_case "UTC is a zone" "$hel" EET-2 UTC quiet "outside the advisory window (hour 02,"
+tz_case "a linked zone file is a zone" "$hel" EET-2 America/New_York quiet "outside the advisory window (hour 21,"
+TZDIR="$T/no-zones" tz_case "no zone folder on the box" "$am" CET-1 America/New_York sent "WARN unknown time zone"
+
+# Under set -e and pipefail: the box hour, one WARN and nothing on stderr.
+for bad in nul-bytes locked; do
+  out=$(TZ=CET-1 FAKE_NOW="$am" PATH="$T/datebin:$PATH" REBOOT_CHECK_HOUR="" REBOOT_CHECK_TZ="$bad" bash -c '
+    set -euo pipefail; source "$1"; hour=""; _rrc_read_hour; echo "hour=$hour"' _ "$FUNC_SH" 2>&1); rc=$?
+  want="WARN unknown time zone REBOOT_CHECK_TZ='$bad': the advisory window is read in the box zone"$'\n'"hour=04"
+  if [[ $rc -eq 0 && "$out" == "$want" ]]; then
+    pass "16. strict shell, $bad: one WARN, box hour"
+  else
+    fail "16. strict shell, $bad (rc=$rc, out=$out)"
+  fi
+done
 
 echo "=========================================="
 echo "reboot-required-check: $fails failure(s)"

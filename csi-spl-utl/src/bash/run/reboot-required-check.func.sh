@@ -18,8 +18,9 @@
 #   /boot/vmlinuz-*.
 #
 # Advice: with DRY_RUN=0, during the advisory window (default hour 04 in
-# REBOOT_CHECK_TZ, else in the box zone), one spool note to the orchestrator per NEW pending state; the same
-# state is not sent again until it changes or clears.
+# REBOOT_CHECK_TZ, else in the box zone), one spool note to the orchestrator
+# per NEW pending state; the same state is not sent again until it changes or
+# clears.
 #
 # Exit: 0 nothing pending, 1 a reboot or service restart is pending.
 #
@@ -34,7 +35,8 @@
 #     in (default "04"); "*" = any hour.
 #   REBOOT_CHECK_TZ: IANA zone the window is read in, e.g. Europe/Helsinki
 #     (default: unset or empty = the box zone, the zone its cron line fires in;
-#     an unknown zone logs a WARN and falls back to the box zone).
+#     a value that names no time zone file inside the zone folder, $TZDIR or
+#     /usr/share/zoneinfo, logs a WARN and falls back to the box zone).
 #   REBOOT_CHECK_HOUR: current hour override (default: the hour now in that zone).
 #   REBOOT_CHECK_STATE_DIR: state dir (default $SPL_STATE_DIR or ~/.local/state/csi-spl).
 #   REBOOT_CHECK_STAMP_FILE: last advised state (default $state_dir/reboot-required.stamp).
@@ -82,6 +84,15 @@ _rrc_in_window() {
   return 1
 }
 
+# _rrc_is_zone <name>: true when the name is a time zone file (magic TZif) of
+# the zone folder. date takes an absolute path or a `..` out of the folder, and
+# reads any other file as UTC without a word. cmp, as bash drops NUL bytes.
+_rrc_is_zone() {
+  local file="${TZDIR:-/usr/share/zoneinfo}/$1"
+  [[ "$1" != /* && "$1" != *..* && -f "$file" ]] || return 1
+  cmp -s -n 4 "$file" <(printf TZif) 2>/dev/null
+}
+
 # _rrc_read_hour: set the caller's `hour` (bash dynamic scope, so the WARN stays
 # out of the value): REBOOT_CHECK_HOUR, else the hour now in REBOOT_CHECK_TZ,
 # else in the box zone. An empty or unknown TZ would be read as UTC by date.
@@ -89,7 +100,7 @@ _rrc_read_hour() {
   local tz="${REBOOT_CHECK_TZ:-}"
   hour="${REBOOT_CHECK_HOUR:-}"
   [[ -z "$hour" ]] || return 0
-  if [[ -n "$tz" && ! -f "${TZDIR:-/usr/share/zoneinfo}/$tz" ]]; then
+  if [[ -n "$tz" ]] && ! _rrc_is_zone "$tz"; then
     do_log "WARN unknown time zone REBOOT_CHECK_TZ='$tz': the advisory window is read in the box zone"
     tz=""
   fi

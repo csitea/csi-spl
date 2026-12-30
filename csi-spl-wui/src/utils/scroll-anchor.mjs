@@ -37,6 +37,11 @@ export function anchorAfterPrepend({ top = 0, prevHeight = 0, nextHeight = 0, an
 /** A feed scrolled less than this from its bottom counts as "at the bottom". */
 export const NEAR_BOTTOM_PX = 80
 
+/** SPL-10189: a card landed (a ?topic= link, Open parent section): the feed
+    that holds it stops following its bottom, so a row added later does not
+    move the card away (useScrollAnchor). Dispatched on the card, bubbles. */
+export const FEED_LAND_EVENT = 'spool:feed-land'
+
 /** How far the scroller's view is from its bottom (0 = at the bottom). */
 export function distanceFromBottom({ top = 0, height = 0, client = 0 }) {
   return Math.max(0, height - top - client)

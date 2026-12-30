@@ -1,6 +1,6 @@
 import type { Ref } from 'vue'
 import {
-  anchorAfterAppend, anchorAfterPrepend, appendPlan, distanceFromBottom, firstVisibleRow,
+  anchorAfterAppend, anchorAfterPrepend, appendPlan, distanceFromBottom, FEED_LAND_EVENT, firstVisibleRow,
   layoutTop, NEAR_BOTTOM_PX, NEAR_TOP_PX, patchStep, prependPlan, scrollerOf,
 } from '~/utils/scroll-anchor.mjs'
 
@@ -275,15 +275,23 @@ export function useScrollAnchor(
   watch(keys, (next, prev) => afterPatch(a, next || [], prev || []), { flush: 'post' })
   watch(newestLast, on => flipOrder(a, on))
 
-  onMounted(() => {
-    if (newestLast() && keys().length) void nextTick(() => toBottom(a))
-  })
-  onUnmounted(() => teardown(a))
-
   /** A deep link moved the view to one row: stop following the bottom. */
   function hold() {
     a.stuck = false
   }
+  /* SPL-10189: a card landed in this feed (parent-section-open landCard) */
+  const landed = () => hold()
+  let landRoot: HTMLElement | null = null
+
+  onMounted(() => {
+    if (newestLast() && keys().length) void nextTick(() => toBottom(a))
+    landRoot = root.value
+    landRoot?.addEventListener(FEED_LAND_EVENT, landed)
+  })
+  onUnmounted(() => {
+    landRoot?.removeEventListener(FEED_LAND_EVENT, landed)
+    teardown(a)
+  })
 
   return { pill: a.pill, jump: () => jump(a), hold }
 }

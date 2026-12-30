@@ -87,6 +87,7 @@ import { useTopicListChoice } from '~/composables/useTopicListChoice'
 import { useTopicCardNew } from '~/composables/useTopicCardNew'
 import { useFreshTopics } from '~/composables/useFreshTopics'
 import { flipTopicListDir, topicListView } from '~/utils/topic-list-order.mjs'
+import { ISSUES_CHANNEL_ID } from '~/utils/issue-channel.mjs'
 import { displayOrder } from '~/utils/view-prefs.mjs'
 import { WINDOW_FLASH_MS, windowFlashKey } from '~/utils/topic-list-window-flash.mjs'
 import UndoSnackbar from '~/components/UndoSnackbar.vue'
@@ -194,6 +195,10 @@ if (import.meta.client) {
   const router = useRouter()
   const { newestLast } = useViewPrefs()
   let landGen = 0
+  /* SPL-10189 (owner HUM-10, t1 f0f7e37b, msg 3f0e8c43): in #issues the
+     issue's card lands at the top edge of the list in either order; the
+     other channels and DMs keep the reader's edge (newest last: the bottom) */
+  const landAtEnd = () => newestLast.value && channel.active !== ISSUES_CHANNEL_ID
   /* SPL-2150: the tail follows the pane's height after landing */
   let unfollow = () => {}
   onBeforeUnmount(() => unfollow())
@@ -218,13 +223,13 @@ if (import.meta.client) {
     const m = await import('~/utils/parent-section-open.mjs')
     if (gen !== landGen) return
     if (typeof m.scrollTopicCard === 'function') {
-      await m.scrollTopicCard({ router, newestLast: newestLast.value, taskId, hash, alive: () => gen === landGen })
+      await m.scrollTopicCard({ router, newestLast: landAtEnd(), taskId, hash, alive: () => gen === landGen })
     }
     if (gen !== landGen || typeof m.followTopicPane !== 'function') return
     unfollow = m.followTopicPane({
       scroller: scrollerEl.value,
       taskId,
-      newestLast: () => newestLast.value,
+      newestLast: landAtEnd,
       setTail: (h) => { tailPx.value = h; return nextTick() },
     })
   }

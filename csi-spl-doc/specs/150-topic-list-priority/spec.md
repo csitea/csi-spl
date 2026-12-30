@@ -1,6 +1,11 @@
 # 150 Topic-list controls and discussion priority
 
-Version v3.8 (2026-12-28, SPL-9913): on a touch screen a tap on the tab
+Version v3.9 (2026-12-30, SPL-10189): the discussion icon of an issue lands
+on exactly that issue's card at the top edge of the #issues list, in either
+message order, and newest last the feed no longer scrolls it away to its
+bottom (section 3.2; the owner, t1 `f0f7e37b`, msg `3f0e8c43`).
+
+v3.8 (2026-12-28, SPL-9913): on a touch screen a tap on the tab
 Channels or Tags opens no help text over the list (section 3.3; the owner,
 t1 `88cf7e74`, msg `c2e5e45a`).
 
@@ -601,6 +606,15 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
   shows for 1.5 s on each change of the sort, the filter or the loaded
   count, then goes: never a permanent line (SPL-6605, owner HUM-10, t1
   0e00285a, msg 01140272). No API change for part 2.
+- **The issue's card lands at the top** (SPL-10189, owner HUM-10, t1
+  `f0f7e37b`, msg `3f0e8c43`): the discussion icon of an issue
+  (`IssueTopicLink.vue`, `/channel/issues?topic=<task_id>`) puts exactly that
+  issue's card at the top edge of the #issues list, fully visible, also when
+  the person reads newest last, and the feed stops following its bottom so a
+  row drawn later does not move it (`MessageFeed.vue` `landAtEnd`,
+  `parent-section-open.mjs` `landCard`). Other channels keep the reader's edge.
+  Open: newest first, a card past the windowed feed's first 120 rows still
+  slides 67..115 px down after the landing (`useFeedWindow`), a follow-up.
 
 ### 3.3 Part 3: a priority per discussion
 

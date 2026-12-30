@@ -1165,6 +1165,7 @@ declare module '~/utils/feed.mjs' {
 }
 
 declare module '~/utils/scroll-anchor.mjs' {
+  export const FEED_LAND_EVENT: string
   export const NEAR_TOP_PX: number
   export function prependedCount(prevKeys: string[], nextKeys: string[]): number
   export function anchorAfterPrepend(o: {

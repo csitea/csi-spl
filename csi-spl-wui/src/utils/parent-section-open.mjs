@@ -3,6 +3,7 @@ import { useTopicStore } from '~/stores/topic'
 import { useSidePane } from '~/composables/useSidePane'
 import { withSessionRetry } from './live-follow.mjs'
 import { scrollRowToTop } from './pane-scroll.mjs'
+import { FEED_LAND_EVENT } from './scroll-anchor.mjs'
 import { cardScrollDelta, hashOnlyLocation, issueKeyForTask, issueLookupTasks, mayBeIssueTopic, parentSection } from './parent-section.mjs'
 
 /**
@@ -209,8 +210,12 @@ function holdTargets(card, scroller) {
   return [...out]
 }
 
-/** Put the card at the reader's edge of its scroller and hold it there while the feed settles. */
+/** Put the card at the reader's edge of its scroller and hold it there while the feed settles.
+    SPL-10189: newest last, the feed glued to its bottom moved the card off
+    screen on the next row it drew (useScrollAnchor toBottom); the landing
+    tells the feed to let go of the bottom first. */
 export function landCard(card, scroller, newestLast) {
+  card.dispatchEvent(new CustomEvent(FEED_LAND_EVENT, { bubbles: true }))
   const apply = () => {
     if (!card.isConnected) return
     const pad = parseFloat(getComputedStyle(scroller).paddingBottom) || 0

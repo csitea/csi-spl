@@ -48,6 +48,16 @@ pinned.
   per-row loops call it) behind `spl_spawn_place_slug`,
   `spl_spawn_place_brief_r` and `spl_spawn_share_slug_brief`.
 
+- **A hand start keeps the pin too (SPL-10181).** `spawn-window.sh` reads the
+  same parser: with no `SPAWN_BOX`, a slug or a brief file name pinned to a
+  known box is that `SPAWN_BOX`. A `SPAWN_BOX` that is not the slug's pin, or a
+  brief line `Box: <box> ONLY` that names another box than the chosen one, is
+  refused with exit 10 and one line naming both boxes; nothing starts and the
+  request is not claimed. A pin in the file name alone yields to `SPAWN_BOX`,
+  which is how the placer moves a review seat off a full box (SPL-6617).
+  Before, a hand start of a pinned row went where the load pick sent it
+  (2026-12-30, ask 6eed491f). Test: `spawn-agents/tests/test-spawn-box-pin.sh`.
+
 ## 3. The test
 
 `csi-spl-orc/src/bash/tests/spl-spawn-place-hand-pin.tst.sh`, n=28 checks: a

@@ -88,7 +88,10 @@ The backup vendor is tried next, and if it is also unavailable, the work goes to
   is full: the launcher exits 10 and spawns nothing, so queue the lane and say
   so. With no pick (hub down) it falls back to the box with the fewest busy
   agents (the lane map's `BOX` header lines). `SPAWN_BOX=local` or
-  `SPAWN_BOX=<box>` pins it. The band and order are the hub's instance setting;
+  `SPAWN_BOX=<box>` pins it; so does a `hand-<box>-` slug or brief file name, on
+  a hand start too. A `SPAWN_BOX` that is not the slug's pin, or a brief that says
+  `Box: <box> ONLY` when another box was chosen, is refused (exit 10, nothing
+  starts, the request stays queued). The band and order are the hub's instance setting;
   only the operator workspace's admin changes them (`PATCH /v1/operator/fleet-load`).
 
 <a id="ws-doc-c9e32938-8042-4048-853d-00ec7c3ac594"></a>

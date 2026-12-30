@@ -52,6 +52,8 @@ branch slug.
 SPOOL_ROOT={{SPOOL_ROOT}} SPOOL_ORCHESTRATOR_ID={{ORCHESTRATOR_ID}} bash {{HARNESS_DIR}}/scripts/spawn-window.sh agy auto <repo-dir> <brief-file> <short-slug>
 ```
 
+`SPAWN_BOX=local` (or `=<box>`) in front pins the box it starts on. A `hand-<box>-` slug or brief file name pins it the same way, on a hand start too. A `SPAWN_BOX` that is not the slug's pin, or a brief that says `Box: <box> ONLY` when another box was chosen, is refused: exit 10, nothing starts, the request stays queued.
+
 A pre-numbered seat (spec 061 section 8): `SPAWN_ID_FIXED=a-333` in front, or a
 line `Agent-Id: a-333` in the brief (a queued row needs nothing else, a
 `hand-<box>-` pin included), starts THAT id instead of the next free one. It is

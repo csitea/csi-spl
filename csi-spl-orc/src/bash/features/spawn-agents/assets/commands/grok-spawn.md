@@ -52,6 +52,8 @@ branch slug.
 SPOOL_ROOT={{SPOOL_ROOT}} SPOOL_ORCHESTRATOR_ID={{ORCHESTRATOR_ID}} bash {{HARNESS_DIR}}/scripts/spawn-window.sh grok auto <repo-dir> <brief-file> <short-slug>
 ```
 
+`SPAWN_BOX=local` (or `=<box>`) in front pins the box it starts on. A `hand-<box>-` slug or brief file name pins it the same way, on a hand start too. A `SPAWN_BOX` that is not the slug's pin, or a brief that says `Box: <box> ONLY` when another box was chosen, is refused: exit 10, nothing starts, the request stays queued.
+
 `SPAWN_DRY_RUN=1` in front prints the plan and changes nothing. A working dir
 that is not a git checkout runs in place, with no worktree.
 

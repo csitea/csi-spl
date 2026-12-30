@@ -52,7 +52,7 @@ branch slug.
 SPOOL_ROOT={{SPOOL_ROOT}} SPOOL_ORCHESTRATOR_ID={{ORCHESTRATOR_ID}} bash {{HARNESS_DIR}}/scripts/spawn-window.sh claude auto <repo-dir> <brief-file> <short-slug>
 ```
 
-In a fleet, an `auto` lane starts on the box with the fewest busy agents and prints `<ID>@<box> <PANE>`; `SPAWN_BOX=local` (or `=<box>`) pins it.
+In a fleet, an `auto` lane starts on the box with the fewest busy agents and prints `<ID>@<box> <PANE>`; `SPAWN_BOX=local` (or `=<box>`) pins it. A `hand-<box>-` slug or brief file name pins it the same way, on a hand start too. A `SPAWN_BOX` that is not the slug's pin, or a brief that says `Box: <box> ONLY` when another box was chosen, is refused: exit 10, nothing starts, the request stays queued.
 
 A pre-numbered seat (spec 061 section 8): `SPAWN_ID_FIXED=c-333` in front, or a
 line `Agent-Id: c-333` in the brief (a queued row needs nothing else, a

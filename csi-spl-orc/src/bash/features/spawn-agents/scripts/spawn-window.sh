@@ -127,6 +127,18 @@
 # prints the lane map JSON, SPAWN_REMOTE_CMD replaces spawn-remote.sh; a dry
 # run without SPAWN_REMOTE_CMD prints the PLAN and stops ("auto@<box> -").
 #
+# BOX PIN (SPL-10181): with no SPAWN_BOX, a SLUG or a brief file name that
+# starts with a hand pin (hand-<box>-, read by the placer's own parse,
+# spl_spawn_place_pin_r; a known box only) is that SPAWN_BOX, on a hand start
+# too: on 2026-12-30 one with a hand-<box>- slug went to the box the load pick
+# chose. Refused before anything starts, exit 10, one HOLD line with both
+# boxes, the ask not claimed: a SPAWN_BOX that is not the slug's pin, and a
+# brief whose "Box: <box> ONLY" line names another box than the chosen one
+# (the fallback to this box included). No override. A pin in the file name
+# alone yields to SPAWN_BOX: the placer passes the bare slug and moves a review
+# seat off a full box that way (SPL-6617). A respawn and a role seat keep
+# their box and are not judged.
+#
 # LOAD TARGET (owner HUM-10, t1 c13e8023): before the busy count, the same
 # new lane asks do_spl_box_pick, which reads the hub's fleet load target
 # (rdb 0118: the band, 50..75 % of cores by default, and the box fill order)
@@ -853,6 +865,43 @@ sw_fixed_carry() {  # BRIEF
   { grep -v '^Agent-Id:' "$1"; printf 'Agent-Id: %s%s\n' "$SW_FIXED" "$r"; } > "$f"
   printf '%s' "$f"
 }
+# BOX PIN (header). The known box the hand pin of NAME names, or nothing.
+sw_pin_of() (  # NAME; a subshell: the placer's functions stay out of this one
+  [[ "$1" == *hand-* ]] || exit 0
+  # shellcheck source=../../../run/spl-spawn-place.func.sh
+  . "$HERE/../../../run/spl-spawn-place.func.sh" || { echo "spawn-window: REFUSED ${TITLE}: spl-spawn-place.func.sh does not load, so the box pin of $1 is not read; nothing was spawned" >&2; exit 2; }
+  SPOOL_DESK_BOX="$(spool_fleet_box)" SPAWN_PLACE_ONLY_BOX="" spl_spawn_place_pin_r "$1"
+  [ "$PIN_KNOWN" != 1 ] || printf '%s' "$REPLY"
+)
+sw_pin_judged() { [ "${SPAWN_REUSE_ID:-0}" != 1 ] && ! spl_is_role_seat "$TITLE"; }
+sw_refuse_box() {  # WHY
+  echo "spawn-window: HOLD ${SW_SLUG:-$TITLE}: refused, $1 (SPL-10181). Queue it; nothing was spawned." >&2
+  return 10
+}
+# SPAWN_BOX from the pin when it is not set; 10 when it names another box.
+sw_box_pin() {  # BRIEF
+  local pin what="slug $SW_SLUG" want="${SPAWN_BOX:-}" file="${1##*/}"
+  sw_pin_judged || return 0
+  pin="$(sw_pin_of "$SW_SLUG")" || return
+  if [ -n "$want" ]; then
+    [ "$want" != local ] || want="$(spool_fleet_box)"
+    [ -z "$pin" ] || [ "$pin" = "$want" ] || sw_refuse_box "its slug pins it to $pin, but SPAWN_BOX names $want"
+    return
+  fi
+  [ -n "$pin" ] || { what="brief file $file"; pin="$(sw_pin_of "${file%.md}")" || return; }
+  [ -n "$pin" ] || return 0
+  SPAWN_BOX="$pin"
+  echo "spawn-window: ${TITLE}: its ${what} pins it to ${pin}, as SPAWN_BOX=${pin} would (SPL-10181)" >&2
+}
+# 10 when BRIEF's "Box: <box> ONLY" line (the pattern spl_spawn_place_pin_stays
+# reads) names another box than BOX, the one this lane would start on.
+sw_box_only() {  # BOX BRIEF
+  local line only
+  sw_pin_judged && [ -n "${2:-}" ] && [ -r "$2" ] || return 0
+  line="$(grep -m1 -oiE '^[-*_ ]*Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only\b' "$2")" || return 0
+  only="$(sed -E 's/^[-*_ ]*Box:[*_ ]*//I; s/[*_ ]+only$//I' <<<"$line")"
+  [ "${only,,}" = "$1" ] || sw_refuse_box "its brief says \"Box: ${only,,} ONLY\", not on $1"
+}
 # RESUME-LANE (spec 150 3.4.1 step 4, row B16c, case C414b): a brief with a
 # `Resume-Lane: <id>` line is the resume ask of a lane a priority 1 ask
 # paused. Before any box is picked (its worktree and paused.json are on this
@@ -890,10 +939,12 @@ sw_resume_lane() {  # BRIEF
 }
 sw_resume_lane "${4:-}"
 SW_FIXED_CARRY=""
+sw_box_pin "${4:-}" || exit $?
 sw_fixed_resolve "${4:-}" || exit $?
 sw_ws_load "${4:-}" || { echo "spawn-window: REFUSED ${TITLE}: spl-box-limits.func.sh does not load" >&2; exit 2; }
 if sw_picks_box; then sw_ws_hub "${4:-}"; fi
 TARGET="$(place_box)" || exit $?
+sw_box_only "${TARGET:-$(spool_fleet_box)}" "${4:-}" || exit $?
 sw_ws_check "${TARGET:-$(spool_fleet_box)}" "${4:-}" || exit $?
 # codex: its own check below (CODEX OFF) names it, login included.
 if [ -z "$TARGET" ] && [ "$KIND" != codex ] && sw_lacks_kind "$(spool_fleet_box)"; then
@@ -947,6 +998,7 @@ if [ -n "$TARGET" ]; then
   fi
   ! sw_lacks_kind "$(spool_fleet_box)" || { sw_refuse_kind "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc}) and this box has no ${KIND} CLI"; exit 13; }
   ! sw_cordoned "$(spool_fleet_box)" || { sw_hold_cordon "$(spool_fleet_box)" "the spawn on ${TARGET} did not start (spawn-remote exit ${rc})"; exit 10; }
+  sw_box_only "$(spool_fleet_box)" "${4:-}" || exit $?
   # NEVER A WORKSPACE on the fallback too (SPL-8884 R7 W1): the check above
   # cleared TARGET, not this box, which the pick may have left out for it.
   sw_ws_check "$(spool_fleet_box)" "${4:-}" || exit $?

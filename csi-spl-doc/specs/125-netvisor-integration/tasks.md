@@ -74,3 +74,28 @@ Private repo, kind `secret`: `claude` main, `grok` backup.
 
 T12 may start now. T16 -> T17 -> T18 -> T13 -> T14 -> T15; T17 -> T19 ->
 T20; T20 after the private sync posts to the new routes.
+
+## 9. Writing to Netvisor (spec section 13, `SPL-10153`)
+
+One row = one lane = one issue (epic `SPL-2400`, spec 125, discussion
+`2cc8ded0`), about 200 changed lines each, in this order. Kind `secret`:
+`claude` main, `grok` backup. Design per row: [plan.md](plan.md) section 5.
+Every row is proven on the test company before its `--env prd` use, and
+`--env prd` waits for its Netvisor right (spec 13.5) and the owner's go.
+
+| row | what | repo | ~lines | test (red control) | risk | what can break | right to switch on | after |
+|---|---|---|---|---|---|---|---|---|
+| W1 | the write gate: main box only, 0600 settings, dry run by default, asker's go id, run once per request, signed POST under the call lock, no figure in a log (R5, R6, R7, R11, R13) | `csi-int-nvs` | 200 | another box id -> exit 14, 0 calls; same request twice -> 1 call; planted amount in the log -> hygiene fails | medium | the existing reads if the shared signer changes | none | the plan |
+| W2 | the duplicate check: same supplier + invoice number in Netvisor (R4) | `csi-int-nvs` | 150 | the same pair in a fixture -> `found`; drop the number compare -> fails | low | nothing written | none (`purchaseinvoicelist`, `getpurchaseinvoice` already allowed) | W1 |
+| W3 | enter a purchase invoice with its PDF, in a status a person approves; fee in the summary (R1, R4, R8, R9) | `csi-int-nvs` | 220 | approved status -> refused; W2 hit -> refused before the POST | high | a wrong invoice in the books; the fee | `purchaseinvoice` | W2 |
+| W4 | attach a PDF to an invoice already in Netvisor | `csi-int-nvs` | 150 | the same file twice -> 1 call | medium | an extra attachment on the wrong invoice | `purchaseinvoiceattachment` | W3 |
+| W5 | name who checks and approves, ONLY if W3 shows an imported invoice reaches nobody's approval list | `csi-int-nvs` | 150 | an approver not in the settings -> refused | medium | the invoice routed to the wrong person | `purchaseinvoicecirculation` | W3 |
+| W6 | prepare a payment of an invoice a person approved; a person confirms it in Netvisor (R2, R13) | `csi-int-nvs` | 220 | invoice not approved -> refused; same invoice twice -> 1 call | high | a transfer prepared twice or to a wrong payee (stopped at the person's confirmation) | `payment` | W1, W3 |
+| W7 | read whether a prepared payment still waits | `csi-int-nvs` | 120 | status 3 in a fixture -> reported as error | low | nothing written | `unprocessedoutgoingpayments` | W6 |
+| W8 | box-only requests: enqueue refuses an unpinned one, the placer never falls over; `HUM-24` asks as `HUM-10` (R10, R11) | `csi-spl` (orc) | 200 | main box offline over N ticks -> queued, 0 launches; planted fall-over -> launched elsewhere, fails | medium | the placement of every hand-pinned row | none | W1 |
+| W9 | main box offline: ONE post tagging `HUM-10` from the lease holder's placer; runs once when back (R12, R13) | `csi-spl` (orc) | 180 | offline over N ticks -> 1 post; marker removed -> N posts, fails | medium | repeated posts to the owner | none | W8 |
+| W10 | the how-to in Bulgarian for `HUM-24`, every example tried; language check `do_spl_lang_review_gct`; the holder posts it | `csi-int-nvs` (doc) | 80 | each example run on the test company; the GCT report | low | a wrong example | none | W1..W9 |
+
+Order: W1 -> W2 -> W3 -> (W4, W5) ; W3 -> W6 -> W7 ; W1 -> W8 -> W9 ;
+everything -> W10. W8 may start in parallel with W2. Approving and posting
+an invoice (`purchaseinvoicepostingdata.nv`) is no row (spec 13.4 R3).

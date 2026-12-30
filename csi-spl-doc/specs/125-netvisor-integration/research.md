@@ -191,6 +191,10 @@ Sales invoices and orders (`salesinvoice.nv`), sales payments
 vendors, purchase orders [S24][S10b][S31][S5]. A read-only version needs none
 of them, and none of their access rights (section 1.2 step 5).
 
+**Superseded on 2026-12-30** for purchase invoices and payments: the owner
+chose to write them too (`msg:23761980`); the plan is
+[spec.md](spec.md) section 13 (`SPL-10153`).
+
 ## 4. Use case 1: end-of-month cash, route C (CHOSEN)
 
 **Owner decision, csitea topic fc0119cd, msg 70b69575: "C"** (option C of the
@@ -345,7 +349,7 @@ Rules for every option, from the owner (section 8.1):
 
 | | **A. Hub connector** | **B. Main-box fetch + HUM-10 tables + simple screen** (recommended) | **C. MCP tool for agents** | **D. Balance sheet as a Qto doc** (add-on to B) |
 |---|---|---|---|---|
-| What | the hub (Cloud Run) signs and sends the Netvisor calls | `./run -a do_spl_netvisor_read` on the main box (nightly cron + on demand) reads Netvisor and posts the rows through an **operator endpoint** (the spec 123 transcript-reader pattern) into HUM-10-only hub tables; a **simple WUI screen** for HUM-10 shows cash today, the month-end forecast (section 4) and card costs by vendor and type (section 5), computed by code from the stored rows | an MCP tool agents call for the figures | after each fetch, code writes the balance sheet and P&L as a hierarchical Qto document (account groups -> accounts, one month per column or per revision), from the stored balances (C9, msg adc2981c) |
+| What | the hub (Cloud Run) signs and sends the Netvisor calls | `./run -a do_spl_netvisor_read` (a planned name, never built: the fetcher became the private repo's `do_nvs_*` actions, spec section 13.3) on the main box (nightly cron + on demand) reads Netvisor and posts the rows through an **operator endpoint** (the spec 123 transcript-reader pattern) into HUM-10-only hub tables; a **simple WUI screen** for HUM-10 shows cash today, the month-end forecast (section 4) and card costs by vendor and type (section 5), computed by code from the stored rows | an MCP tool agents call for the figures | after each fetch, code writes the balance sheet and P&L as a hierarchical Qto document (account groups -> accounts, one month per column or per revision), from the stored balances (C9, msg adc2981c) |
 | Keys live | would need Secret Manager or the hub's environment | the 0600 file on the main box (C6) | n/a | none (reads B's stored rows) |
 | Allowed? | **no**: the keys would leave the main box (C6) | **yes** | **no, out** (C8): agents never receive figures. Not "later". | **only after a per-person doc lock is built** (gap below) |
 | Who sees it | n/a | HUM-10 only, by human id at the hub + RLS on the tables (C7) | n/a | must be HUM-10 only, no agent |

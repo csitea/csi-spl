@@ -61,9 +61,9 @@ echo "== weekly full scan $(date -u +%Y-%m-%dT%H:%M:%SZ) DRY_RUN=$DRY_RUN"
 
 summary="$dir/$date.summary.txt"
 missed="$dir/$date.missed.txt"
-post() {  # <channel> <kind> <body>
+post() {  # <channel> <kind> <body> [alert kind]
   ( cd "$ROOT/csi-spl-orc" && TENANT_ID="$TENANT" DESK_AGENT="$AGENT" DESK_BOX="$BOX" DESK_CHANNEL="$1" \
-      DESK_KIND="$2" DESK_BODY="$3" DRY_RUN=0 ./run -a do_spl_desk_post )
+      DESK_ALERT_KIND="${4:-}" DESK_KIND="$2" DESK_BODY="$3" DRY_RUN=0 ./run -a do_spl_desk_post )
 }
 alarm_channel=""
 [ -s "$missed" ] && alarm_channel="$(spl_ops_alarm_channel)"
@@ -73,7 +73,7 @@ if [ "$DRY_RUN" != 0 ]; then
   exit 0
 fi
 # a skipped week first, as its own one-line blocker, in the ops alarm channel
-[ -s "$missed" ] && { { [ -n "$alarm_channel" ] && post "$alarm_channel" blocker "$(<"$missed")"; } \
+[ -s "$missed" ] && { { [ -n "$alarm_channel" ] && post "$alarm_channel" blocker "$(<"$missed")" weekly-scan-missed; } \
   || echo "weekly-full-scan-cron: the missed-week alert failed"; }
 [ -s "$summary" ] || { echo "weekly-full-scan-cron: no summary at $summary"; exit 1; }
 post "$CHANNEL" note "$(<"$summary")" \

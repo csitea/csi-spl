@@ -65,16 +65,16 @@ do_spl_deploy_lag_alarm() {
     [[ -z "$prev" ]] && prev=ok      # first sight of a key is treated as ok
     if [[ "$fold" == "$prev" ]]; then continue; fi   # no edge -> silent
 
-    local kind body
+    local kind body alert=deploy-lag
     if [[ "$fold" == lag ]]; then
       kind=blocker
       body=":rotating_light: **Deploy lag** — \`${env}\` **${comp}** is lagging. ${rest}"
     else
-      kind=note
+      kind=note alert=recovered
       body=":white_check_mark: **Recovered** — \`${env}\` **${comp}** is current again. ${rest}"
     fi
     do_log "INFO ops-alarm: ${key} ${prev} -> ${fold}: posting a ${kind} to #${chan}"
-    DESK_CHANNEL="$chan" DESK_KIND="$kind" DESK_BODY="$body" "$post_fn" || {
+    DESK_CHANNEL="$chan" DESK_ALERT_KIND="$alert" DESK_KIND="$kind" DESK_BODY="$body" "$post_fn" || {
       do_log "FATAL ops-alarm: post for ${key} FAILED -- state not advanced so the next run retries"
       return 1
     }

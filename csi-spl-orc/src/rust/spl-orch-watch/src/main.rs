@@ -118,6 +118,7 @@ fn alert(c: &Conf, v: &Verdict) -> Result<(), String> {
         .env("DESK_BOX", &c.me)
         .env("DESK_AGENT", &c.seat);
     cmd.env("DESK_CHANNEL", "alerts")
+        .env("DESK_ALERT_KIND", "no-orchestrator")
         .env("DESK_KIND", "note")
         .env("DESK_BODY", body)
         .env("DRY_RUN", "0");

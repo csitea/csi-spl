@@ -354,7 +354,7 @@ spl_role_failover_restart() {
   fi
   spl_rotate_restore "$seat" "" "${ROTATE_NEW_PANE:-}"
   spl_role_failover_say "$rid" FAIL "the restart of $v $seat failed ($ROTATE_ERR): the $role seat has NO session"
-  spl_rotate_alert "$([[ "$role" == orch ]] && echo orch || echo master)" "$rid" SWITCH "seat $seat has no session: every vendor failed and the restart of $v failed ($ROTATE_ERR)"
+  spl_rotate_alert "$([[ "$role" == orch ]] && echo orch || echo master)" "$rid" SWITCH "seat $seat has no session: every vendor failed and the restart of $v failed ($ROTATE_ERR)" "" seat-down
   return 1
 }
 

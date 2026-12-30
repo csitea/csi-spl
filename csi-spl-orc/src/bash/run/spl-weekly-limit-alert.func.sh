@@ -72,7 +72,7 @@ do_spl_weekly_limit_alert() {
     if [[ "$dry" == 1 ]]; then
       echo "PLAN post in #alerts: $out"; continue
     fi
-    if spl_weekly_alert_post "$out"; then
+    if spl_weekly_alert_post "$out" "$(spl_weekly_alert_kind "$k" "$v")"; then
       fired[$k]="$v" posted=$(( posted + 1 ))
       do_log "ALERT posted in #alerts: $out"
     else
@@ -107,6 +107,12 @@ spl_weekly_alert_due() {  # PCT FIRED PCTS
   local t due=""
   for t in $3; do (( $1 >= t && t > $2 )) && due="$t"; done
   printf '%s' "$due"
+}
+
+# The alert's kind (spec 175 3.5): weekly-limit-full from 99 % on, but never for
+# a vendor with no weekly limit: its lanes go on.
+spl_weekly_alert_kind() {  # VENDOR THRESHOLD
+  if (( $2 >= 99 )) && ! spl_box_quota_unlimited "$(spl_box_quota_cnf)" "$1"; then echo weekly-limit-full; else echo weekly-limit; fi
 }
 
 # The one #alerts line. A kind with no weekly limit (spl_box_quota_unlimited,
@@ -147,7 +153,7 @@ spl_weekly_alert_disagree() {  # STATE_FILE DRY NOW
       "$k" "$LANE_BOX" "$p" "$src" "$(spl_box_quota_ago "$at" "$3")" "$lp" "$lsrc" "$(spl_box_quota_ago "$lat" "$3")" "$k" "$p" \
       "$ends")"
     if [[ "$2" == 1 ]]; then echo "PLAN post in #alerts: $out"; continue; fi
-    if spl_weekly_alert_post "$out"; then
+    if spl_weekly_alert_post "$out" weekly-readings-disagree; then
       keep+="$k"$'\t'"$p"$'\n'; posted=$(( posted + 1 ))
       do_log "ALERT posted in #alerts: $out"
     else
@@ -178,7 +184,7 @@ spl_weekly_alert_lapsed() {  # DRY NOW
     out="$(printf '**WEEKLY HOLD LAPSED** %s on %s: the hold read %s%% (%s read %s ago) and %s new %s lanes again. If the limit is real they burn what is left of the week; check the login.' \
       "$k" "$LANE_BOX" "$p" "$src" "$(spl_box_quota_ago "$at" "$2")" "$said" "$k")"
     if [[ "$1" == 1 ]]; then echo "PLAN post in #alerts: $out"; continue; fi
-    if spl_weekly_alert_post "$out"; then
+    if spl_weekly_alert_post "$out" weekly-hold-lapsed; then
       posted=$(( posted + 1 )); do_log "ALERT posted in #alerts: $out"
     else
       left+="$k"$'\t'"$p"$'\t'"$src"$'\t'"$at"$'\t'"$cur"$'\n'; do_log "WARN the $k lapse alarm did not post; retried next tick"
@@ -193,7 +199,7 @@ spl_weekly_alert_lapsed() {  # DRY NOW
 # The #alerts post (do_spl_desk_post, kind note, as the asks timer posts):
 # WEEKLY_ALERT_CMD replaces it; no hub on this machine -> logged, not posted,
 # and not recorded, so a box that gets its desk later still posts.
-spl_weekly_alert_post() {  # TEXT
+spl_weekly_alert_post() {  # TEXT ALERT_KIND
   local who="${WEEKLY_ALERT_AGENT:-${LEASE_ORCH:-}}"
   if [[ -n "${WEEKLY_ALERT_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
@@ -205,7 +211,7 @@ spl_weekly_alert_post() {  # TEXT
     return 1
   fi
   ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$who" DESK_CHANNEL=alerts \
-    DESK_KIND=note DESK_BODY="$1" DRY_RUN=0 do_spl_desk_post >/dev/null 2>&1
+    DESK_ALERT_KIND="${2:-}" DESK_KIND=note DESK_BODY="$1" DRY_RUN=0 do_spl_desk_post >/dev/null 2>&1
 }
 
 # The state file: one row per kind with a posted threshold, kind TAB

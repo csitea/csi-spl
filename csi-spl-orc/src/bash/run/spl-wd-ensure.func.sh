@@ -176,7 +176,7 @@ spl_wd_ensure_owner() {
   [[ -n "${LEASE_ENV:-}" && -n "${LEASE_TENANT:-}" ]] ||
     { do_log "WARN no ops notice: $LEASE_CONF names no LEASE_ENV or LEASE_TENANT"; return 0; }
   ( ENV="$LEASE_ENV" TENANT_ID="$LEASE_TENANT" DESK_BOX="${LEASE_DESK_BOX:-$(spl_desk_box_default)}" \
-      DESK_AGENT="${LEASE_ORCH:-$(spl_role_seat 1)}" DESK_KIND=note DESK_BODY="$text" DRY_RUN=0 \
+      DESK_AGENT="${LEASE_ORCH:-$(spl_role_seat 1)}" DESK_ALERT_KIND=watchdog-hung DESK_KIND=note DESK_BODY="$text" DRY_RUN=0 \
       timeout 120 "${PROJ_PATH:-}/run" -a do_spl_fleet_notice \
       >> "$WD_DIR/owner-dm.out" 2>&1 < /dev/null 7>&- 8>&- & ) 2>/dev/null
   do_log "INFO ops channel notice started (log $WD_DIR/owner-dm.out)"

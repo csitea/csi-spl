@@ -11,6 +11,7 @@
 # @description (exit 1). Dry run unless DRY_RUN=0 (prints the note).
 # @param ALERTS_NOTE_BODY (optional) - the text, default stdin
 # @param ALERTS_NOTE_AGENT (optional) - the author, default lease.conf LEASE_ORCH
+# @param DESK_ALERT_KIND (optional) - the alert's kind (spec 175 3.5), read by do_spl_desk_post
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example echo "Box x: reset" | DRY_RUN=0 ./run -a do_spl_alerts_note
 #------------------------------------------------------------------------------

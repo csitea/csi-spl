@@ -87,7 +87,7 @@ spl_lane_compare_tick() {  # ROWS WIN (JSON array or null)
     text="**ALERT** the agents of $text."
     [[ "$(jq -r '.stale | length' <<<"$doc")" == 0 ]] || text+=" Live lanes with no window and no process for $(( ${LANE_COMPARE_GONE_S:-1800} / 60 )) min or more: $(jq -r '.stale | join(", ")' <<<"$doc")."
     text+=" Do: give each named agent its window back, or close its lane row (\`lane-map.sh done --agent <id>\` on $LANE_BOX). Nothing was stopped. One alert until it clears."
-    spl_lane_alert_raise lane-compare "$text" >&2
+    spl_lane_alert_raise lane-compare "$text" "" lane-count-off >&2
   elif [[ "$(jq -r .off <<<"$doc")" == 0 ]]; then
     spl_lane_alert_clear lane-compare >&2
   fi

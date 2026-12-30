@@ -270,7 +270,7 @@ spl_disp_heal() {
       DISPATCH_SUBSCRIBE=0 DISPATCH_SWEEP=0 DRY_RUN=0 timeout 600 "$ROTATE_RUN" -a do_spl_dispatch_setup \
       >> "$LEASE_DIR/rotate.out" 2>&1 7>&- 8>&- 9>&-; then
     spl_rotate_log "$rid" HEAL FAIL "do_spl_dispatch_setup failed (log $LEASE_DIR/rotate.out)"
-    spl_rotate_alert master "$rid" HEAL "no live $what and do_spl_dispatch_setup failed"
+    spl_rotate_alert master "$rid" HEAL "no live $what and do_spl_dispatch_setup failed" "" seat-down
     return 1
   fi
   t0=$SECONDS
@@ -278,7 +278,7 @@ spl_disp_heal() {
     while [[ -z "$(spl_rotate_pids "$id")" ]]; do
       if (( SECONDS - t0 >= ROTATE_START_WAIT )); then
         spl_rotate_log "$rid" HEAL FAIL "$id did not start in ${ROTATE_START_WAIT}s"
-        spl_rotate_alert master "$rid" HEAL "$id did not start"; return 1
+        spl_rotate_alert master "$rid" HEAL "$id did not start" "" seat-down; return 1
       fi
       sleep "$ROTATE_POLL"
     done
@@ -1296,7 +1296,7 @@ spl_disp_rotate_resume() {
       spl_disp_fail "$ROTATE_PHASE" "resumed with no live new session"; return 1 ;;
     *) [[ "$role" == master ]] && spl_disp_release
        spl_disp_step FAIL FAIL "resumed at $ROTATE_PHASE with neither session alive - the next run heals"
-       spl_rotate_alert "$role" "$ROTATE_RID" "$ROTATE_PHASE" "neither session alive"; return 1 ;;
+       spl_rotate_alert "$role" "$ROTATE_RID" "$ROTATE_PHASE" "neither session alive" "" seat-down; return 1 ;;
   esac
   if [[ "$role" == master ]]; then spl_disp_run_all; return $?; fi
   spl_disp_step DONE OK "resumed $ROTATE_RID to its end"

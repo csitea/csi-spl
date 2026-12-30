@@ -88,7 +88,7 @@ esac
 STUB
 cat >"$CO/csi-spl-orc/run" <<'STUB'
 #!/usr/bin/env bash
-echo "$* $DESK_CHANNEL $DRY_RUN $DESK_BODY" >>"$H/posts"
+echo "$* $DESK_CHANNEL ${DESK_ALERT_KIND:-none} $DRY_RUN $DESK_BODY" >>"$H/posts"
 STUB
 chmod +x "$CLOUD/bin/spool" "$CO/csi-spl-orc/run"
 
@@ -134,7 +134,7 @@ watch; is "9. a held ask is an answer" running null
 fixture a; echo "c-001@a 5 999" >"$H/orch"; proc 70 claude c-001 claude --name c-001@b; watch; watch; watch
 [[ "$(grep -c . "$H/calls")" -ge 6 ]] && ! grep -q -- --holder "$H/calls" && [[ ! -e "$H/posts" && ! -e "$SPOOL_ROOT/dispatch/orch-watch.state" ]] &&
   pass "10. sniff: no hub write, no post, no state" || fail "10. sniff acted: $(cat "$H/calls" "$H/posts" 2>&1)"
-posts() { grep -c '^-a do_spl_desk_post alerts 0 \*\*ALERT\*\*' "$H/posts" 2>/dev/null; }
+posts() { grep -c '^-a do_spl_desk_post alerts no-orchestrator 0 \*\*ALERT\*\*' "$H/posts" 2>/dev/null; }
 cnf alert false; watch; one=$(posts); watch; two=$(posts); watch; watch; four=$(posts)
 echo "c-001@a 5 1" >"$H/orch"; watch; echo "c-001@a 5 999" >"$H/orch"; watch; watch; again=$(posts)
 [[ "${one:-0} $two $four $again" == "0 1 1 2" ]] && pass "11. alert: one post per episode, on its second run" || fail "11. posts after 1/2/4 runs and a second episode: ${one:-0} $two $four $again"

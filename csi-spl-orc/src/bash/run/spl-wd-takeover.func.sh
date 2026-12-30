@@ -368,7 +368,12 @@ spl_wdt_tree_end() {
 }
 
 # spl_wdt_alert ID RID PHASE REASON: an ask + one owner DM (spl_rotate_alert).
-spl_wdt_alert() { PEER_RESTART_ID="$1" spl_peer_with_lib spl_rotate_alert watchdog "$2" "$3" "$4"; }
+# A seat that had no session and got none is down (spec 175 3.5).
+spl_wdt_alert() {
+  local kind=rotation-failed
+  [[ "$3" == *-SPAWN && -n "${WDT_SEAT:-}${ARS_SEAT:-}" && -z "${WDT_PID:-}" ]] && kind=seat-down
+  PEER_RESTART_ID="$1" spl_peer_with_lib spl_rotate_alert watchdog "$2" "$3" "$4" "" "$kind"
+}
 
 # ---- HANDOFF + SEED ---------------------------------------------------------------
 

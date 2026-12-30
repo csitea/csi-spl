@@ -16,6 +16,7 @@
 # @param DESK_BODY (required) - the notice text
 # @param DESK_BOX (optional) - default this machine's desk box
 # @param DESK_KIND (optional) - note (default) | blocker
+# @param DESK_ALERT_KIND (optional) - the alert's kind (spec 175 3.5), read by do_spl_desk_post
 # @param FLEET_NOTICE_CMD (optional) - replaces the post (tests)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=prd TENANT_ID=t1 DESK_AGENT=g-001 DESK_BODY='Orchestrator failover: ...' DRY_RUN=0 ./run -a do_spl_fleet_notice

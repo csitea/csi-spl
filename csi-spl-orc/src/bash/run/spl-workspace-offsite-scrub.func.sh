@@ -129,5 +129,5 @@ _spl_wos_alert() {
   local nl=$'\n' why="${SPL_WOS_BAD:-- the run could not start, its log says why}"
   why="**Off-site backup, $ENV: the files of a deleted workspace are not all erased**$nl$nl${why%"$nl"}$nl$nl"
   why+="The daily run tries again. By hand: \`ENV=$ENV ./run -a do_spl_workspace_offsite_scrub\` (runbook-workspace-delete.md section 6)"
-  (ALERTS_NOTE_BODY="$why" do_spl_alerts_note) || do_log "WARN the alert was not posted"
+  (ALERTS_NOTE_BODY="$why" DESK_ALERT_KIND=erase-copy-failed do_spl_alerts_note) || do_log "WARN the alert was not posted"
 }

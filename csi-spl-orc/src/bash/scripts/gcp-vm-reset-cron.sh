@@ -40,7 +40,7 @@ flock -n 9 || { say "OK another gcp-vm-reset run holds $lock"; exit 0; }
 say "START gcp-vm-reset"
 # shellcheck disable=SC2086 # a command line, split on purpose
 ( cd "$IAC" || exit 2
-  DRY_RUN=0 VM_RESET_ALERT_CMD="${VM_RESET_ALERT_CMD:-env DRY_RUN=0 $ORC/run -a do_spl_alerts_note}" \
+  DRY_RUN=0 VM_RESET_ALERT_CMD="${VM_RESET_ALERT_CMD:-env DRY_RUN=0 DESK_ALERT_KIND=box-reset $ORC/run -a do_spl_alerts_note}" \
     timeout "${VM_RESET_CRON_TIMEOUT_S:-600}" $run -a do_gcp_vm_reset_if_benched ); rc=$?
 say "STOP gcp-vm-reset rc=$rc"
 [ "$rc" = 0 ] || exit 1

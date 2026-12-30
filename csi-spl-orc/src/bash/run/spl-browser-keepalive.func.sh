@@ -57,7 +57,9 @@ _kpa_need_run() {
 }
 
 # _kpa_status <name> <dir> <unit> - one line for the orchestrator's look, then
-# the last ticks. Exit 0 healthy (a tick within KEEPALIVE_LATE, no fault), 2 not.
+# the last ticks. Exit 0 healthy (a tick within KEEPALIVE_LATE, no fault, and
+# a live loop: its unit active, or the pid of state.json alive and still the
+# engine), 2 not. Review W2: a fresh state.json alone is not a running loop.
 _kpa_status() {
   local name="$1" dir="$2" unit="$3" active line rc
   active=$(systemctl --user is-active "$unit" 2>/dev/null) || true
@@ -71,8 +73,17 @@ except (OSError, ValueError):
     sys.exit(2)
 age = int(time.time()) - int(s.get("epoch", 0))
 faults = ",".join(s.get("faults") or []) or "none"
-ok = age <= float(s.get("late", 90)) and faults == "none"
-print(f"keepalive {name} unit={unit} health={'ok' if ok else 'FAULT'} last={s.get('ts')} age={age}s "
+fresh = age <= float(s.get("late", 90))  # FRESH-CHECK
+try:
+    pid = int(s.get("pid") or 0)
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        live = pid > 0 and b"spl-browser-keepalive" in f.read()
+except (OSError, ValueError):
+    live = False
+live = live or unit == "active"
+ok = fresh and faults == "none"
+ok = ok and live  # LIVE-CHECK
+print(f"keepalive {name} unit={unit} loop={'alive' if live else 'dead'} health={'ok' if ok else 'FAULT'} last={s.get('ts')} age={age}s "
       f"ticks={s.get('ticks')} faults={faults} | {s.get('line')}")
 sys.exit(0 if ok else 2)
 PY

@@ -8,7 +8,8 @@ never opens, closes or navigates a tab, never signs in or out.
 
 Each tick (KEEPALIVE_INTERVAL, default 60 s), never paused:
   1. the tab is brought to the front when it is not visible;
-  2. a session warning on the page gets its continue button pressed;
+  2. a session warning in a visible dialog gets that dialog's continue
+     button pressed (text elsewhere on the page never counts);
   3. a trusted click (CDP Input.dispatchMouseEvent) on a free spot: no link,
      button, field, menu, dialog or pointer under it; a hidden dialog does
      not count as open;
@@ -202,21 +203,29 @@ return {none:'no free spot'};})()"""
 )
 
 
+# Fix of review W1: a session warning counts only inside a VISIBLE dialog
+# container, and only that dialog's own button is pressed. Text about sessions
+# elsewhere on the page, next to a form's "Continue", is never acted on.
+WARN_SCOPE = "all.filter(e=>e.matches('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]')&&vis(e))"
+
+
 def warn_js(warn_re, button_re):
-    """A visible session warning: [x, y, label] of its continue button,
-    'no-button', or null."""
+    """A session warning in a visible dialog: [x, y, label] of its continue
+    button, 'no-button', or null."""
     return """(()=>{const W=new RegExp(%s,'i'),B=new RegExp(%s,'i');
 const vis=e=>{const r=e.getBoundingClientRect(); if(r.width<=0||r.height<=0) return false;
  return e.checkVisibility?e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}):true;};
-const all=[];const walk=r=>r.querySelectorAll('*').forEach(e=>{all.push(e); if(e.shadowRoot) walk(e.shadowRoot);});
-walk(document);
-const txt=[document.body?document.body.innerText:''].concat(all.filter(e=>e.shadowRoot).map(e=>[...e.shadowRoot.children].map(c=>c.innerText||'').join(' '))).join(' ');
-if(!W.test(txt)) return null;
-const b=all.filter(e=>(e.tagName==='BUTTON'||e.getAttribute('role')==='button')&&vis(e)).find(e=>B.test(e.textContent));
-if(!b) return 'no-button';
-const r=b.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2,b.textContent.trim().slice(0,30)];})()""" % (
+const kids=r=>{const o=[];const walk=n=>n.querySelectorAll('*').forEach(e=>{o.push(e); if(e.shadowRoot) walk(e.shadowRoot);}); walk(r); return o;};
+const all=kids(document);
+const text=d=>[d.innerText||''].concat(kids(d).filter(e=>e.shadowRoot).map(e=>[...e.shadowRoot.children].map(c=>c.innerText||'').join(' '))).join(' ');
+const hits=%s.filter(d=>W.test(text(d)));
+if(!hits.length) return null;
+for(const d of hits){const b=kids(d).filter(e=>(e.tagName==='BUTTON'||e.getAttribute('role')==='button')&&vis(e)).find(e=>B.test(e.textContent));
+ if(b){const r=b.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2,b.textContent.trim().slice(0,30)];}}
+return 'no-button';})()""" % (
         json.dumps(warn_re),
         json.dumps(button_re),
+        WARN_SCOPE,
     )
 
 

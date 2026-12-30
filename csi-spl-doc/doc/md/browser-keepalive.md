@@ -17,8 +17,11 @@ never paused:
 
 1. the tab is brought to the front when it is not visible (only then, so a
    window already in front is never raised again);
-2. a session warning on the page (`KEEPALIVE_WARN_RE`) gets its continue
-   button (`KEEPALIVE_CONTINUE_RE`) pressed;
+2. a session warning (`KEEPALIVE_WARN_RE`) inside a VISIBLE dialog
+   (`dialog[open]`, `[role=dialog]`, `[role=alertdialog]`,
+   `[aria-modal=true]`) gets that dialog's own continue button
+   (`KEEPALIVE_CONTINUE_RE`) pressed; the same words anywhere else on the
+   page, next to a form's "Continue", are never acted on, HOLD fresh or not;
 3. a trusted click (CDP `Input.dispatchMouseEvent`) on a free spot: no link,
    button, field, menu, dialog or pointer cursor under it; a hidden dialog
    does not count as open;
@@ -75,7 +78,11 @@ touch /var/tmp/<dir>/HOLD
 
 ### 3.3 The 5-minute look
 
-One line and the last ticks; exit 0 healthy, 2 not.
+One line and the last ticks; exit 0 healthy, 2 not. Healthy needs all three:
+a tick within `KEEPALIVE_LATE`, no open fault, and a live loop (`loop=alive`:
+the unit is active, or the pid in `state.json` is alive and still the
+engine). A fresh `state.json` of a stopped unit or a dead loop reads
+`loop=dead health=FAULT`.
 
 ```bash
 cd csi-spl-orc && KEEPALIVE_NAME=<name> ./run -a do_spl_browser_keepalive
@@ -104,5 +111,22 @@ a red control (the engine with that one fix taken out fails it):
 | 5 | the tab stood behind another one | brought to the front |
 | 6 | the session lives in one tab (sessionStorage) | the tab is pinned by id at start; a prefix must match one tab |
 | 7 | F5 destroyed a chat or a half-typed form | a fresh HOLD file: click only |
+
+Cases 12 to 18 (review round 1 of SPL-10112), each with its red control:
+
+| # | case | red control |
+|---|---|---|
+| 12 | warning words outside a dialog, next to a form's "Continue" (HOLD fresh and not): never pressed | the warning searched in the whole page |
+| 13 | a fault that clears and comes back is alerted again | alerts never cleared |
+| 14 | the tab gone: logged each tick, one alert, the loop goes on | the `tab-gone` alert dropped |
+| 15 | a lost DevTools connection fails one tick, never the loop | the tick's error not caught |
+| 16 | `status` on a stale `state.json` (loop alive): exit 2 | the freshness check removed |
+| 17 | `status` of a live loop: exit 0; the loop dead, `state.json` fresh: exit 2 | the live-loop check removed |
+| 18 | the free spot avoids links, menus, `cursor:pointer`, iframes; a visible dialog stops the click | the avoid checks removed |
+
+A new tab is opened blank and sent to its page from inside, then waited for
+until it stands at that address with `readyState` complete: a new tab reads
+`about:blank complete` before it navigates, and the first tab after the
+browser starts may never navigate by itself.
 
 A missing browser fails the test; `KEEPALIVE_TEST_BROWSER` names one.

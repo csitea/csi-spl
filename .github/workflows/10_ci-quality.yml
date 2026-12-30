@@ -157,7 +157,11 @@ permissions:
 # uncompressed on that run, so the cap sits ~2x above it. The weekly
 # 14_ci-cache-prune.yml keeps the repo's cache store small. Gate:
 # csi-spl-orc/src/bash/tests/ci-disk-guard.tst.sh.
+#
+# TZ: spec 207 rule 4 (SPL-7988), no job inherits its runner's zone; a test
+# that needs another zone names it. Gate: tz-utc-pinned.tst.sh.
 env:
+  TZ: UTC
   CI_DISK_NEED_GB: "10"
   CI_GO_CACHE_SAVE_MAX_MB: "4000"
 

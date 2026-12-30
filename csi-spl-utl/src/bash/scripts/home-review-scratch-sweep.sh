@@ -52,8 +52,8 @@
 # A dir that goes: each linked worktree in it through `git worktree remove`
 # of its own repo (--force only for one whose only change is deletions),
 # then the rest with rm -rf --one-file-system, after a fresh /proc scan.
-# Anything else: one KEEP line with the reason. By hand only: no cron and no
-# sweep step runs it.
+# Anything else: one KEEP line with the reason. It runs by hand, or about
+# once a day from box-disk-sweep.sh's homescratch step (SPL-10161).
 # F6: <MB> on a line is what removing the dir frees, not du: an inode counts
 # once, and only when all its hard links are inside the dir (a clone's
 # objects hard-linked with the main repo count 0).

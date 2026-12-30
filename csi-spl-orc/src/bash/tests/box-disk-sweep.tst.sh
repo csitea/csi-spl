@@ -59,6 +59,11 @@
 #      note and runs the sessions step last; 27 -> 18 -> 12 goes crit;
 #      CONTROLS: a 4% fall, BOX_SWEEP_DROP_PCT=0 and a record older than the
 #      window stay normal with sessions first
+#   3h. the homescratch step (SPL-10161), on a stubbed utl ./run and sudo: off by
+#      default; on, it runs do_sweep_home_review_scratch once per user, as that
+#      user, and logs one HOME-SCRATCH line each; under the gate it is due, then
+#      not due, then due again a day later; a dry run does not use up the live
+#      day; a failing user stops neither the next user nor the next step
 #   4. do_box_disk_sweep_install_cron: the dry run prints the 15-min gated line
 #      and changes nothing; DRY_RUN=0 adds ONE tagged line, every other kept;
 #      a second install is a no-op; remove restores the crontab byte for byte
@@ -425,11 +430,11 @@ printf '#!/bin/sh\nif [ "$1" = -l ]; then cat %q; else cp "$1" %q; fi\n' "$CT" "
 mkdir -p "$T/seat-scratch-root"
 inst() { SNIPPET='do_box_disk_sweep_install_cron' in_orc BOX_SWEEP_CRONTAB="$T/fake-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/log" BOX_SWEEP_ALLOW_WORKTREE=1 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/seat-scratch-root" "$@" 2>&1; }
 out="$(inst)"
-grep -q '^  +11-59/15 \* \* \* \* DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1 BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK='"$T"'/log/box-disk-sweep.lock bash .*/box-disk-sweep.sh >> '"$T"'/log/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep$' <<<"$out" \
+grep -q '^  +11-59/15 \* \* \* \* DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=1 BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK='"$T"'/log/box-disk-sweep.lock BOX_SWEEP_HOME_SCRATCH=1 bash .*/box-disk-sweep.sh >> '"$T"'/log/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep$' <<<"$out" \
   && pass "4. the dry run prints the 15-min gated line" || fail "4. dry-run diff ($out)"
 cmp -s "$CT" "$T/crontab.orig" && pass "4. ...and changes nothing" || fail "4. the dry run wrote the crontab"
 out="$(inst BOX_SWEEP_CRON_LOG_DIR= SPL_VAR_APP_DIR="$T/var")"
-grep -q '^  +.* BOX_SWEEP_LOCK='"$T"'/var/box-disk-sweep/box-disk-sweep.lock bash .*/box-disk-sweep.sh >> '"$T"'/var/box-disk-sweep/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep$' <<<"$out" \
+grep -q '^  +.* BOX_SWEEP_LOCK='"$T"'/var/box-disk-sweep/box-disk-sweep.lock BOX_SWEEP_HOME_SCRATCH=1 bash .*/box-disk-sweep.sh >> '"$T"'/var/box-disk-sweep/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep$' <<<"$out" \
   && pass "4. no BOX_SWEEP_CRON_LOG_DIR: the dir is \$SPL_VAR_APP_DIR/box-disk-sweep" || fail "4. default log dir ($out)"
 inst DRY_RUN=0 >/dev/null
 [ "$(grep -c ' # csi-spl:box-disk-sweep$' "$CT")" = 1 ] && [ -d "$T/log" ] && pass "4. DRY_RUN=0 adds one tagged line and the log dir" || fail "4. tagged lines: $(cat "$CT")"
@@ -471,6 +476,53 @@ inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=0 >/dev/null
 grep -q ' BOX_SWEEP_SEAT_SCRATCH=0 ' "$CT" && ! grep -q 'SEAT_SCRATCH=1' "$CT" && pass "4. ...and =0 turns it off" || fail "4. seat scratch off ($(cat "$CT"))"
 out="$(inst DRY_RUN=0 BOX_SWEEP_CRON_SEAT_SCRATCH=on)"; rc=$?
 [ "$rc" != 0 ] && grep -q 'BOX_SWEEP_CRON_SEAT_SCRATCH must be 0 or 1' <<<"$out" && pass "4. a BOX_SWEEP_CRON_SEAT_SCRATCH that is not 0 or 1 is refused" || fail "4. seat scratch bad (rc $rc: $out)"
+
+# the home scratch switch on the tagged line (SPL-10161): on by default, =0 is kept, refused
+: >"$CT"; inst DRY_RUN=0 BOX_SWEEP_CRON_HOME_SCRATCH=0 >/dev/null
+out="$(inst DRY_RUN=0)"
+grep -q ' BOX_SWEEP_HOME_SCRATCH=0 bash ' "$CT" && grep -q 'OK cron: nothing to change' <<<"$out" && pass "4. BOX_SWEEP_CRON_HOME_SCRATCH=0 turns the homescratch step off, a later install keeps it off" || fail "4. home scratch off ($out / $(cat "$CT"))"
+inst DRY_RUN=0 BOX_SWEEP_CRON_HOME_SCRATCH=1 >/dev/null
+grep -q ' BOX_SWEEP_HOME_SCRATCH=1 bash ' "$CT" && pass "4. ...and =1 turns it on again" || fail "4. home scratch on ($(cat "$CT"))"
+out="$(inst DRY_RUN=0 BOX_SWEEP_CRON_HOME_SCRATCH=on)"; rc=$?
+[ "$rc" != 0 ] && grep -q 'BOX_SWEEP_CRON_HOME_SCRATCH must be 0 or 1' <<<"$out" && pass "4. a BOX_SWEEP_CRON_HOME_SCRATCH that is not 0 or 1 is refused" || fail "4. home scratch bad (rc $rc: $out)"
+
+# ---- 3h. the homescratch step (SPL-10161) ------------------------------------------
+HU="$T/hs-utl" HL="$T/hs.log" me="$(id -un)" HS="$T/hs.lock.home-scratch"; mkdir -p "$HU"
+cat >"$HU/run" <<EOF
+#!/bin/sh
+echo "\${AS_USER:-self} \$* DRY_RUN=\$DRY_RUN NOGIT=\$HOME_SCRATCH_NOGIT" >>$HL
+echo "\$HOME_SCRATCH_TMP_ROOTS" >$HL.tmp
+[ "\${AS_USER:-}" = agenta ] && { echo "t REFUSE no sudo -n: nothing removed"; exit 2; }
+echo "t REMOVE 5MB /h/rv-1 kind=git:1 proof=on-origin wt=0"
+echo "t KEEP recent 1MB /h/rv-2"; echo "t KEEP unpushed 0123456789ab:sub 1MB /h/rv-3"; echo "t KEEP recent 1MB /h/rv-4"
+echo "t DONE removed=1 (5 MB) kept=3 dry_run=\$DRY_RUN"
+EOF
+printf '#!/bin/sh\n[ "$1" = -u ] || exit 9\nAS_USER="$2"; export AS_USER; shift 3\nexec "$@"\n' >"$T/hs-sudo"; chmod +x "$HU/run" "$T/hs-sudo"
+hs() { : >"$HL"; : >"$L"; bsw DRY_RUN=0 BOX_SWEEP_UTL="$HU" BOX_SWEEP_LOCK="$T/hs.lock" BOX_SWEEP_SUDO="$T/hs-sudo" BOX_SWEEP_HOME_SCRATCH=1 \
+  BOX_SWEEP_STEPS='homescratch journal' BOX_SWEEP_GATE=1 BOX_SWEEP_EVERY_MIN=0 "$@"; }
+act="-a do_sweep_home_review_scratch"
+out="$(hs BOX_SWEEP_HOME_SCRATCH=0)"
+grep -q 'SKIP step homescratch: off' <<<"$out" && [ ! -s "$HL" ] && [ ! -e "$HS.0" ] && grep -q journal-sweep "$L" && pass "3h. the off switch: a SKIP line, the action never runs, the next step does" || fail "3h. off ($out)"
+out="$(bsw BOX_SWEEP_HOME_SCRATCH= )"
+grep -q 'SKIP step homescratch: off' <<<"$out" && pass "3h. a default sweep has the step, off" || fail "3h. default ($out)"
+out="$(hs DRY_RUN=1)"
+[ "$(cat "$HL")" = "self $act DRY_RUN=1 NOGIT=0" ] && [ ! -e "$HS.0" ] && pass "3h. a dry run passes DRY_RUN=1 on and does not use up the live day" || fail "3h. dry ($out / $(cat "$HL"))"
+out="$(hs BOX_SWEEP_RUNLOG_USERS="$me agentb")"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$HL")" = "self $act DRY_RUN=0 NOGIT=0
+agentb $act DRY_RUN=0 NOGIT=0" ] && [ "$(cat "$HL.tmp")" = "/tmp /var/tmp /mnt/data/tmp" ] && pass "3h. due: the action runs once per user, as that user, /mnt/data/tmp searched for borrowers" || fail "3h. due (rc $rc: $out / $(cat "$HL"))"
+[ "$(grep -c 'HOME-SCRATCH' <<<"$out")" = 2 ] && grep -q 'HOME-SCRATCH user=agentb rc=0 removed=1 (5 MB) kept=3 dry_run=0 kept_why=recent:2,unpushed:1$' <<<"$out" \
+  && grep -q 'REMOVE 5MB /h/rv-1' <<<"$out" && ! grep -q ' KEEP ' <<<"$out" && pass "3h. one log line per user: how many, how many MB, what was kept" || fail "3h. log line ($out)"
+out="$(hs)"
+grep -q 'SKIP step homescratch: its last start is under 1440 min old' <<<"$out" && [ ! -s "$HL" ] && pass "3h. not due: the next gated tick skips it" || fail "3h. not due ($out)"
+out="$(hs BOX_SWEEP_GATE=0)"
+[ -s "$HL" ] && pass "3h. a hand run (no gate) always runs it" || fail "3h. no gate ($out)"
+touch -d '25 hours ago' "$HS.0"; out="$(hs BOX_SWEEP_RUNLOG_USERS="agenta $me")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'HOME-SCRATCH user=agenta rc=2 no DONE line' <<<"$out" && grep -q 'REFUSE no sudo -n' <<<"$out" && grep -q "HOME-SCRATCH user=$me rc=0 removed=1" <<<"$out" \
+  && grep -q 'FAIL step homescratch rc=1' <<<"$out" && grep -q journal-sweep "$L" && pass "3h. due a day later; a failing user is a FAIL step, the next user and the next step still run" || fail "3h. failing (rc $rc: $out)"
+for kv in BOX_SWEEP_HOME_SCRATCH=yes BOX_SWEEP_HOME_SCRATCH_EVERY_MIN=1d; do
+  out="$(hs "$kv")"; rc=$?
+  [ "$rc" = 2 ] && grep -q "FAIL ${kv%=*} must be" <<<"$out" && [ ! -s "$HL" ] && pass "3h. $kv is refused" || fail "3h. $kv (rc $rc: $out)"
+done
 
 # ---- 3g. the fast drop (SPL-5837) ------------------------------------------------
 R="$T/cg" W="$T/writers.state" did=01e76e4ab6e7d87f254ed20df073f74a2e1f18ef62478bbbfba2631adc893ea9

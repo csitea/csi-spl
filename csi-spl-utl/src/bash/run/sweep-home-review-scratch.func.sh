@@ -18,8 +18,9 @@
 # @description goes only when its files equal an origin commit; deletions only
 # @description count as clean. One PLAN|REMOVE / KEEP line per dir with its
 # @description reason and the MB its removal frees (hard links once). Dry run
-# @description unless DRY_RUN=0. By hand only, as the home's user: no cron and
-# @description no sweep step runs it.
+# @description unless DRY_RUN=0. It runs as the home's user: by hand, or
+# @description about once a day from the box disk sweep's homescratch step
+# @description (SPL-10161; off switch BOX_SWEEP_HOME_SCRATCH=0 on its cron line).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param HOME_SCRATCH_ROOTS (optional) - dirs scanned one level deep
 # @param HOME_SCRATCH_AGE_H (optional) - idle hours, default 24

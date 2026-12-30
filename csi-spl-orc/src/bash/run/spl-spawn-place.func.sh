@@ -2654,7 +2654,7 @@ spl_spawn_place_launch_note() {  # ID AGENT OUT
 # a gap slot (SPL-4265); after 11 the step ends, a further start of the run goes
 # only to a box under its band.
 spl_spawn_place_take() {  # HOLDER HEAD
-  local holder="$1" id place brief vendor closed="" ps=() last prev rc=0 box
+  local holder="$1" id place hub_place brief vendor closed="" ps=() last prev rc=0 box
   spl_spawn_place_drop_archived "$holder" "$2" && return 10
   # spec 179 5.2 row 5: paused since the tick's hold read -> held, the next row
   [[ "$(spl_spawn_place_paused_hold "[$2]" take)" != "[]" ]] || return 10
@@ -2662,7 +2662,7 @@ spl_spawn_place_take() {  # HOLDER HEAD
   spl_spawn_place_full_box "$2" ||
     { do_log "INFO ask ${id:0:8} waits: ${SPAWN_PLACE_FULL_HERE:+$SPAWN_PLACE_FULL_HERE is at its agent window ceiling and }no other box takes this row (SPL-9352$(sed 's/..*/; it stays off &, SPL-9542/' <<<"$(spl_spawn_place_failed_boxes "$2")"))"; return 10; }
   local full_box="$REPLY"
-  place="$(jq -r '.placement // ""' <<<"$2")"
+  IFS=$'\x1f' read -r place hub_place < <(jq -r '[.placement // "", ._hp // .placement // ""] | join("\u001f")' <<<"$2")
   mapfile -t ps < <(spl_spawn_place_slug "${place#*:}")
   spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
   declare -F spl_spawn_q_issue_reuse >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"
@@ -2671,9 +2671,9 @@ spl_spawn_place_take() {  # HOLDER HEAD
   [[ "$closed" != *$'\t'auto-closed ]] || closed="$(spl_spawn_place_reopen "$brief" "${place#*:}" "${closed%$'\t'auto-closed}")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_origin_closed "$brief")"
   [[ -n "$closed" || -z "$place" || -z "$brief" ]] || closed="$(spl_spawn_place_no_links "$2" "$brief")"
-  spl_spawn_place_unclaimed "$id" || return $?
+  spl_spawn_place_unclaimed "$id" "$hub_place" || return $?
   spl_spawn_place_ack "$id" "$holder" || { rc=$?; (( rc == 10 )) || rc=0; return "$rc"; }
-  spl_spawn_place_still_ours "$holder" "$id" || return $?
+  spl_spawn_place_still_ours "$holder" "$id" "$hub_place" || return $?
   if [[ -n "$place" && -n "$brief" && -z "$closed" ]] && ! vendor="$(spl_spawn_place_vendor "${place%%:*}" "$brief" "$id")"; then
     spl_spawn_place_hand "$holder" "$2" "$vendor"
   elif [[ -n "$place" && -n "$brief" && -z "$closed" ]]; then
@@ -2702,15 +2702,21 @@ spl_spawn_place_take() {  # HOLDER HEAD
 # is left of that window is the time between this read and the ack after it.
 # 0 = queued, go on; 1 = the hub did not answer: the tick ends; 10 = claimed
 # (placing: it holds only itself, SPL-9542) or no longer in the queue (placed,
-# declined, paused): skipped, the next row goes.
-spl_spawn_place_unclaimed() {  # ASK_ID
-  local out state by
+# declined, paused): skipped, the next row goes. Also 10: queued again with
+# another placement than HUB_PLACEMENT, the one this tick read at the hub
+# (SPL-7786: agy -> claude, seated as agy 58 s later); the holds judged the old
+# vendor and box, so the next tick judges the new one.
+spl_spawn_place_unclaimed() {  # ASK_ID HUB_PLACEMENT
+  local out state by now
   out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
-    out="$(jq -er --arg i "$1" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "?")"' <<<"$out" 2>/dev/null)" ||
+    out="$(jq -er --arg i "$1" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "?") \(.placement // "")"' <<<"$out" 2>/dev/null)" ||
     { do_log "WARN the hub did not answer the read of ask ${1:0:8} before its launch: nothing placed this tick"; return 1; }
-  read -r state by <<<"$out"
+  read -r state by now <<<"$out"
   case "$state" in
-    queued) return 0 ;;
+    queued)
+      [[ "$now" != "$2" ]] || return 0
+      do_log "INFO ask ${1:0:8} was queued again as ${now:-no placement} since this tick read it as ${2:-no placement}: not started, the next tick judges it (SPL-7786)"
+      return 10 ;;
     acked) do_log "INFO ask ${1:0:8} is claimed by $by since this tick read the queue: not placed a second time (SPL-7908)"; return 10 ;;
   esac
   do_log "INFO ask ${1:0:8} left the queue since this tick read it: not placed ($state, SPL-7908)"
@@ -2742,14 +2748,21 @@ spl_spawn_place_ack() {  # ASK_ID HOLDER
 # in line or acked by another holder since the ack, or a spawn-reply names
 # its seat (spl_spawn_place_replied: then closed as placed with that seat);
 # 1 = the hub did not answer: nothing launched, the row stays placing.
-spl_spawn_place_still_ours() {  # HOLDER ASK_ID
-  local out state by seat
+# Queued again with another placement than HUB_PLACEMENT between the read
+# before the ack and the ack (SPL-7786): put back in line at its place, 10.
+spl_spawn_place_still_ours() {  # HOLDER ASK_ID HUB_PLACEMENT
+  local out state by now seat
   out="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch 2>/dev/null)" &&
-    out="$(jq -er --arg i "$2" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "-")"' <<<"$out" 2>/dev/null)" ||
+    out="$(jq -er --arg i "$2" '.asks | arrays | (map(select(.ask_id == $i)) | .[0] // {}) | "\(.state // "closed") \(.acked_by // "-") \(.placement // "")"' <<<"$out" 2>/dev/null)" ||
     { do_log "WARN the hub did not answer the read of ask ${2:0:8} after its ack: not launched this tick, it stays placing (SPL-8624)"; return 1; }
-  read -r state by <<<"$out"
+  read -r state by now <<<"$out"
   if [[ "$state" != acked || "$by" != "$1" ]]; then
     do_log "INFO ask ${2:0:8} is no longer this placer's since its ack ($state, acked by $by): not launched (SPL-8624)"
+    return 10
+  fi
+  if [[ "$now" != "$3" ]]; then
+    do_log "INFO ask ${2:0:8} was queued again as ${now:-no placement} since this tick read it as ${3:-no placement}: put back in line, the next tick judges it (SPL-7786)"
+    spl_spawn_q_requeue "$2" "$1" || :
     return 10
   fi
   seat="$(spl_spawn_place_replied "$1" | awk -F'\t' -v i="$2" '$1 == i { s = $2 } END { print s }')"
@@ -3423,7 +3436,8 @@ spl_spawn_place_review_any() {  # BRIEF
 # kept) goes on this tick as the first vendor of the review precedence that is
 # in, one INFO line. Its placement in ROWS carries that vendor, so the agy, pin
 # and box holds, the seat pass and the take judge the vendor that launches; the
-# hub's row is not written. Judged at the take (the first SPL-8301 head), a
+# hub's row is not written; _hp keeps its placement for the reads right before
+# the launch (SPL-7786). Judged at the take (the first SPL-8301 head), a
 # pinned seat was held on the old vendor and never got here, and a seat moved
 # to agy skipped the box check (R7 c-293, W1, W2). Every vendor out: the row
 # stays as it is and holds as before. A mistral row is judged as its heir
@@ -3453,7 +3467,7 @@ spl_spawn_place_review_vendor() {  # MARKED ROWS
     to="$(jq -c --arg i "$id" --arg v "$new" '.[$i] = $v' <<<"$to")"
   done < <(jq -r '.[] | select(.state == "queued" and ._l and ((.placement // "") | test(":")))
     | "\(.ask_id)\t\(.placement | sub(":.*$"; ""))\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
-  jq -c --argjson to "$to" 'map(if $to[.ask_id] then .placement = $to[.ask_id] + ":" + (.placement | sub("^[^:]*:"; "")) else . end)' <<<"$1"
+  jq -c --argjson to "$to" 'map(if $to[.ask_id] then ._hp = (._hp // .placement) | .placement = $to[.ask_id] + ":" + (.placement | sub("^[^:]*:"; "")) else . end)' <<<"$1"
 }
 
 # 4a. After the launch: the launcher's answer OUT (exit RC) says VENDOR is out

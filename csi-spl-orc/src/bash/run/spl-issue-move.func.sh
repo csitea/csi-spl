@@ -158,6 +158,7 @@ sim_move_one() {
   if [[ -z "$new" ]] && new="$(sim_marker "$k")"; then step=closed; fi
   if [[ "$step" == closed ]]; then printf '%s -> %s (moved already)\n' "$k" "$new"; return 0; fi
   ep="$(sim_epic_of "$k")" || rc=$?
+  (( rc == 0 || ! SIM_DRY )) || { sim_plan "$k" "$(sim_field "$k" epic) NOT MOVED: refused on DRY_RUN=0" "" "" 0; return 0; }
   if (( rc != 0 )); then
     do_log "FATAL refused: $k is under epic $(sim_field "$k" epic), which is not moved to $SIM_TO_TENANT yet: move the epic first (it may be in the same ISSUE_KEY list)"
     return 1

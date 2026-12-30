@@ -6,6 +6,9 @@
 #   2. the CI key (stdin) is a 0600 file for the call, gone after it, also when
 #      the call fails or the run is ended by a signal; never in the environment
 #   3. close fails when the hub does not say ended; bad input calls nothing
+#   5. SPL-10062: the id must be the account of cnf join_check_email: another
+#      member's id is refused before any write, and no email is printed; a
+#      failed read refuses open and lets close go on; a dry run reads nothing
 #   4. both workflows open before the test, close always, hand the key over on
 #      stdin to these steps only, share one group per env and run one at a time
 #------------------------------------------------------------------------------
@@ -14,16 +17,23 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0 KEY=""
-printf 'env: {box: {join_check_human: HUM-7, join_check_tenant: w1}}\n' >"$T/cnf.yaml"
+printf 'env: {box: {join_check_human: HUM-7, join_check_tenant: w1, join_check_email: Probe@Example.com}}\n' >"$T/cnf.yaml"
+OURS='{"human_id":"HUM-7","emails":[{"email":"alias@example.com","state":"active","main":true},{"email":"probe@example.com","state":"active","main":false}]}'
 
 run() {
-  : >"$T/calls"
-  env PROJ_PATH="$PROJ_ROOT" ENV=dev DRY_RUN=0 CALLS="$T/calls" CNF="$T/cnf.yaml" "$@" bash -c '
+  : >"$T/calls"; : >"$T/reads"
+  env READS="$T/reads" WHO="$OURS" PROJ_PATH="$PROJ_ROOT" ENV=dev DRY_RUN=0 CALLS="$T/calls" CNF="$T/cnf.yaml" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { :; }
     source "$PROJ_PATH/src/bash/run/spl-test-admin-window.func.sh"
     do_spl_cloud_cnf() { SPL_CNF="$CNF"; ! env | grep k3y || echo ENV-LEAK; }
+    spl_hub_operator_url() { :; }
+    do_gcp_pin_account() { GCP_ACCOUNT=sa@example.com; }
+    do_gcp_require_live_account() { :; }
+    spl_hub_operator_call() {
+      echo "$1 $2" >>"$READS"
+      SPL_HUB_OP_STATUS="${WHO_CODE:-200}" SPL_HUB_OP_BODY="$WHO"; return "${WHO_RC:-0}"; }
     do_spl_hub_member_access_until() {
       local k="${GCP_SA_KEY_FILE:-}"
       echo "$TENANT_ID $HUMAN_ID $(( $(date -d "$ACCESS_UNTIL" +%s) - $(date +%s) )) env=$(env | grep -c k3y) key=${k:+$(stat -c %a "$k"):$(cat "$k")} file=$k" >>"$CALLS"
@@ -55,6 +65,28 @@ for bad in TEST_ADMIN_WINDOW= TEST_ADMIN_WINDOW=on "CNF=/dev/null TEST_ADMIN_WIN
   run $bad; rc=$?
   [[ $rc -ne 0 && ! -s "$T/calls" ]] && grep -q FATAL "$T/o" && pass "3. $bad refused, no call" || fail "3. $bad: rc=$rc"
 done
+
+quiet() { ! grep -qi '@example.com' "$T/o"; }
+other="${OURS//probe@/other@}" pending="${OURS/%active\",\"main\":false\}]\}/pending\",\"main\":false\}]\}}"
+[[ "$pending" == *'"state":"pending"'* ]] || fail "5. the pending fixture holds no pending row"
+for w in open close; do
+  for who in "$other" "$pending" '{"human_id":"HUM-7","emails":[]}'; do
+    run TEST_ADMIN_WINDOW=$w WHO="$who"; rc=$?
+    [[ $rc -ne 0 && ! -s "$T/calls" ]] && grep -q 'FATAL HUM-7 in dev is not the account' "$T/o" && quiet \
+      && pass "5. $w: another member's id refused, no write" || fail "5. $w, wrong member: rc=$rc writes=$(wc -l <"$T/calls") $(cat "$T/o")"
+  done
+  run TEST_ADMIN_WINDOW=$w; rc=$?
+  [[ $rc -eq 0 && -s "$T/calls" && "$(cat "$T/reads")" == 'GET /v1/operator/humans/HUM-7/emails' ]] && quiet \
+    && pass "5. $w: our account, read once, then written" || fail "5. $w, ours: rc=$rc $(cat "$T/reads" "$T/o")"
+done
+for bad in WHO_RC=1 WHO_CODE=403 WHO=oops 'WHO={"human_id":"HUM-8","emails":[]}'; do
+  run TEST_ADMIN_WINDOW=open "$bad"; rc=$?
+  [[ $rc -ne 0 && ! -s "$T/calls" ]] && grep -q 'FATAL could not read whose' "$T/o" && quiet && pass "5. open refused on a failed read ($bad)" || fail "5. open, $bad: rc=$rc $(cat "$T/o")"
+  run TEST_ADMIN_WINDOW=close "$bad"; rc=$?
+  [[ $rc -eq 0 && -s "$T/calls" ]] && grep -q 'WARN could not read whose' "$T/o" && quiet && pass "5. close goes on after a failed read ($bad)" || fail "5. close, $bad: rc=$rc $(cat "$T/o")"
+done
+run TEST_ADMIN_WINDOW=open DRY_RUN=1; rc=$?
+[[ $rc -eq 0 && ! -s "$T/reads" ]] && pass "5. a dry run reads nothing from the hub" || fail "5. dry run: rc=$rc $(cat "$T/reads")"
 
 for f in 23_join-check:join-check:do_spl_join_check 24_hub-load-test:load:do_spl_hub_load_test; do
   IFS=: read -r wf job act <<<"$f"

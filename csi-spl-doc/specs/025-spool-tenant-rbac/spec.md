@@ -934,6 +934,10 @@ in the past.
   minutes ahead) and closes it in a step that also runs when the open or the
   test failed or the job was cancelled. The close step fails unless the hub
   answers that the access has ended.
+- Before it writes, the action reads the sign-in emails of `join_check_human` on
+  the hub and refuses, open and close, when `join_check_email` is not an active
+  one of them: a wrong id never opens or ends another member's access. When that
+  read fails, the open is refused and the close goes on.
 - A killed job runs no close step: the end time closes the account, 20 minutes
   after the open at the latest. The end is read off the runner's clock; 1 of
   the 20 minutes is kept for its error and for the door cache above.
@@ -945,4 +949,4 @@ in the past.
 - A run of either test by hand needs the account opened first. Whoever holds
   the project key can do that; that key can already do more than this account.
 
-<!-- version: 1.9.0 · updated: 2026-12-30 · last-edit: 2026-12-30T00:42:00Z -->
+<!-- version: 1.9.1 · updated: 2026-12-30 · last-edit: 2026-12-30T07:52:20Z -->

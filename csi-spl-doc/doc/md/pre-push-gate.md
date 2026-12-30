@@ -949,7 +949,6 @@ toward `SPL_GATE_SLOT_WAIT_MAX`. A holder counts as a land turn by the
 `csi-spl-iac/src/bash/tests/gate-slot-land-prio.tst.sh` case 8 (red
 control 8c: reserve 0, the review waiter takes the free slot) and case 9.
 
-<a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 The land slot (SPL-7602) is OFF by default since 2026-12-14 (owner order,
 SPL-7958: git is the lock). A push to master never waits for a turn and never
 reads `refs/land-slot/*`; a push refused by a moved master is fetched, rebased
@@ -1249,6 +1248,8 @@ Anything else runs the part as before. `PRE_PUSH_CARRY_PARTS=` turns it off.
 CI workflow 10 still runs the mapped orc tests and the feature tests on the
 landed sha. Tests: `csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh`,
 `csi-spl-iac/src/bash/tests/check-pre-push-carry-share.tst.sh`.
+
+<a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts

@@ -440,6 +440,9 @@ never pushes itself.
    csi-spl" and "work under `/var/spool-hub/dispatch/<topic>/work/`".
 6. Placement: let the fleet pick (`auto`, `do_spl_box_pick`). Never pin
    `SPAWN_BOX` by habit: a pin on one box once starved CI of its runners.
+   Pin a review seat only for a stated reason (a box-local file or test).
+   Never pin a routine priority-1 row (the 2-hourly triage) to a cordoned
+   box; if its pinned box is cordoned, re-pin it at once.
    `pick=hold` (exit 10): every box is full, queue it and say so. A box out
    of a vendor's quota (read a seat's pane before placing) gets another
    vendor the data rule allows. A lane goes only to a box that has its

@@ -154,6 +154,7 @@ overlay() {  # the synthetic overlay: two other workspaces around the run's line
   chmod 600 "$T/overlay.yaml"
 }
 # run_e1 <case> [VAR=value]...: one run on its own state dir and stub log
+# env --default-signal: a shell started with INT ignored (a background job, as CI starts each file) cannot trap it
 run_e1() {
   local c="$1"; shift
   rm -f "$T/n" "$T/hn" "$T/calls.log" "$T/deleted"; : >"$T/calls.log"; mkdir -p "$T/rs-$c"
@@ -162,7 +163,7 @@ run_e1() {
     CNF="$T/cnf.yaml" IAC_LIB="$IAC_LIB" T="$T" PRIVATE_OVERLAY_CRONTAB="$T/fake-crontab" \
     SPL_PRIVATE_CNF="$T/overlay.yaml" RESERVE_STATE_DIR="$T/rs-$c" SPL_STATE_DIR="$T/state-$c" \
     E1_RUN_ID="r-$c" E1_POLL=0 E1_HOST_WAIT=3 E1_STEP_WAIT=3 E1_ANSWER_WAIT=180 E1_TEARDOWN_WAIT=3 E1_ADMIN_PW_FILE="$T/pw-admin" DRY_RUN=0 SPL_PRIVATE_MASTER_BOX=box-m "$@" \
-    >"$T/out-$c" 2>&1
+    env --default-signal=INT,TERM >"$T/out-$c" 2>&1
 }
 st_of() { echo "$T/state-$1/workspace-ready-e2e/r-$1"; }
 
@@ -334,7 +335,7 @@ leg() {  # <case> <FAKE_CORS> <host path>: sets out6, rc6
   local pid=$FH_PID port; read -r port <&"${FH[0]}"
   out6=$(M3_HUB_URL="http://127.0.0.1:$port" M3_AUTH_URL="http://127.0.0.1:$port" M3_TENANT=rdy-0a1b2c3d M3_STATE="$d" \
     M3_HUMAN_EMAIL=x@example.com E1_HOST_URL="http://127.0.0.1:$port$3" python3 -B "$PROJ_ROOT/src/bash/scripts/workspace-ready-e2e.py" signin-host 2>&1); rc6=$?
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 }
 leg ok 1 ""
 [[ $rc6 == 0 ]] && jq -e '.ok and .login_cors and .session_cors and .session_names_workspace and .no_hop' <<<"$out6" >/dev/null \
@@ -354,7 +355,7 @@ adm() {  # <case> <password file>: sets out5, rc5, d5
   local pid=$FH_PID port; read -r port <&"${FH[0]}"
   out5=$(M3_HUB_URL="http://127.0.0.1:$port" M3_AUTH_URL="http://127.0.0.1:$port" M3_TENANT=rdy-0a1b2c3d M3_STATE="$d5" M3_HUMAN_EMAIL=x@example.com \
     E1_ADMIN_EMAIL=adm@example.com E1_ADMIN_TENANT=t1 E1_ADMIN_PW_FILE="$2" python3 -B "$PROJ_ROOT/src/bash/scripts/workspace-ready-e2e.py" admin-login 2>&1); rc5=$?
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 }
 adm ok "$T/pw-admin"
 [[ $rc5 == 0 && "$(jq -c . <<<"$out5")" == '{"login_status":200,"ok":true}' && "$(cat "$d5/cookie-admin")" == spool_session=fake* && "$(stat -c %a "$d5/cookie-admin")" == 600 ]] \

@@ -30,7 +30,10 @@
 # only a name `*<issue>-land.md` or `*<issue>-land-*.md` counts, never a
 # `-reviewer` brief (_spl_lander_brief_sha, a hand-written one too), so a word
 # after the key that only starts with land (`-lander-`, `-landing`) is none
-# (SPL-9482: c002-spl9461-lander-release-line-reviewer.md skipped a lander). For a change the lost check found (_spl_lander_lost set, spec
+# (SPL-9482: c002-spl9461-lander-release-line-reviewer.md skipped a lander).
+# A row or brief of another sha counts only while its lander waits or runs
+# (_spl_lander_state, SPL-10046); unread: why=lander-state-unread:<sha or
+# brief>, nothing queued. For a change the lost check found (_spl_lander_lost set, spec
 # 206 section 2.18) only origin/master counts: that lander is gone; a second
 # lander row gets the slug suffix -again, and a missing Issue: or Class: is
 # read from the commit subject. A brief with no Issue:
@@ -135,23 +138,55 @@ _spl_lander_landed() {
   (( $3 > 0 )) && _spl_review_go_landed_match "$1" "$2" "$3" >/dev/null 2>&1
 }
 
+# _spl_lander_state <issue> <slug> <ask id|-> <epoch s of its row or brief>:
+# the caller's state = `live`, `dead` or `unread`: the lander placed as <slug>
+# (`hand-<box>-` cut; SPL-10046).
+# live: its ask waits (any state but done, declined, dead) or its lane is live:
+# the branch ends in the slug, or it is the agent of the ask's `placed: <id>@<box>`
+# on this issue (an id is used again). unread: the asks or the lane map do not
+# answer, it was placed under 1 h ago and has no lane row yet, or neither knows
+# it; but the hub drops an ask 7 days after its close (AskClosedTTL), so one it
+# does not know that is over 8 days old is dead. The caller's asks and lanes
+# hold the two reads (those of _spl_review_go_never_placed and _not_live).
+_spl_lander_state() {
+  local s; s="$(_spl_review_go_bare "$2")"
+  [[ -n "$asks" ]] || asks="$(spl_asks_init >/dev/null 2>&1 && spl_asks_hub_list 2>/dev/null)" || asks=unread
+  [[ -n "$lanes" ]] || lanes="$(_spl_review_go_lanes 2>/dev/null)" || lanes=unread
+  state="$(printf '%s\n' "${asks:=unread}" "${lanes:=unread}" | jq -rs --arg i "$1" --arg s "$s" --arg a "$3" --argjson t "$4" '
+    def named: . == $s or endswith("-" + $s);
+    def secs: sub("\\.[0-9]+"; "") | fromdateiso8601;
+    ($i | ascii_downcase | gsub("-"; "")) as $n | .[1].lanes as $lanes
+    | [.[0][] | select(.ask_id == $a or ((.placement // "") | sub("^[^:]*:"; "") | named))] as $m
+    | [$m[] | select(.state == "done") | . as $r | (.reason // "" | capture("^placed: (?<id>[^@ ]+)@(?<box>[^ ]+)")) + {at: $r.updated_at}] as $p
+    | [$lanes[] | . as $l | (.branch // "") as $b | select(($b | named) or (any($p[]; .id == $l.agent_id and .box == $l.agent_box)
+        and ($l.issue_key == $i or ($b | test("(^|-)" + $n + "(-|$)")))))] as $mine
+    | if any($mine[]; .state == "live") or any($m[]; .state | . != "done" and . != "declined" and . != "dead") then "live"
+      elif any($p[]; . as $q | now - ($q.at | secs) < 3600 and (any($mine[]; .agent_id == $q.id and .agent_box == $q.box) | not)) then "unread"
+      elif ($m + $mine | length) > 0 or now - $t > 8 * 86400 then "dead"
+      else "unread" end' 2>/dev/null)" && [[ -n "$state" ]] || state=unread
+}
+
 # _spl_lander_skip <repo> <sha> <k> <issue> <patch-id> <log>: 0 and the why
 # on stdout when no lander may be queued (see the file header).
 _spl_lander_skip() {
-  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s d key
+  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s d key ts slug ask asks="" lanes="" state
   _spl_lander_landed "$repo" "$sha" "$k" && { echo "on-master"; return 0; }
   [[ -z "${_spl_lander_lost:-}" ]] || return 1
   if grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null; then echo "lander-row-sha"; return 0; fi
   if [[ "$pid" != - ]] && grep -qE "^LANDER ([^ ]+ ){6}$pid " "$log" 2>/dev/null; then echo "lander-row-patch-id"; return 0; fi
-  while read -r rs; do
-    [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 && { echo "live-lander-row:${rs:0:12}"; return 0; }
-  done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6}' "$log" 2>/dev/null)
+  while read -r rs ts slug ask; do
+    [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 || continue
+    _spl_lander_state "$issue" "$slug" "${ask:--}" "$(date -u -d "$ts" +%s 2>/dev/null || date +%s)"
+    case "$state" in live) echo "live-lander-row:${rs:0:12}"; return 0 ;; unread) echo "lander-state-unread:${rs:0:12}"; return 0 ;; esac
+  done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6, $2, $9, $10}' "$log" 2>/dev/null)
   d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" key="$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"
   for f in "$d"/*"$key"-land.md "$d"/*"$key"-land-*.md; do
     [[ -f "$f" ]] && s="$(_spl_lander_brief_sha "$f")" || continue
     grep -q "$sha" "$f" && { echo "lander-brief:${f##*/}"; return 0; }
     if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1; then continue; fi
-    echo "lander-brief:${f##*/}"; return 0
+    slug="${f##*/}"
+    _spl_lander_state "$issue" "${slug%.md}" - "$(stat -c %Y "$f")"
+    case "$state" in live) echo "lander-brief:$slug"; return 0 ;; unread) echo "lander-state-unread:$slug"; return 0 ;; esac
   done
   return 1
 }

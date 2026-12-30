@@ -49,6 +49,10 @@
 #        <x>-spl<n>-land-<sha 8>.md and hand-<box>-<x>-spl<n>-land-<sha 8>.md
 #        stop the lander; -lander-*, -landing or a -reviewer brief never
 #        do, whatever its heading
+#    16. a dead lander holds nothing back (SPL-10046): a LANDER row, or a
+#        lander brief, whose ask is closed and whose lane is not live -> 1;
+#        its ask waiting or its lane live -> 0; the hub or the lane map
+#        unread, or an ask nobody knows -> 0, why=lander-state-unread
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -89,6 +93,9 @@ run() {
     do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC disc=$ASK_DISCUSSION" >>"$CALLS"; }
     do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ -z "${FAIL_ENQUEUE:-}" ]]; }
     source "$0" && source "$1" || exit 97
+    spl_asks_init() { :; }
+    spl_asks_hub_list() { cat "$SPOOL_ROOT/asks.json" 2>/dev/null; }
+    _spl_review_go_lanes() { cat "$SPOOL_ROOT/lanes.json" 2>/dev/null; }
     spl_review_go_lander c-003 09000000-0000-4000-8000-000000000009 "${TASK_ID:-dispatch-x}" c-222 boxa a-111 "$2" "$3" "$4" "$SPOOL_ROOT/dispatch/automation.log" "${DRY:-0}" "${RB:-}"' \
     "$GOF" "$LANDER" "$sha" "$br" "$AB" >"$T/out" 2>&1
 }
@@ -124,6 +131,8 @@ else fail "2. rc=$rc rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
 # --- 3. a live lander: 0 ---------------------------------------------------------
 S2=$(branch_of c-222-feat-r2 c.txt "feat(orc, SPL-77): c")
 "${G[@]}" -C "$T/repo" checkout -q master
+echo "[{\"ask_id\": \"x\", \"placement\": \"claude:c003-spl77-land-${S1:0:8}\", \"state\": \"queued\"}]" >"$T/s/asks.json"
+echo '{"lanes": []}' >"$T/s/lanes.json"
 run "$S2" review/c-222-feat-r2
 if [[ $(rows) == 1 && $(enq) == 1 ]] && grep -q "action=lander-skip sha=$S2 why=live-lander-row:${S1:0:12}" "$T/s/dispatch/automation.log"; then
   pass "3. COUNT: a live LANDER row of the same issue (sha not on master) -> 0 new"
@@ -350,6 +359,45 @@ WHO=$("${G[@]}" -C "$T/repo" checkout -q -B "${LB:-none}" "$S6" && env -u AGENT_
   fail "14. branch=[$LB] dga_who=[$WHO], want c-149"
 grep -E '^3\. ' "$BF" | grep -F 'PUSH_BRANCH=review/<your-id>-spl77-land' >/dev/null &&
   pass "14. step 3 pushes the head for comparison to review/<your-id>-spl77-land" || fail "14. step 3: $(grep -E '^3\. ' "$BF")"
+
+# --- 16. a dead lander holds nothing back (SPL-10046) ------------------------------
+# dfe38a78a885 (SPL-9355): its lander ended without landing it, its row stopped 21 later landings of the issue
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ) OLD=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ) PAST=$(date -u -d '9 days ago' +%Y-%m-%dT%H:%M:%SZ)
+SL=c003-spl77-land-${S2:0:8} AK=10000000-0000-4000-8000-000000000001
+ask() { jq -nc --arg s "$1" --arg r "${2:-}" --arg u "${3:-$OLD}" --arg p "claude:${4:-$SL}" --arg a "${5:-$AK}" '{ask_id: $a, state: $s, reason: $r, updated_at: $u, placement: $p}'; }
+lane() { jq -nc --arg s "$1" --arg b "${2:-c-706-$SL}" --arg k "${3:-SPL-77}" '{agent_id: "c-706", agent_box: "sat", state: $s, branch: $b, issue_key: $k}'; }
+lrow() { echo "LANDER ${1:-$OLD} m t c-222 ${2:-$S2} SPL-77 ${3:-feed} ${4:-$SL} ${5:-$AK}" >>"$T/s/dispatch/automation.log"; }
+# c16 <asks|-> <lanes|-> <queued 0|1> <why, when 0> <case>: the GO of S6 beside what reset + lrow left; `-` = unread
+c16() {
+  local n0 q w; n0=$(rows)
+  [[ "$1" == - ]] || jq -sc . <<<"$1" >"$T/s/asks.json"
+  [[ "$2" == - ]] || jq -sc '{lanes: .}' <<<"$2" >"$T/s/lanes.json"
+  run "$S6" review/c-222-dry
+  q=$(( $(rows) - n0 )) w=$(sed -n "s/.*action=lander-skip sha=$S6 why=//p" "$T/s/dispatch/automation.log")
+  [[ "$q" == "$3" && "$(enq)" == "$3" && "$w" == "$4" ]] && pass "16. $5 -> $3" ||
+    fail "16. $5: queued=$q enq=$(enq) why=[$w], want $3 [$4]; out=$(cat "$T/out")"
+}
+LIVE="live-lander-row:${S2:0:12}" UNREAD="lander-state-unread:${S2:0:12}" PL="placed: c-706@sat"
+reset; lrow; c16 "$(ask declined)" "" 1 "" "RED CONTROL: the old lander's ask was declined"
+reset; lrow; c16 "$(ask 'done' "$PL")" "$(lane 'done')" 1 "" "RED CONTROL: the old lander was placed and its lane ended"
+reset; lrow; c16 "$(ask 'done' "$PL")" "$(lane live c-706-c002-spl90-x SPL-90)" 1 "" "its id serves another issue now"
+reset; lrow "$PAST"; c16 "" "" 1 "" "a row older than the week the hub keeps closed asks"
+for st in open queued acked paused needs_owner; do reset; lrow; c16 "$(ask $st)" "" 0 "$LIVE" "control: its ask is $st"; done
+reset; lrow; c16 "$(ask 'done' "$PL")" "$(lane live)" 0 "$LIVE" "control: its lane is live"
+reset; lrow; c16 "$(ask 'done' "$PL")" "$(lane live c-706-spl77-land)" 0 "$LIVE" "control: its lane is live on the branch step 2 names"
+reset; lrow; c16 "$(ask declined)" "$(lane live c-900-hand-boxa-"$SL")" 0 "$LIVE" "control: declined, then started by hand: its lane is live"
+reset; lrow; c16 "$(ask 'done' "$PL" "$NOW")" "" 0 "$UNREAD" "placed just now, its lane not in the map yet"
+reset; lrow; c16 "" "" 0 "$UNREAD" "an ask nobody knows"
+reset; lrow; c16 - "$(lane 'done')" 0 "$UNREAD" "the hub does not answer"
+reset; lrow; c16 "$(ask declined)" - 0 "$UNREAD" "the lane map does not answer"
+reset; lrow "$OLD" "${S2/%????/0000}" beef c003-spl77-land-dead0000 a2; lrow
+c16 "$(ask declined '' "$OLD" c003-spl77-land-dead0000 a2; ask queued)" "" 0 "$LIVE" "two old rows, one dead and one live"
+reset; lrow; printf '# Lane brief: LAND SPL-77\n\nhead %s\n' "$S2" >"$T/s/dispatch/briefs/$SL.md"
+c16 "$(ask declined)" "" 1 "" "RED CONTROL: the dead lander's brief does not stop it either"
+hand16() { reset; printf '# Lane brief: LAND SPL-77\n\nhead %s\n' "$S2" >"$T/s/dispatch/briefs/hand-boxa-$SL.md"; }
+hand16; c16 "$(ask queued)" "" 0 "lander-brief:hand-boxa-$SL.md" "control: a hand-written lander brief whose ask waits"
+hand16; c16 "" "$(lane 'done')" 1 "" "a hand-placed lander (no ask) whose lane ended"
+hand16; c16 "" "" 0 "lander-state-unread:hand-boxa-$SL.md" "a hand-written lander brief nobody queued yet"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -1875,11 +1875,15 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   - the sha's commits are on origin/master (an ancestor, or each by
     patch-id or subject and files);
   - a LANDER row names the sha or its patch-id (one lander per patch-id);
-  - a LANDER row of the same issue names a sha not yet on master (a live
-    or queued lander);
+  - a LANDER row of the same issue names a sha not yet on master and its
+    lander waits or runs (SPL-10046, below);
   - a lander brief of the issue (`*spl<n>-land.md` or `*spl<n>-land-*.md`,
-    a hand-written one too; what counts as one: section 2.18) names the sha
-    or a sha not on master.
+    a hand-written one too; what counts as one: section 2.18) names the sha,
+    or a sha not on master whose lander waits or runs.
+  A lander waits or runs while its ask is not done, declined or dead, or its
+  lane is live in the lane map; when neither can tell, nothing is queued and
+  the row says `why=lander-state-unread:<sha or brief>` (SPL-10046: one dead
+  row of SPL-9355 held back 21 later landings, 2026-12-24..29).
 - **Holds.** An author brief with no `Issue:` or `Class:` line, no
   discussion (above), a sha that
   is no commit here, or a failed put or enqueue: one `LANDER HOLD` note to

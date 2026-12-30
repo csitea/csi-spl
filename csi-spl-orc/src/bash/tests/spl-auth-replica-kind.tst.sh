@@ -15,6 +15,10 @@
 #      named runs that one
 #   6. the repo's cnf switches exactly claude on
 #   7. a zed with no login, or whose proof fails, publishes nothing
+#   8. an account that cannot be read is no "kind with no account": yq killed
+#      on it, or claude's key missing, empty or null = exit 1, no publish call;
+#      the next healthy tick sends both files. RED on dafb269441: published
+#      with one file
 #   CONTROL (red): on master before SPL-8932 cases 1, 2, 3, 5, 6 and the last
 #   of 7 fail: every call says claude, whatever the registry switches on
 #------------------------------------------------------------------------------
@@ -111,7 +115,7 @@ c|clau|kind 'clau' is not in the registry
 c|Zed!|no kind to replicate
 off||no kind to replicate
 both||more than one kind is switched on
-gone||no kind to replicate
+gone||the cnf could not be read
 R
 ((bad == 0)) && pass "5 unknown, switched off, malformed, none on, two on: refused, exit 2, no hub call" || fail "5 refusals"
 reset; o="$(run do_spl_auth_replica_publish both AUTH_REPLICA_KIND=zed)"; ALL+="$o"
@@ -126,6 +130,25 @@ reset; o="$(run do_spl_auth_replica_publish z FAKE_PROOF_OUT='please run /login'
 [[ $rc == 1 && "$o" == *"REFUSED the login here does not probe ok (expired)"* ]] && ! grep -q ' publish ' "$HLOG" && pass "7 a failed proof of the fake kind publishes nothing" || { fail "7 proof rc=$rc"; echo "$o"; }
 reset; rm "$HH/.zed/login.json"; o="$(run do_spl_auth_replica_publish z)"; rc=$?
 [[ $rc == 0 && "$o" == *"nothing to publish: no Zed login"* && ! -s "$HLOG" ]] && pass "7 no login of the fake kind: nothing sent" || { fail "7 no login rc=$rc"; echo "$o"; }
+# 8: a yq that is killed whenever the account is read
+mkdir -p "$T/yqbin"
+printf '#!/bin/bash\n[[ "$*" != *.account* ]] || exit 137\nexec %q "$@"\n' "$(command -v yq)" >"$T/yqbin/yq"; chmod +x "$T/yqbin/yq"
+printf '{"tok":"%s","until":"2030-01-01T00:00:00Z"}\n' "$SECRET" >"$HH/.zed/login.json"
+sed 's/until, proof: zed/until, account: .zed.json, proof: zed/' "$T/z.yaml" >"$T/zacct.yaml"
+sed 's/ account: .claude.json,//' "$T/c.yaml" >"$T/a-missing.yaml"
+sed 's/account: .claude.json/account: ""/' "$T/c.yaml" >"$T/a-empty.yaml"
+sed 's/account: .claude.json/account: null/' "$T/c.yaml" >"$T/a-null.yaml"
+bad=0
+for c in c a-missing a-empty a-null; do
+  reset; p="$T/stub:$PATH"; [[ "$c" != c ]] || p="$T/yqbin:$p"
+  o="$(run do_spl_auth_replica_publish "$c" PATH="$p")"; rc=$?; ALL+="$o"
+  [[ $rc == 1 && "$o" == *"FATAL "*"env.box.agent_cred_sync.claude.main"*": nothing published"* && ! -e "$T/pub" && -z "$(ls -A "$T/shm")" ]] && ! grep -q '^auth-replica publish ' "$HLOG" || { bad=1; echo "  $c rc=$rc: $o"; }
+  o="$(run do_spl_auth_replica_publish c)"; rc=$?; ALL+="$o"
+  [[ $rc == 0 && -s "$T/pub/.claude.json" && -s "$T/pub/.claude/.credentials.json" ]] || { bad=1; echo "  $c then healthy rc=$rc: $o"; }
+done
+((bad == 0)) && pass "8 claude's account unreadable, missing, empty or null: refused, exit 1, then healed by the next tick" || fail "8 claude with no account"
+reset; o="$(run do_spl_auth_replica_publish zacct PATH="$T/yqbin:$T/stub:$PATH")"; ALL+="$o"
+[[ ! -s "$HLOG" && "$o" != *"$ZLAB"* ]] && pass "8 a kind with an account that cannot be read never gets the no-account label" || { fail "8 zed account"; echo "$o"; }
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries a token" || fail "a token was printed"
 
 echo "failures: $fails"; exit $((fails > 0))

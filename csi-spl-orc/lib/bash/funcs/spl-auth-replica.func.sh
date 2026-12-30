@@ -55,7 +55,8 @@ spl_auth_replica_kind() {
   local cnf on k
   [[ -z "${AR_KIND:-}" ]] || { printf '%s' "$AR_KIND"; return 0; }
   cnf="$(spl_auth_replica_cnf_file)"
-  on="$(yq -r '.env.box.agent_cred_sync // {} | to_entries | .[] | select(.value.main.replicate == true) | .key' "$cnf" 2>/dev/null)"
+  on="$(yq -r '.env.box.agent_cred_sync // {} | to_entries | .[] | select(.value.main.replicate == true) | .key' "$cnf" 2>/dev/null)" ||
+    { echo "FATAL the cnf could not be read (${cnf:-no cnf file known}): no kind to replicate is known" >&2; return 2; }
   k="${AUTH_REPLICA_KIND:-$on}"
   [[ "$k" != *$'\n'* ]] || { echo "FATAL more than one kind is switched on in cnf env.box.agent_cred_sync (${on//$'\n'/, }): name one in AUTH_REPLICA_KIND" >&2; return 2; }
   [[ "$k" =~ ^[a-z][a-z0-9-]{0,15}$ ]] || { echo "FATAL no kind to replicate: cnf env.box.agent_cred_sync switches none on, or '$k' is no kind token" >&2; return 2; }
@@ -67,7 +68,8 @@ spl_auth_replica_kind() {
   printf '%s' "$k"
 }
 
-# spl_auth_replica_slot <yq path>: a value of the kind's registry entry.
+# spl_auth_replica_slot <yq path>: a value of the kind's registry entry; an
+#   absent key = empty, exit 0; a failed read = exit != 0.
 spl_auth_replica_slot() {
   local k; k="$(spl_auth_replica_kind)" || return 2
   yq -r ".env.box.agent_cred_sync.\"$k\".main | $1 // \"\"" "$(spl_auth_replica_cnf_file)" 2>/dev/null
@@ -79,9 +81,10 @@ spl_auth_replica_slot() {
 #   stat, ident, acct and probe in the helper; every other kind goes through
 #   the helper's file ops, driven by its registry entry (_arc_file_op).
 spl_auth_replica_cred() {
-  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}" u="$1" k; shift
+  local helper="${AUTH_REPLICA_CRED_CMD:-$PROJ_PATH/src/bash/scripts/agent-login-cred.sh}" u="$1" k ops; shift
   k="$(spl_auth_replica_kind)" || return 2
-  if [[ "$(spl_auth_replica_slot .helper_ops)" == slot ]]; then env LOGIN_KIND="$k" LOGIN_AGENT_USER="$u" bash "$helper" "$@"
+  ops="$(spl_auth_replica_slot .helper_ops)" || return 2
+  if [[ "$ops" == slot ]]; then env LOGIN_KIND="$k" LOGIN_AGENT_USER="$u" bash "$helper" "$@"
   elif [[ "$1" == f* ]]; then env -u LOGIN_KIND LOGIN_AGENT_USER="$u" bash "$helper" "$@"
   else _arc_file_op "$helper" "$u" "$k" "$1"; fi
 }
@@ -92,7 +95,7 @@ spl_auth_replica_cred() {
 #   auth-replicator.md section 6).
 _arc_file_op() {
   local run=(env -u LOGIN_KIND LOGIN_AGENT_USER="$2" bash "$1") f sha exp acct args
-  f="$(spl_auth_replica_slot '.files[0]')"; acct="$(spl_auth_replica_slot .account)"
+  f="$(spl_auth_replica_slot '.files[0]')"; acct="$(spl_auth_replica_slot .account)" || return 1
   case "$4" in
     stat | ident)
       read -r sha exp < <("${run[@]}" fstat "$f" "$(spl_auth_replica_slot .expiry)")

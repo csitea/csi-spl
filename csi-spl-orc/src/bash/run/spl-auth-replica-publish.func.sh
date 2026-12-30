@@ -124,13 +124,17 @@ _arp_keep() { [[ "$4" == 0 ]] && printf '%s %s\n' "$2" "$3" >"$1/publish.last"; 
 
 # _arp_publish <sha> <expiresAt ms> <label>: probe, copy into a 0700 dir, publish.
 _arp_publish() {
-  local d pv out rc f acct files
+  local d pv out rc f acct files cfg
   ARP_RESULT=""; ARP_OUT=""
   umask 077 # every file of the login lands 0600 in the 0700 directory
   pv="$(_arp_cred probe 2>/dev/null | sed -n 1p)"
   [[ "${pv%% *}" == ok ]] || { _arp_say "REFUSED the login here does not probe ok (${pv%% *}): nothing published"; return 1; }
-  mapfile -t files < <(spl_auth_replica_files files)
-  acct="$(spl_auth_replica_files account)"
+  # one read: a failed one is refused, never taken for a kind with no account
+  cfg="$(spl_auth_replica_files all)" ||
+    { _arp_say "FATAL cannot read cnf env.box.agent_cred_sync.$AR_KIND.main: nothing published"; return 1; }
+  mapfile -t files <<<"$cfg"; acct="${files[1]:-}"
+  [[ -n "$acct" || "${files[0]}" != slot ]] || { _arp_say "FATAL no cnf env.box.agent_cred_sync.$AR_KIND.main account: nothing published"; return 1; }
+  files=("${files[@]:2}")
   [[ -n "${files[0]:-}" ]] || { _arp_say "FATAL no cnf env.box.agent_cred_sync.$AR_KIND.main files"; return 1; }
   d="$(spl_auth_replica_tmpdir)" || { _arp_say "FATAL no private temp directory"; return 1; }
   for f in "${files[@]}"; do
@@ -153,11 +157,12 @@ _arp_publish() {
   _arp_say "published $3 $1$how to $(jq -r '"\(.sealed_to | join(",")) at \(.published_at)"' <<<"$ARP_OUT" 2>/dev/null)"
 }
 
-# spl_auth_replica_files files|account: the login's files of the kind (one per
-# line) or its account file, from the registry (cnf env.box.agent_cred_sync).
+# spl_auth_replica_files files|all: the login's files of the kind, one per
+# line, from the registry (cnf env.box.agent_cred_sync); all = helper_ops, the
+# account file (each an empty line when absent), then the files, in ONE read.
 spl_auth_replica_files() {
   case "$1" in
     files) spl_auth_replica_slot '.files[]' ;;
-    account) spl_auth_replica_slot .account ;;
+    all) spl_auth_replica_slot '[.helper_ops // "", .account // ""] + (.files // []) | .[]' ;;
   esac
 }

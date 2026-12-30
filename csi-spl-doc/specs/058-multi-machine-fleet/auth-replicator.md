@@ -1039,7 +1039,10 @@ refused with exit 2 before any hub call. `helper_ops: slot`, set only on
 claude, keeps claude on the login helper's own `stat`, `acct` and `probe`,
 so its calls are as before. Any other kind is read through the helper's
 file ops from its `files`, `expiry`, `account` and `proof`, and with no
-`account` key it gets the label described below. The test
+`account` key it gets the label described below. A registry entry that
+cannot be read, or a `helper_ops: slot` kind with no `account`, is refused
+with exit 1 before the publish call: a login never goes out without its
+account file. The test
 `csi-spl-orc/src/bash/tests/spl-auth-replica-kind.tst.sh` proves it with a
 fake kind. Not built yet: install, resume, trust and the cron entry per
 kind (part 2), and a state directory per kind (part 3, SPL-8933). Do not

@@ -5,7 +5,7 @@
  * last; nextMenuIndex moves inside the menu; Escape closes it and puts the
  * focus back on the button. Its one input is `phone`, the SFC's answer to
  * "is this the phone layout": there the panel is a bottom sheet placed by
- * CSS. The button and the nine items are bound by name (`ref="trigger"`,
+ * CSS. The button and the eleven items are bound by name (`ref="trigger"`,
  * `ref="item0"` etc. in the SFC's template) through useTemplateRef.
  */
 import { useTemplateRef } from 'vue'
@@ -25,12 +25,14 @@ function clearPopover(panel: HTMLElement | null | undefined) {
   if (display) panel.style.display = display
 }
 
-/* the nine items, bound by the SFC's ref="item0" etc. (useTemplateRef: the
+/* the eleven items, bound by the SFC's ref="item0" etc. (useTemplateRef: the
    SFC needs no binding of its own for a ref only its template names) */
 function itemRefs() {
   return {
     item0: useTemplateRef<{ $el: HTMLElement }>('item0'),
     item1: useTemplateRef<HTMLButtonElement>('item1'),
+    itemJump: useTemplateRef<HTMLButtonElement>('itemJump'),
+    itemKeys: useTemplateRef<HTMLButtonElement>('itemKeys'),
     itemTenant: useTemplateRef<{ $el: HTMLElement }>('itemTenant'),
     itemActAs: useTemplateRef<HTMLButtonElement>('itemActAs'),
     itemStatus: useTemplateRef<HTMLButtonElement>('itemStatus'),
@@ -43,7 +45,7 @@ function itemRefs() {
 
 /* the rendered items in menu order: a v-if'd item is skipped */
 function menuItems(r: ReturnType<typeof itemRefs>): HTMLElement[] {
-  return [r.item0.value?.$el, r.itemPicture.value, r.itemPictureRemove.value, r.itemPassword.value?.$el, r.itemStatus.value, r.itemTenant.value?.$el, r.itemActAs.value, r.itemActAsStop.value, r.item1.value].filter((el): el is HTMLElement => !!el)
+  return [r.item0.value?.$el, r.itemJump.value, r.itemKeys.value, r.itemPicture.value, r.itemPictureRemove.value, r.itemPassword.value?.$el, r.itemStatus.value, r.itemTenant.value?.$el, r.itemActAs.value, r.itemActAsStop.value, r.item1.value].filter((el): el is HTMLElement => !!el)
 }
 
 function placePanel(root: Ref<HTMLElement | null>, trigger: Readonly<ShallowRef<HTMLButtonElement | null>>, phone: () => boolean) {

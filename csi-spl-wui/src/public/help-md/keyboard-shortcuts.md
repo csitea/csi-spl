@@ -8,7 +8,7 @@ Spool is designed with a **keyboard-first philosophy**, enabling software engine
 
 | Shortcut | Context | Action |
 |---|---|---|
-| **`Ctrl + K`** / **`Cmd + K`** | Global, not on a phone, also while typing and over Settings | Open the **command palette**: type to jump to a section, channel, person, topic, doc or settings page, then `Enter`; start with `>` to run an action on the selected message (Archive, Reply, …) or switch the theme. `Ctrl + K` again or `Escape` closes it. |
+| **`Ctrl + K`** / **`Cmd + K`** | Global, also while typing and over Settings. On a phone: tap your avatar, then **Go to** | Open the **command palette**: type to jump to a section, channel, person, topic, doc or settings page, then `Enter`; start with `>` to run an action on the selected message (Archive, Reply, …) or switch the theme. `Ctrl + K` again or `Escape` closes it; on a phone, **Back** does. The avatar menu on a phone also has **Keyboard shortcuts**, the list that `Shift + ?` opens. |
 | **`/`** | Global, not on a phone | Focus the **Top Omnibox** immediately. On a phone the box is docked and `/` does nothing. |
 | **`Escape`** | Omnibox focused | Blur the Omnibox and return focus to the previously active element |
 | **`Escape`** | Modal or menu open | Dismiss open modal, dialog, or context menu |

@@ -15,7 +15,10 @@
      action), the focus goes back to the element that had it on open; gone
      from the page, or none, it goes to the middle pane. UiDialog gives it
      back on Esc; this also covers the backdrop click, whose mousedown moves
-     the focus to the body after the dialog closed. -->
+     the focus to the body after the dialog closed.
+     SPL-10217 (FR-020): on a phone it opens from the avatar sheet too, fills
+     the screen (UiDialog does so only up to 600 px, a phone held sideways is
+     wider) and its results end above the on-screen keyboard. -->
 <template>
   <UiDialog v-model:open="open" :title="t('palette.title')" size="md">
     <div class="palette" data-testid="command-palette">
@@ -75,6 +78,7 @@ import UiDialog from '~/components/UiDialog.vue'
 import { usePaletteOpen } from '~/composables/useGlobalKeys'
 import { usePaletteActions, usePaletteItems, type PaletteActionItem, type PaletteGoItem } from '~/composables/usePaletteItems'
 import { holdPanel, paletteCard } from '~/composables/useMsgShortcuts'
+import { useKeyboardInset } from '~/composables/useTouchUi'
 import { loadRecent, parseQuery, rankItems } from '~/utils/palette.mjs'
 
 /** Rows drawn at most: the ranking puts the good ones first. */
@@ -83,6 +87,7 @@ const MAX_ROWS = 50
 const { t } = useI18n({ useScope: 'global' })
 const open = usePaletteOpen()
 const palette = usePaletteItems()
+useKeyboardInset() // keeps --kb-inset, which the phone styles below read
 const query = ref('')
 const active = ref(0)
 const listEl = ref<HTMLElement | null>(null)
@@ -216,5 +221,21 @@ async function runAction(row: PaletteActionItem) {
   color: var(--color-muted);
   font: inherit;
   font-size: 0.75rem;
+}
+@media (max-width: 820px) {
+  :global(.ui-dialog-backdrop:has(> .ui-dialog.md .palette)) { padding: 0; }
+  :global(.ui-dialog.md:has(> .ui-dialog__body > .palette)) {
+    max-width: 100%;
+    height: 100%;
+    border: 0;
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+  .palette {
+    box-sizing: border-box;
+    height: 100%;
+    padding-bottom: max(0.5rem + var(--kb-inset, 0px), env(safe-area-inset-bottom, 0px));
+  }
+  .palette__list { flex: 1 1 auto; min-height: 0; max-height: none; overscroll-behavior: contain; }
+  .palette__row { min-height: var(--tap, 44px); }
 }
 </style>

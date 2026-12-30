@@ -11,7 +11,9 @@
      focus to the button, Tab or a click outside closes.
      SPL-990 (<= 820 px): the panel is a bottom sheet over a scrim, and it
      carries what the phone top bar has no room for - language, theme and the
-     notification toggles (the rail's copy hides itself there).
+     notification toggles (the rail's copy hides itself there). SPL-10217:
+     and, as a phone has no Ctrl + K and no Shift + ?, a row that opens the
+     quick jump (CommandPalette) and one that opens the list of shortcuts.
      Spec 109 FR-008: on the desktop the dropdown carries the language row
      too (the top bar no longer does); FR-009: Workspace settings shows here
      on the desktop only while the channels panel (and its rail gear) is
@@ -130,6 +132,37 @@
               <UiIcon name="settings" :size="18" />
               <span>{{ t('user_menu.settings') }}</span>
             </NuxtLink>
+          </li>
+          <!-- SPL-10217 (081 FR-020): the phone's way to the quick jump and the shortcuts list -->
+          <li v-if="narrow" role="none">
+            <button
+              ref="itemJump"
+              role="menuitem"
+              tabindex="-1"
+              type="button"
+              class="user-menu__item"
+              data-test="user-menu-quick-jump"
+              aria-haspopup="dialog"
+              @click="openQuickJump"
+            >
+              <UiIcon name="search" :size="18" />
+              <span>{{ t('palette.title') }}</span>
+            </button>
+          </li>
+          <li v-if="narrow" role="none">
+            <button
+              ref="itemKeys"
+              role="menuitem"
+              tabindex="-1"
+              type="button"
+              class="user-menu__item"
+              data-test="user-menu-shortcuts"
+              aria-haspopup="dialog"
+              @click="openShortcuts"
+            >
+              <UiIcon name="help" :size="18" />
+              <span>{{ t('feed.shortcuts.title') }}</span>
+            </button>
           </li>
           <!-- t1 ccaee528: the person's own picture; never while acting as a member -->
           <li v-if="!actingAs" role="none">
@@ -296,6 +329,8 @@ import { AVATAR_MISS_KEY, forgetRosterRead, loadAvatarImageUrl } from '~/utils/a
 import { useAuthBase } from '~/composables/useAuthClient'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { useUserMenuNav } from '~/composables/useUserMenuNav'
+import { usePaletteOpen } from '~/composables/useGlobalKeys'
+import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 import { usePaneCollapse } from '~/stores/pane-collapse'
 
 const session = useSessionStore()
@@ -408,6 +443,18 @@ const statusPicker = useStatusPicker()
 function openStatus() {
   close(false)
   statusPicker.show()
+}
+
+/* SPL-10217: the focus is on the avatar first, so the dialog gives it back there */
+const paletteOpen = usePaletteOpen()
+const shortcutsHelp = useMsgShortcutsHelp()
+function openQuickJump() {
+  close(true)
+  paletteOpen.value = true
+}
+function openShortcuts() {
+  close(true)
+  shortcutsHelp.value = true
 }
 
 function openActAs() {

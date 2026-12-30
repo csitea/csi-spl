@@ -16,6 +16,12 @@
 //        goes Back (level 2 -> 1) and opens no palette; a two-finger swipe
 //        up opens the palette, and Back closes it; a two-finger pinch (the
 //        browser's zoom) opens nothing
+//   -    SPL-10217 (FR-020), a phone at 390x844, 360x640 and 740x360 (sideways),
+//        by taps only, over an open discussion: avatar -> Go to opens the
+//        palette, which fills the screen and ends above the keyboard (the iOS
+//        and the Android shape); Back closes it and nothing else; a tap on a
+//        row goes there; avatar -> Keyboard shortcuts opens the list. Neither
+//        row on a desktop
 //   -    over Settings (a routed dialog, /settings) Ctrl + K opens the
 //        palette and is the page's key; Esc leaves Settings open and the page
 //        still locked; "fee" + Enter leaves Settings for #feedback and the
@@ -115,6 +121,73 @@ async function load(p, path) {
   await p.goto(`${srv.base}${path}`, { waitUntil: 'networkidle2' })
   await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
   await sleep(600)
+}
+
+/* ---- SPL-10217 (FR-020): the avatar sheet's two rows, by taps only ---- */
+const AVATAR = '[data-test=user-menu-trigger]'
+const JUMP = '[data-test=user-menu-quick-jump]'
+const KEYS = '[data-test=user-menu-shortcuts]'
+const HELP = '[data-testid=msg-shortcuts-help]'
+const pageNow = () => [location.pathname + location.search, document.querySelector('.spool-shell')?.getAttribute('data-mobile-level'), performance.timeOrigin].join(' ')
+
+/** A real touch on the middle of `sel`; false when it is not on screen, or something covers it. */
+async function tap(p, sel) {
+  if (!(await until(p, shown, sel))) return false
+  const at = await p.evaluate((sel) => {
+    const el = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length)
+    el.scrollIntoView({ block: 'nearest' })
+    const r = el.getBoundingClientRect()
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2]
+    return el.contains(document.elementFromPoint(x, y)) ? [x, y] : null
+  }, sel)
+  if (at) await p.touchscreen.tap(...at)
+  return Boolean(at)
+}
+const openRow = async (p, row, what) => (await tap(p, AVATAR)) && (await tap(p, row)) && until(p, shown, what)
+
+/** The palette over `end` px of free height: full screen, 44 px rows, the last one scrolled to and in view. */
+const fits = (end) => {
+  const box = (e) => e.getBoundingClientRect()
+  const list = document.querySelector('[data-testid=command-palette] [role=listbox]')
+  list.scrollTop = list.scrollHeight
+  const d = box(document.querySelector('.ui-dialog'))
+  return d.x === 0 && d.y === 0 && d.width === innerWidth && d.height === innerHeight
+    && [...list.children].every((r) => box(r).height >= 44)
+    && box(list).bottom <= end && box(list.lastElementChild).bottom <= box(list).bottom + 1
+    && box(document.querySelector('[data-testid=command-palette-input]')).top >= 0
+    && document.documentElement.scrollWidth <= innerWidth
+}
+
+async function avatarSheet(p, width, height) {
+  const at = `${width}x${height}:`
+  const size = { width, height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }
+  const free = Math.round(height * 0.6)
+  await p.setViewport(size)
+  await load(p, `/channel/alerts?topic=${ARCH}`)
+  const start = await p.evaluate(pageNow)
+  ok(`${at} avatar -> Go to opens the palette over a discussion`, await openRow(p, JUMP, PALETTE), start)
+  if (await p.evaluate(gone, PALETTE)) return
+  ok(`${at} the sheet is closed, the field has the focus`, await until(p, (s) => !document.querySelector('[data-test=user-menu-panel]') && document.activeElement?.matches(s), INPUT))
+  ok(`${at} it fills the screen`, await p.evaluate(fits, height))
+  await p.evaluate((kb) => document.documentElement.style.setProperty('--kb-inset', `${kb}px`), height - free)
+  ok(`${at} the results end above an iOS keyboard`, await p.evaluate(fits, free))
+  await p.evaluate(() => document.documentElement.style.setProperty('--kb-inset', '0px'))
+  await p.setViewport({ ...size, height: free })
+  ok(`${at} ... and an Android one`, await until(p, fits, free))
+  await p.setViewport(size)
+  await p.evaluate(() => history.back())
+  ok(`${at} Back closes it, the focus is on the avatar`, await until(p, (s) => !document.querySelector('.palette') && document.activeElement?.matches(s), AVATAR))
+  await sleep(500)
+  ok(`${at} ... and nothing else`, (await p.evaluate(pageNow)) === start, await p.evaluate(pageNow))
+  await p.evaluate(() => history.back())
+  ok(`${at} a second Back closes the discussion`, await until(p, () => document.querySelector('.spool-shell')?.getAttribute('data-mobile-level') === '2') && await p.evaluate(gone, PALETTE))
+  await openRow(p, JUMP, PALETTE)
+  await p.type(INPUT, 'fee')
+  ok(`${at} a tap on the row goes to /channel/feedback`, await tap(p, '[data-testid=command-palette-row][aria-selected=true]') && await until(p, () => /\/channel\/feedback$/.test(location.pathname) && !document.querySelector('.palette')))
+  const there = await p.evaluate(pageNow)
+  ok(`${at} avatar -> Keyboard shortcuts opens the list`, await openRow(p, KEYS, HELP))
+  await p.evaluate(() => history.back())
+  ok(`${at} Back closes the list and nothing else`, await until(p, gone, HELP) && (await p.evaluate(pageNow)) === there)
 }
 
 const srv = await startServer()
@@ -259,6 +332,9 @@ try {
   ok('... and archives the card: it leaves the feed', await until(p, (s) => !document.querySelector(s), midCard(ARCH), 6000))
   ok('... and Archived · Undo is offered', await until(p, (s) => Boolean(document.querySelector(s)), '[data-testid=archive-toast]', 3000))
 
+  await p.click(AVATAR)
+  ok('the desktop avatar menu has neither phone row', await until(p, shown, '[data-test=user-menu-panel]') && await p.evaluate(gone, `${JUMP}, ${KEYS}`))
+
   /* ---- a phone: no palette ---- */
   await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
   await load(p, '/lobby')
@@ -286,6 +362,8 @@ try {
   await touchSwipe(p, [{ from: { x: 180, y: 600 }, to: { x: 140, y: 460 } }, { from: { x: 210, y: 600 }, to: { x: 250, y: 460 } }])
   await sleep(800)
   ok('a two-finger pinch opens nothing', !(await p.evaluate(shown, PALETTE)))
+
+  for (const [w, h] of [[390, 844], [360, 640], [740, 360]]) await avatarSheet(p, w, h)
 
   const benign = (e) => /Failed to fetch dynamically imported module/.test(e)
   ok('no unexpected page errors', errors.filter((e) => !benign(e)).length === 0, errors)

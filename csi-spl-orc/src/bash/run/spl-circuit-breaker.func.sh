@@ -7,10 +7,14 @@
 # @description this file and, for a lane (AGENT_ID, or SPL_CB_AGENT from the
 # @description push worker, with a $SPOOL_ROOT/<id> dir), records each run:
 # @description   counted FAIL  a part's own break: trunk green, or trunk red
-# @description                 with NEW items, or an unparseable red. Never a
-# @description                 timeout, a slot wait, a run budget, a missing
-# @description                 tool, rc 127 or an interrupted run.
-# @description   PASS          the whole gate passed: the state is cleared.
+# @description                 with NEW items, or an unparseable red.
+# @description   INCONCLUSIVE  test files killed on their per-test cap, which
+# @description                 trunk finished (SPL-8278): its own count, one
+# @description                 per part; it neither raises nor clears the
+# @description                 count of real failures, nor they this one.
+# @description   not counted   any other timeout, a slot wait, a run budget,
+# @description                 a missing tool, rc 127, an interrupted run.
+# @description   PASS          the whole gate passed: both counts are cleared.
 # @description The signature is <agent>:<part>:<failing items>, one per counted
 # @description part, joined by ';'. The 1st failure keeps today's rc. The 2nd
 # @description identical one in a row returns 42 (CIRCUIT-BREAKER-TRIPPED) and
@@ -21,9 +25,14 @@
 # @description owner. The push worker is detached and proves no lane to
 # @description spool-send.sh (SPL-7850): its summary is kept (sent=0) and the
 # @description lane's next PUSH_CMD=status call, from its window, sends it.
+# @description The 3rd INCONCLUSIVE with the same agent, part and killed files,
+# @description no passed gate between, stops the lane the same way; its summary
+# @description says it is a timeout and not a proven break, with the cap,
+# @description trunk's time and the load of the last 3 runs.
 # @description Another signature starts at 1 again. State:
-# @description $SPOOL_ROOT/<id>/circuit-breaker.tsv (sig count sent ts).
-# @description This action shows or clears that state (after the holder's
+# @description $SPOOL_ROOT/<id>/circuit-breaker.tsv (sig count sent ts), and on
+# @description an INCONCLUSIVE row two more columns: timeout, its last 3 runs.
+# @description This action shows or clears both counts (after the holder's
 # @description answer, CB_CMD=reset lets the lane retry).
 # @param CB_AGENT (required) - the lane id, e.g. c-123
 # @param CB_CMD (optional) - show|reset, default show
@@ -73,11 +82,22 @@ _spl_cb_usable() {
   return 1
 }
 
-# spl_cb_record <agent> pass|fail [<signature> <tail file>]: rc 0, or 42
-# when <signature> failed twice in a row (the summary is sent once). One
-# writer at a time: a flock on the lane's dir, never held by what it starts.
+# spl_cb_timeout_row <agent> <part> <INCONCLUSIVE detail>: "<signature>TAB<run>",
+# the run as the gate wrote it: "f tree>Cs trunk=Ns/Cs[; ...] load1=L nproc=P"
+spl_cb_timeout_row() {
+  local run="${3#*-green }" files
+  files="$(tr ';' '\n' <<<"$run" | sed -n 's/^ *\([^ ]*\) tree>.*/\1/p' | sort -u | paste -sd, -)"
+  printf '%s:%s:timeout:%s\t%s\n' "$1" "$2" "${files:-unnamed}" "${run//$'\t'/ }"
+}
+
+# spl_cb_record <agent> pass|fail [<signature> <tail file> [<timeout rows>]]:
+# rc 0, or 42 when <signature> failed twice in a row or a timeout row (one per
+# line, spl_cb_timeout_row) came 3 times in a row (the summary is sent once);
+# _SPL_CB_WHY then says which. One writer at a time: a flock on the lane's
+# dir, never held by what it starts.
 spl_cb_record() {
   local d
+  _SPL_CB_WHY=""
   d="$(spl_cb_dir "$1")" || return 0
   _spl_cb_usable "$d" || return 0
   {
@@ -86,46 +106,88 @@ spl_cb_record() {
   } 9<"$d"
 }
 _spl_cb_record() {  # <lane dir> <spl_cb_record's args>
-  local d="$1" agent="$2" verdict="$3" sig="${4:-}" tail="${5:-}" st osig="" n=0 sent=0
-  st="$d/circuit-breaker.tsv"
+  local d="$1" agent="$2" verdict="$3" sig="${4:-}" tail="${5:-}" st="$1/circuit-breaker.tsv" fsig="" tsigs="" tsig run
   if [[ "$verdict" == pass ]]; then rm -f "$st"; return 0; fi
-  [[ -n "$sig" ]] || return 0
-  [[ -s "$st" ]] && IFS=$'\t' read -r osig n sent _ <"$st"
-  if [[ "$osig" == "$sig" && "$n" =~ ^[0-9]+$ ]]; then n=$((n + 1)); else n=1 sent=0; fi
-  (( n >= 2 )) || { _spl_cb_write "$st" "$sig" "$n" 0; return 0; }
-  if [[ "$sent" != 1 ]]; then
-    spl_cb_summary "$agent" "$sig" "$tail" >"$d/circuit-breaker.summary.md" && spl_cb_send "$agent" "$d/circuit-breaker.summary.md" 9<&- && sent=1
+  [[ -n "$sig" ]] && _spl_cb_count "$st" "$sig" && fsig="$sig"
+  while IFS=$'\t' read -r tsig run; do
+    [[ -n "$tsig" ]] && _spl_cb_count "$st" "$tsig" "$run" && tsigs+="${tsigs:+;}$tsig"
+  done <<<"${6:-}"
+  [[ -n "$fsig$tsigs" ]] || return 0
+  [[ -n "$fsig" ]] && _SPL_CB_WHY="the same failure twice in a row ($fsig)"
+  [[ -n "$tsigs" ]] && _SPL_CB_WHY+="${_SPL_CB_WHY:+ and }the same test files timed out 3 times in a row ($tsigs), a timeout and not a proven break"
+  if [[ -n "$(_spl_cb_due "$st")" ]]; then
+    _spl_cb_report "$d" "$agent" "$fsig" "$tail"
+    spl_cb_send "$agent" "$d/circuit-breaker.summary.md" 9<&- && _spl_cb_mark_sent "$st"
   fi
-  _spl_cb_write "$st" "$sig" "$n" "$sent"
   return 42
+}
+
+# _spl_cb_count <state> <signature> [<run>]: counts one failure, or with <run>
+# one timeout; 0 when the lane tripped (2 failures, 3 timeouts in a row). There
+# is one failure row, first, and one timeout row per part; the rest is kept.
+_spl_cb_count() {
+  local st="$1" sig="$2" runs="${3:-}" kind="" key="" n=1 sent=0 now keep="" osig on osent ots okind oruns
+  [[ -n "$runs" ]] && kind=timeout && key="${sig%%:timeout:*}:timeout:"
+  if [[ -s "$st" ]]; then
+    while IFS=$'\t' read -r osig on osent ots okind oruns; do
+      if [[ "$okind" != "$kind" || "$osig" != "$key"* ]]; then
+        keep+="$osig"$'\t'"$on"$'\t'"$osent"$'\t'"$ots${okind:+$'\t'$okind$'\t'$oruns}"$'\n'
+      elif [[ "$osig" == "$sig" && "$on" =~ ^[0-9]+$ ]]; then
+        n=$((on + 1)) sent="$osent" runs="${oruns:+$oruns | }$runs"
+      fi
+    done <"$st"
+  fi
+  while [[ "$runs" == *" | "*" | "*" | "* ]]; do runs="${runs#* | }"; done
+  TZ=UTC printf -v now '%(%FT%TZ)T' -1
+  keep+="$sig"$'\t'"$n"$'\t'"$sent"$'\t'"$now${kind:+$'\t'$kind$'\t'$runs}"$'\n'
+  printf '%s' "$keep" | LC_ALL=C sort -s -t $'\t' -k5,5 | _spl_cb_put "$st"
+  if [[ -n "$kind" ]]; then (( n >= 3 )); else (( n >= 2 )); fi
+}
+
+# _spl_cb_put <state>: stdin replaces the state whole; always 0
+_spl_cb_put() { cat >"$1.tmp.$$" 2>/dev/null && mv -f "$1.tmp.$$" "$1" 2>/dev/null; return 0; }
+
+# _spl_cb_due <state>: the rows that tripped and whose summary is not sent
+_spl_cb_due() {
+  [[ -s "$1" ]] && awk -F'\t' '$2 ~ /^[0-9]+$/ && $3 == 0 && $2 >= ($5 == "timeout" ? 3 : 2)' "$1" 2>/dev/null
+}
+_spl_cb_mark_sent() {  # <state>: every tripped row is sent
+  awk -F'\t' -v OFS='\t' '$2 ~ /^[0-9]+$/ && $2 >= ($5 == "timeout" ? 3 : 2) { $3 = 1 } 1' "$1" | _spl_cb_put "$1"
+}
+
+# _spl_cb_report <lane dir> <agent> <failure signature of this run, or none>
+# <tail file>: writes the one summary file: the failure's part, then one part
+# per timeout, for every row that is due. A failure that tripped in an earlier
+# run and was not sent keeps the part that run wrote.
+_spl_cb_report() {
+  local sum="$1/circuit-breaker.summary.md" sig kind runs text="" part
+  while IFS=$'\t' read -r sig _ _ _ kind runs; do
+    if [[ -z "$kind" && "$sig" != "$3" ]]; then
+      part="$(sed '/^CIRCUIT-BREAKER-TRIPPED .* TIMED OUT /,$d' "$sum" 2>/dev/null)"
+    else
+      part="$(spl_cb_summary "$2" "$sig" "$4" "$runs")"
+    fi
+    text+="${text:+$'\n\n'}$part"
+  done <<<"$(_spl_cb_due "$1/circuit-breaker.tsv")"
+  printf '%s\n' "$text" >"$sum"
 }
 
 # _spl_cb_unsent <lane dir>: 0 when the lane tripped and its summary is kept, not sent
 _spl_cb_unsent() {
-  local n="" sent=""
-  [[ -s "$1/circuit-breaker.summary.md" && -s "$1/circuit-breaker.tsv" ]] || return 1
-  IFS=$'\t' read -r _ n sent _ 2>/dev/null <"$1/circuit-breaker.tsv"
-  [[ "$n" =~ ^[0-9]+$ && "$sent" == 0 ]] && (( n >= 2 ))
+  [[ -s "$1/circuit-breaker.summary.md" && -n "$(_spl_cb_due "$1/circuit-breaker.tsv")" ]]
 }
 
 # spl_cb_send_kept <agent>: sends a kept summary, once; called by the lane's own
 # PUSH_CMD=status (do_spl_push_master), which runs in its window. Always rc 0.
 spl_cb_send_kept() {
-  local d sig n
+  local d
   d="$(spl_cb_dir "$1")" && _spl_cb_unsent "$d" && _spl_cb_usable "$d" || return 0
   {
     flock -w 60 9 && _spl_cb_unsent "$d" || return 0
     spl_cb_send "$1" "$d/circuit-breaker.summary.md" 9<&- || return 0
-    IFS=$'\t' read -r sig n _ <"$d/circuit-breaker.tsv"
-    _spl_cb_write "$d/circuit-breaker.tsv" "$sig" "$n" 1
+    _spl_cb_mark_sent "$d/circuit-breaker.tsv"
   } 9<"$d"
   do_log "OK circuit breaker: the failure summary of $1 is sent to the dispatch holder; wait for its answer"
-}
-
-_spl_cb_write() {  # <file> <sig> <count> <sent>
-  local now; TZ=UTC printf -v now '%(%FT%TZ)T' -1
-  printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$now" >"$1.tmp.$$" 2>/dev/null && mv -f "$1.tmp.$$" "$1" 2>/dev/null
-  return 0
 }
 
 # _spl_cb_brief <lifetime dir> <Key>: the first word of the brief's "<Key>: " line
@@ -133,14 +195,27 @@ _spl_cb_brief() {
   sed -n "s/^$2: *\([^ ]*\).*/\1/p" "$1/brief.md" 2>/dev/null | sed -n 1p
 }
 
-# spl_cb_summary <agent> <signature> <tail file>: the failure summary, redacted
-# whole by the one redaction pass (spool_redact.py); a redaction that cannot
-# run withholds the log lines, never sends them raw
+# spl_cb_summary <agent> <signature> <tail file> [<timeout runs>]: the summary of
+# one failure, or with <timeout runs> of one timeout (its runs instead of the
+# log lines), redacted whole by the one redaction pass (spool_redact.py); a
+# redaction that cannot run withholds them, never sends them raw
 spl_cb_summary() {
-  local life="${SPOOL_ROOT:-/var/spool-hub}/$1/lifetime" issue parts body red
+  local life="${SPOOL_ROOT:-/var/spool-hub}/$1/lifetime" issue parts body red why proof
   issue="$(head -n 1 "$life/issue" 2>/dev/null)"; [[ -n "$issue" ]] || issue="$(_spl_cb_brief "$life" Issue)"
   parts="$(tr ';' '\n' <<<"$2" | cut -d: -f2 | sort -u | paste -sd, -)"
-  body="CIRCUIT-BREAKER-TRIPPED (spec 208 part 6, owner 878600e1 B): $1 failed the pre-push gate twice in a row with the same error and stops retrying.
+  why="$1 failed the pre-push gate twice in a row with the same error and stops retrying."
+  proof="Last 20 output lines of the failing part:
+
+$(tail -n 20 "${3:-/dev/null}" 2>/dev/null | sed 's/^/    /')"
+  if [[ -n "${4:-}" ]]; then
+    why="$1 TIMED OUT in the pre-push gate 3 times in a row on the same test files and stops retrying.
+
+This is a timeout, not a proven break: the files were killed on their per-test cap, no assertion failed, and trunk finished them each time. Either this change made them too slow, or the box was loaded; the load of each run is below."
+    proof="The last 3 runs (tree> is the cap the file was killed on, trunk= is trunk's time of that cap, load1 is the box load on nproc cores):
+
+$(sed 's/^/- /; s/ | /\n- /g' <<<"$4")"
+  fi
+  body="CIRCUIT-BREAKER-TRIPPED (spec 208 part 6, owner 878600e1 B): $why
 
 - agent: $1
 - task: $(_spl_cb_brief "$life" Task)
@@ -149,15 +224,13 @@ spl_cb_summary() {
 - part: ${parts:--}
 - signature: \`$2\`
 
-Last 20 output lines of the failing part:
-
-$(tail -n 20 "${3:-/dev/null}" 2>/dev/null | sed 's/^/    /')
+$proof
 
 The lane waits for your answer; \`CB_AGENT=$1 CB_CMD=reset ./run -a do_spl_circuit_breaker\` (csi-spl-orc) lets it retry."
   if red="$(python3 "${SPL_CB_REDACT:-$(_spl_cb_home)/../features/spawn-agents/lib/spool_redact.py}" <<<"$body" 2>/dev/null)" && [[ -n "$red" ]]; then
     printf '%s\n' "$red"
   else
-    printf '%s\n' "${body%%Last 20 output lines*}(the log lines are withheld: the redaction pass could not run)"
+    printf '%s\n' "${body%%"$proof"*}(the log lines are withheld: the redaction pass could not run)"
   fi
 }
 
@@ -182,16 +255,19 @@ spl_cb_send() {
 # --- the gate's side: called from csi-spl-iac check-pre-push.func.sh -------------------
 # _pp_cb_setup: sets the caller's locals _PP_CB_LANE (empty = off: no lane,
 # or a gate nested in a part of another gate: the iac suite's own gate runs),
-# _PP_CB_SIGS, _PP_CB_TAIL, _PP_CB_TAILF, and exports its local SPL_CB_NESTED
+# _PP_CB_SIGS, _PP_CB_TMOS (the INCONCLUSIVE rows), _PP_CB_TAIL, _PP_CB_TAILF,
+# and exports its local SPL_CB_NESTED
 _pp_cb_setup() {
-  _PP_CB_LANE="" _PP_CB_SIGS="" _PP_CB_TAIL="" _PP_CB_TAILF=""
+  _PP_CB_LANE="" _PP_CB_SIGS="" _PP_CB_TMOS="" _PP_CB_TAIL="" _PP_CB_TAILF=""
   [[ -z "${SPL_CB_NESTED:-}" ]] || return 0
   export SPL_CB_NESTED=1
   spl_cb_dir "${AGENT_ID:-${SPL_CB_AGENT:-}}" >/dev/null || return 0
   _PP_CB_LANE="${AGENT_ID:-${SPL_CB_AGENT:-}}"
 }
-# _pp_cb_note <part> <FAIL detail>: a counted FAIL adds its item and its tail
+# _pp_cb_note <part> <detail> [FAIL|INCONCLUSIVE]: a counted FAIL adds its item
+# and its tail, an INCONCLUSIVE its timeout row
 _pp_cb_note() {
+  if [[ "${3:-FAIL}" == INCONCLUSIVE ]]; then _PP_CB_TMOS+="$(spl_cb_timeout_row "$_PP_CB_LANE" "$1" "$2")"$'\n'; return 0; fi
   spl_cb_counts "$2" || return 0
   _PP_CB_SIGS+="${_PP_CB_SIGS:+;}$(spl_cb_item "$_PP_CB_LANE" "$1" "$2")"
   [[ -n "${_PP_CB_TAIL:-}" ]] || return 0
@@ -204,13 +280,13 @@ _pp_cb_end() {
   [[ -n "${_PP_CB_LANE:-}" ]] || return "$1"
   local rc=0 d told
   if [[ "$1" == 0 ]]; then spl_cb_record "$_PP_CB_LANE" pass
-  elif [[ -n "${_PP_CB_SIGS:-}" ]]; then spl_cb_record "$_PP_CB_LANE" fail "$_PP_CB_SIGS" "$_PP_CB_TAILF" || rc=$?
+  elif [[ -n "${_PP_CB_SIGS:-}${_PP_CB_TMOS:-}" ]]; then spl_cb_record "$_PP_CB_LANE" fail "${_PP_CB_SIGS:-}" "${_PP_CB_TAILF:-}" "${_PP_CB_TMOS:-}" || rc=$?
   fi
   [[ -n "${_PP_CB_TAILF:-}" ]] && rm -f "$_PP_CB_TAILF"
   if [[ "$rc" == 42 ]]; then
     d="$(spl_cb_dir "$_PP_CB_LANE")" told="the dispatch holder has your failure summary; wait for its answer"
     _spl_cb_unsent "$d" && told="your failure summary is NOT sent yet, it is kept in $d/circuit-breaker.summary.md: your next PUSH_CMD=status call (do_spl_push_master, from your window) sends it; then wait for the dispatch holder's answer"
-    do_log "FATAL pre-push: CIRCUIT-BREAKER-TRIPPED (rc 42): the same failure twice in a row ($_PP_CB_SIGS) -- STOP retrying: $told (spec 208 part 6)"
+    do_log "FATAL pre-push: CIRCUIT-BREAKER-TRIPPED (rc 42): $_SPL_CB_WHY -- STOP retrying: $told (spec 208 part 6)"
     return 42
   fi
   return "$1"

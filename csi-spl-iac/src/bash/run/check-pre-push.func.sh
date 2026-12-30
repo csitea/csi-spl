@@ -1059,7 +1059,7 @@ _pp_verdict() {  # <part> <VERDICT> <secs> [detail]
   [[ -z "$dir" || "$dir" == "$_PP_LOG" || -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || true
   local sw=""; [[ "${_PP_SLOT_WAIT:-0}" -gt 0 ]] && sw=" slot-wait=${_PP_SLOT_WAIT}s"
   [[ -n "${_PP_SLOT_SKIP:-}" ]] && sw+=" slot=skip-p50"
-  [[ "$2" == FAIL && -n "${_PP_CB_LANE:-}" ]] && _pp_cb_note "$1" "${4:-}"
+  [[ "$2" == FAIL || "$2" == INCONCLUSIVE ]] && [[ -n "${_PP_CB_LANE:-}" ]] && _pp_cb_note "$1" "${4:-}" "$2"
   printf '%s\n' "$now $who PART $1 $2 ${3}s tree=$_PP_TOP HEAD=$_PP_HEAD tier=${_PP_TIER:-fast}${_PP_REF:+ ref=$_PP_REF lane=${_PP_LANE:--}}${4:+ $4}$sw" >>"$_PP_LOG" 2>/dev/null || true
 }
 
@@ -2699,9 +2699,9 @@ _pp_interrupted() {  # <INT|TERM|HUP> <rc> <tree>
 }
 
 # The lane circuit breaker (spec 208 part 6, SPL-9253) lives in csi-spl-orc:
-# a lane's 2nd identical counted FAIL in a row returns 42 and sends the
-# dispatch holder one failure summary. No such file (an iac-only copy of the
-# gate): no-op stubs, the gate runs as before.
+# a lane's 2nd identical counted FAIL in a row, or 3rd identical INCONCLUSIVE
+# (SPL-8278), returns 42 and sends the dispatch holder one failure summary. No
+# such file (an iac-only copy of the gate): no-op stubs, the gate runs as before.
 _pp_cb_load() {
   declare -F _pp_cb_end >/dev/null && return 0
   local f; f="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/src/bash/run/spl-circuit-breaker.func.sh"
@@ -2727,7 +2727,7 @@ do_check_pre_push() {
     || { do_log "FATAL pre-push: $tree is not a git checkout"; return 2; }
   _pp_ref_tier_setup || return 2
   _pp_budgets_load  # once, so every part's $(_pp_budget) subshell reads it, not the cnf
-  local _PP_CB_LANE _PP_CB_SIGS _PP_CB_TAIL _PP_CB_TAILF SPL_CB_NESTED="${SPL_CB_NESTED:-}"; _pp_cb_load; _pp_cb_setup
+  local _PP_CB_LANE _PP_CB_SIGS _PP_CB_TMOS _PP_CB_TAIL _PP_CB_TAILF SPL_CB_NESTED="${SPL_CB_NESTED:-}"; _pp_cb_load; _pp_cb_setup
   # A git hook can inherit a stripped PATH (measured 2026-10-01: a lane's push
   # FAILed missing-tool=yq with yq in /usr/local/bin). APPEND the usual install
   # dirs, as _pp_pnpm does, so a present tool is found; an absent one still FAILs.

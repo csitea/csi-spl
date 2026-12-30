@@ -643,6 +643,13 @@ times per file and the box load, e.g. `check-pre-push-e2e.tst.sh tree>120s
 trunk=113s/120s; utl-suite.tst.sh tree>300s trunk=243s/300s load1=38.5
 nproc=16`, and say re-run the gate. Before it, c-660's push under a load
 cordon read NEW with exactly those two files and no assertion failing.
+A lane does not re-run it for ever: the 3rd `INCONCLUSIVE` with the same part
+and killed files, no passed gate between, trips the lane circuit breaker
+(spec 208 part 6, `spl-circuit-breaker.func.sh`): rc 42 and one summary to the
+dispatch holder, which says it is a timeout and not a proven break, with the
+cap, trunk's time and the load of the 3 runs. The first two keep rc 1. This
+count and the one of real failures (2 in a row) do not touch each other; a
+gate that passes whole clears both. No other timeout is counted.
 Only an assertion failure on your tree that passes on trunk is NEW: any
 other failure beside the killed file is still FAIL (NEW). `utl-suite.tst.sh` itself runs the csi-spl-utl test files
 `UTL_TEST_JOBS` at a time (default 4; a file whose first 40 lines carry

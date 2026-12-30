@@ -35,8 +35,21 @@
 #    13. a send that delivered but rang no pane (rc 5) is sent; rc 10 is not
 #    14. two gate runs of one lane at once: one message, both counted
 #    15. a state that cannot be read: rc 1, one WARN, no shell error
+#    16. INCONCLUSIVE (SPL-8278: test files killed on their cap, trunk finished
+#        them): the 1st and 2nd in a row keep rc 1 and send nothing, the 3rd
+#        with the same part and files: rc 42, the summary, one blocker; a 4th:
+#        rc 42, no second message. The summary says timeout, not a proven
+#        break, with the cap, trunk's time and the load of each run
+#    17. other killed files start at 1 again; a 2nd part INCONCLUSIVE in the
+#        same run has its own count and does not reset the first one's
+#    18. the two counts do not mix, both ways; a whole pass clears both;
+#        CB_CMD=show shows both, reset clears both
+#    19. both trip in one run: rc 42, ONE message that holds both
+#    20. no lane: nothing counted; an old state file (4 columns) counts on
+#    21. a send that fails keeps sent 0: both kept summaries go at the next
+#        spl_cb_send_kept (PUSH_CMD=status), in one message, once
 #   Red on origin/master before SPL-9253: the breaker file does not exist,
-#   every case fails.
+#   every case fails. Red before the timeout count (6f4626231d): 16 to 21.
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -81,8 +94,9 @@ gate() {
   echo "$1" >"$R/flag"
   local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=(); local _PP_FAILED=0 _PP_PREEXIST=0 _PP_BASE_WT="" rc
   local _PP_TOP="$R" _PP_HEAD=x _PP_LOG="$T/pre-push.log" _PP_TIER=fast
-  local _PP_CB_LANE _PP_CB_SIGS _PP_CB_TAIL _PP_CB_TAILF SPL_CB_NESTED="${SPL_CB_NESTED:-}"; _pp_cb_load; _pp_cb_setup
+  local _PP_CB_LANE _PP_CB_SIGS _PP_CB_TMOS _PP_CB_TAIL _PP_CB_TAILF SPL_CB_NESTED="${SPL_CB_NESTED:-}"; _pp_cb_load; _pp_cb_setup
   _pp_run_exec stub "${2:-_stub_part}" "$R" trunkbase orc "" "$SECONDS" >>"$T/gate.out" 2>&1
+  [[ -z "${3:-}" ]] || _pp_run_exec stub2 "$3" "$R" trunkbase iac "" "$SECONDS" >>"$T/gate.out" 2>&1
   _pp_baseline_cleanup "$R" >/dev/null 2>&1
   if (( _PP_FAILED > 0 )); then _pp_cb_end 1 >>"$T/gate.out" 2>&1; else _pp_cb_end 0 >>"$T/gate.out" 2>&1; fi
   rc=$?; echo "$rc"
@@ -262,6 +276,70 @@ spl_cb_record "$L" fail "$sig" /dev/null; r2=$?; wait "$p1"; r1=$?
 reset; mkdir "$S/$L/circuit-breaker.tsv"; : >"$T/gate.out"; r="$(gate A)"; rmdir "$S/$L/circuit-breaker.tsv" 2>/dev/null
 [[ "$r" == 1 && "$(/usr/bin/grep -c 'cannot be read or written: this gate run is not counted' "$T/gate.out")" == 1 ]] && ! /usr/bin/grep -qE 'line [0-9]+:' "$T/gate.out" &&
   pass "15. a state that cannot be read: rc 1, one WARN, no shell error" || fail "15. rc=$r $(tail -4 "$T/gate.out")"
+
+# --- 16. to 21. INCONCLUSIVE: killed on the cap, trunk finished ---------------------------------------
+LOAD1=31.5
+_pp_load_read() { _PP_LOAD="$LOAD1 16"; }
+# _kill <tree> <file>...: the iac runner's lines; the tree run is killed at 300 s, trunk took 10 s
+_kill() {
+  local t="$1" f; shift
+  for f in "$@"; do
+    if [[ "$t" == "$R" ]]; then printf 'TIMED OUT (>300s), killed: %s\n--- %s took 300s\n' "$f" "$f"; else echo "--- $f took 10s"; fi
+  done
+  [[ "$t" != "$R" ]]
+}
+_kill_z() { _kill "$1" z.tst.sh; }
+_kill_y() { _kill "$1" y.tst.sh; }
+cnt() { awk -F'\t' -v k="$1" '($5 == "timeout" ? "timeout" : "fail") == k && index($1, ENVIRON["L"] ":" ENVIRON["CP"] ":") == 1 { print $2; f = 1 } END { if (!f) print "none" }' "$S/$L/circuit-breaker.tsv" 2>/dev/null || echo none; }
+export L CP=orc
+Z="$S/$L/circuit-breaker.summary.md"
+reset; : >"$T/gate.out"; r1="$(gate x _kill_z)"; r2="$(LOAD1=32.5 gate x _kill_z)"
+[[ "$r1$r2" == 11 && "$(cnt timeout)" == 2 && "$(msgs)" == 0 && ! -e "$Z" ]] && ! /usr/bin/grep -q TRIPPED "$T/gate.out" &&
+  pass "16. INCONCLUSIVE once and twice: rc 1, no message, no summary" || fail "16. r1=$r1 r2=$r2 count=$(cnt timeout) msgs=$(msgs)"
+r3="$(LOAD1=33.5 gate x _kill_z)"; m3="$(msgs)"
+[[ "$r3" == 42 && "$m3" == 1 && -s "$Z" ]] && pass "16. the 3rd in a row: rc 42, the summary, one blocker" || fail "16. 3rd rc=$r3 msgs=$m3 $(tail -2 "$T/gate.out")"
+/usr/bin/grep -q 'CIRCUIT-BREAKER-TRIPPED (rc 42): the same test files timed out 3 times in a row.*not a proven break.*STOP retrying' "$T/gate.out" && pass "16. the gate's output says timeout, stop retrying" || fail "16. line: $(tail -1 "$T/gate.out")"
+m="$(cat "$S/sent/msg."* 2>/dev/null)"; ok=1
+for w in "agent: $L" "issue: SPL-77" "part: orc" "z.tst.sh" "a timeout, not a proven break" "tree>300s trunk=10s/300s load1=31.5 nproc=16" "load1=32.5" "load1=33.5"; do
+  [[ "$m" == *"$w"* ]] || { ok=0; fail "16. the summary lacks '$w': $m"; }
+done
+[[ "$m" != *"with the same error"* ]] || { ok=0; fail "16. the summary calls it an error: $m"; }
+(( ok )) && pass "16. the summary: a timeout, the cap, trunk's time, the load of the 3 runs"
+r4="$(gate x _kill_z)"; [[ "$r4" == 42 && "$(msgs)" == 1 ]] && pass "16. a 4th: rc 42, still one message" || fail "16. 4th rc=$r4 msgs=$(msgs)"
+
+reset; gate x _kill_z >/dev/null; gate x _kill_z >/dev/null; r="$(gate x _kill_y)"; c="$(cnt timeout)"
+[[ "$r" == 1 && "$c" == 1 && "$(msgs)" == 0 ]] && pass "17. another killed file: back to 1" || fail "17. rc=$r count=$c"
+reset; gate x _kill_z >/dev/null; r2="$(gate x _kill_z _kill_y)"; c="$(cnt timeout) $(CP=iac cnt timeout)"; r3="$(gate x _kill_z)"
+[[ "$r2" == 1 && "$c" == "2 1" && "$r3" == 42 && "$(msgs)" == 1 ]] && pass "17. a 2nd part has its own count, the first goes on to 3" || fail "17. r2=$r2 counts=$c r3=$r3 msgs=$(msgs)"
+
+reset; gate A >/dev/null; gate x _kill_z >/dev/null; c="$(cnt fail) $(cnt timeout)"; r="$(gate A)"
+[[ "$c" == "1 1" && "$r" == 42 && "$(cnt timeout)" == 1 ]] && pass "18. a timeout between two failures neither raises nor clears: 2nd failure rc 42" || fail "18. counts=$c rc=$r timeouts=$(cnt timeout)"
+reset; gate x _kill_z >/dev/null; gate x _kill_z >/dev/null; r1="$(gate A)"; c="$(cnt fail) $(cnt timeout)"; o="$(act "$L" show)"; r="$(gate x _kill_z)"
+[[ "$r1" == 1 && "$c" == "1 2" && "$r" == 42 && "$(cnt fail)" == 1 ]] && pass "18. a failure between timeouts neither raises nor clears: 3rd timeout rc 42" || fail "18. r1=$r1 counts=$c rc=$r"
+[[ "$o" == *"$L:orc:fail:A_is_broken"* && "$o" == *"z.tst.sh"*timeout* ]] && pass "18. show shows both" || fail "18. show: $o"
+act "$L" reset >/dev/null; [[ "$(act "$L" show)" == "no failure recorded for $L" ]] && pass "18. reset clears both" || fail "18. reset: $(act "$L" show)"
+reset; gate A >/dev/null; gate x _kill_z >/dev/null; gate x _kill_z >/dev/null; p="$(gate good)"; c="$(cnt fail) $(cnt timeout)"; r="$(gate x _kill_z)"
+[[ "$p" == 0 && "$c" == "none none" && "$r" == 1 && "$(cnt timeout)" == 1 ]] && pass "18. a whole pass clears both" || fail "18. pass=$p counts=$c rc=$r"
+
+reset; CP=iac; gate good _stub_part _kill_z >/dev/null; gate A _stub_part _kill_z >/dev/null; r3="$(gate A _stub_part _kill_z)"; m="$(cat "$S/sent/msg."* 2>/dev/null)"; CP=orc
+[[ "$r3" == 42 && "$(msgs)" == 1 && "$m" == *"with the same error"* && "$m" == *"a timeout, not a proven break"* && "$m" == *"FAIL: A is broken"* ]] &&
+  pass "19. both trip in one run: one message that holds both" || fail "19. r3=$r3 msgs=$(msgs) $m"
+
+reset; r="$(unset AGENT_ID; for _ in 1 2 3; do gate x _kill_z; done)"
+[[ "$r" == $'1\n1\n1' && ! -e "$S/$L/circuit-breaker.tsv" && "$(msgs)" == 0 ]] && pass "20. no lane: three timeouts, nothing counted" || fail "20. no lane: $r"
+reset; printf '%s\t1\t0\t2026-12-01T00:00:00Z\n' "$L:orc:fail:A_is_broken" >"$S/$L/circuit-breaker.tsv"
+gate x _kill_z >/dev/null; c="$(cnt fail) $(cnt timeout)"; r="$(gate A)"
+[[ "$c" == "1 1" && "$r" == 42 ]] && pass "20. an old state file: its failure counts on, the timeout starts at 1" || fail "20. old state: counts=$c rc=$r"
+
+reset; export SEND_RC=10
+gate A >/dev/null; gate A >/dev/null; for _ in 1 2; do gate x _kill_z >/dev/null; done; : >"$T/gate.out"; r="$(gate x _kill_z)"
+unset SEND_RC; rm -f "$S/sent/"*; k="$(cut -f3 "$S/$L/circuit-breaker.tsv" | paste -sd' ')"
+[[ "$r" == 42 && "$k" == "0 0" ]] && /usr/bin/grep -q 'NOT sent yet' "$T/gate.out" && pass "21. not sent: both kept at sent 0, the gate's line says so" || fail "21. rc=$r sent=$k $(tail -1 "$T/gate.out")"
+spl_cb_send_kept "$L" >/dev/null; spl_cb_send_kept "$L" >/dev/null; m="$(cat "$S/sent/msg."* 2>/dev/null)"
+[[ "$(msgs)" == 1 && "$(cut -f3 "$S/$L/circuit-breaker.tsv" | paste -sd' ')" == "1 1" && "$m" == *"FAIL: A is broken"* && "$m" == *"a timeout, not a proven break"* ]] &&
+  pass "21. the next status sends both in one message, once" || fail "21. msgs=$(msgs) $m"
+reset; gate x _kill_z >/dev/null; gate x _kill_z >/dev/null; echo old >"$Z"; spl_cb_send_kept "$L" >/dev/null
+[[ "$(msgs)" == 0 ]] && pass "21. a count of 2 timeouts sends nothing at status" || fail "21. sent at 2: $(cat "$S/sent/msg."*)"
 
 echo "spl-circuit-breaker: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

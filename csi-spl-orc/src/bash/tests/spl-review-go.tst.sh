@@ -24,7 +24,8 @@
 #        action -> rc 4; a `Needs-owner-go: <why>` line -> rc 4 quoting it,
 #        also after an unclosed code fence; an Owner-go id from HUM-<n> releases both, one
 #        from an agent does not; a range, a path list or a yq that cannot be
-#        read -> rc 4 saying so; every glob of the shipped list names a file
+#        read -> rc 4 saying so; every glob of the shipped list names a file;
+#        a GO whose brief has an old word logs one WARN naming it (SPL-10218)
 #     5. RED CONTROL the branch moved past the reviewed sha -> rc 5
 #     6. RED CONTROL the reviewer's log is on another box -> rc 6
 #     7. the author brief is not on this box -> rc 7
@@ -605,6 +606,16 @@ ENV4=()
 W4=$'## Do\n1. Run `terraform apply`, then `ENV=prd DRY_RUN=0 ./run -a do_provision`.\n2. Rotate the IAM binding, the billing and a service account key; edit /etc/hosts; make do-tf-apply; PROBE_PRD_GO.'
 CLEAN4="Do: a small fix."
 og4 "RED CONTROL: a docs and WUI change, the brief full of the old words" 0 "" "$W4" csi-spl-doc/doc/md/x.md=doc csi-spl-wui/src/a.vue=vue
+# a found word is one WARN in the log of the GO, never a hold (SPL-10218, owner msg e5a70a0a)
+warn4() { # <label> <want count> <words>: the WARN lines of the last run
+  local n; n=$(grep -c "WARN msg .* has the word(s) $3: no hold" "$T/out")
+  [[ "$n" == "$2" ]] && pass "4. $1" || fail "4. $1: $n line(s), want $2: $(grep WARN "$T/out")"
+}
+warn4 "RED CONTROL: its GO logs one WARN naming the words" 1 "/etc/, DRY_RUN=0, ENV=prd, IAM, PROBE_PRD_GO, apply, billing, do-tf-apply, service account key"
+og4 "RED CONTROL: only a test file changed, the brief says apply" 0 "" "Do: apply the fix to the test." csi-spl-orc/src/bash/tests/y.tst.sh=x
+warn4 "RED CONTROL: ... and the WARN names apply" 1 apply
+og4 "control: a word inside a longer one is none" 0 "" "Do: reapply it, see DIAM." csi-spl-doc/doc/md/x.md=doc
+warn4 "control: ... no WARN" 0 ".*"
 og4 "RED CONTROL: a .tf change, the brief without any of the old words" 4 "the change touches csi-spl-iac/src/terraform/016-x/main.tf .*has no Owner-go: line" "$CLEAN4" csi-spl-iac/src/terraform/016-x/main.tf=x
 og4 "RED CONTROL: an upper-case .TF outside the terraform dir" 4 "the change touches tools/MAIN.TF " "$CLEAN4" tools/MAIN.TF=x
 og4 "RED CONTROL: a rendered tfvars" 4 "the change touches csi-spl-cnf/csi-spl/prd/tf/x.vars.tfvars " "$CLEAN4" csi-spl-cnf/csi-spl/prd/tf/x.vars.tfvars=x

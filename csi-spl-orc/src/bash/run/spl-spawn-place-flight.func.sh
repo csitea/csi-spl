@@ -40,7 +40,7 @@ spl_spawn_place_flight_left() {  # DIR ASK_ID
   [[ -n "$box" ]] || return 1
   echo "$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) ${prev:-0} $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) $(head -1 "$d/.place.agent" 2>/dev/null)" >"$1/stamp"  # prev: spl_spawn_place_take's
   : >"$d/.place.agent"  # sent, no lane yet: the gap runs, the fill goes on
-  echo "$box" >"$1/box"; spl_spawn_place_fill_note sent
+  echo "$box" >"$1/box"; spl_spawn_place_fill_note sent; spl_spawn_place_reason "$2" ""
   do_log "INFO ask ${2:0:8} is in flight to $box since $(date -u +%H:%M:%SZ), $(spl_spawn_place_flight_on "$box" | grep -c .) there now (SPL-9542)"
 }
 

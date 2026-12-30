@@ -75,6 +75,7 @@ spl_spawn_place_failed() {  # HOLDER ASK_ID RC WHAT BOX KIND OUT
   box="${on##* }" box="${box:-${5:-local}}"; [[ "$box" != local ]] || box="${ASKS_BOX:-this box}"
   [[ "$on" != *" local" ]] || spl_spawn_place_failed_line "$2" "${on% local}" "its request came back" row 0
   spl_spawn_place_failed_line "$2" "$box" "$words" "$kind"
+  spl_spawn_place_reason "$2" "its start failed on $box ($words)"
   n="$(awk -F'\t' -v t="$(( now - min * 60 ))" '$3 >= t && $6 == 1' "$f" | grep -c .)"
   if [[ "$kind" == unknown ]]; then
     back="it stays claimed" at="its row stays claimed"

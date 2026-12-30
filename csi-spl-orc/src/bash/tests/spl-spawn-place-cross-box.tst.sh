@@ -131,6 +131,8 @@
 #      a row apart whose acked_by is null, "" or set and whose placement is null,
 #      "" or holds spaces (RED on 709cdf1344: with acked_by "" the placement was
 #      read as the holder, so a queued row never started)
+#  21. SPL-10179: with env.box.intake reasons on, each round writes one ROUND line
+#      and, for each row it did not start, the reason the placer decided by
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -924,6 +926,59 @@ for p in '""' null; do
   want19 "19f acked by this placer, placement $p, read as none: launched" "$(row19 acked '"c-001@box-a"' "$p")" "$(after '')" 0 ""
 done
 want19 '19f the row is not in the list: not launched' '' "$(after agy:vendor-row)" 10 "(closed, acked by -)"
+
+# 21. SPL-10179 (spec 157 4.19.10 J4): the round's line and the reason of each row --
+cat >"$T/bin/pick21" <<'STUB'
+#!/usr/bin/env bash
+echo "BOX box-a  load5 1  cpus 25  4%  x  band 70..85 (box)"
+echo "BOX box-b  load5 ${LOAD21:-1}  cpus 25  $(( ${LOAD21:-1} * 4 ))%  x  band 70..85 (box)"
+echo "pick=${PICK21:-box-b} reason=x"
+STUB
+chmod +x "$T/bin/pick21"
+L21="$T/box-b/spool/dispatch/intake-rounds.tsv"
+E21=("${E18[@]}" "${AFT[@]}" SPAWN_PLACE_PICK_CMD="$T/bin/pick21" SPOOL_VENDOR_CLIS_CMD="echo claude")
+id21() { printf '73100020-0000-4000-8000-%012d' "$1"; }
+round21() { rm -f "$L21"*; out="$(tick box-b "${E21[@]}" "$@" 2>&1)"; }
+col21() { awk -F'\t' -v k="$1" -v c="$2" '$2 == k { print $c }' "$L21" 2>/dev/null; }
+why21() { awk -F'\t' -v i="$(id21 "$1")" '$4 == i { print $7 }' "$L21" 2>/dev/null; }
+has21() { if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1: '$2' has no '$3' | $(cat "$L21" 2>/dev/null) | $out"; fi; }  # NAME GOT PART
+four21() {
+  rm -rf "$T"/box-?/spool/asks/.place.* "$T"/box-?/spool/asks/*.json; fresh15
+  queue15 box-a "$(id21 1)" claude after-row; brief box-b after-row; echo 'After: SPL-77' >>"$T/box-b/briefs/after-row.md"
+  queue15 box-a "$(id21 2)" claude hand-box-a-pin-row; brief box-b hand-box-a-pin-row
+  queue15 box-a "$(id21 3)" agy agy-row; brief box-b agy-row
+  queue15 box-a "$(id21 4)" claude room-row; brief box-b room-row
+}
+cnf18 'box-b: {any_row: true, reasons: true}'
+four21; round21 SPAWN_PLACE_WINDOWS_CMD="echo 40"
+has21 "21a a row on its After: line" "$(why21 1)" "waiting on SPL-77: not landed"
+has21 "21a a row pinned to box-a" "$(why21 2)" "it is pinned to box-a"
+has21 "21a a row whose vendor is out here" "$(why21 3)" "agy program or its login is missing on box-b"
+has21 "21a a row with no room" "$(why21 4)" "no room: agent windows 40 >= the ceiling 40"
+[[ "$(col21 ROW 7 | sort -u | grep -c .)" == 4 && "$(grep -c . "$L21")" == 5 && -z "$(grep none-seen "$L21")" && ! -s "$T/launch.log" ]] &&
+  pass "21a four rows, four reasons, one line of the round, no agent session" || fail "21a lines: $(cat "$L21") | $out"
+[[ "$(col21 ROUND 1)" =~ ^20[0-9-]+T[0-9:]+Z$ && "$(col21 ROUND 1)" == "$(col21 ROW 1 | sort -u)" ]] && has21 "21a ... it names what ended the round" "$(col21 ROUND 12)" "no room: agent windows 40" && has21 "21a load, marks, coming, room, started, waiting" "$(awk -F'\t' -v OFS='|' '$2 == "ROUND" { print $4, $5, $6, $7, $8, $9, $10, $11 }' "$L21")" "4.0|70|85|0|4.0|yes|0|4" || fail "21a time"
+four21; round21
+[[ "$(got18)" == "box-b box-b room-row" && -z "$(why21 4)" && "$(col21 ROW 4 | grep -c .)" == 3 && "$(col21 ROUND 10)" == 1 ]] && pass "21b room: the row that started has no reason, the other three have" || fail "21b: $(got18) | $(cat "$L21") | $out"
+four21; round21 LOAD21=24
+[[ "$(col21 ROW 7 | grep -c "over its high mark 85%")" == 3 && "$(why21 2)" == *"pinned to box-a"* && "$(col21 ROUND 9)" == "no: not under its low mark"* ]] &&
+  pass "21c over its high mark: the load is what says no first, also to the row on its After: line" || fail "21c: $(cat "$L21") | $out"
+fresh15; queue15 box-a "$(id21 1)" claude r1; for n in $(seq 1 60); do brief box-b "r$n"; done
+jq -c '.[0] as $r | [range(1; 61) | . as $n | $r + {ask_id: ($r.ask_id[0:33] + ($n + 100 | tostring)), placement: "claude:r\($n)"}]' "$T/hub/main.json" >"$T/h21" && mv "$T/h21" "$T/hub/main.json"
+round21 SPAWN_PLACE_FILL_STARTS_PER_TICK=2 LANE_MIX_INSTANCE=0
+[[ "$(col21 ROUND 10)" == 2 && "$(col21 ROUND 11)" == 58 && "$(col21 ROW 7 | sort | uniq -c)" == *"58 the round ended before its turn: it made 2 start(s), the most of one round" ]] &&
+  pass "21d 60 rows, 2 of them start: 58 reasons" || fail "21d: $(col21 ROUND 10) | $(col21 ROW 7 | sort | uniq -c) | $(tail -5 <<<"$out")"
+fresh15; round21; [[ "$(grep -c . "$L21")" == 1 && "$(col21 ROUND 11)" == 0 ]] && pass "21e no row: the round's line alone" || fail "21e: $(cat "$L21") | $out"
+four21; touch "$T/hub/down"; round21; rm "$T/hub/down"
+[[ "$(col21 ROUND 11)|$(col21 ROUND 12)" == "?|the hub did not answer" && "$(grep -c . "$L21")" == 1 ]] && pass "21f the hub is silent: the line says so" || fail "21f: $(cat "$L21") | $out"
+round21 SPAWN_PLACE_REASONS_LOG=/dev/full; grep -q "WARN the round's line and reasons could not be written" <<<"$out" && [[ "$(got18)" == *room-row* ]] &&
+  pass "21g a full disk: one WARN, the start goes on" || fail "21g: $(got18) | $out"
+four21; tick box-b "${E21[@]}" LOAD21=24 >"$T/21a" 2>&1 & tick box-b "${E21[@]}" LOAD21=24 >"$T/21b" 2>&1 & wait
+awk -F'\t' '($2 == "ROUND" && NF == 12) || ($2 == "ROW" && NF == 7) { next } { exit 1 }' "$L21" && pass "21h two runs at once: every line is whole" || fail "21h: $(cat "$L21")"
+round21 LOAD21=24; out="$(tick box-b "${E21[@]}" LOAD21=24 SPAWN_PLACE_REASONS_MAX_KB=1 2>&1)"
+[[ "$(col21 ROUND 1 | grep -c .)" == 1 && "$(grep -c ROUND "$L21.1")" == 1 ]] && pass "21i over its size the log is turned over" || fail "21i: $(wc -c "$L21"*)"
+cnf18 'box-b: {any_row: true}'; four21; round21 LOAD21=24
+[[ ! -e "$L21" && ! -e "$T/box-b/spool/asks/.place.run/reasons" ]] && pass "21j switch off: nothing is written" || fail "21j: $(cat "$L21")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

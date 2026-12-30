@@ -79,7 +79,7 @@ spl_spawn_place_gap_skip_min() {
 # never to one at or over its high mark, which the pick may name as "the least
 # over" (SPL-9730). 1: no box takes it.
 spl_spawn_place_gap_box() {  # ROW
-  local place box kind seat=0 off out
+  local place box kind seat=0 off out high=""
   off="$(spl_spawn_place_failed_boxes "$1")"
   box="$(jq -r '._b // ""' <<<"$1")"
   place="$(jq -r '.placement // ""' <<<"$1")"
@@ -87,7 +87,8 @@ spl_spawn_place_gap_box() {  # ROW
   if [[ -z "$box" ]]; then
     kind="${place%%:*}"; [[ "$kind" != agy ]] || kind=""
     [[ "$(spl_spawn_place_seats "[$1]")" == '[]' ]] || seat=1
-    out="$(SPAWN_PLACE_LEAVE_OUT="$off" BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
+    ! spl_spawn_place_author_row "$1" || high=1  # SPL-10222
+    out="$(BOX_PICK_HIGH="$high" SPAWN_PLACE_LEAVE_OUT="$off" BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
     box="$(sed -n 's/^pick=//p' <<<"$out" | tail -1)"; box="${box%% *}"
     [[ -z "$off" ]] || ! spl_spawn_place_over_high "$box" "$out" || return 1
   fi

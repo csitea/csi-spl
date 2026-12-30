@@ -620,6 +620,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_own_run_hold "$rows")"
   rows="$(spl_spawn_place_agy_box_hold "$rows")"
   rows="$(spl_spawn_place_full_hold "$rows")"
+  rows="$(spl_spawn_place_high_hold "$rows")"
   rows="$(spl_spawn_place_dark_hold "$rows")"
   rows="$(spl_spawn_place_failed_hold "$rows")"
   spl_spawn_place_clock "the After: lines"
@@ -641,7 +642,7 @@ spl_spawn_place_tick_start() {  # HOLDER HOME ALL ROWS
     rows="$(spl_spawn_place_p1_pass_line "$all" "$rows")"
   fi
   lead="$rows"  # SPL-9429: the rows that may take a free place
-  [[ "$rows" != *'"_pp"'* ]] || lead="$(jq -c '[.[] | select(._pp | not)]' <<<"$rows")"
+  [[ "$rows" != *'"_pp"'* ]] || spl_spawn_place_p1_over || lead="$(jq -c '[.[] | select(._pp | not)]' <<<"$rows")"
   [[ -n "$home" && -z "${SPAWN_PLACE_ANY_ROW:-}" ]] || spl_spawn_place_band_sample  # an own run too: its refactor floor reads it (SPL-9837)
   head="$(jq -c '.[0] // empty' <<<"$rows")"
   [[ -n "$head" ]] || { do_log "INFO the spawn queue is empty, or holds only asks for the holder while one is with it, or only asks the priority barrier holds"; return 0; }
@@ -714,10 +715,24 @@ spl_spawn_place_head_hand() {  # HOLDER HEAD PICK LINE
 # .place.wait line, so the queue view, the fleet-stopped alarm and the hub's
 # hold_reason say why the head waits; every other "no room: " line goes.
 # Before, the room hold set no reason (hold_reason ""). ASK_ID "": there is
-# room, every such line goes.
+# room, every such line goes, but those of the rows the high mark holds
+# (SPL-10222): spl_spawn_place_pin_hold prunes them.
 spl_spawn_place_room_wait() {  # ASK_ID WHY
   [[ -z "$1" ]] || spl_spawn_place_wait "$1" "no room: $2"
-  spl_spawn_place_wait_keep held "$1" "^no room: "
+  spl_spawn_place_wait_keep held "$1 $(awk -F'\t' '$3 ~ /^no room: .*over its high mark / { print $1 }' "$(spool_asks_dir)/.place.wait" 2>/dev/null)" "^no room: "
+}
+
+# SPL-10222: 0 = every priority 1 row that holds the line (the tick's
+# spl_spawn_q_p1_r) waits for a box under its high mark. None is in the line
+# then, so a review seat that may pass them (_pp) starts as on any room hold.
+spl_spawn_place_p1_over() {
+  local row REPLY
+  [[ -n "${SPL_SPAWN_P1_AHEAD:-}" ]] || return 1
+  while IFS= read -r row; do
+    [[ -n "$row" ]] || continue
+    spl_spawn_q_p1_why_r "$row"
+    [[ "$REPLY" == "no room: "*"over its high mark "* ]] || return 1
+  done <<<"$SPL_SPAWN_P1_AHEAD"
 }
 
 # 4. Takes HEAD; while the launcher answers HOLD (10), the next row of LINE
@@ -2493,7 +2508,7 @@ spl_spawn_place_pick_out() {
   local f="" out reads="" full="${SPAWN_PLACE_FULL_HERE:-}"
   full+="${SPAWN_PLACE_LEAVE_OUT:+${full:+ }$SPAWN_PLACE_LEAVE_OUT}"
   [[ -z "${SPAWN_PLACE_RUN_DIR:-}" ]] ||
-    f="$SPAWN_PLACE_RUN_DIR/pick:${BOX_PICK_KIND:-}:${BOX_PICK_REVIEW_SEAT:-0}:${BOX_PICK_OVERFLOW:-}:$full"
+    f="$SPAWN_PLACE_RUN_DIR/pick:${BOX_PICK_KIND:-}:${BOX_PICK_REVIEW_SEAT:-0}:${BOX_PICK_OVERFLOW:-}:$full${BOX_PICK_HIGH:+:high}"
   if [[ -s "$f" && -z "${SPAWN_PLACE_PICK_FRESH:-}" ]]; then cat "$f"; return 0; fi
   # one read of the hub for every pick of a run, but the last look's (SPL-9730)
   [[ ! -d "${SPAWN_PLACE_RUN_DIR:-}" ]] || { reads="$SPAWN_PLACE_RUN_DIR/reads"; mkdir -p "$reads"; }
@@ -2661,18 +2676,23 @@ spl_spawn_place_pin_dark_cordon() {  # BOX
   printf 'box %s' "$(spl_box_cordon_says "$1")"
 }
 
-# SPL-9730: why a box over its high mark leaves an author row with no pin of its
-# own in line (0), from PICK_OUT: the box is at or over the high mark of its band
-# while another one that can take the row is under its low mark. On 2026-12-27 a
-# home placer had started such a lane at 130 % load. Two callers' cases:
-#   - a home placer's tick: its box against any other one. It starts lanes only
-#     here (SPL-8809), so the orch holder's placer starts the row there;
-#   - the orch holder's tick, with OWN_BOX (spl_spawn_place_own_run_hold,
-#     SPL-10080): the holder's box against that one, whose own run is on. Any
-#     other box under its band the holder's pick names itself.
-# No such box under its band, a ci, land, review seat or takeover row
-# (spl_spawn_place_author_row), a row pinned here, or the holder's tick with no
-# OWN_BOX: 1.
+# THE HIGH MARK HOLDS A NEW AUTHOR LANE (SPL-10222; HUM-10: "Above: start
+# nothing new"). An author row with no pin of its own starts on no box at or
+# over the high mark of its band, whatever the other boxes read; it waits in line.
+# Until then it waited only while another box was under its LOW mark (SPL-9730),
+# so with all boxes busy it started on one at 89 % (band 70..85, 2026-12-30).
+# The band reads load5, also on a box whose free CPU lifts the overflow mark
+# (LOAD NOT JUDGED). A ci, land, review seat or takeover row
+# (spl_spawn_place_author_row) and a hand-pinned row (spl_spawn_place_pin_full)
+# keep their own marks. A box with no BOX line is not judged here. The callers:
+#   - a home placer's tick and an own run: spl_spawn_place_pin_hold;
+#   - the orch holder's tick: spl_spawn_place_high_hold, and the launcher's own
+#     pick (BOX_PICK_HIGH) for a row that names no box;
+#   - all three, right before a launch on a named box: spl_spawn_place_last_look;
+#   - with OWN_BOX (spl_spawn_place_own_run_hold, SPL-10080): only while that
+#     box, whose own run is on, is under its low mark.
+# Prints why box SPAWN_PLACE_ONLY_BOX (OWN_BOX: this one) does not take ROW, and
+# the box under its band that does, if one is; 1 = it is not held.
 spl_spawn_place_home_over() {  # ROW SEAT PICK_OUT [OWN_BOX]
   local why here="${SPAWN_PLACE_ONLY_BOX:-}" own="${4:-}"
   [[ -z "$own" ]] || here="${ASKS_BOX:-}"
@@ -2689,7 +2709,7 @@ spl_spawn_place_home_over() {  # ROW SEAT PICK_OUT [OWN_BOX]
     if (own != "") sub(/  OWN RUN [^:]+: not picked/, "")  # it keeps the holder out, not the row
     if ($2 == b) { if (p >= hi) over = p "% of its cores, over its high mark " hi "%" }
     else if ((own == "" || $2 == own) && p < lo && !/not picked|  CORDONED |  DEGRADED |  RECOVERING |AT CAP/ && under == "") under = $2 " is under its band (" p "% < " lo "%)"
-  } END { if (over == "" || under == "") exit 1; printf "box %s is at %s, while %s: %s starts it there", b, over, under, (own == "" ? "the orch holder" : "its own run") }' <<<"$3")" || return 1
+  } END { if (over == "" || (own != "" && under == "")) exit 1; printf "box %s is at %s", b, over; if (under != "") printf ", while %s: %s starts it there", under, (own == "" ? "the orch holder" : "its own run") }' <<<"$3")" || return 1
   spl_spawn_place_author_row "$1" || return 1
   printf '%s' "$why"
 }
@@ -2702,7 +2722,8 @@ spl_spawn_place_home_over() {  # ROW SEAT PICK_OUT [OWN_BOX]
 # can take it is under its low mark: that box's own run starts it, never the
 # holder. The holder cannot see all that may keep the row off there (a start that
 # failed, a brief that did not come), so it waits SPAWN_PLACE_OWN_RUN_MIN (30) at
-# most, then it may start here: never held by both. <asks dir>/.place.own:
+# most, then any box under its high mark may start it, this one only once it is
+# under its own (spl_spawn_place_high_hold, SPL-10222). <asks dir>/.place.own:
 # "<ask id>\t<since>" per row this stands for. Prints ROWS minus the held ones.
 spl_spawn_place_own_run_hold() {  # MARKED ROWS
   local id vendor slug row kind u why f now since seat seats min="${SPAWN_PLACE_OWN_RUN_MIN:-30}" stand="" held=()
@@ -2727,7 +2748,7 @@ spl_spawn_place_own_run_hold() {  # MARKED ROWS
     since="$(awk -F'\t' -v a="$id" '$1 == a { print $2; exit }' "$f" 2>/dev/null)"; since="${since:-$now}"
     stand+="$id"$'\t'"$since"$'\n'
     if (( now - since >= min * 60 )); then
-      do_log "INFO ask ${id:0:8}: $why, but $u did not take it in $min min: it may start here (SPL-10080)" >&2
+      do_log "INFO ask ${id:0:8}: $why, but $u did not take it in $min min: any box under its high mark may start it now (SPL-10080)" >&2
       continue
     fi
     spl_spawn_place_wait "$id" "own run: $why (SPL-10080)"
@@ -2736,6 +2757,60 @@ spl_spawn_place_own_run_hold() {  # MARKED ROWS
   done < <(jq -r '.[] | select(.state == "queued" and ._l and ((._b // "") == "")) | "\(.ask_id)\t\(if (.placement | test(":")) then (.placement | sub(":.*$"; "")) else "" end)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   if [[ -n "$stand" ]]; then printf '%s' "$stand" >"$f"; else rm -f "$f"; fi
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
+}
+
+# "box <BOX> at N% is at or over its high mark (H%)" and 0 when PICK_OUT says so.
+spl_spawn_place_at_high() {  # BOX PICK_OUT
+  awk -v b="$1" '$1 == "BOX" && $2 == b { p = hi = ""
+      for (i = 3; i <= NF; i++) { if (p == "" && $i ~ /^[0-9]+%$/) p = $i + 0; if ($i == "band") { split($(i + 1), h, "[.][.]"); hi = h[2] + 0 } } }
+    END { if (p == "" || hi == "" || p < hi) exit 1; printf "box %s at %d%% is at or over its high mark (%d%%)", b, p, hi }' <<<"$2"
+}
+
+# The box PICK_OUT's pick names, "" for hold, nokind or no pick line.
+spl_spawn_place_picked() {  # PICK_OUT
+  sed -n 's/^pick=\([a-z0-9][a-z0-9-]*\).*$/\1/p' <<<"$1" | tail -1 | grep -vxE 'hold|nokind'
+}
+
+# 2g'. SPL-10222: the orch holder's tick. A plain author row with no pin whose
+# box (_b, else the pick for its vendor) is at or over its high mark goes to
+# the box the pick names among those under theirs (BOX_PICK_HIGH=1): as _b when
+# a hold had named the box, else by the launcher's own pick. None: it stays
+# queued, out of this tick's line, so it holds no other row there. At priority
+# 1 it then asks for the pause a row pinned to that full box asks for
+# (spl_spawn_place_pin_p1, SPL-9736), but not while a box whose own run is on
+# may take it. Prints ROWS minus the held ones.
+spl_spawn_place_high_hold() {  # MARKED ROWS
+  local id vendor slug b box row kind why alt u line seats held=() to='{}' p1done=0
+  local -A outs=() highs=()
+  [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || { printf '%s\n' "$1"; return 0; }
+  seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
+  while IFS=$'\x1f' read -r id vendor slug b; do
+    spl_spawn_place_pin_r "$slug"; [[ -z "$REPLY" ]] || continue
+    kind="$vendor"; [[ "$kind" != agy && "$kind" != mistral ]] || kind=""
+    [[ -v "outs[_$kind]" ]] || outs[_$kind]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT=0 spl_spawn_place_pick_out)"
+    box="${b:-$(spl_spawn_place_picked "${outs[_$kind]}")}"
+    why="$(spl_spawn_place_at_high "$box" "${outs[_$kind]}")" && ! spl_spawn_place_pin_seat "$seats" "$id" "$slug" || continue
+    row="$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")"
+    spl_spawn_place_author_row "$row" || continue
+    [[ -v "highs[_$kind]" ]] || highs[_$kind]="$(BOX_PICK_HIGH=1 BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT=0 spl_spawn_place_pick_out)"
+    alt="$(spl_spawn_place_picked "${highs[_$kind]}")"
+    if [[ -n "$alt" ]] && ! spl_spawn_place_at_high "$alt" "${highs[_$kind]}" >/dev/null; then
+      [[ -n "$b" ]] || continue
+      [[ -n "$(spl_spawn_place_agy_not_in "$vendor" "$alt" "$slug")" ]] || { to="$(jq -c --arg i "$id" --arg b "$alt" '.[$i] = $b' <<<"$to")"; continue; }
+    fi
+    alt=""
+    for u in ${BOX_PICK_OWN_RUNS:-}; do
+      line="$(grep "^BOX $u " <<<"${outs[_$kind]}" | sed 's/  OWN RUN [^:]*: not picked//')"
+      [[ -n "$line" ]] && ! SPAWN_PLACE_PIN_HIGH=1 spl_spawn_place_pin_full "$u" "$line" >/dev/null && spl_spawn_place_own_run_takes "$row" "$vendor" "$slug" "$u" && alt="$u" && break
+    done
+    spl_spawn_place_wait "$id" "no room: $why, and $([[ -n "$alt" ]] && echo "$alt starts its rows itself" || echo "no box that takes the row is under its own") (SPL-10222)"
+    do_log "INFO hold: ask ${id:0:8}: $why; it stays queued, the next row goes (SPL-10222)" >&2
+    held+=("$id")
+    [[ -n "$alt" ]] || (( p1done == 1 )) || ! spl_spawn_place_pin_p1 "$1" "$id" "$box" "$why" || p1done=1
+  done < <(jq -r '.[] | select(.state == "queued" and ._l) | (.placement // "") as $p
+    | [.ask_id, (if ($p | test(":")) then ($p | sub(":.*$"; "")) else "" end), ($p | sub("^[^:]*:"; "")), ._b // ""] | join("\u001f")' <<<"$1")
+  jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
+    '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
 }
 
 # 0 = nothing the holder can see keeps ROW off BOX, whose own run is on, but
@@ -2798,7 +2873,7 @@ spl_spawn_place_last_look() {  # HOLDER ID VENDOR SEAT OVF BOX [ROW]
   [[ "$kind" != agy ]] || kind=""
   out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$4" SPAWN_PLACE_PICK_FRESH=1 spl_spawn_place_pick_out)"
   SPAWN_PLACE_READ="$(date -u +%H:%M:%SZ) $(spl_spawn_place_reading "$6" "$out")"
-  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" && ! why="$(spl_spawn_place_home_over "${7:-null}" "$4" "$out")"; then
+  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" && ! why="$(SPAWN_PLACE_ONLY_BOX="${SPAWN_PLACE_ONLY_BOX:-$6}" spl_spawn_place_home_over "${7:-null}" "$4" "$out")"; then
     # SPL-9542: a start by the fill, only while the box is still under its band
     [[ "${SPAWN_PLACE_FILL_NOW:-}" == "$6" ]] && ! spl_spawn_place_fill_judge "$6" "$out" || return 1
     why="${REPLY:-it is not under its load band any more, with the starts that are coming} (SPL-9542)"
@@ -4217,7 +4292,7 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # box's load (spl_spawn_place_pin_p1) asks for a pause of a lane of that box.
 # Prints ROWS minus the held ones, the fallen-over ones with _b.
 spl_spawn_place_pin_hold() {  # MARKED ROWS
-  local id vendor slug box why kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}' high p1done=0
+  local id vendor slug box why pre kind seat rseat key ak held=() ps=() seats ovf alt stay to='{}' high p1done=0
   local -A outs=() alts=()
   seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
   while IFS=$'\t' read -r id vendor slug; do
@@ -4234,8 +4309,9 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     kind="$vendor"; [[ "$kind" == agy ]] && kind=""
     key="$kind:$seat"
     [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
+    pre="pinned to $box"
     why="$(BOX_PICK_OVERFLOW="$ovf" SPAWN_PLACE_PIN_HIGH="$high" spl_spawn_place_pin_full "$box" "${outs[$key]}")" ||
-      why="$(spl_spawn_place_home_over "$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")" "$seat" "${outs[$key]}")" || continue
+      { why="$(spl_spawn_place_home_over "$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")" "$seat" "${outs[$key]}")" && pre="no room"; } || continue
     stay=""
     (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug")"
     [[ -z "$stay" ]] || why+="; no fall-over: $stay"
@@ -4250,12 +4326,12 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
       fi
     fi
     [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || why+=" (a home placer starts lanes only here, SPL-8809)"
-    spl_spawn_place_wait "$id" "pinned to $box: $why"
+    spl_spawn_place_wait "$id" "$pre: $why"
     do_log "INFO hold: ask ${id:0:8} is pinned to $box: $why; it stays queued" >&2
     held+=("$id")
     (( p1done == 1 )) || ! spl_spawn_place_pin_p1 "$1" "$id" "$box" "$why" || p1done=1
   done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(if (.placement | test(":")) then (.placement | sub(":.*$"; "")) else "" end)\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
-  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^pinned to [a-z0-9][a-z0-9-]*: "
+  spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "^pinned to [a-z0-9][a-z0-9-]*: |^no room: .*over its high mark "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
     '[.[] | select(.ask_id as $i | $h | index($i) | not) | if $to[.ask_id] then ._b = $to[.ask_id] else . end]' <<<"$1"
 }
@@ -4460,6 +4536,8 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   fi
   (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || return 0
   if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" "$2" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then return 10; fi  # SPL-9529, SPL-9352
+  local -x BOX_PICK_HIGH=""  # SPL-10222: the launcher's own pick keeps an author row off a box over its high mark
+  (( seat == 1 )) || ! spl_spawn_place_author_row "$2" || BOX_PICK_HIGH=1
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
   # launch lines, when it is a full hub uuid, or the 8 hex of a dispatch-<topic8>
   # task, which the hub resolves to the full uuid at put (3.12); any other

@@ -974,7 +974,14 @@ box's line is free (`waiting for the land slot ...`), then rebases onto the
 master the last land left, gates and
 pushes, and releases at its verdict. A claim of the same lane that is still
 live (a run that died) is reused, not doubled. A dead holder's claim ends at
-its cap (`LAND_SLOT_CAP_MIN`, 60 min). The value is read from the cnf on
+its cap (`LAND_SLOT_CAP_MIN`, 60 min). A gate can outlast that cap (78 min
+seen, SPL-10176): when master moved too and the push is refused, the retry
+releases the ended place (`why: capped`), takes one new place at the back of
+its box's line, or uses one given to the lane by hand meanwhile, and logs
+`land lock: land slot <old> has ended before the push landed; in line anew as
+land slot <new>`. The gate's PASS is still carried onto the new base when it
+may be (SPL-9020, the rules are below), so that refusal then costs the wait
+in line, the rebase and the push, not a second gate. The value is read from the cnf on
 `origin/master`, so every box follows the one on master; `LAND_CONCURRENCY`
 wins for one run, `0` = off (git is the lock, as SPL-7958), 2 or more is
 read as 1 with a WARN. A `review/*` push never takes it. Each box has its
@@ -989,8 +996,9 @@ caller set none): the train is one claim in its own box's line. N lands of
 a box that check one base land one per round, so a refusal by a moved
 master raises the push's tries (`PUSH_RETRIES`, 4) to the try + 1 + the
 other claims holding then, logged as `land lock: <k> other claim(s) hold
-now; tries <a> -> <b>`, while its own claim holds; after the claim's cap
-no more are added and it ends `GAVE-UP`. One fleet-wide
+now; tries <a> -> <b>`, while its own claim holds; a refusal after
+the claim's cap adds none, nor does one from the run's 3rd new place on,
+and with no tries left it ends `GAVE-UP`. One fleet-wide
 line had made 1.8 landings an hour against 3.50 before it. Measured before it:
 one box ran 6 land pushes at once on 3 gate slots and landed none in 1 h 40
 min (2026-12-16); the why: [spec 206](../../specs/206-delivery-throughput/spec.md)

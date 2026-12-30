@@ -58,6 +58,9 @@
 #  16. ppm_check on its own: a number of master's or below, or twice in the
 #      push -> refused; a hole, an edit of an old file, no migration, a
 #      review branch -> nothing said
+#  17. as 1 under the land lock, and the gate outlasts the cap of the lane's
+#      place in line (SPL-10176): it takes a new place and still keeps its
+#      PASS -> ONE gate run, carried, both numbers in the log
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -85,6 +88,7 @@ git -C "$O" pull -q --rebase origin master
 if [ -f "$O/\$f" ]; then sed -i "\${n}s/.*/master-\$n/" "$O/\$f"; else echo "master" >"$O/\$f"; fi
 git -C "$O" add "\$f" && git -C "$O" -c user.name=lane -c user.email=$EM commit -qm "master moves \$f" && git -C "$O" push -q origin HEAD:master
 git -C "$O" rev-parse HEAD >"$T/moved.sha"
+[ ! -e "$T/outlast" ] || { t=\$(date +%s); while [ "\$(date +%s)" -lt \$((t + 2)) ]; do sleep 0.2; done; }
 [ ! -e "$T/fetch-too" ] || git -C "$L" fetch -q origin master
 MOVE
 chmod +x "$T/move.sh"
@@ -108,6 +112,7 @@ git -C "$L" switch -q -c lane-branch
 cat >"$T/hooks/pre-push" <<HOOK
 #!/bin/bash
 refs="\$(cat)"
+grep -qv ' refs/land-slot/' <<<"\$refs" || exit 0
 if [ -e "$T/real-guard" ]; then printf '%s\n' "\$refs" | bash "$T/nff-guard.sh" "\$1" || exit 1; fi
 if [ -s "$T/hook-refuse" ]; then cat "$T/hook-refuse" >&2; exit 1; fi
 . "$F"
@@ -321,6 +326,16 @@ c16 0 "a hole and two in order" "$m" "$M/0450_a.sql" "$M/0451_b.sql"
 c16 0 "an edit of an old migration" "$m" "$M/0445_base.sql"
 c16 0 "no migration" "$m" plain.txt
 c16 0 "a review branch" refs/heads/review/x "$M/0440_x.sql"
+
+# 17 the place in the land line ends at its cap (1 s) while the gate runs
+rm -f "$T/hook-refuse" "$T/real-guard" "$T/fetch-too"; touch "$T/outlast"
+git -C "$L" fetch -q origin && git -C "$L" reset -q --hard origin/master
+round other-17.txt 1 0 LAND_CONCURRENCY=1 LAND_SLOT_CAP_S=1 LAND_SLOT_POLL_S=1 SPOOL_BOX_TAG=tb
+[ "$VRC" -eq 0 ] && grep -qx "PUSHED $SHA" <<<"$V" && [ "$FULL" = 1 ] && grep -qx "carried=1 last onto=$MOVED" <<<"$V" \
+  && grep -qE 'land slot 000001 has ended .* in line anew as land slot 000002' "$S/log" \
+  && pass "17. the place ended during the gate -> a new place, the gate's PASS still carried (1 gate run)" \
+  || fail "17. capped (rc $VRC: $V | full=$FULL | log: $(grep -E 'carry|try|land' "$S/log" | tail -n 8 | tr '\n' ';'))"
+rm -f "$T/outlast"
 
 echo "spl-push-master-carry: $fails failure(s)"
 [ "$fails" -eq 0 ]

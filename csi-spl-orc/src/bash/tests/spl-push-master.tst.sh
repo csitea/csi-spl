@@ -146,6 +146,16 @@
 #      land worker (master) and a review/ branch: the refusal is read as a
 #      moved master -> rebased, PUSHED on try 2, the other commit kept.
 #      The fetch of master failing in the hook is no race -> REFUSED at try 1.
+#  25. the land lock's place ended at its cap while the gate ran (SPL-10176;
+#      c-701, c-714): master moved, the push is refused, another lane is in
+#      line -> the retry releases the ended place as capped, takes ONE new one
+#      at the back, says both numbers in one line, waits behind that lane and
+#      lands. The red on origin/master: it waits with no live place of its own.
+#      A place given to the lane by hand meanwhile is used, none is claimed;
+#      a push that succeeds after the cap claims none; two tries inside the cap
+#      keep the one place. On its own: the remote silent -> 1 for an ended
+#      place, nothing claimed, 0 for one that holds; the 3rd new place of a run
+#      raises the tries no more.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -779,6 +789,82 @@ run24 PUSH_BRANCH=master; rm -f "$T/offline24"
 [ "$vrc" -eq 1 ] && grep -q '^REFUSED push of ' <<<"$v" && grep -q 'cannot tell, the fetch of origin master failed' <<<"$v" \
   && [ "$(git --git-dir="$B" rev-parse master)" = "$before" ] \
   && pass "24. the hook's fetch fails -> REFUSED, not taken for a moved master, origin unchanged" || fail "24. offline (rc $vrc: $v)"
+
+# 25 the place in the land line ended at its cap while the gate ran
+C25="$T/clone25"
+git "${G[@]}" clone -q "$B" "$C25" 2>/dev/null
+git -C "$C25" config user.name lane; git -C "$C25" config user.email "$EM"; git -C "$C25" config core.hooksPath "$T/hooks25"
+mkdir -p "$T/hooks25"
+# holds the first push to master until $T/release25 (90 s cap); a land-slot ref goes through
+cat >"$T/hooks25/pre-push" <<EOF
+#!/bin/bash
+grep -q ' refs/heads/' || exit 0
+[ -e "$T/held25" ] && exit 0
+touch "$T/held25"
+for _ in \$(seq 1 900); do [ -e "$T/release25" ] && break; sleep 0.1; done
+exit 0
+EOF
+chmod +x "$T/hooks25/pre-push"
+me25="unknown@box-$(printf tb | sha256sum | cut -c1-8)"
+slot25() { SNIPPET='cd "$WT" && do_spl_land_slot' in_orc WT="$O" SPOOL_BOX_TAG=tb LAND_CONCURRENCY=1 DRY_RUN=0 "$@" >/dev/null 2>&1; }
+msg25() { git --git-dir="$B" log -1 --format=%B "refs/land-slot/$1" 2>/dev/null; }
+why25() { grep -qx "why: $2" <<<"$(msg25 "$1")"; }
+mine25() { local r; for r in $(git --git-dir="$B" for-each-ref --format='%(refname:lstrip=2)' refs/land-slot/ | grep -v -e '-done$'); do grep -qx "agent: $me25" <<<"$(msg25 "$r")" && echo "$r"; done; }
+capped25() { local m; m="$(msg25 "$1")"; [ "$(date +%s)" -gt $(( $(sed -n 's/^at: //p' <<<"$m") + $(sed -n 's/^cap: //p' <<<"$m") )) ]; }
+# start25 <name> [VAR=..] - a new commit, its push held in the hook; n25 = its place
+start25() {
+  S23="$T/state25-$1"; rm -f "$T/held25" "$T/release25"; c23 "$C25" "s25-$1"
+  run PUSH_WORKTREE="$C25" PUSH_STATE_DIR="$S23" SPOOL_BOX_TAG=tb LAND_CONCURRENCY=1 LAND_SLOT_POLL_S=1 "${@:2}" >/dev/null
+  wait_event 60 test -e "$T/held25"; n25="$(mine25 | tail -n 1)"
+}
+end25() { touch "$T/release25"; v="$(verdict23)"; vrc=$?; h25="$(git -C "$C25" rev-parse HEAD)"; log25="$(cat "$S23/log")"; }
+landed25() { [ "$vrc" -eq 0 ] && grep -qx "PUSHED $h25" <<<"$v" && grep -qx "tries=$1" <<<"$v"; }
+
+start25 cap LAND_SLOT_CAP_S=3; first25="$n25"
+m23 m25-cap; slot25 LAND_SLOT_CMD=claim LAND_SLOT_AGENT=c-998@tb; g25="$(printf '%06d' $((10#$first25 + 1)))"
+wait_event 30 capped25 "$first25"; touch "$T/release25"
+wait_event 60 grep -q "waiting for the land slot $g25" "$S23/log"
+new25="$(mine25 | tail -n 1)"
+[ "$new25" != "$first25" ] && [[ "$new25" > "$g25" ]] && ! msg25 "$new25-done" >/dev/null && [ "$(mine25 | wc -l)" -eq 2 ] \
+  && pass "25. the capped lane waits with one live place of its own ($new25), behind $g25" || fail "25. no new place (mine: $(mine25 | tr '\n' ' ') | $(tail -n 5 "$S23/log"))"
+why25 "$first25-done" capped && grep -q "land slot $first25 has ended.*in line anew as land slot $new25" "$S23/log" \
+  && pass "25. the ended place is released as capped, one line names both numbers" || fail "25. release: $(tail -n 5 "$S23/log")"
+slot25 LAND_SLOT_CMD=release LAND_SLOT_SEQ="$g25"; end25
+landed25 2 && why25 "$new25-done" pushed && [ "$(mine25 | wc -l)" -eq 2 ] \
+  && pass "25. then it lands on try 2 and releases the new place" || fail "25. land (rc $vrc: $v | $log25)"
+
+start25 hand LAND_SLOT_CAP_S=3; first25="$n25"; m23 m25-hand
+wait_event 30 capped25 "$first25"; slot25 LAND_SLOT_CMD=claim LAND_SLOT_AGENT="$me25"; hand25="$(mine25 | tail -n 1)"; k25="$(mine25 | wc -l)"
+end25
+landed25 2 && [ "$hand25" != "$first25" ] && [ "$(mine25 | wc -l)" -eq "$k25" ] && why25 "$hand25-done" pushed \
+  && pass "25. a place given by hand meanwhile is used, none is claimed" || fail "25. hand (rc $vrc: $v | $log25)"
+
+start25 late LAND_SLOT_CAP_S=3; k25="$(mine25 | wc -l)"
+wait_event 30 capped25 "$n25"; end25
+landed25 1 && [ "$(mine25 | wc -l)" -eq "$k25" ] && ! grep -q 'in line anew' <<<"$log25" \
+  && pass "25. the cap ends during the gate, the push succeeds: no new place" || fail "25. late (rc $vrc: $v | $log25)"
+
+start25 twice; k25="$(mine25 | wc -l)"; m23 m25-twice; end25
+landed25 2 && [ "$(mine25 | wc -l)" -eq "$k25" ] && ! grep -q 'in line anew' <<<"$log25" \
+  && pass "25. two tries inside the cap: the one place is kept" || fail "25. twice (rc $vrc: $v | $log25)"
+
+# fn25 <claim's age in s> <remote> <snippet> - a live or ended place (cap 60 s) of the lane, then the function on its own
+fn25() {
+  SNIPPET='cd "$PUSH_WT" || exit 9; _spl_push_master_slot_lib; PUSH_LANE="$(_spl_land_slot_me)" PUSH_LAND_CONC=1 max=4
+    LAND_SLOT_BOX_CAPS=per-box; PUSH_SLOT_REMOTE=origin
+    PUSH_SLOT_SEQ="$(LAND_SLOT_NOW=$(( $(date +%s) - AGE )) _spl_land_slot_claim "$PUSH_WT" origin "$PUSH_LANE" x)"; '"$3" \
+    in_orc PUSH_WT="$O" SPOOL_BOX_TAG="fn$RANDOM" LAND_SLOT_CAP_S=60 AGE="$1" RM25="$2" 2>&1
+}
+claims25() { git --git-dir="$B" for-each-ref refs/land-slot/ | grep -cv -e '-done$'; }
+k25="$(claims25)"
+o1="$(fn25 100 "$T/none.git" '_spl_push_master_lock_claim "$RM25" >/dev/null; echo "rc=$?"')"
+o2="$(fn25 0 "$T/none.git" '_spl_push_master_lock_claim "$RM25" >/dev/null; echo "rc=$?"')"
+[ "$(tail -n 1 <<<"$o1")" = rc=1 ] && [ "$(tail -n 1 <<<"$o2")" = rc=0 ] && [ "$(claims25)" -eq $((k25 + 2)) ] \
+  && pass "25. the remote silent: 1 for an ended place, 0 for one that holds, nothing claimed" || fail "25. silent remote ($o1 | $o2)"
+o1="$(fn25 0 origin 'PUSH_SLOT_ANEW=2; _spl_push_master_lock_retries "$RM25" 9 >/dev/null; echo "max=$max"')"
+o2="$(fn25 0 origin 'PUSH_SLOT_ANEW=3; _spl_push_master_lock_retries "$RM25" 9 >/dev/null; echo "max=$max"')"
+[ "$(tail -n 1 <<<"$o1" | cut -d= -f2)" -ge 10 ] && [ "$(tail -n 1 <<<"$o2")" = max=4 ] \
+  && pass "25. the tries grow with at most 2 new places of a run" || fail "25. bound ($o1 | $o2)"
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

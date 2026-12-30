@@ -69,7 +69,8 @@
 # @description The land lock (SPL-8236): with cnf env.prepush.land_concurrency 1 on <remote>/master (LAND_CONCURRENCY
 # @description wins), a push to master claims the same slot at its first try, before its fetch, rebase and gate,
 # @description waits until its place in its box's line is free (FIFO per box, cnf env.prepush.land_concurrency_by_box
-# @description lands of one box at a time, 1 for a box not listed; boxes side by side, SPL-8302) and keeps it to its verdict.
+# @description lands of one box at a time, 1 for a box not listed; boxes side by side, SPL-8302) and keeps it to its verdict;
+# @description a place that ended at its cap before the push landed is replaced by a new one at the back (SPL-10176).
 # @description Before each push it runs the deploy-gate itself, with the hook's env (SPL-7697): the gate-slot wait
 # @description happens with no connection open (GitHub closed an idle one at ~311 s, git died 141 after a green
 # @description gate) and the hook finds the tree passed; a red gate, or a HEAD that is no longer the sha after
@@ -956,17 +957,33 @@ _spl_push_master_lock_on() {
   LAND_SLOT_BOX_CAPS="$(LAND_CONCURRENCY=1 _spl_land_slot_box_caps "$PUSH_WT" "$1")"
 }
 
-# _spl_push_master_lock_claim <remote> - this run's claim: kept across tries,
-# a live claim of this lane (an earlier run that died) is reused, else a new
-# one at the back of the line. 1 = no claim could be made (fails closed).
+# _spl_push_master_lock_claim <remote> - this run's claim: kept across tries
+# while it holds, a live claim of this lane (an earlier run that died, or one
+# given by hand) is reused, else a new one at the back of the line. A kept
+# claim that ended (its cap ran out during the gate) is released as capped and
+# replaced the same way, once per try: the retry waited with no place, behind
+# everybody (SPL-10176). 1 = no claim could be made (fails closed); a silent
+# remote does not end a claim that holds, the wait after this asks it again.
 _spl_push_master_lock_claim() {
-  [[ -n "${PUSH_SLOT_SEQ:-}" ]] && return 0
-  _spl_land_slot_fetch "$PUSH_WT" "$1" || return 1
-  PUSH_SLOT_SEQ="$(_spl_land_slot_mine "$PUSH_WT" "$PUSH_LANE" "$(_spl_land_slot_now)")"
-  if [[ -z "$PUSH_SLOT_SEQ" ]]; then
-    PUSH_SLOT_SEQ="$(_spl_land_slot_claim "$PUSH_WT" "$1" "$PUSH_LANE" "$(git rev-parse HEAD)")" || { PUSH_SLOT_SEQ=""; return 1; }
+  local old="${PUSH_SLOT_SEQ:-}" live n i got=0
+  for i in 1 2 3; do _spl_land_slot_fetch "$PUSH_WT" "$1" && { got=1; break; }; sleep "$i"; done
+  live="$(_spl_land_slot_mine "$PUSH_WT" "$PUSH_LANE" "$(_spl_land_slot_now)")"
+  [[ -n "$old" && "$live" == "$old" ]] && return 0
+  (( got )) || return 1
+  if [[ -n "$old" ]] && ! git -C "$PUSH_WT" rev-parse -q --verify "refs/land-slot/$old-done" >/dev/null; then
+    _spl_push_master_slot_release capped
   fi
-  local n; n="$(tr ' ' '\n' <<<"$LAND_SLOT_BOX_CAPS" | awk -F= -v b="${PUSH_LANE##*@}" '$1 == b { print $2 }')"
+  PUSH_SLOT_SEQ="$live"
+  if [[ -z "$live" ]]; then
+    PUSH_SLOT_SEQ="$(_spl_land_slot_claim "$PUSH_WT" "$1" "$PUSH_LANE" "$(git rev-parse HEAD)")" || { PUSH_SLOT_SEQ=""; return 1; }
+    [[ -z "$old" ]] || PUSH_SLOT_ANEW=$(( ${PUSH_SLOT_ANEW:-0} + 1 ))
+  fi
+  if [[ -n "$old" ]]; then
+    local how=anew; [[ -z "$live" ]] || how="with this lane's other place,"
+    echo "$(date -u +%TZ) land lock: land slot $old has ended before the push landed; in line $how as land slot $PUSH_SLOT_SEQ (SPL-10176)"
+    return 0
+  fi
+  n="$(tr ' ' '\n' <<<"$LAND_SLOT_BOX_CAPS" | awk -F= -v b="${PUSH_LANE##*@}" '$1 == b { print $2 }')"
   echo "$(date -u +%TZ) land lock (land_concurrency 1, SPL-8236; ${n:-1} of this box at a time, SPL-8302): in line as land slot $PUSH_SLOT_SEQ"
 }
 
@@ -977,9 +994,10 @@ _spl_push_master_lock_claim() {
 # lane's claim holds, it raises the worker's max (bash dynamic scope) to
 # <try> + 1 + the other claims holding now, every line: each of them may land
 # before it once more. Bounded by the claim's cap (LAND_SLOT_CAP_MIN): once
-# the claim ended, no more tries are added. Off the lock: nothing changes.
+# the claim ended, no more tries are added, nor from this run's 3rd new place
+# on (_spl_push_master_lock_claim). Off the lock: nothing changes.
 _spl_push_master_lock_retries() {
-  [[ "${PUSH_LAND_CONC:-}" == 1 && -n "${PUSH_SLOT_SEQ:-}" ]] || return 0
+  [[ "${PUSH_LAND_CONC:-}" == 1 && -n "${PUSH_SLOT_SEQ:-}" ]] && (( ${PUSH_SLOT_ANEW:-0} <= 2 )) || return 0
   _spl_land_slot_fetch "$PUSH_WT" "$1" || return 0
   local others want
   others="$(_spl_land_slot_rows "$PUSH_WT" | _spl_land_slot_schedule "$(_spl_land_slot_now)" | awk -v s="$PUSH_SLOT_SEQ" '

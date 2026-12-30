@@ -5,8 +5,8 @@
 //
 // At 390 and 360 px, phone + touch, every card of #lobby (sender -> recipient,
 // "via terminal", replies ">>"), each given 0..4 reaction pills, keeps:
-//   1 the menu button on the header's first line (its centre level with the
-//     sender's name), at the card's right edge
+//   1 the menu button on the header's second line (its centre level with the
+//     time; spec 086 gave the names the first), at the card's right edge
 //   2 the replies link ">>" on that same line
 //   3 no sideways scroll
 //   4 the time never cut (R7 W1, c-050: "09-…" at 360 px): no part of it
@@ -89,7 +89,7 @@ async function react(p, id, n) {
   }
 }
 
-/** Per card: the menu's and the replies link's centre against the sender's name. */
+/** Per card: the menu's and the replies link's centre against the time's. */
 const headers = (p) => p.evaluate((dump) => {
   const mid = (el) => {
     if (!el || !el.getClientRects().length) return null
@@ -101,7 +101,7 @@ const headers = (p) => p.evaluate((dump) => {
     scrollW: document.documentElement.scrollWidth,
     cards: [...document.querySelectorAll('.spool-main article.msg[data-msg-id]')].map((row) => {
       const r = row.getBoundingClientRect()
-      const author = mid(row.querySelector('.msg-meta > .msg-author'))
+      const line = mid(row.querySelector('.msg-meta > .msg-time'))
       const menu = row.querySelector('[data-testid=msg-menu-btn]')
       const replies = row.querySelector('[data-test=topic-replies]')
       const time = row.querySelector('.msg-meta > .msg-time')
@@ -109,10 +109,10 @@ const headers = (p) => p.evaluate((dump) => {
       return {
         id: row.getAttribute('data-msg-id').slice(0, 8),
         chips: row.querySelectorAll('[data-testid=msg-reaction]').length,
-        menuDy: author == null || mid(menu) == null ? null : Math.round(mid(menu) - author),
-        repliesDy: author == null || mid(replies) == null ? null : Math.round(mid(replies) - author),
+        menuDy: line == null || mid(menu) == null ? null : Math.round(mid(menu) - line),
+        repliesDy: line == null || mid(replies) == null ? null : Math.round(mid(replies) - line),
         menuRight: menu ? Math.round(r.right - menu.getBoundingClientRect().right) : null,
-        to: Boolean(row.querySelector('.msg-meta > .avatar--to')),
+        to: Boolean(row.querySelector('.msg-meta .avatar--to')),
         text: time ? time.textContent.trim() : null,
         /* each part of the time: 1 whole in its box, 0 wholly out, else cut */
         /* the hourglass: 1 on the header line, 0 given way (or none drawn) */
@@ -168,7 +168,7 @@ try {
         h.cards.length >= 3 && h.cards.every((c) => c.chips === n) && h.cards.some((c) => c.to && c.repliesDy != null), h.cards)
 
       const off = h.cards.filter((c) => c.menuDy == null || Math.abs(c.menuDy) > 4)
-      ok(`${at} 1 every card: the menu on the header's first line (level with the name)`, h.cards.length > 0 && off.length === 0, off)
+      ok(`${at} 1 every card: the menu on the time's line`, h.cards.length > 0 && off.length === 0, off)
       const edge = h.cards.filter((c) => c.menuRight == null || c.menuRight < 0 || c.menuRight > EDGE)
       ok(`${at} 1 every card: the menu at the card's right edge`, edge.length === 0, edge)
       const rep = h.cards.filter((c) => c.repliesDy != null && Math.abs(c.repliesDy) > 4)

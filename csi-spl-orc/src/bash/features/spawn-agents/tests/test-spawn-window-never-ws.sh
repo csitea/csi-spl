@@ -27,6 +27,12 @@
 #  12. the answer travels to the far box (SPAWN_LANE_WORKSPACES), which then
 #      asks no hub; the far box judges it by its own list
 #  13. a role seat and an od pool seat work for no discussion: not asked
+#  14. SPL-10081, through the real spool-topic-kind.sh on a fake desk that sees
+#      no row of any topic: RED control: the hub names an allowed workspace and
+#      the lane was held; now it starts. Held still: the refused workspace, one
+#      of two refused, no answer, an answer without the names or about another
+#      topic, a brief that only claims t1; the HOLD line names the discussion
+#      and who was asked. The brief's and the row's discussion are both judged
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -192,4 +198,44 @@ OUT="$(bash "$SW" claude c-001 "$T_TMP/wd" "$T_TMP/none.md" 2>&1)"; RC=$?
 [ "$RC" != 10 ] && [ "$(hub_calls)" = 0 ] && ok "13a. a role seat is not judged as unknown" || nok "13a. rc=$RC out=$OUT"
 OUT="$(SPAWN_BOX_PICK=0 SPAWN_PLACE_MAP_CMD="echo" bash "$SW" claude auto "$T_TMP/wd" "$T_TMP/none.md" od-c-1 2>&1)"; RC=$?
 [ "$RC" != 10 ] && ok "13b. an od pool seat is not judged as unknown" || nok "13b. rc=$RC out=$OUT"
+# 14.
+st="$T_TMP/state"; mkdir -p "$st/prd/desk/t1/$HERE_BOX/spool/.hub"
+cat > "$T_TMP/bin/spool" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = lane ] || exit 0   # hub-tail: the hub answers, no row this box may see
+echo "$*" >> "${0%/bin/spool}/lane.calls"
+t="$6"; w="$(sed -n "s/^$t //p" "${0%/bin/spool}/hub.map")"
+[ "$w" != silent ] || exit 1
+case "$w" in
+  other) t=00000000-0000-4000-8000-000000000000 w='"t1"' ;;
+  old) printf '{"fleet":"main","lanes":[],"topic":"%s"}\n' "$t"; exit 0 ;;
+esac
+printf '{"fleet":"main","lanes":[],"topic":"%s","topic_workspaces":[%s]}\n' "$t" "$w"
+STUB
+chmod +x "$T_TMP/bin/spool"
+env SPOOL_ROOT=/x SPOOL_KEYS_DIR=/x SPOOL_PINS_DIR=/x SPOOL_BOX_ID="$HERE_BOX" SPOOL_HUB_URL=http://127.0.0.1:9 SPOOL_TENANT=t1 \
+  bash -c 'exec -a "spool hub-run" sleep 120' & side=$!
+sleep 0.2; echo "$side" > "$st/prd/desk/t1/$HERE_BOX/spool/.hub/hub-run.pid"
+cnf "{$OTHER: {never_workspaces: [ws-x]}}"
+hub() {  # ANSWER FOR $UQ, BRIEF, [row's discussion]
+  printf '%s\n' "$UQ $1" "$U \"ws-x\"" > "$T_TMP/hub.map"; rm -f "$T_TMP/remote.calls" "$T_TMP/lane.calls"
+  OUT="$(env -u SPL_TOPIC_WS_CMD SPOOL_FLEET_ENV=prd SPOOL_FLEET_TENANT=t1 SPOOL_FLEET_STATE_ROOT="$st" SPOOL_FLEET_BIN="$T_TMP/bin/spool" \
+    ${3:+SPAWN_LANE_TOPIC="$3"} bash "$SW" claude auto "$T_TMP/wd" "$2" 2>&1)"; RC=$?
+}
+hub '"t1"' "$T_TMP/d-q.md"
+went_there && ok "14a. no desk sees the discussion, the hub says t1: started on $OTHER" || nok "14a. rc=$RC out=$OUT"
+eq "14b. one read of the hub, for this topic" "lane --fleet main --archived --topic $UQ" "$(cat "$T_TMP/lane.calls" 2>/dev/null)"
+hub '"ws-x"' "$T_TMP/d-q.md"; held "$OTHER" && ok "14c. the hub says ws-x: held" || nok "14c. rc=$RC out=$OUT"
+hub '"t1","ws-x"' "$T_TMP/d-q.md"; held "$OTHER" && ok "14d. in two workspaces, one refused: held" || nok "14d. rc=$RC out=$OUT"
+printf '%s\n' "# Lane brief" "Issue: SPL-1" "Workspace: t1" "Discussion: $UQ (t1, claimed)" > "$T_TMP/claim.md"
+for a in silent '' old other '"T1 x"'; do
+  hub "$a" "$T_TMP/claim.md"
+  held_unknown "$OTHER" && ok "14e. the hub's answer is [$a], the brief claims t1: held" || nok "14e. [$a] rc=$RC out=$OUT"
+done
+[[ "$OUT" == *"HOLD auto: "*"Why unknown: the hub names none for discussion $UQ (asked: this box's desks, then the hub's workspace read)."* ]] &&
+  ok "14f. the HOLD line names the discussion and who was asked" || nok "14f. $OUT"
+hub '"t1"' "$T_TMP/d-q.md" "$U"; held "$OTHER" && ok "14g. the brief's discussion is t1, the row's is ws-x: held" || nok "14g. rc=$RC out=$OUT"
+cnf; hub '"t1"' "$T_TMP/d-q.md"
+went_there && [ ! -e "$T_TMP/lane.calls" ] && ok "14h. no box has a list: no read" || nok "14h. rc=$RC out=$OUT"
+kill "$side" 2>/dev/null
 t_done

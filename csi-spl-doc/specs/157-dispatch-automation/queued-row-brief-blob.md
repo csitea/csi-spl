@@ -45,6 +45,13 @@ deleted there came back while the row was queued.
   workspace is that of the row's discussion, else its topic, on the hub
   (`spl_topic_workspaces`), never read from the brief. Unknown counts as
   refused, and so do box limits that do not read.
+- **A discussion no desk of the box sees** (SPL-10081): the hub names its
+  workspaces itself, slugs only (spec 164 section 5.5 item 6). Before, such a
+  row was refused as unknown even when it was in a workspace the box may run:
+  7 rows on 2026-12-30, one for 5 h. In the two discussions traced to the end
+  an agent of the box sits in the channel, but the opening post is gone, and
+  the hub's tail door (SPL-7917) reads the channel from that post only. The
+  launcher's HOLD line names the discussion and who was asked.
 - **Cost**: a box with no list makes no hub call. On a box with one the
   workspace is read once per row and kept in `<asks dir>/.place.brief-skip`;
   an unknown one is read again after `SPAWN_BRIEF_WS_RETRY_MIN` (10). A tick

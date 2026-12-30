@@ -157,9 +157,11 @@ spl_brief_discussions() {  # BRIEF
 
 # spl_topic_workspaces ID -> the workspaces the hub holds discussion ID in, one
 # slug per line; any other rc than 0: unknown, nothing printed (no full uuid,
-# no desk on this box sees a person's or a channel post of it, no hub answer).
-# One hub read per seated desk (spool-topic-kind.sh --workspaces), as the desk
-# user, who alone may read the sidecars. Seam: SPL_TOPIC_WS_CMD <uuid>.
+# or neither a desk on this box nor the hub's own read names one).
+# One hub read per seated desk, then, when none of them sees a person's or a
+# channel post of it, one that names the workspaces holding it (SPL-10081;
+# spool-topic-kind.sh --workspaces), as the desk user, who alone may read the
+# sidecars. Seam: SPL_TOPIC_WS_CMD <uuid>.
 spl_topic_workspaces() {  # ID
   local d out k du home hop=()
   [[ "${1:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 3
@@ -198,7 +200,7 @@ spl_lane_workspaces() {  # BRIEF TOPIC WORDS
     if got="$(spl_topic_workspaces "$id")"; then
       all+=",$got"; [[ -n "$first" ]] || why=""
     elif [[ -z "$first" ]]; then
-      why="the hub names none for discussion $id"
+      why="the hub names none for discussion $id (asked: this box's desks, then the hub's workspace read)"
     fi
     first="${first:-$id}"
   done < <({ spl_brief_discussions "${1:-}"; printf '%s\n' "${2:-}"; } | awk 'NF && !seen[$0]++')

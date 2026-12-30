@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/uid"
 )
 
@@ -187,6 +188,55 @@ func TestLaneTopicArchivedOwnWorkspace(t *testing.T) {
 	}
 }
 
+// SPL-10081: the one-topic answer names every workspace that holds the topic,
+// for a box whose own desks see nothing of it, and none of its text. RED
+// CONTROL (master c9b464b3b6): the answer has no topic_workspaces.
+func TestFleetLaneOneTopicWorkspaces(t *testing.T) {
+	r := newWSLanesRig(t)
+	ctx, now := context.Background(), time.Now().UTC()
+	mac := r.e.box(r.w1, "mbp-"+newTenantID(""))
+	r.e.pin(r.w1, mac)
+	both, aside := uid.New(), uid.New()
+	lobbyTopic(t, r.e, r.op, both, "## In two workspaces")
+	putRow(t, r.e, r.w2, both, store.ChannelLobby, "HUM-1", "ALL-0", "the same id in w2", now)
+	putRow(t, r.e, r.op, r.t2, "", "c-001", "c-002", "a relay on w2's topic id", now)
+	putRow(t, r.e, r.op, aside, "", "c-001", "c-002", "agents only, no channel", now)
+	// w1's topic is archived: its workspace still counts
+	if _, err := r.e.st.SetArchived(ctx, r.w1, r.t1, "HUM-1", now, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, topic string
+		b           *box
+		want        []string
+	}{
+		{"operator topic", r.opTopic, r.opBox, []string{r.op}},
+		{"archived topic of w1", r.t1, r.opBox, []string{r.w1}},
+		{"two workspaces", both, r.opBox, []string{r.op, r.w2}},
+		{"w2's topic with an operator relay", r.t2, r.opBox, []string{r.w2}},
+		{"agent relays only", aside, r.opBox, nil},
+		{"no such topic", uid.New(), r.opBox, nil},
+		{"a customer's box learns no workspace", r.t2, mac, nil},
+	} {
+		raw, err := action.Lane(ctx, c.b.cfg, action.LaneArgs{Fleet: "main", Archived: true, Topic: c.topic, Hub: c.b.c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a laneAnswerWire
+		if err := json.Unmarshal(raw, &a); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(a.TopicWorkspaces)
+		slices.Sort(c.want)
+		if !slices.Equal(a.TopicWorkspaces, c.want) {
+			t.Errorf("%s: workspaces %v, want %v", c.name, a.TopicWorkspaces, c.want)
+		}
+		if strings.Contains(string(raw), "secret plan") {
+			t.Errorf("%s: the answer carries the topic's text: %s", c.name, raw)
+		}
+	}
+}
+
 // laneTopicEntry is one entry of a topics answer.
 type laneTopicEntry struct {
 	Topic            string `json:"topic"`
@@ -239,4 +289,5 @@ type laneAnswerWire struct {
 	Lanes           []json.RawMessage `json:"lanes"`
 	Topic           string            `json:"topic"`
 	TopicArchivedAt string            `json:"topic_archived_at"`
+	TopicWorkspaces []string          `json:"topic_workspaces"`
 }

@@ -7,6 +7,10 @@
 # --workspaces (SPL-9384): stdout is each workspace whose desk said "owner",
 # one slug per line, exit 0; none: no output, exit 3 (unknown). An agent-only
 # answer names no workspace: relays go out on another workspace's topic uuid.
+# When no desk said "owner" (a box never party to the topic, or not seated in
+# its channel, or its opening post is gone), the hub itself is asked
+# through the fleet desk for the names of the workspaces that hold it
+# (SPL-10081, `spool lane --archived --topic`, topic_workspaces: names only).
 #
 # stdout: "owner" when the hub holds a message of the topic with a human seat
 # (from or to HUM-*) or posted to the channel (to ALL-0) in ANY workspace this
@@ -102,16 +106,21 @@ live_sidecar() {  # TENANT
 # "from_agent: <ID>@<box>" (spool-fleet-relay.sh); the ones naming this
 # sidecar's box are skipped when telling agent from unknown, never when
 # looking for an owner row.
-ask_desk() {  # PID
-  local e out kind box=""
-  local -a envv=()
+desk_env() {  # PID -> envv, box
+  local e
+  envv=() box=""
   while IFS= read -r -d '' e; do
     case "${e%%=*}" in
       SPOOL_ROOT|SPOOL_KEYS_DIR|SPOOL_PINS_DIR|SPOOL_BOX_ID|SPOOL_HUB_URL|SPOOL_TENANT|SPOOL_MSG_VERSION) envv+=("$e") ;;
     esac
     [ "${e%%=*}" = SPOOL_BOX_ID ] && box="${e#*=}"
   done 2>/dev/null <"/proc/$1/environ"
-  [ "${#envv[@]}" -ge 5 ] || return 3
+  [ "${#envv[@]}" -ge 5 ]
+}
+ask_desk() {  # PID
+  local out kind box
+  local -a envv
+  desk_env "$1" || return 3
   out="$(env -i HOME="$HOME" PATH=/usr/bin:/bin SPOOL_LOG_LEVEL=error "${envv[@]}" \
     timeout "${SPOOL_TOPIC_KIND_TIMEOUT:-12}" "$BIN" hub-tail --task "$TASK" --json 2>/dev/null)" || return 3
   kind="$(awk '/^\{/' <<<"$out" | jq -r -s --arg own "from_agent: " --arg box "@$box" '
@@ -122,6 +131,19 @@ ask_desk() {  # PID
     owner|agent|unknown) echo "$kind" ;;
     *) return 3 ;;
   esac
+}
+
+# Every workspace the hub holds TASK in, one slug per line; 3 = no answer, an
+# answer about another topic, an older hub, or a name that is no slug.
+ask_hub_workspaces() {
+  local sc out box fleet
+  local -a envv
+  sc="$(live_sidecar "$TENANT")" && desk_env "$sc" || return 3
+  fleet="$(spool_box_kv "$LCONF" LEASE_FLEET)"
+  out="$(env -i HOME="$HOME" PATH=/usr/bin:/bin SPOOL_LOG_LEVEL=error "${envv[@]}" \
+    timeout "${SPOOL_TOPIC_KIND_TIMEOUT:-12}" "$BIN" lane --fleet "${fleet:-main}" --archived --topic "$TASK" 2>/dev/null)" || return 3
+  jq -er --arg t "$TASK" 'select(.topic == $t) | .topic_workspaces
+    | select(type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$"))) | .[]' 2>/dev/null <<<"$out" || return 3
 }
 
 # The fleet tenant first (it must answer), then every other seated tenant.
@@ -145,7 +167,8 @@ if [ "$WSLIST" = 1 ]; then
   for t in "${TENANTS[@]}"; do
     [ "$(cat "$tmp/$t.out" 2>/dev/null)" != owner ] || { echo "$t"; rc=0; }
   done
-  exit "$rc"
+  [ "$rc" = 0 ] || ask_hub_workspaces || exit 3
+  exit 0
 fi
 grep -qx owner "$tmp"/*.out 2>/dev/null && { echo owner; exit 0; }
 for f in "$tmp"/*.rc; do

@@ -28,7 +28,8 @@ import (
 // 51465f86): no rows, only that topic's stamp in the answer, so the placer can
 // refuse a queued row of an archived discussion. A full id or a short id the
 // put would resolve (laneTopic); none or two answers no stamp, so a doubt
-// never drops a row.
+// never drops a row. That answer also names the workspaces that hold the topic
+// (topic_workspaces, laneTopicWorkspaces).
 //
 // Or the lane object names topics (perf round 24 row 01, SPL-7016): 1 to
 // laneTopicsMax ids, full or short. One frame answers every one of them, in
@@ -188,7 +189,51 @@ func (s *Server) laneOneTopicArchived(ctx context.Context, sc *laneScope, topic 
 	if ae != nil {
 		return laneAnswer{}, ae
 	}
-	return laneAnswer{Fleet: sc.fleet, Lanes: []LaneRow{}, Topic: st.Full, TopicArchivedAt: st.TopicArchivedAt}, nil
+	ws, err := s.laneTopicWorkspaces(ctx, sc, st.Full)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("fleet", sc.fleet).Msg("fleet topic workspaces read")
+		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
+	}
+	return laneAnswer{Fleet: sc.fleet, Lanes: []LaneRow{}, Topic: st.Full, TopicArchivedAt: st.TopicArchivedAt, TopicWorkspaces: ws}, nil
+}
+
+// laneTopicWorkspaces names every workspace that holds topic (a full id), for
+// a box that may not run some workspace's lanes and has no desk that sees the
+// topic (SPL-10081): the slugs only, never a word of the topic. Any row counts
+// in another workspace, an archived one included; the operator workspace
+// counts only as a channel topic (its root's channel, else its first row's, as
+// channelOf), since agents relay there on other workspaces' topic ids. None unless the session is in the operator
+// workspace; one failed read fails the answer, so no name is ever missing.
+func (s *Server) laneTopicWorkspaces(ctx context.Context, sc *laneScope, topic string) ([]string, error) {
+	d, ok := s.issueDiscussionStore()
+	op, err := s.operatorTenant(ctx)
+	if _, listed := s.o.Store.(store.OperatorWorkspaces); err != nil || !ok || !listed || op == "" || op != sc.tenant || !uuidRe.MatchString(topic) {
+		return nil, err
+	}
+	if _, err := sc.elsewhere(ctx); err != nil {
+		return nil, err
+	}
+	ch, err := s.o.Store.TopicChannel(ctx, op, topic)
+	if err == nil && ch == "" {
+		ch, err = s.o.Store.TaskFirstChannel(ctx, op, topic)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if ch != "" {
+		out = append(out, op)
+	}
+	for _, w := range sc.all {
+		st, err := d.DiscussionStates(ctx, w, []string{topic})
+		if err != nil {
+			return nil, err
+		}
+		if got := st[topic].State; got != "" && got != store.DiscussionGone {
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 
 // laneTopicArchivedState is one topic's archive answer, the one code of the

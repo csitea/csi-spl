@@ -93,6 +93,8 @@ type laneAnswer struct {
 	// (SPL-4955): the full id it resolved to, and its stamp when it is archived.
 	Topic           string `json:"topic,omitempty"`
 	TopicArchivedAt string `json:"topic_archived_at,omitempty"`
+	// TopicWorkspaces: the workspaces that hold that topic (SPL-10081).
+	TopicWorkspaces []string `json:"topic_workspaces,omitempty"`
 	// TopicPausedAt, TopicPausedBy and TopicPauseReason answer a lane_op
 	// paused that names a topic (spec 179 5.2 rows 4-5): its pause, if any.
 	TopicPausedAt    string `json:"topic_paused_at,omitempty"`

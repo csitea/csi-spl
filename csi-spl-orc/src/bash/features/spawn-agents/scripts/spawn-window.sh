@@ -587,6 +587,7 @@ sw_ws_hub() {  # BRIEF [BOX]
   BOX_PICK_WORKSPACES="${why##*$'\n'}"
   export BOX_PICK_WORKSPACES
   if [[ ",$BOX_PICK_WORKSPACES," == *",?,"* ]]; then
+    SW_WS_WHY="$(sed -n 's/^workspace unknown: \(.*\): not on a box with .*$/\1/p' <<<"$why" | head -1)"
     echo "spawn-window: ${TITLE}: $(grep -m1 '^workspace unknown' <<<"$why")" >&2
   else
     export SPAWN_LANE_WORKSPACES="$BOX_PICK_WORKSPACES"
@@ -602,7 +603,7 @@ sw_ws_check() {  # BOX BRIEF
   fi
   w="$(spl_box_ws_never "$own" "$1" "$BOX_PICK_WORKSPACES")" || return 0
   if [ "$w" = "?" ]; then
-    echo "spawn-window: HOLD ${TITLE}: a lane whose workspace is unknown never runs on $1 (its never_workspaces; SPL-9384). Queue it; nothing was spawned." >&2
+    echo "spawn-window: HOLD ${TITLE}: a lane whose workspace is unknown never runs on $1 (its never_workspaces; SPL-9384). Queue it; nothing was spawned.${SW_WS_WHY:+ Why unknown: $SW_WS_WHY.}" >&2
     return 10
   fi
   echo "spawn-window: HOLD ${TITLE}: workspace $w never runs on $1 (its never_workspaces; SPL-8884). Queue it; nothing was spawned." >&2

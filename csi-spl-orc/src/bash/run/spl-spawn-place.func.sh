@@ -4389,7 +4389,7 @@ spl_spawn_place_landed() {  # FLIGHT
   # a result that is not known: the claim stays, never a second lane (SPL-9730)
   if [[ "$failed" != unknown$'\t'* ]] || grep -q 'did not start (spawn-remote exit 5)$' <<<"$out"; then spl_spawn_q_op queue "$id" "$holder" >/dev/null; fi
   if (( rc == 10 )); then
-    why="$(sed -n 's/^spawn-window: HOLD [^:]*: //p' <<<"$out" | tail -1 | sed 's/: queue the lane, spawn nothing.*$//; s/\. Queue it; nothing was spawned\.$//')"
+    why="$(sed -n 's/^spawn-window: HOLD [^:]*: //p' <<<"$out" | tail -1 | sed 's/: queue the lane, spawn nothing.*$//; s/ Queue it; nothing was spawned\. Why unknown: / Why unknown: /; s/\. Queue it; nothing was spawned\.$//')"
     spl_spawn_place_wait "$id" "${why:-every box is past its load mark}"
     do_log "INFO ask ${id:0:8}: the launcher says HOLD (${why:-every box is past its load mark}): back in line at position 1"
     return 10

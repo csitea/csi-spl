@@ -1300,6 +1300,8 @@
       "gone": "Nu mai este în acest spațiu de lucru",
       "outside": "Nu este unul dintre boxurile canalului",
       "no_box": "Nu rulează pe niciun box: boxurile ei și cele ale canalului nu au niciunul în comun.",
+      "badge": "Rulează doar pe: {boxes}",
+      "badge_none": "Niciun box",
       "unpinned": "Fixare anulată: discuția nu are boxuri proprii.",
       "err": {
         "outside": "Canalul este fixat pe alte boxuri: alege doar boxuri din lista lui.",

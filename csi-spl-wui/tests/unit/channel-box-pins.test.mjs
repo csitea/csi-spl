@@ -118,7 +118,7 @@ ok('the mock stores the pins sorted and deduped', m.channelBoxPins('design').box
 ok('the mock tenant channels show the pins', m.channels().channels.find((c) => c.channel === 'design').box_pins.join() === 'box-a,box-b')
 m.setChannelBoxPins('design', [])
 ok('the mock clears the pin with []', m.channelBoxPins('design').is_pinned === false && m.channels().channels.find((c) => c.channel === 'design').box_pins.length === 0)
-const mockCtx = { mock: true, tenantMock: async () => m }
+const mockCtx = { mock: true, tenantMock: async () => m, answers: () => import('../../src/utils/spool-client-mock.mjs') }
 await lazySpoolMethods.setChannelBoxPins(mockCtx, 'secret', ['box-desk'])
 ok('the client mock path stores through the tenant mock', (await lazySpoolMethods.getChannelBoxPins(mockCtx, 'secret')).box_pins.join() === 'box-desk')
 

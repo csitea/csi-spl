@@ -1300,6 +1300,8 @@
       "gone": "Vairs nav šajā darbvietā",
       "outside": "Nav starp kanāla kastēm",
       "no_box": "Tā nedarbojas nevienā kastē: tās un kanāla kastēm nav nevienas kopīgas.",
+      "badge": "Darbojas tikai šajās kastēs: {boxes}",
+      "badge_none": "Nav kastes",
       "unpinned": "Atsprausta: diskusijai nav savu kastu.",
       "err": {
         "outside": "Kanāls ir piesprausts citām kastēm: izvēlieties tikai kastes no tā saraksta.",

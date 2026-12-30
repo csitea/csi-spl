@@ -9,12 +9,17 @@
 //   - the dialog reads GET /v1/pins with no token   -> "the upload token"
 //   - no tenant.settings gate                       -> "only with tenant.settings"
 //   - MessageMenu takes the items on a desktop only -> "phone and desktop alike"
+// The badge (part 2, SPL-10223; in Chrome: tests/e2e/topic-box-pins-badge.test.mjs):
+//   - needChannelBoxPins without its askedAt check -> "20 discussions, one read"
+//   - a failed read not caught                     -> "a refused read"
 //
 // Run: node tests/unit/topic-box-pins.test.mjs
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { normalizeTopicBoxPins, sharesNoBox, topicBoxChoices, topicBoxPinsErrorKey, withBoxPinItems } from '../../src/utils/topic-box-pins.mjs'
+import { CHANNEL_PINS_MS, needChannelBoxPins, needTopicBoxPins } from '../../src/utils/box-pins-read.mjs'
+import { channelBoxPins, noteBoxPins, topicBoxPins } from '../../src/utils/topic-box-pin-state.mjs'
+import { normalizeTopicBoxPins, runsOnBoxes, sharesNoBox, topicBoxChoices, topicBoxPinsErrorKey, withBoxPinItems } from '../../src/utils/topic-box-pins.mjs'
 import { msgMenuItems } from '../../src/utils/msg-menu.mjs'
 import { parseFlowLine } from '../../src/utils/flow-fold.mjs'
 import { lazySpoolMethods } from '../../src/utils/spool-client-lazy.mjs'
@@ -143,5 +148,65 @@ describe("the mock keeps the hub's refusals", () => {
     assert.deepEqual(mockTopicBoxPins(state, 't1', tenant).effective, ['box-b'])
     tenant.setChannelBoxPins('design', ['box-desk'])
     assert.deepEqual(mockTopicBoxPins(state, 't1', tenant).effective, [])
+  })
+})
+
+describe('the badge (part 2)', () => {
+  const asked = []
+  const api = {
+    getChannelBoxPins: async (ch) => { asked.push('channel ' + ch); return { channel: ch, box_pins: ['box-a'] } },
+    getTopicBoxPins: async (id) => { asked.push('topic ' + id); return { task_id: id, channel: 'from-topic', box_pins: ['box-b'], channel_box_pins: ['box-a'] } },
+  }
+  const refused = { getChannelBoxPins: async () => { throw Object.assign(new Error('x'), { status: 404 }) }, getTopicBoxPins: async () => { throw Object.assign(new Error('x'), { status: 404 }) } }
+  beforeEach(() => { asked.length = 0; topicBoxPins.clear(); channelBoxPins.clear() })
+
+  it('20 discussions, one read of their channel, also after it answered', async () => {
+    const t0 = 1_000_000
+    await Promise.all(Array.from({ length: 20 }, () => needChannelBoxPins(api, 'twenty', t0)))
+    await needChannelBoxPins(api, 'twenty', t0 + CHANNEL_PINS_MS - 1)
+    assert.deepEqual(asked, ['channel twenty'])
+    assert.deepEqual(channelBoxPins.get('twenty'), ['box-a'])
+    await needChannelBoxPins(api, 'twenty', t0 + CHANNEL_PINS_MS)
+    assert.equal(asked.length, 2, 'read again once it is old')
+  })
+  it('no channel (a direct message), no read', async () => {
+    await needChannelBoxPins(api, '')
+    assert.deepEqual(asked, [])
+  })
+  it('an open discussion is read only when no list told its pins, and brings its channel along', async () => {
+    noteBoxPins(topicBoxPins, 'told', [])
+    await needTopicBoxPins(api, 'told')
+    assert.deepEqual(asked, [])
+    await needTopicBoxPins(api, 'link')
+    await needChannelBoxPins(api, 'from-topic')
+    assert.deepEqual(asked, ['topic link'])
+    assert.deepEqual([topicBoxPins.get('link'), channelBoxPins.get('from-topic')], [['box-b'], ['box-a']])
+  })
+  it('a save that lands during the read stands', async () => {
+    const slow = { ...api, getTopicBoxPins: async (id) => { noteBoxPins(topicBoxPins, id, ['box-saved']); return api.getTopicBoxPins(id) } }
+    await needTopicBoxPins(slow, 'racing')
+    assert.deepEqual(topicBoxPins.get('racing'), ['box-saved'])
+  })
+  it('a refused read throws nothing and claims nothing', async () => {
+    noteBoxPins(channelBoxPins, 'private', ['box-a'])
+    await needChannelBoxPins(refused, 'private')
+    await needTopicBoxPins(refused, 'gone')
+    assert.deepEqual([channelBoxPins.get('private'), topicBoxPins.has('gone')], [['box-a'], false])
+  })
+  it('a row without box_pins (an older hub) says nothing', () => {
+    noteBoxPins(topicBoxPins, 't1', ['box-a'])
+    noteBoxPins(topicBoxPins, 't1', undefined)
+    assert.deepEqual(topicBoxPins.get('t1'), ['box-a'])
+  })
+  it('names the boxes it runs on: its own, less those its channel leaves out', () => {
+    assert.deepEqual(runsOnBoxes(['box-a', 'box-b'], []), ['box-a', 'box-b'])
+    assert.deepEqual(runsOnBoxes(['box-a', 'box-b'], ['box-b', 'box-c']), ['box-b'])
+  })
+  it('its code is lazy: first-screen files name only the lazy component and the state', () => {
+    for (const f of ['MessageCard', 'SideHitList', 'TopicPane', 'LiveTopicPane']) {
+      const code = src(`components/${f}.vue`)
+      assert.match(code, /<LazyTopicBoxPinsBadge /, f)
+      assert.doesNotMatch(code, /<TopicBoxPinsBadge |box-pins-read|topic-box-pins\.mjs/, f)
+    }
   })
 })

@@ -1300,6 +1300,8 @@
       "gone": "No longer in this workspace",
       "outside": "Not one of the channel's boxes",
       "no_box": "It runs on no box: its boxes and the channel's share none.",
+      "badge": "Runs only on: {boxes}",
+      "badge_none": "No box",
       "unpinned": "Unpinned: the discussion has no boxes of its own.",
       "err": {
         "outside": "The channel is pinned to other boxes: choose only boxes from its list.",

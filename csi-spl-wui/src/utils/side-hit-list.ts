@@ -36,6 +36,8 @@ export type SideHitItem = {
   ts?: string
   /** spec 130: a folded Flow line - its text is clamped to 1 line (3 on a phone) */
   fold?: boolean
+  /** spec 164 11.7: the line's discussion when it is pinned to boxes, for its badge */
+  pinned?: { task: string, channel: string }
   /** SPL-2120: an AI agent posted it - the entry carries the agent bar */
   ai?: boolean
 }

@@ -60,6 +60,11 @@ export function sharesNoBox(boxPins, channelPins) {
   return boxPins.length > 0 && channelPins.length > 0 && !boxPins.some((b) => channelPins.includes(b))
 }
 
+/** The boxes a pinned discussion runs on: its own, less those its pinned channel leaves out (spec 164 11.1). */
+export function runsOnBoxes(boxPins, channelPins) {
+  return channelPins.length ? boxPins.filter((b) => channelPins.includes(b)) : boxPins
+}
+
 const ERR = {
   unknown_box: 'channels.properties.boxes_error.unknown_box',
   forbidden: 'channels.properties.boxes_error.forbidden',

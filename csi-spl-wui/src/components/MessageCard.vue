@@ -149,6 +149,8 @@
         <KindBadge :kind="String(msg.kind)" :msg="msg" :readonly="mirrored" />
         <!-- spec 179 B6: the topic's agents are paused (who, when, why on hover) -->
         <LazyPausedBadge v-if="cardPaused" :task-id="String(msg.task_id || '')" :card="msg" />
+        <!-- spec 164 11.7: the boxes a pinned discussion runs on, on its card in the list -->
+        <LazyTopicBoxPinsBadge v-if="cardPinned" :task-id="String(msg.task_id)" :channel="msg.channel || ''" />
         <!-- spec 189 D4 / C7: my own new topic, pinned at the list edge until I leave the channel -->
         <span
           v-if="pinnedNew"
@@ -642,6 +644,7 @@ import { useAccessStore } from '~/stores/access'
 import { useOmniboxStore } from '~/stores/omnibox'
 import { isTopicCard, mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
 import { useTopicPause } from '~/composables/useTopicPause'
+import { topicBoxPins } from '~/utils/topic-box-pin-state.mjs'
 import { useTopicFree } from '~/composables/useTopicFree'
 import { useTopicCloseAsk } from '~/composables/useTopicCloseAsk'
 import { useDeleteUndo } from '~/composables/useDeleteUndo'
@@ -831,6 +834,7 @@ const opening = computed(() => props.msg.opening === true && Boolean(props.msg.i
 const issueTo = computed(() => localePath({ path: '/issues', query: { issue: String(props.msg.issue_key || '') } }))
 const tagStore = useTopicTagsStore()
 const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
+const cardPinned = computed(() => tagCard.value && Boolean(topicBoxPins.get(String(props.msg.task_id))?.length))
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
 /* spec 212 M3: the message's own tags, only where a tag filter can show them (R7 W1: the host
    opts in; never a middle-pane topic card, the Issues page or BornTopics) */
@@ -1497,6 +1501,8 @@ onMounted(() => {
   .msg-meta > .msg-via-terminal { flex: 1 1 0; max-width: max-content; min-width: 1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* spec 068 L8: the seat gives way on the header line, as the typist does */
   .msg-meta > .msg-responsible { flex: 1 1 0; max-width: max-content; min-width: 1em; }
+  /* spec 164 11.7: box names give way before the sender's name does */
+  .msg-meta > .box-pins { max-width: 5.5rem; }
   .msg-actions [data-test="open-topic"] { display: none; }
   /* SPL-1750 (item 5, phone): the sender's name gets the header. "0 >>" goes
      (a tap on the card opens its topic); the name takes the free space up to

@@ -9,4 +9,5 @@ export function withBoxPinItems<T extends { id: string }>(items: T[], pinned: bo
 export function normalizeTopicBoxPins(body: unknown): { channel: string, boxPins: string[], channelPins: string[] }
 export function topicBoxChoices(workspace: string[], boxPins: string[], channelPins: string[]): TopicBoxChoice[]
 export function sharesNoBox(boxPins: string[], channelPins: string[]): boolean
+export function runsOnBoxes(boxPins: string[], channelPins: string[]): string[]
 export function topicBoxPinsErrorKey(err: unknown, load?: boolean): string

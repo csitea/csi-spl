@@ -49,6 +49,8 @@
 # @param   (its key, SPL-123) this topic is started from: `spool send --origin`, so
 # @param   the topic starts at that one's priority (spec 150 3.3.3, SPL-9433). Any
 # @param   other form is refused and nothing is sent. do_spl_desk_reply takes none
+# @param DESK_ALERT_KIND (optional) - for #alerts: the alert's kind, a row of cnf env.ops_alarms.priorities; the new
+# @param   topic starts at that priority (SPL-10195, spec 175 3.5). No row: posted with a "no priority set" mark
 # @param DESK_LOBBY_WELCOME (internal) - 1 only from spl_desk_welcome_post: the
 # @param   greeter's welcome topic is the one new topic #lobby takes (SPL-7282).
 # @param DESK_OWNER_GO_ONLY (optional) - 1 = send a ```poll form in the owner's quiet hours:
@@ -58,6 +60,7 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_CHANNEL=spool-hub-devel DESK_BODY='0.5.6 is out' DRY_RUN=0 ./run -a do_spl_desk_post
 #------------------------------------------------------------------------------
+declare -F spl_alert_prio >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-alert-prio.func.sh"
 do_spl_desk_post() {
   do_require_bin python3 yq || return 1
   do_spl_desk_cnf || return 1
@@ -68,14 +71,15 @@ do_spl_desk_post() {
   if hop_to="$(spl_desk_action_hop_to "$tenant" "$box")"; then
     spl_desk_live_hop do_spl_desk_post "$hop_to" "$tenant" "$box" "$agent"; return $?
   fi
-  local body="${DESK_BODY:-}" kind="${DESK_KIND:-note}" channel="${DESK_CHANNEL:-}" typed_by="${DESK_TYPED_BY:-}"
+  local body="${DESK_BODY:-}" kind="${DESK_KIND:-note}" channel="${DESK_CHANNEL:-}" typed_by="${DESK_TYPED_BY:-}" origin="${DESK_ORIGIN:-}"
   spl_desk_load_body_file body || return 1
   spl_post_time_apply body || return 1
   channel="${channel#\#}"; channel="${channel,,}"
   spl_desk_validate "$tenant" "$box" "$agent" || return 1
   [[ "$channel" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { do_log "FATAL DESK_CHANNEL must be a channel id (e.g. spool-hub-devel), got: '${DESK_CHANNEL:-}'"; return 1; }
   [[ -n "$body" ]] || { do_log "FATAL DESK_BODY must carry the post text"; return 1; }
-  _spl_desk_post_channel_ok "$channel" && _spl_desk_post_kind_ok "$kind" && _spl_desk_post_origin_ok "${DESK_ORIGIN:-}" || return 1
+  _spl_desk_post_channel_ok "$channel" && _spl_desk_post_kind_ok "$kind" && _spl_desk_post_origin_ok "$origin" || return 1
+  spl_alert_prio "$channel" body origin
   [[ -z "$typed_by" || "$typed_by" =~ ^HUM-[0-9]+$ ]] || { do_log "FATAL DESK_TYPED_BY must be a HUM-<n> id, got: '$typed_by'"; return 1; }
   local f files=()
   read -r -a files <<<"${DESK_FILES:-}"
@@ -95,7 +99,7 @@ do_spl_desk_post() {
   d="$(spl_desk_dir "$tenant" "$box")" || [[ $? -eq 1 ]] || return 1
   spl_desk_undelivered_refuse "$d" "$box" "$tenant" "$agent" && return 1
   if (( dry )); then
-    do_log "INFO DRY_RUN would: post a $kind from $agent on $box into #$channel of $tenant${typed_by:+ typed for $typed_by}${files[*]:+ with ${#files[@]} file(s)}${DESK_ORIGIN:+, started from $DESK_ORIGIN}"
+    do_log "INFO DRY_RUN would: post a $kind from $agent on $box into #$channel of $tenant${typed_by:+ typed for $typed_by}${files[*]:+ with ${#files[@]} file(s)}${origin:+, started from $origin}"
     [[ -d "$d/spool/$agent" ]] || do_log "INFO DRY_RUN there is no desk for $agent on $box in $tenant yet ($d): do_spl_desk_up seats one"
     do_log "OK DRY_RUN nothing was sent. Re-run with DRY_RUN=0 to post."
     return 0
@@ -105,11 +109,10 @@ do_spl_desk_post() {
 
   local ids=() sent rc=0
   spl_desk_attach_args "${files[@]}"
-
   [[ -n "$typed_by" ]] && ids+=(--typed-by "$typed_by")
-  [[ -n "${DESK_ORIGIN:-}" ]] && ids+=(--origin "$DESK_ORIGIN")
-  sent="$(spl_desk_spool "$d" "$box" "$tenant" "$hub" -- send --from "$agent" --channel "$channel" \
-    --kind "$kind" --body "$body" "${ids[@]}" 2>&1)" || rc=$?
+  [[ -n "$origin" ]] && ids+=(--origin "$origin")
+  sent="$(spl_alert_send "$origin" spl_desk_spool "$d" "$box" "$tenant" "$hub" -- send --from "$agent" --channel "$channel" \
+    --kind "$kind" --body "$body" "${ids[@]}")" || rc=$?
   if (( rc != 0 )); then
     [[ "$sent" == *unknown_channel* ]] &&
       do_log "FATAL $agent is not a member of #$channel in $tenant (or it does not exist): add the agent to the channel first"
@@ -131,7 +134,7 @@ if typed_by:
     out["typed_by"] = typed_by
 print(json.dumps(out, sort_keys=True))
 EOF_PY
-  do_log "OK $agent posted a new topic into #$channel ($kind${DESK_ORIGIN:+, started from $DESK_ORIGIN}); every other member reads it"
+  do_log "OK $agent posted a new topic into #$channel ($kind${origin:+, started from $origin}); every other member reads it"
 }
 
 # _spl_desk_post_forms_ok <body var name>: the ```poll form renders

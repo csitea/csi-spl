@@ -201,6 +201,90 @@ The dispatch holder confirmed that none of these six next steps has an open t1 i
 | SPL-5698 step 1 of 2 (alerts panel task 5.9, owner poll 80d656c5) | Root cause C, box CPU overload (`sar -q` load 97..150 on 16 CPUs, swap 1 -> 21.7 GB; sar keeps no per-process history) | Measurement only: `cd csi-spl-utl && ./run -a do_box_proc_sample` reads `/proc` every 5 min (one cron line tagged `csi-spl:box-proc-sample`, `BOX_PROC_CMD=install`, as the user that owns the agents' tmux server; `check` warns when it sees no pane) and appends per-process CPU (own, and reaped children less what earlier rows already showed of them, so a reaped child counts once), RSS and swap, each attributed to the tmux window it runs under, to `/var/<org>/<org>-<app>/box-proc/`. `BOX_PROC_CMD=report` prints load p50/p95/max as % of the CPUs and the top lanes by core-seconds and by peak RSS + swap. Read-only: it never kills or renices. Step 2 (the row below): a systemd CPU ceiling, the owner's choice over a placer cap. | `csi-spl-utl/src/bash/tests/box-proc-sample.tst.sh` (24 checks on a fixture `/proc`; red before: 18 FAIL, the action absent; R7 W1 control: without the reaped-child correction test 10 reads 600 and 900 core-s, not 300). Read after 24 h: `BOX_PROC_CMD=report BOX_PROC_HOURS=24` on each box. |
 | SPL-5698 step 2 of 2 (alerts panel task 5.9, owner HUM-10 t1 64ca0e0c msg b7f0aa31: option A) | Root cause C, measured by step 1 over 24 h per box (2026-11-17): load1 p95 68 (n = 216) and 84 (n = 288) on the two 16-CPU boxes; about 90 % of the CPU is in processes born and gone inside 5 min; by cgroup since boot `cron.service` (it holds the agents' tmux server, its panes and the watchdogs) 42 % and the agent user's `user-<uid>.slice` 47 % of all CPU; load does not rise with the lane count, so a placer lane cap was not chosen | A CPU ceiling via systemd: `cd csi-spl-utl && BOX_CPU_CMD=apply DRY_RUN=0 ./run -a do_box_cpu_ceiling` sets `CPUQuota` = cores x cnf `env.box.agent_load.cap_pct` (85, so 1360 % on 16 cores) on `cron.service` and on `user-<uid>.slice` of the agent user (`SPOOL_AGENT_USER`), each on its own, with `systemctl set-property` (persistent, no cron; nothing restarted, stopped or killed: the kernel throttles past the quota). `BOX_CPU_CMD=check` (default, read-only) shows each unit's quota and throttled time; `remove` takes it off. Each unit is capped alone, so together they can still pass 85 % of the box. Applied on each box after landing, as the owner's go. | `csi-spl-utl/src/bash/tests/box-cpu-ceiling.tst.sh` (17 checks on a fake systemctl and a fixture cgroup tree; red before: 14 FAIL, the action absent; R7 W1 control: on the first head an unknown agent user gave a dry apply rc 0 with its FATAL text as a unit, 3 FAIL). Read after the apply: `BOX_CPU_CMD=check` (throttled time grows) and `BOX_PROC_CMD=report BOX_PROC_HOURS=24` on each box, load1 p50 / p95 before and after. |
 
+### 3.5 The priority of each alert (SPL-10195)
+
+Owner HUM-10, t1 `24c3cabe`, msg `2b138a4d`, 2026-12-30: a new alert "will not
+be with the default priority 3", it is "classified by their severity".
+
+What 1 to 5 mean is the owner's own definition,
+[spec 150](../150-topic-list-priority/spec.md) section 3.4.1 (1 starts now, even
+if other work must pause; 5 comes last). For an alert it reads:
+
+| priority | an alert at this priority |
+|---|---|
+| 1 | act now, drop other work: users or the whole fleet stand still |
+| 2 | next: a part is broken or at risk, the rest goes on |
+| 3 | in its turn: somebody has to look, a day is fine |
+| 4 | when there is time: it heals itself or only something small is late |
+| 5 | a record: over, or good news; nothing to do |
+
+**How it works.** The poster names the kind in `DESK_ALERT_KIND`;
+`do_spl_desk_post` reads the priority from cnf `env.ops_alarms.priorities`
+(`csi-spl-cnf/csi-spl/all.env.yaml`) and starts the new discussion with it
+(`csi-spl-orc/lib/bash/funcs/spl-alert-prio.func.sh`, `spool send --origin
+prio:N`, spec 150 3.3.3). The text is unchanged. A kind with no row is posted
+all the same and ends with "(no priority set for the alert kind ...)". A repeat
+of an open alert keeps its discussion and its priority; one that gets worse is
+an alert of the worse kind (`weekly-limit`, then `weekly-limit-full`).
+
+**The table.** "n" is the number of discussions in t1 `#alerts` from
+2026-12-23T16:30Z to 2026-12-30T15:13Z (808, 2 of them with a priority; the channel keeps 7 days, so 14
+days cannot be read), grouped by the shape of their first line; one edited to
+"Cleared" or "back" counts for the alert it was. A script is in
+`csi-spl-orc/src/bash/run/` or `scripts/` unless said otherwise.
+
+| kind | priority | alert | why this priority | caller | n |
+|---|---|---|---|---|---|
+| `no-orchestrator` | 1 | no live orchestrator on any box | every ask, spawn and placement stands still | `spl-asks-tick.func.sh`, `spl-orch-watch/src/main.rs` | 1 |
+| `no-local-agent` | 1 | a box holds a role and has no seat able to act, and no other box can take it | nobody acts in that role | `spl-dispatch-lease.func.sh` | 1 |
+| `fleet-stopped` | 1 | asks wait, every box is idle and nothing lands | the whole fleet stands still | `spl-fleet-stopped-alarm.func.sh` | 3 |
+| `workspace-not-told` | 1 | messages of a workspace do not reach its dispatcher | people write and get no answer | `spl-workspace-delivery-probe.func.sh` | 0 |
+| `p1-row-stuck` | 1 | a priority 1 job cannot start | what blocks a priority 1 job counts as priority 1 (spec 150 3.4.1, SPL-9674) | `spl-spawn-place.func.sh` | 8 |
+| `asks-unanswered` | 2 | no seat took an ask within the fallback time | some lanes wait, others go on | `spl-asks-tick.func.sh` | 18 |
+| `seat-down` | 2 | a role seat has no session after a failed switch | a role runs without its seat until a restart | `spl-rotate-lib.func.sh` | 1 |
+| `watchdog-hung` | 2 | the watchdog of a box hangs or does not start | the next failure there is not repaired by itself | `spl-wd-ensure.func.sh` | 0 |
+| `box-benched` | 2 | a box takes no work (first line, page, "still benched") | the fleet runs on fewer boxes | `spl-dispatch-lease.func.sh`, `spl-bench-page.func.sh` | 41 |
+| `deploy-failed` | 2 | a deploy run failed | users keep the old version, fixes do not reach them | `spl-deploy-failure-post.func.sh` | 0 |
+| `deploy-lag` | 2 | dev or prd serves an older commit than master | as above | `spl-deploy-lag-alarm.func.sh` | 0 |
+| `wui-slower` | 2 | a web UI release is slower for people, or over its size limit | every user waits longer, the page works | `spl-wui-wait.func.sh` | 2 |
+| `erase-copy-failed` | 2 | the off-site copies of a deleted workspace were not erased | personal data outlives its deletion | `spl-workspace-offsite-scrub.func.sh` | 0 |
+| `backup-failed` | 2 | a backup run failed | the next loss could not be restored in full | a script outside this repository | 2 |
+| `weekly-limit-full` | 2 | a vendor reached 99 % of its weekly limit on a box | that vendor's lanes there stop within hours | `spl-weekly-limit-alert.func.sh` | (in weekly-limit) |
+| `stuck-loop` | 2 | an issue waits on the owner after more than 3 failed reviews | one issue stands still until he answers | an agent, by the rule in 20-spawn-an-agent.md | 2 |
+| `rotation-failed` | 3 | a seat was not renewed, its old session goes on | the seat still works, on a long session | `spl-rotate-lib.func.sh` | 8 |
+| `review-seats-held` | 3 | review seats wait past the time of their hold | finished work lands later | `spl-spawn-place.func.sh` | 62 |
+| `weekly-limit` | 3 | a vendor crossed 90 or 95 % of its weekly limit | there is time to move work | `spl-weekly-limit-alert.func.sh` | 19 |
+| `weekly-readings-disagree` | 3 | two readings of a weekly limit disagree | new lanes of that vendor may be held for nothing | `spl-weekly-limit-alert.func.sh` | 0 |
+| `lane-count-off` | 3 | windows, processes and lane rows of a box differ | the lane list is wrong, work goes on | `spl-lane-compare.func.sh` | 8 |
+| `model-audit` | 3 | a CLI changed account, or a seat ran a model we did not name | cost and quality, nothing stands still | `spl-agent-model-audit.func.sh` | 0 |
+| `box-reset` | 3 | a hung cloud box was reset by itself | it is back, the cause is to be found | `gcp-vm-reset-cron.sh` | 0 |
+| `weekly-scan-missed` | 3 | a weekly security scan did not run | one week without that check | `weekly-full-scan-cron.sh` | 0 |
+| `token-surge` | 3 | one lane burns tokens fast for minutes | money, one lane | `fleet_tokens.go` (the hub) | 2 |
+| `hub-stall` | 3 | the hub answered no box for a while, over by now | it is over, the cause is to be found | `spl-dispatch-lease.func.sh` | 4 |
+| `lane-map-hub-down` | 4 | the lane map of a box got no full answer from the hub | it clears by itself, 564 of the 566 had | `spl-lane-map.func.sh` | 566 |
+| `weekly-hold-lapsed` | 4 | a hold on a vendor ended with no new reading | a login to check when there is time | `spl-weekly-limit-alert.func.sh` | 22 |
+| `orch-failover` | 4 | another box took over the orchestrator role | the takeover worked | `spl-dispatch-lease.func.sh` | 6 |
+| `release-notes-lag` | 4 | release notes are behind the commits | only the notes page is late | `spl-release-notes-lag-alarm.func.sh` | 0 |
+| `box-back` | 5 | a box takes work again | nothing to do | `spl-dispatch-lease.func.sh` | 10 |
+| `recovered` | 5 | a seat, the release notes or another alarm is in order again | nothing to do | `spl-rotate-lib.func.sh`, `spl-release-notes-lag-alarm.func.sh` | 7 |
+
+Built in parts: (1) this table, the cnf and the shared path; (2) the callers
+name their kind; (3) the agent prompts, and a post with no kind gets the mark
+too; (4) the hub's own token notice; (5) `do_spl_alert_issue_tick`. **Until (2)
+lands no alert changes.** On (5): the issue should start at its alert's
+priority. Today it files every one at 1, so a self-healing lane map alert (4)
+competes with a stopped fleet, and it also finds its own issues by "priority 1",
+which has to change with it.
+
+Not in `#alerts`, so not in the table: the 10 Cloud Monitoring policies (step
+`070`) mail; disk, clock and runner checks send a spool note. Proposed for (5):
+1 for health check failing, Cloud SQL down, sign-in 5xx and every box silent; 2
+for the 5xx rate, max instances and views slow; 3 for the 429 streak, the error
+log rate and memory high.
+
+Tests: `csi-spl-orc/src/bash/tests/alert-priorities.tst.sh` (every poster in the
+code has a row, this table and the cnf agree), `desk-actions.tst.sh` (the post).
+
 ## 4. Architecture challenge
 
 The design below treats the current topology as a hypothesis. It is a recommendation for decisions and staged work; no infrastructure change is authorized here.

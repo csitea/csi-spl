@@ -658,6 +658,40 @@ for o in "/t/$ORIGIN" "${ORIGIN:0:8}" "$ORIGIN-1" "x$ORIGIN" "$ORIGIN SPL-1" "$O
       fail "DESK_ORIGIN=$(printf %q "$o") DRY_RUN=$dr (rc=$rc): $out / $(cat "$T/fake.log")"
   done
 done
+# SPL-10195 (spec 175 3.5): DESK_ALERT_KIND, the alert's kind, starts the new
+# #alerts topic at the kind's priority in the real cnf.
+alert_post() {  # KIND [VAR=value...] -> $out, $rc, $T/fake.log
+  : >"$T/fake.log"; local k="$1"; shift
+  out=$(SNIPPET="$POST" in_orc FAKE="$T/fakespool" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+    DESK_CHANNEL=alerts DESK_BODY='**ALERT** x' DESK_ALERT_KIND="$k" DRY_RUN=0 "$@" 2>&1); rc=$?
+}
+ALERT_SEND="send --from CLE-00 --channel alerts --kind note --body **ALERT** x"
+for kp in no-orchestrator=1 box-benched=2 lane-map-hub-down=4 box-back=5; do
+  alert_post "${kp%=*}"
+  [[ $rc -eq 0 ]] && grep -qxF -- "$ALERT_SEND --origin prio:${kp#*=}" "$T/fake.log" &&
+    pass "an alert of kind ${kp%=*} starts at priority ${kp#*=}, its text unchanged" || fail "alert $kp (rc=$rc): $out / $(cat "$T/fake.log")"
+done
+for k in no-such-kind 'Bad"kind'; do
+  alert_post "$k"
+  [[ $rc -eq 0 ]] && grep -qxF -- "$ALERT_SEND" "$T/fake.log" && grep -qxF "(no priority set for the alert kind ${k//\"/?})" "$T/fake.log" &&
+    ! grep -q -- --origin "$T/fake.log" && pass "an unknown kind ($k) is posted all the same, with the mark" ||
+    fail "unknown kind $k (rc=$rc): $out / $(cat "$T/fake.log")"
+done
+alert_post ""
+[[ $rc -eq 0 && "$out" == *"names no DESK_ALERT_KIND"* ]] && grep -qxF -- "$ALERT_SEND" "$T/fake.log" &&
+  pass "an alert with no kind is posted as it was, with one WARN" || fail "no kind (rc=$rc): $out / $(cat "$T/fake.log")"
+alert_post box-benched DESK_CHANNEL=ops
+grep -qx -- "send .* ops .*--body \*\*ALERT\*\* x" "$T/fake.log" && pass "a kind counts in the alarm channel only" || fail "kind in #ops: $(cat "$T/fake.log")"
+alert_post box-benched DESK_ORIGIN=SPL-1
+grep -qxF -- "$ALERT_SEND --origin SPL-1" "$T/fake.log" && pass "an explicit DESK_ORIGIN wins over the kind" || fail "kind + origin: $(cat "$T/fake.log")"
+alert_post box-benched OPS_ALARM_CNF="$T/none.yaml"
+[[ $rc -eq 0 ]] && grep -qF "(no priority set for the alert kind box-benched)" "$T/fake.log" &&
+  pass "an unreadable cnf never holds an alert" || fail "no cnf (rc=$rc): $out / $(cat "$T/fake.log")"
+# a spool binary from before prio:N refuses the flag: the alert still goes out
+sed 's|^case "\$1" in|case "$*" in *"--origin prio:"*) echo "spool: --origin must be a topic uuid" >\&2; exit 1 ;; esac\n&|' "$T/fakespool" >"$T/oldspool"; chmod +x "$T/oldspool"
+alert_post box-benched FAKE="$T/oldspool"
+[[ $rc -eq 0 && "$out" == *"posted with no priority"* && "$(tail -1 "$T/fake.log")" == "$ALERT_SEND" ]] &&
+  pass "an old spool binary: the alert is sent again without the priority" || fail "old spool (rc=$rc): $out / $(cat "$T/fake.log")"
 # The same answers in every locale of the caller. In en_US.UTF-8 bash's
 # [A-Za-z] also takes é ("wide"), which the CLI's originRe refuses. Rows: C,
 # C.UTF-8, an installed en_US where there is one, and one built here with

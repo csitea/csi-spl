@@ -16,6 +16,7 @@
 # k/5 runs whose tree has the smaller spl-review-go load: 51885817473,
 # 51890861329, 51892231055, 51894224651 (spl-review-go 474, 696, 527, 693 s).
 * 8
+alert-priorities.tst.sh 1
 adhoc-harvest-actions.tst.sh 76
 agent-caps-set.tst.sh 31
 agent-handoff.tst.sh 20

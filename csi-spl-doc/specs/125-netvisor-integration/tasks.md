@@ -99,3 +99,8 @@ Every row is proven on the test company before its `--env prd` use, and
 Order: W1 -> W2 -> W3 -> (W4, W5) ; W3 -> W6 -> W7 ; W1 -> W8 -> W9 ;
 everything -> W10. W8 may start in parallel with W2. Approving and posting
 an invoice (`purchaseinvoicepostingdata.nv`) is no row (spec 13.4 R3).
+
+Issues (epic `SPL-2400`, status `todo`, prio 1): W1 `SPL-10162`, W2
+`SPL-10163`, W3 `SPL-10164`, W4 `SPL-10165`, W5 `SPL-10166`, W6
+`SPL-10167`, W7 `SPL-10168`, W8 `SPL-10169`, W9 `SPL-10170`, W10
+`SPL-10171`.

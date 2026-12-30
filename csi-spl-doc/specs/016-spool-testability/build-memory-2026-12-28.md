@@ -143,8 +143,10 @@ A new test that needs a fake should reuse one from today on.
 
 ## 6. `check:generate-heap`
 
-- Nothing calls it. `git grep generate-heap origin/master -- .github csi-spl-iac
-  csi-spl-orc csi-spl-utl csi-spl-cnf Makefile` finds nothing; only
+- Since SPL-9958 `.github/workflows/17_ci-generate-heap.yml` calls it once a
+  week (Wednesday 02:33 UTC, hosted runner). A red run is the alert.
+- When this was measured, nothing called it. `git grep generate-heap d551161ac5 -- .github
+  csi-spl-iac csi-spl-orc csi-spl-utl csi-spl-cnf Makefile` finds nothing; only
   `csi-spl-wui/package.json`, the check itself, its probe and three unit tests
   name it.
 - It passes today, 120 pages, on a hosted 4-CPU runner (run 52438256041):

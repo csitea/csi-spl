@@ -1,0 +1,72 @@
+# ci: weekly check that the WUI page build does not leak memory (SPL-9958)
+#
+# `pnpm run check:generate-heap` (csi-spl-wui/src/node/heap/) builds 120 pages
+# with a heap probe and fails when rendered pages stay in memory: the leak
+# repaired in SPL-8854, which had put a full generate at the edge of its heap.
+# Nothing called it before this file. Measured on this runner type: about
+# 2 minutes (csi-spl-doc/specs/016-spool-testability/build-memory-2026-12-28.md
+# section 6).
+#
+# A file of its own: a dispatch of the other weekly workflows loads or scans
+# dev (24, 68), cuts a release (55), prunes caches (14) or runs CodeQL (60).
+#
+# A red run is the alert, as 00_deploy-lag-watch and 24_hub-load-test; the
+# failed limits are in the job summary. GitHub-hosted, no secret, no env.
+#
+# Local equivalent: cd csi-spl-wui && pnpm run check:generate-heap
+name: "17 ci: weekly page build memory check"
+
+on:
+  # Wednesday 02:33 UTC: the other weekly schedules here start on Monday.
+  schedule:
+    - cron: "33 2 * * 3"
+  workflow_dispatch:
+    inputs:
+      max_held:
+        description: "Rendered pages that may still be in memory at the end (-1: a red control)"
+        required: false
+        default: "10"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-generate-heap-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-heap:
+    name: "wui: check:generate-heap"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: csi-spl-wui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up pnpm (version from package.json packageManager)
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: csi-spl-wui/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: pnpm install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm run check:generate-heap
+        env:
+          MAX_HELD: ${{ inputs.max_held || '10' }}
+        run: |
+          set -uo pipefail
+          rc=0
+          pnpm run check:generate-heap >"$RUNNER_TEMP/heap.out" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/heap.out"
+          { echo "## Page build memory check"; echo; echo '```'
+            grep -A3 -E '^(\{"pages"|\{.*"done"|generate heap check)' "$RUNNER_TEMP/heap.out" | tail -n 15; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$rc" != 0 ]]; then echo "::error::the page build memory check failed (rendered pages stay in memory, or the build itself failed): see the job summary"; exit 1; fi

@@ -256,7 +256,9 @@ payment webhooks (`api/internal/payments/handler.go:30-31`). The hub finds
 the connection by `X-Goog-Channel-ID`, compares `X-Goog-Channel-Token` (an
 HMAC of the connection id) in constant time, answers 200 at once and marks
 the connection due; state `sync` answers 200 and does nothing. Any mismatch
-is 403 with no detail. A channel lives at most about 7 days (unchecked, I
+is 403 with no detail; so is a push on a channel past its stored expiry
+(`hub/gcal_push.go`, SPL-9962). A push marks the connection due; the next
+60 s tick syncs it. A channel lives at most about 7 days (unchecked, I
 believe, from Google's docs); the ticker renews those ending within 24 h.
 Without pushes the 60 s cycle still syncs: a lost push costs only latency.
 The channel is B7's alone: B7 adds one call in B6's sync cycle

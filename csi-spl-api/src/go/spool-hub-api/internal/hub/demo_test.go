@@ -203,6 +203,8 @@ var demoOutOfReach = map[string]bool{
 	// SPL-6006: GitHub's webhook, its HMAC signature only, never a session;
 	// not mounted while the repo sync is off
 	"POST /v1/webhooks/github": true,
+	// spec 149 B7: Google's calendar push, its channel token only
+	"POST /api/v1/webhooks/google-calendar": true,
 }
 
 // marketingRoute(mux, "...") registers a spec 090 route behind its gate.

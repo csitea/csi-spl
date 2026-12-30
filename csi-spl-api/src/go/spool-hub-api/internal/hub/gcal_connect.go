@@ -536,4 +536,5 @@ func (s *Server) routeGcal(mux *http.ServeMux) {
 	// = GcalCallbackPath, a literal for the demo tests' route scan; the
 	// callback tests call it by the constant, so the two cannot drift apart
 	mux.HandleFunc("GET /v1/me/google-calendar/callback", s.handleGcalCallback)
+	mux.HandleFunc("POST /api/v1/webhooks/google-calendar", s.handleGcalPush) // = GcalPushPath
 }

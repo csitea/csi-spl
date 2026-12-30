@@ -34,6 +34,9 @@ import (
 // client secret (spec 149 section 2.2).
 const stateLabel = "spool-gcal-connect-state/v1"
 
+// watchLabel keys the push channel token's MAC (spec 149 section 2.6).
+const watchLabel = "spool-gcal-watch/v1"
+
 var (
 	// ErrNotConfigured is a Config missing a client or an endpoint.
 	ErrNotConfigured = errors.New("gcal: not configured")
@@ -192,10 +195,20 @@ type State struct {
 	Scope string `json:"s,omitempty"`
 }
 
-func (g *Google) stateKey() []byte {
+func (g *Google) stateKey() []byte { return g.macKey(stateLabel) }
+
+func (g *Google) macKey(label string) []byte {
 	m := hmac.New(sha256.New, []byte(g.cfg.ClientSecret.Reveal()))
-	m.Write([]byte(stateLabel))
+	m.Write([]byte(label))
 	return m.Sum(nil)
+}
+
+// WatchToken is the token of a connection's push channel: an HMAC of the
+// connection id, which Google echoes on every push (spec 149 section 2.6).
+func (g *Google) WatchToken(connectionID string) marketing.Plaintext {
+	m := hmac.New(sha256.New, g.macKey(watchLabel))
+	m.Write([]byte(connectionID))
+	return marketing.NewPlaintext(base64.RawURLEncoding.EncodeToString(m.Sum(nil)))
 }
 
 // NewState signs st with a fresh nonce: "<payload>.<mac>", base64url. The

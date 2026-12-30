@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -118,6 +120,207 @@ func TestClusterShareWorkspaceErase(t *testing.T) {
 		}
 		if n != want {
 			t.Errorf("workspace %s: %d row(s) after A's delete, want %d", tenant, n, want)
+		}
+	}
+}
+
+// Part 2 (row B1a): the store and the overcommit check in the write, in
+// Memory and, with a DSN, on Postgres. The sweep sums every enabled row of
+// the database, so a Postgres run first disables the rows other tests left.
+
+// shareNow is a Thursday in winter; the Monday after is 2026-12-07.
+var shareNow = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+
+var shareOperator = ClusterShareActor{Tenant: "ops", Hum: "HUM-1"}
+
+// workday is a Europe/Berlin schedule: min inside Mon-Fri 08:00-18:00, 0 outside.
+func workday(ws string, min int) ClusterShareSchedule {
+	return ClusterShareSchedule{WorkspaceID: ws, Timezone: "Europe/Berlin", DefaultMaxPct: 100, Enabled: true,
+		Windows: []ClusterShareWindow{{Days: []int{1, 2, 3, 4, 5}, Start: "08:00", End: "18:00", MinPct: min, MaxPct: 100}}}
+}
+
+// shareStores is drivers with the stored schedules of other tests disabled.
+func shareStores(t *testing.T) map[string]Store {
+	t.Helper()
+	out := drivers(t)
+	if pg, ok := out["postgres"].(*Postgres); ok {
+		if _, err := pg.asOperator2(context.Background(), `UPDATE workspace_cluster_shares SET enabled = false WHERE enabled`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// shareAudits is the workspace's cluster share audit actions, oldest first.
+func shareAudits(t *testing.T, s Store, tenant string) []string {
+	t.Helper()
+	rows, err := s.(OperatorWorkspaces).OperatorAuditOf(context.Background(), tenant, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, a := range rows {
+		out = append(out, a.Action)
+	}
+	return out
+}
+
+// TestClusterShareStoreWrites: AC-08 in the store (the first instant and the
+// sum, min 25 fits, maxima overlap), one audit row per write and none on a
+// refusal, and the edge cases of the brief. CONTROL C8: without the sweep in
+// the write, the min 30 write is stored and this test fails.
+func TestClusterShareStoreWrites(t *testing.T) {
+	ctx := context.Background()
+	for name, s := range shareStores(t) {
+		t.Run(name, func(t *testing.T) {
+			cs := s.(ClusterShareStore)
+			a, b, c, d := newTenant(t, s), newTenant(t, s), newTenant(t, s), newTenant(t, s)
+			set := func(sc ClusterShareSchedule) error {
+				_, err := cs.SetClusterShare(ctx, sc, shareOperator, shareNow)
+				return err
+			}
+			csitea := workday(a, 75)
+			csitea.DefaultMinPct = 30
+			if err := set(csitea); err != nil {
+				t.Fatalf("csitea: %v", err)
+			}
+			evening := ClusterShareSchedule{WorkspaceID: b, Timezone: "Europe/Berlin", DefaultMaxPct: 100, Enabled: true,
+				Windows: []ClusterShareWindow{{Days: []int{1}, Start: "17:00", End: "19:00", MinPct: 30, MaxPct: 100}}}
+			var over *ClusterShareOvercommitError
+			if err := set(evening); !errors.As(err, &over) || !errors.Is(err, ErrClusterShareOvercommit) {
+				t.Fatalf("min 30 Mon 17-19: %v, want ErrClusterShareOvercommit", err)
+			}
+			if want := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC); !over.At.Equal(want) || over.SumMinPct != 105 {
+				t.Errorf("overcommit at %s sum %d, want %s sum 105", over.At, over.SumMinPct, want)
+			}
+			if _, err := cs.ClusterShare(ctx, b); !errors.Is(err, ErrNotFound) {
+				t.Errorf("a refused write stored a row: %v", err)
+			}
+			evening.Windows[0].MinPct = 25
+			if err := set(evening); err != nil {
+				t.Errorf("min 25: %v", err)
+			}
+			if err := set(ClusterShareSchedule{WorkspaceID: c, Timezone: "UTC", DefaultMaxPct: 100, Enabled: true}); err != nil {
+				t.Errorf("a second max 100: %v", err)
+			}
+			lower := workday(a, 70)
+			lower.DefaultMinPct = 30
+			if err := set(lower); err != nil {
+				t.Errorf("lowering a min: %v", err)
+			}
+			off := ClusterShareSchedule{WorkspaceID: d, Timezone: "Europe/Berlin", DefaultMinPct: 90, DefaultMaxPct: 100}
+			if err := set(off); err != nil {
+				t.Errorf("a disabled schedule: %v", err)
+			}
+			off.Enabled = true
+			if err := set(off); !errors.Is(err, ErrClusterShareOvercommit) {
+				t.Errorf("enabling min 90: %v, want ErrClusterShareOvercommit", err)
+			}
+			for _, bad := range []ClusterShareSchedule{{WorkspaceID: c, Timezone: "Mars/Base", Enabled: true},
+				{WorkspaceID: c, Timezone: "UTC", DefaultMinPct: 50, DefaultMaxPct: 40, Enabled: true}} {
+				if err := set(bad); !errors.Is(err, ErrBadShareSchedule) {
+					t.Errorf("%+v: %v, want ErrBadShareSchedule", bad, err)
+				}
+			}
+			if err := set(workday(a+"-gone", 1)); !errors.Is(err, ErrNotFound) {
+				t.Errorf("an unknown workspace: %v, want ErrNotFound", err)
+			}
+			got, err := cs.ClusterShare(ctx, a)
+			if err != nil || got.WorkspaceID != a || got.Windows[0].MinPct != 70 || got.DefaultMinPct != 30 || got.UpdatedBy != "HUM-1" {
+				t.Errorf("read A: %+v, %v", got, err)
+			}
+			if err := cs.DeleteClusterShare(ctx, b, shareOperator, shareNow); err != nil {
+				t.Errorf("delete: %v", err)
+			}
+			if err := cs.DeleteClusterShare(ctx, b, shareOperator, shareNow); !errors.Is(err, ErrNotFound) {
+				t.Errorf("delete again: %v, want ErrNotFound", err)
+			}
+			for tenant, want := range map[string]string{a: "set_cluster_share set_cluster_share",
+				b: "set_cluster_share delete_cluster_share", c: "set_cluster_share", d: "set_cluster_share"} {
+				if got := strings.Join(shareAudits(t, s, tenant), " "); got != want {
+					t.Errorf("audit of %s: %q, want %q", tenant, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestClusterShareConcurrentWrites: AC-08's two writes at once (min 20 and
+// min 10 beside csitea's 75: each fits alone, together 105). On Postgres the
+// first write is held inside its transaction, after its check, until the
+// second either waits on the advisory lock or passes its own check. CONTROL
+// C8 (lock half): without pg_advisory_xact_lock both pass and both are stored.
+func TestClusterShareConcurrentWrites(t *testing.T) {
+	ctx := context.Background()
+	for name, s := range shareStores(t) {
+		t.Run(name, func(t *testing.T) {
+			cs := s.(ClusterShareStore)
+			a, b, c := newTenant(t, s), newTenant(t, s), newTenant(t, s)
+			if _, err := cs.SetClusterShare(ctx, workday(a, 75), shareOperator, shareNow); err != nil {
+				t.Fatal(err)
+			}
+			arrived, release := make(chan string, 2), make(chan struct{})
+			pg, isPG := s.(*Postgres)
+			if isPG {
+				hook := func(ws string) { arrived <- ws; <-release }
+				clusterShareSwept.Store(&hook)
+				defer clusterShareSwept.Store(nil)
+			}
+			errs := make(chan error, 2)
+			write := func(ws string, min int) {
+				_, err := cs.SetClusterShare(ctx, workday(ws, min), shareOperator, shareNow)
+				errs <- err
+			}
+			go write(b, 20)
+			if isPG {
+				<-arrived
+			}
+			go write(c, 10)
+			if isPG {
+				waitShareLockOrPass(t, pg, arrived)
+			}
+			close(release)
+			var stored, refused int
+			for range 2 {
+				switch err := <-errs; {
+				case err == nil:
+					stored++
+				case errors.Is(err, ErrClusterShareOvercommit):
+					refused++
+				default:
+					t.Errorf("write: %v", err)
+				}
+			}
+			if stored != 1 || refused != 1 {
+				t.Errorf("%d stored, %d refused, want 1 and 1", stored, refused)
+			}
+		})
+	}
+}
+
+// waitShareLockOrPass returns once the second write waits on the advisory
+// lock, or has passed its check too (no lock: the control's red). A hang is
+// the test binary's own timeout.
+func waitShareLockOrPass(t *testing.T, pg *Postgres, arrived <-chan string) {
+	t.Helper()
+	const waiting = `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+		AND ((classid::bigint << 32) | objid::bigint) = hashtext('cluster_share_schedule')::bigint`
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	locked := make(chan error, 1)
+	go func() {
+		for n := 0; ; {
+			if err := pg.Pool().QueryRow(ctx, waiting).Scan(&n); err != nil || n > 0 {
+				locked <- err
+				return
+			}
+		}
+	}()
+	select {
+	case <-arrived:
+	case err := <-locked:
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

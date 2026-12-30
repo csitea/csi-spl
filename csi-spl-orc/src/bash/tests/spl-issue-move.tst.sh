@@ -16,7 +16,7 @@
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
-export IN_ORC_RUN="spl-issue-move spl-issue-move-steps spl-lane-issue-topic-ws spl-lane-issue"
+export IN_ORC_RUN="spl-issue-move spl-issue-move-steps spl-issue-move-read spl-issue-move-guard spl-lane-issue-topic-ws spl-lane-issue"
 fails=0
 
 S="$T/spool" H="$T/hub"
@@ -232,7 +232,7 @@ reset_hub; run ISSUE_KEY=SPL-2 TO_EPIC='x;rm' DRY_RUN=0
 reset_hub
 seed '{"key":"SPL-4","title":"Gated done","status":"done","priority":2,"kind":"issue","epic":"","assignee":"c-500","labels":[],"description":"Text.\n\nDefinition of Done:\n- AC verified: e1","dod_ac":"ac ok","dod_review":"PASS r7","dod_go":"go msg","dod_checks":"green","dod_trace":"sha x","dod_deploy":"n/a (docs only)"}'
 run ISSUE_KEY=SPL-4 DRY_RUN=0
-[[ $rc -eq 0 && "$(acme ACME-1 .status)" == done && "$(acme ACME-1 '[.dod_ac,.dod_review,.dod_go,.dod_checks,.dod_trace,.dod_deploy]|join("|")')" == "ac ok|PASS r7|go msg|green|sha x|n/a (docs only)" ]] &&
+[[ $rc -eq 0 && "$(acme ACME-1 .status)" == "done" && "$(acme ACME-1 '[.dod_ac,.dod_review,.dod_go,.dod_checks,.dod_trace,.dod_deploy]|join("|")')" == "ac ok|PASS r7|go msg|green|sha x|n/a (docs only)" ]] &&
   pass "11. a done issue with its Definition of Done: done there, the six values carried" || fail "11. (rc=$rc): $(cat "$T/o") / $(cat "$H/acme/ACME-1.json" 2>/dev/null)"
 
 # 12. Two runs at once: one create (CODE W2 / TESTS W1). RED before: no lock,
@@ -256,7 +256,7 @@ rc1=$rc; run ISSUE_KEY=SPL-3 DRY_RUN=0
 # 14. TO_EPIC unknown, closed or no epic: refused before any write (CODE W3).
 for c in "none|ACME-99" "done|ACME-77" "issue|ACME-77"; do
   reset_hub
-  case "${c%%|*}" in done) acme_epic ACME-77 done epic ;; issue) acme_epic ACME-77 wip issue ;; esac
+  case "${c%%|*}" in "done") acme_epic ACME-77 "done" epic ;; "issue") acme_epic ACME-77 wip issue ;; esac
   run ISSUE_KEY=SPL-2 TO_EPIC="${c#*|}" DRY_RUN=0
   [[ $rc -ne 0 && "$(writes)" == 0 ]] && grep -q "FATAL refused, nothing moved: TO_EPIC ${c#*|}" "$T/o" &&
     pass "14. TO_EPIC ${c%%|*}: refused in one line, nothing written" || fail "14. ${c%%|*} (rc=$rc): $(cat "$T/o")"

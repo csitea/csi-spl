@@ -136,7 +136,8 @@ def cmd_create_args(path):
     t = (i.get("attr_type") or "").strip()
     if t in ("Feature", "Bug", "Chore"):
         out += ["--type", t]
-    for name in DOD:  # on the create, so before the status: done needs them (the hub's dodGate)
+    # on the create, so before the status: done needs them (the hub's dodGate)
+    for name in DOD:
         if (i.get(name) or "").strip():
             out += ["--" + name.replace("_", "-"), i[name]]
     sys.stdout.write("".join(x + "\0" for x in out))
@@ -181,7 +182,11 @@ def cmd_agents(path):
     # isAgent and no responder (hub dispatch.go, agentid.IsResponder): what
     # `spool hub-tail --agent-count` counts, from any box.
     def agent(f):
-        return f and f not in ("ALL-0", "c-684") and not f.startswith(("HUM-", "GST-", "RSP-"))
+        return (
+            f
+            and f not in ("ALL-0", "c-684")
+            and not f.startswith(("HUM-", "GST-", "RSP-"))
+        )
 
     print(sum(1 for m in json.load(open(path)) if agent(m.get("from") or "")))
     return 0
@@ -204,7 +209,10 @@ def cmd_target_epic(key):
     elif i.get("kind") not in ("epic", "feature"):
         why = "a %s, not an epic or a feature" % (i.get("kind") or "issue")
     elif i.get("status") in ("done", "diss") or i.get("archived"):
-        why = "closed (%s%s)" % (i.get("status"), ", archived" if i.get("archived") else "")
+        why = "closed (%s%s)" % (
+            i.get("status"),
+            ", archived" if i.get("archived") else "",
+        )
     if why:
         print(why)
         return 1

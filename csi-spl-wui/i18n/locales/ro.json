@@ -1193,6 +1193,21 @@
       "window_row_days": "doar zile lucrătoare ({tz})",
       "err_window": "Introduceți De la și Până la ca HH:MM, cu De la înainte de Până la în aceeași zi."
     },
+    "loops_file": {
+      "export": "Exportă buclele",
+      "import": "Importă bucle",
+      "to_add": "Bucle de adăugat: {n}",
+      "skipped": "Omise: {n}",
+      "confirm": "Adaugă buclele",
+      "reason_field": "Verifică câmpul „{field}”.",
+      "reason_duplicate": "Această buclă este deja în listă sau mai sus în fișier.",
+      "reason_max": "S-a atins limita de {max} bucle.",
+      "err_yaml": "Acesta nu este un fișier YAML lizibil.",
+      "err_version": "Acest fișier nu este un export de bucle cu versiunea {version}.",
+      "err_loops": "Nu există bucle în acest fișier.",
+      "err_size": "Fișierul este mai mare de {mb} MB.",
+      "stopped": "S-a oprit după {n} din {total} bucle, la „{name}”. {error}"
+    },
     "loop_delete": {
       "title": "Ștergeți această buclă?",
       "body": "Bucla se oprește din rulare și este eliminată din această discuție.",

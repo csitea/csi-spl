@@ -1193,6 +1193,21 @@
       "window_row_days": "yalnızca iş günleri ({tz})",
       "err_window": "Başlangıç ve bitişi SS:DD olarak girin; başlangıç aynı gün bitişten önce olmalıdır."
     },
+    "loops_file": {
+      "export": "Döngüleri dışa aktar",
+      "import": "Döngüleri içe aktar",
+      "to_add": "Eklenecek döngüler: {n}",
+      "skipped": "Atlanan: {n}",
+      "confirm": "Döngüleri ekle",
+      "reason_field": "“{field}” alanını kontrol edin.",
+      "reason_duplicate": "Bu döngü zaten listede veya dosyanın önceki bir yerinde var.",
+      "reason_max": "{max} döngü sınırına ulaşıldı.",
+      "err_yaml": "Bu, okunabilir bir YAML dosyası değil.",
+      "err_version": "Bu dosya, {version} sürümünde bir döngü dışa aktarımı değil.",
+      "err_loops": "Bu dosyada döngü yok.",
+      "err_size": "Dosya {mb} MB'den büyük.",
+      "stopped": "{total} döngüden {n} tanesi eklendikten sonra “{name}” döngüsünde durdu. {error}"
+    },
     "loop_delete": {
       "title": "Bu döngü silinsin mi?",
       "body": "Döngü çalışmayı durdurur ve bu tartışmadan kaldırılır.",

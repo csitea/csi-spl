@@ -17,12 +17,15 @@
      loop's title, set the moment a radio is picked and shown on the list row
      above the prompt's first line (msgs 543a5bde, 9e3161d9, a04bba37,
      SPL-6580 / SPL-6581). A loop stored with several triggers names them on
-     its row; its form opens on the first and says a save keeps only one. -->
+     its row; its form opens on the first and says a save keeps only one.
+     Section 13 (HUM-10, t1 4d943c08, SPL-9876): under the list, Add loop is
+     an icon button (a loop with a plus), and right of it Export loops and
+     Import loops (LoopsFileButtons, LoopsImportPreview, loops-yaml.mjs). -->
 <template>
   <!-- v0.11 changes 4 and 5 (msgs e68509d5, ac0a7377): dragged by its header, 70% wide, 10% from the top -->
   <UiDialog :open="open && ready" :title="t('feed.topic_loops.title')" size="wide" draggable @update:open="emit('update:open', $event)">
     <div class="topic-loops" data-testid="topic-loops">
-      <p v-if="error" class="topic-loops__error" role="alert" data-testid="topic-loops-error">{{ t(error) }}</p>
+      <p v-if="error" class="topic-loops__error" role="alert" data-testid="topic-loops-error">{{ t(error, errorParams) }}</p>
       <form v-if="form" class="topic-loops__form" data-testid="topic-loops-form" @submit.prevent="save">
         <h3 v-if="formTitle" class="topic-loops__title" data-testid="topic-loops-form-title">{{ formTitle }}</h3>
         <!-- v0.11 change 11 (msgs 534340d9, ca849d36, SPL-6592): two columns on a desktop, the prompt left, Run it right -->
@@ -209,6 +212,13 @@
         :title="loopTitle(runsLoop, t, locale)"
         @back="runsLoop = null"
       />
+      <LazyLoopsImportPreview
+        v-else-if="plan"
+        :plan="plan"
+        :busy="busy"
+        @cancel="closeImport"
+        @confirm="importLoops"
+      />
       <template v-else>
         <p v-if="loading" class="muted">{{ t('common.loading') }}</p>
         <p v-else-if="!loops.length" class="muted" data-testid="topic-loops-empty">{{ t('feed.topic_loops.empty') }}</p>
@@ -268,7 +278,18 @@
         <p class="sr-only" role="status" aria-live="polite">{{ announce }}</p>
         <p v-if="!loading && !mayEdit" class="muted" data-testid="topic-loops-locked">{{ t('feed.topic_loops.locked') }}</p>
         <div class="topic-loops__actions">
-          <button type="button" class="btn primary" data-testid="topic-loops-add" :disabled="!writable" :title="lockTitle" @click="openForm(null)">{{ t('feed.topic_loops.add') }}</button>
+          <button type="button" class="icon-btn icon-btn--accent" data-testid="topic-loops-add" :disabled="!writable" :aria-label="t('feed.topic_loops.add')" :title="lockTitle || t('feed.topic_loops.add')" @click="openForm(null)">
+            <UiIcon name="loop-add" :size="20" />
+          </button>
+          <LoopsFileButtons
+            :loops="loops"
+            :file-name="loopsFileName(props.channel, props.taskId)"
+            :writable="writable"
+            :disabled="loading"
+            :lock-title="lockTitle"
+            @read="openImport"
+            @refused="refuseFile"
+          />
         </div>
       </template>
     </div>
@@ -299,8 +320,10 @@ import {
   loopWindowLabel,
 } from '~/utils/topic-loops.mjs'
 import type { TopicLoop, TopicLoopForm } from '~/utils/topic-loops'
+import { loopsFileName, planLoopImport, runLoopImport } from '~/utils/loops-yaml.mjs'
+import type { LoopText } from '~/utils/loops-yaml.mjs'
 
-const props = defineProps<{ open: boolean, taskId: string }>()
+const props = defineProps<{ open: boolean, taskId: string, channel?: string }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 const { t, te, locale } = useI18n({ useScope: 'global' })
 const ready = computed(() => te('feed.loop_silent.silent'))
@@ -312,6 +335,8 @@ const mayEdit = ref(false)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
+/* the params of an import's error; every other error has none */
+const errorParams = ref<Record<string, unknown>>({})
 /* null: the list; else the form, with the loop it edits ('' = a new one) */
 const form = ref<TopicLoopForm | null>(null)
 const editing = ref('')
@@ -432,6 +457,42 @@ async function save() {
   if (ok) closeForm()
 }
 
+/* section 13: the picked file's entries; the plan is judged against the list
+   as it is now, so another tab's change shows in the preview */
+const entries = ref<unknown[] | null>(null)
+const plan = computed(() => (entries.value ? planLoopImport(entries.value, { existing: loops.value }) : null))
+
+function openImport(read: unknown[]) {
+  error.value = ''
+  entries.value = read
+}
+
+function closeImport() {
+  error.value = ''
+  entries.value = null
+}
+
+function refuseFile([key, params]: LoopText) {
+  error.value = key
+  errorParams.value = params
+}
+
+async function importLoops() {
+  const add = plan.value?.add
+  if (!add?.length || busy.value) return
+  busy.value = true
+  const task = props.taskId
+  const { done, failed, cause } = await runLoopImport(add, {
+    addLoop: (body) => api.addTopicLoop(task, body),
+    pauseLoop: (l) => api.editTopicLoop(task, l.loop_id, { state: 'paused' }),
+  })
+  busy.value = false
+  if (task !== props.taskId) return
+  closeImport()
+  await load()
+  if (failed) refuseFile(['feed.loops_file.stopped', { n: done, total: add.length, name: loopTitle(failed.config, t, locale.value), error: t(loopErrorKey(cause)) }])
+}
+
 function toggle(l: TopicLoop) {
   void run(() => api.editTopicLoop(props.taskId, l.loop_id, { state: l.state === 'paused' ? 'on' : 'paused' }))
 }
@@ -505,6 +566,7 @@ function onFrame(f: unknown) {
 watch(() => [props.open, props.taskId], ([open]) => {
   confirmLoop.value = null
   runsLoop.value = null
+  entries.value = null
   if (open) void load()
 })
 onMounted(() => { if (props.open) void load() })
@@ -596,7 +658,7 @@ onUnmounted(() => offFrame())
 .topic-loops__prompt { margin: 2px 0 0; overflow-wrap: anywhere; }
 .topic-loops__meta { margin: 4px 0; font-size: var(--omnibox-fs); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 /* R7 a-099 N2: a locked or busy row's icon buttons look disabled */
-.topic-loops__row-actions .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.topic-loops__row-actions .icon-btn:disabled, .topic-loops__actions .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .topic-loops__row-actions, .topic-loops__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 /* spec 182 "On a phone" (SPL-7622): below 600 px UiDialog is a full-screen
    sheet; here every tap target is 44 px, the triggers are one column, nothing
@@ -617,7 +679,7 @@ onUnmounted(() => offFrame())
   .topic-loops__grip { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   .topic-loops__row { padding-inline-end: 8px; }
   .topic-loops__row-actions { gap: 4px; }
-  .topic-loops__row-actions .icon-btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
+  .topic-loops__row-actions .icon-btn, .topic-loops__actions .icon-btn { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   .topic-loops__actions {
     position: sticky;
     bottom: var(--kb-inset, 0px);

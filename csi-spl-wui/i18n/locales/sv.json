@@ -1193,6 +1193,21 @@
       "window_row_days": "endast vardagar ({tz})",
       "err_window": "Ange Från och Till som HH:MM, med Från före Till samma dag."
     },
+    "loops_file": {
+      "export": "Exportera slingor",
+      "import": "Importera slingor",
+      "to_add": "Slingor att lägga till: {n}",
+      "skipped": "Överhoppade: {n}",
+      "confirm": "Lägg till slingor",
+      "reason_field": "Kontrollera fältet ”{field}”.",
+      "reason_duplicate": "Den här slingan finns redan i listan eller tidigare i filen.",
+      "reason_max": "Gränsen på {max} slingor är nådd.",
+      "err_yaml": "Det här är inte en läsbar YAML-fil.",
+      "err_version": "Den här filen är inte en export av slingor med version {version}.",
+      "err_loops": "Det finns inga slingor i den här filen.",
+      "err_size": "Filen är större än {mb} MB.",
+      "stopped": "Stoppades efter {n} av {total} slingor, vid ”{name}”. {error}"
+    },
     "loop_delete": {
       "title": "Ta bort den här slingan?",
       "body": "Slingan slutar köras och tas bort från den här diskussionen.",

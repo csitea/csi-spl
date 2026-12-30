@@ -468,6 +468,12 @@ export const UI_ICON_PATHS = {
   // Maximize prompt (spec 182 v0.19, SPL-8580): two corner arrows pointing
   // out (lucide maximize-2), a loop's or a scheduled task's whole prompt.
   maximize: ["M15 3h6v6", "M9 21H3v-6", "m21 3-7 7", "m3 21 7-7"],
+  // Discussion loops (spec 182 section 13, SPL-9876): the menu entry's loop
+  // (refresh) with a plus in it = Add loop; a tray with an arrow down / up
+  // (lucide download, upload) = Export loops, Import loops.
+  "loop-add": ["M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5", "M12 8.5v7", "M8.5 12h7"],
+  download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"],
+  upload: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m17 8-5-5-5 5", "M12 3v12"],
 } as const
 
 export type UiIconName = keyof typeof UI_ICON_PATHS

@@ -1193,6 +1193,21 @@
       "window_row_days": "ainult tööpäeviti ({tz})",
       "err_window": "Sisesta algus- ja lõppaeg kujul TT:MM, nii et algus on samal päeval enne lõppu."
     },
+    "loops_file": {
+      "export": "Ekspordi tsüklid",
+      "import": "Impordi tsüklid",
+      "to_add": "Lisatavaid tsükleid: {n}",
+      "skipped": "Vahele jäetud: {n}",
+      "confirm": "Lisa tsüklid",
+      "reason_field": "Kontrolli välja „{field}“.",
+      "reason_duplicate": "See tsükkel on juba loendis või failis eespool.",
+      "reason_max": "{max} tsükli piir on täis.",
+      "err_yaml": "See ei ole loetav YAML-fail.",
+      "err_version": "See fail ei ole versiooni {version} tsüklite eksport.",
+      "err_loops": "Selles failis ei ole tsükleid.",
+      "err_size": "Fail on suurem kui {mb} MB.",
+      "stopped": "Peatus pärast {n} tsüklit {total} tsüklist, tsükli „{name}“ juures. {error}"
+    },
     "loop_delete": {
       "title": "Kas kustutada see tsükkel?",
       "body": "Tsükkel peatub ja eemaldatakse arutelust.",

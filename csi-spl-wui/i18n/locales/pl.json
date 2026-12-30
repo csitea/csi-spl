@@ -1193,6 +1193,21 @@
       "window_row_days": "tylko dni robocze ({tz})",
       "err_window": "Wpisz godziny Od i Do w formacie GG:MM, przy czym Od musi być przed Do tego samego dnia."
     },
+    "loops_file": {
+      "export": "Eksportuj pętle",
+      "import": "Importuj pętle",
+      "to_add": "Pętle do dodania: {n}",
+      "skipped": "Pominięto: {n}",
+      "confirm": "Dodaj pętle",
+      "reason_field": "Sprawdź pole „{field}”.",
+      "reason_duplicate": "Ta pętla jest już na liście lub wcześniej w pliku.",
+      "reason_max": "Osiągnięto limit pętli: {max}.",
+      "err_yaml": "To nie jest czytelny plik YAML.",
+      "err_version": "Ten plik nie jest eksportem pętli w wersji {version}.",
+      "err_loops": "W tym pliku nie ma pętli.",
+      "err_size": "Plik jest większy niż {mb} MB.",
+      "stopped": "Zatrzymano po dodaniu {n} z {total} pętli, przy „{name}”. {error}"
+    },
     "loop_delete": {
       "title": "Usunąć tę pętlę?",
       "body": "Pętla przestaje działać i zostaje usunięta z tej dyskusji.",

@@ -1193,6 +1193,21 @@
       "window_row_days": "alleen werkdagen ({tz})",
       "err_window": "Vul Van en Tot in als UU:MM, met Van vóór Tot op dezelfde dag."
     },
+    "loops_file": {
+      "export": "Lussen exporteren",
+      "import": "Lussen importeren",
+      "to_add": "Toe te voegen lussen: {n}",
+      "skipped": "Overgeslagen: {n}",
+      "confirm": "Lussen toevoegen",
+      "reason_field": "Controleer het veld ‘{field}’.",
+      "reason_duplicate": "Deze lus staat al in de lijst of eerder in het bestand.",
+      "reason_max": "De limiet van {max} lussen is bereikt.",
+      "err_yaml": "Dit is geen leesbaar YAML-bestand.",
+      "err_version": "Dit bestand is geen export van lussen met versie {version}.",
+      "err_loops": "Er staan geen lussen in dit bestand.",
+      "err_size": "Het bestand is groter dan {mb} MB.",
+      "stopped": "Gestopt na {n} van de {total} lussen, bij ‘{name}’. {error}"
+    },
     "loop_delete": {
       "title": "Verwijder deze lus?",
       "body": "De lus stopt met draaien en wordt uit deze discussie verwijderd.",

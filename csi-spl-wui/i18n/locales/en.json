@@ -1193,6 +1193,21 @@
       "window_row_days": "working days only ({tz})",
       "err_window": "Enter From and To as HH:MM, with From before To on the same day."
     },
+    "loops_file": {
+      "export": "Export loops",
+      "import": "Import loops",
+      "to_add": "Loops to add: {n}",
+      "skipped": "Skipped: {n}",
+      "confirm": "Add loops",
+      "reason_field": "Check the field “{field}”.",
+      "reason_duplicate": "This loop is already in the list or earlier in the file.",
+      "reason_max": "The limit of {max} loops is reached.",
+      "err_yaml": "This is not a readable YAML file.",
+      "err_version": "This file is not a loops export of version {version}.",
+      "err_loops": "There are no loops in this file.",
+      "err_size": "The file is larger than {mb} MB.",
+      "stopped": "Stopped after {n} of {total} loops, at “{name}”. {error}"
+    },
     "loop_delete": {
       "title": "Delete this loop?",
       "body": "The loop stops running and is removed from this discussion.",

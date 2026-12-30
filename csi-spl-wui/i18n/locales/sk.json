@@ -1193,6 +1193,21 @@
       "window_row_days": "iba pracovné dni ({tz})",
       "err_window": "Zadajte čas Od a Do vo formáte HH:MM, pričom Od musí byť pred Do v ten istý deň."
     },
+    "loops_file": {
+      "export": "Exportovať slučky",
+      "import": "Importovať slučky",
+      "to_add": "Slučky na pridanie: {n}",
+      "skipped": "Preskočené: {n}",
+      "confirm": "Pridať slučky",
+      "reason_field": "Skontrolujte pole „{field}“.",
+      "reason_duplicate": "Táto slučka sa už nachádza v zozname alebo vyššie v súbore.",
+      "reason_max": "Dosiahol sa limit počtu slučiek: {max}.",
+      "err_yaml": "Toto nie je čitateľný súbor YAML.",
+      "err_version": "Tento súbor nie je export slučiek verzie {version}.",
+      "err_loops": "V tomto súbore nie sú žiadne slučky.",
+      "err_size": "Súbor je väčší ako {mb} MB.",
+      "stopped": "Zastavené po {n} z {total} slučiek, pri „{name}“. {error}"
+    },
     "loop_delete": {
       "title": "Odstrániť túto slučku?",
       "body": "Slučka sa zastaví a je odstránená z tejto diskusie.",

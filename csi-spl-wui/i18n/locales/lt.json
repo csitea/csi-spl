@@ -1193,6 +1193,21 @@
       "window_row_days": "tik darbo dienomis ({tz})",
       "err_window": "Įveskite pradžios ir pabaigos laiką VV:MM formatu; pradžia turi būti prieš pabaigą tą pačią dieną."
     },
+    "loops_file": {
+      "export": "Eksportuoti ciklus",
+      "import": "Importuoti ciklus",
+      "to_add": "Pridedamų ciklų: {n}",
+      "skipped": "Praleista: {n}",
+      "confirm": "Pridėti ciklus",
+      "reason_field": "Patikrinkite lauką „{field}“.",
+      "reason_duplicate": "Šis ciklas jau yra sąraše arba anksčiau faile.",
+      "reason_max": "Pasiekta {max} ciklų riba.",
+      "err_yaml": "Tai nėra skaitomas YAML failas.",
+      "err_version": "Šis failas nėra {version} versijos ciklų eksportas.",
+      "err_loops": "Šiame faile nėra ciklų.",
+      "err_size": "Failas didesnis nei {mb} MB.",
+      "stopped": "Sustota pridėjus {n} iš {total} ciklų, ties „{name}“. {error}"
+    },
     "loop_delete": {
       "title": "Ištrinti šį ciklą?",
       "body": "Ciklas nustoja veikti ir yra pašalinamas iš šios diskusijos.",

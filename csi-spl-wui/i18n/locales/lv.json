@@ -1193,6 +1193,21 @@
       "window_row_days": "tikai darba dienās ({tz})",
       "err_window": "Ievadiet sākuma un beigu laiku formātā SS:MM; sākumam jābūt pirms beigām tajā pašā dienā."
     },
+    "loops_file": {
+      "export": "Eksportēt ciklus",
+      "import": "Importēt ciklus",
+      "to_add": "Pievienojamie cikli: {n}",
+      "skipped": "Izlaisti: {n}",
+      "confirm": "Pievienot ciklus",
+      "reason_field": "Pārbaudiet lauku “{field}”.",
+      "reason_duplicate": "Šis cikls jau ir sarakstā vai agrāk failā.",
+      "reason_max": "Sasniegts {max} ciklu ierobežojums.",
+      "err_yaml": "Šis nav lasāms YAML fails.",
+      "err_version": "Šis fails nav {version}. versijas ciklu eksports.",
+      "err_loops": "Šajā failā nav ciklu.",
+      "err_size": "Fails ir lielāks par {mb} MB.",
+      "stopped": "Apturēts pēc {n} no {total} cikliem, pie “{name}”. {error}"
+    },
     "loop_delete": {
       "title": "Vai dzēst šo ciklu?",
       "body": "Cikls pārstāj darboties un tiek noņemts no šīs diskusijas.",

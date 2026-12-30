@@ -1193,6 +1193,21 @@
       "window_row_days": "vain arkipäivisin ({tz})",
       "err_window": "Anna alku- ja loppuaika muodossa HH:MM, alkuaika ennen loppuaikaa samana päivänä."
     },
+    "loops_file": {
+      "export": "Vie silmukat",
+      "import": "Tuo silmukat",
+      "to_add": "Lisättäviä silmukoita: {n}",
+      "skipped": "Ohitettu: {n}",
+      "confirm": "Lisää silmukat",
+      "reason_field": "Tarkista kenttä ”{field}”.",
+      "reason_duplicate": "Tämä silmukka on jo luettelossa tai aiemmin tiedostossa.",
+      "reason_max": "{max} silmukan raja on täynnä.",
+      "err_yaml": "Tämä ei ole luettava YAML-tiedosto.",
+      "err_version": "Tämä tiedosto ei ole version {version} silmukkavienti.",
+      "err_loops": "Tässä tiedostossa ei ole silmukoita.",
+      "err_size": "Tiedosto on suurempi kuin {mb} Mt.",
+      "stopped": "Pysähtyi, kun {n}/{total} silmukkaa oli lisätty, kohdassa ”{name}”. {error}"
+    },
     "loop_delete": {
       "title": "Poistetaanko tämä silmukka?",
       "body": "Silmukka pysähtyy ja poistetaan tästä keskustelusta.",

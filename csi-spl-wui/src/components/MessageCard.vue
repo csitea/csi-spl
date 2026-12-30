@@ -580,6 +580,7 @@
       v-if="loopsOpen"
       v-model:open="loopsOpen"
       :task-id="String(msg.task_id || '')"
+      :channel="String(msg.channel || '')"
     />
     <!-- SPL-7064: Close / Discard's confirm, while this card asks it -->
     <LazyTopicCloseConfirm v-if="closeAsk?.where === cardFree.where" />

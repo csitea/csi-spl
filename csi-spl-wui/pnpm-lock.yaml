@@ -41,6 +41,9 @@ importers:
       highlight.js:
         specifier: ~11.12.0
         version: 11.12.0
+      js-yaml:
+        specifier: 4.3.2
+        version: 4.3.2
       markdown-it:
         specifier: ^15.0.3
         version: 15.0.3

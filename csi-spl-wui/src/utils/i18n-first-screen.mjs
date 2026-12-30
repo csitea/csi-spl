@@ -124,6 +124,11 @@ export const ON_DEMAND_COMPONENTS = {
   // ci_home_gzip_kb (0 B on the first screen)
   "components/TopicLoopsDialog.vue": "idle",
   "components/TopicLoopRuns.vue": "idle",
+  // spec 182 section 13 (SPL-9876): the loops file's export, import and
+  // preview, all inside the loops dialog (gated above)
+  "components/LoopsFileButtons.vue": "idle",
+  "components/LoopsImportPreview.vue": "idle",
+  "utils/loops-yaml.mjs": "idle",
   // spec 182 v0.19 (SPL-8580): the formatted prompt and its maximize overlay,
   // shown only inside the loops and the scheduled tasks dialogs (both gated
   // above), so their words stay off ci_home_gzip_kb

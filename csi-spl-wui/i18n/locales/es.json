@@ -1193,6 +1193,21 @@
       "window_row_days": "solo días laborables ({tz})",
       "err_window": "Introduce Desde y Hasta como HH:MM, con Desde antes que Hasta en el mismo día."
     },
+    "loops_file": {
+      "export": "Exportar bucles",
+      "import": "Importar bucles",
+      "to_add": "Bucles por añadir: {n}",
+      "skipped": "Omitidos: {n}",
+      "confirm": "Añadir bucles",
+      "reason_field": "Revisa el campo «{field}».",
+      "reason_duplicate": "Este bucle ya está en la lista o en una parte anterior del archivo.",
+      "reason_max": "Se alcanzó el límite de {max} bucles.",
+      "err_yaml": "Este no es un archivo YAML legible.",
+      "err_version": "Este archivo no es una exportación de bucles de la versión {version}.",
+      "err_loops": "No hay bucles en este archivo.",
+      "err_size": "El archivo supera los {mb} MB.",
+      "stopped": "Se detuvo tras {n} de {total} bucles, en «{name}». {error}"
+    },
     "loop_delete": {
       "title": "¿Eliminar este bucle?",
       "body": "El bucle deja de ejecutarse y se elimina de esta discusión.",

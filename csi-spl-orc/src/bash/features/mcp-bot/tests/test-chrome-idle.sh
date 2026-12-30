@@ -161,7 +161,11 @@ FAKE_SERVER_IN="$T_TMP/server-in-t5b" MCP_BOT_CHROME_IDLE_POLL_SEC=30 \
   MCP_BOT_AGENT_ID=t5b bash "$W" <"$T_TMP/in-b" >/dev/null 2>"$T_TMP/err-t5b" 7>&- 8>&- &
 B=$!; T_PIDS="$T_PIDS $B"
 b_dog() { pgrep -P "$B" -fx -- "bash $W"; }
-b_has_dog() { b_dog >/dev/null; }
+# as in start(): before its relay (the 2nd beside t5a's) and its server run, a
+# `bash $W` child of t5b can be a short copy it forks, not the watchdog
+b_has_dog() {
+  [ "$(relays)" = 2 ] && [ -e "$T_TMP/server-in-t5b" ] && b_dog >/dev/null
+}
 check "wrapper t5b has its watchdog" wait_event 20 b_has_dog
 BDOG=$(b_dog); T_PIDS="$T_PIDS $BDOG"
 kill -KILL "$B"; wait "$B" 2>/dev/null

@@ -228,6 +228,16 @@ var pvSteps = []pvStep{
 	{"DELETE /v1/workspace/doctree/{doc}/items/{item}", false, func(w *pvWalk) {
 		mustCall(w.t, w.e, w.tid, http.MethodDelete, fmt.Sprintf("%s/%s/items/%s?rev=%d", docTreeAPI, w.doc, w.b, w.docRev()), w.as, nil, 200)
 	}},
+	{"POST /v1/workspace/doctree/{doc}/translations", false, func(w *pvWalk) { // spec 202 L2: the database only
+		trSQL(w.t, w.e, w.tid, `UPDATE tenants SET doc_locales = '{fi}' WHERE tenant_id = $1`, w.tid)
+		mustCall(w.t, w.e, w.tid, http.MethodPost, docTreeAPI+"/"+w.doc+"/translations", w.as, map[string]any{"lang": "fi"}, 201)
+	}},
+	{"PATCH /v1/workspace/doctree/{doc}/translations/{lang}", false, func(w *pvWalk) {
+		mustCall(w.t, w.e, w.tid, http.MethodPatch, docTreeAPI+"/"+w.doc+"/translations/fi", w.as, map[string]any{"confirm": true}, 200)
+	}},
+	{"DELETE /v1/workspace/doctree/{doc}/translations/{lang}", false, func(w *pvWalk) {
+		mustCall(w.t, w.e, w.tid, http.MethodDelete, docTreeAPI+"/"+w.doc+"/translations/fi", w.as, nil, 200)
+	}},
 	{"DELETE /v1/workspace/doctree/{doc}", false, func(w *pvWalk) {
 		mustCall(w.t, w.e, w.tid, http.MethodDelete, fmt.Sprintf("%s/%s?rev=%d", docTreeAPI, w.doc, w.docRev()), w.as, nil, 200)
 	}},

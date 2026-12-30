@@ -30873,6 +30873,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "show the titles in this language where a translation the caller may see exists (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -31062,6 +31071,15 @@
             "description": "the folder node id (none = the workspace's root)",
             "in": "query",
             "name": "parent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "show the titles in this language where a translation the caller may see exists (spec 202)",
+            "in": "query",
+            "name": "locale",
             "required": false,
             "schema": {
               "type": "string"
@@ -31282,11 +31300,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "serve the translation in this language where the caller may see one, else the source document (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "OK (body schema to be filled from the contract, spec 104 T004)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -31380,6 +31410,15 @@
                 "workspace",
                 "repo"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "serve the translation in this language where the caller may see one, else the source document (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }
@@ -31503,11 +31542,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "serve the translation in this language where the caller may see one, else the source document (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "OK (body schema to be filled from the contract, spec 104 T004)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -31613,6 +31664,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "serve the translation in this language where the caller may see one, else the source document (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -31711,11 +31771,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "serve the translation in this language where the caller may see one, else the source document (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "OK (body schema to be filled from the contract, spec 104 T004)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -32235,11 +32307,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "serve the translation in this language where the caller may see one, else the source document (spec 202)",
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "OK (body schema to be filled from the contract, spec 104 T004)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -32543,6 +32627,460 @@
           }
         },
         "summary": "Link the document to its discussion topic",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/doctree/{doc}/translations": {
+      "get": {
+        "operationId": "getWorkspaceDoctreeTranslations",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the source document id (a translation's id stands for its source)",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The source's language and its translations: every one for an editor, the published ones in a turned-on language for a reader. Contract: csi-spl-doc/specs/202-qto-docs-multilang/spec.md §4.2.",
+                  "properties": {
+                    "lang": {
+                      "type": "string"
+                    },
+                    "source_doc_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "translations": {
+                      "items": {
+                        "properties": {
+                          "confirmed": {
+                            "type": "boolean"
+                          },
+                          "doc_id": {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          "lang": {
+                            "type": "string"
+                          },
+                          "machine": {
+                            "description": "a machine wrote it and no person confirmed it yet",
+                            "type": "boolean"
+                          },
+                          "made_by": {
+                            "enum": [
+                              "gct",
+                              "agent",
+                              "human"
+                            ],
+                            "type": "string"
+                          },
+                          "on": {
+                            "description": "its language is turned on for the workspace",
+                            "type": "boolean"
+                          },
+                          "stale": {
+                            "description": "the source changed after it was made",
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "enum": [
+                              "draft",
+                              "published"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "confirmed",
+                          "doc_id",
+                          "lang",
+                          "machine",
+                          "made_by",
+                          "on",
+                          "stale",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "lang",
+                    "source_doc_id",
+                    "translations"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "The document's translations the caller may see",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "post": {
+        "operationId": "postWorkspaceDoctreeTranslation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the source document id (a translation's id stands for its source)",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "made_by defaults to the caller's kind; human is a signed-in member's only. Contract: csi-spl-doc/specs/202-qto-docs-multilang/spec.md §4.2.",
+                "properties": {
+                  "lang": {
+                    "type": "string"
+                  },
+                  "made_by": {
+                    "enum": [
+                      "gct",
+                      "agent",
+                      "human"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lang"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The new draft. Contract: csi-spl-doc/specs/202-qto-docs-multilang/spec.md §4.2.",
+                  "properties": {
+                    "confirmed": {
+                      "type": "boolean"
+                    },
+                    "doc_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "lang": {
+                      "type": "string"
+                    },
+                    "machine": {
+                      "description": "a machine wrote it and no person confirmed it yet",
+                      "type": "boolean"
+                    },
+                    "made_by": {
+                      "enum": [
+                        "gct",
+                        "agent",
+                        "human"
+                      ],
+                      "type": "string"
+                    },
+                    "on": {
+                      "description": "its language is turned on for the workspace",
+                      "type": "boolean"
+                    },
+                    "stale": {
+                      "description": "the source changed after it was made",
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "enum": [
+                        "draft",
+                        "published"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "confirmed",
+                    "doc_id",
+                    "lang",
+                    "machine",
+                    "made_by",
+                    "on",
+                    "stale",
+                    "state"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "translation_exists"
+          }
+        },
+        "summary": "Create a draft translation: the source's structure with empty text",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/doctree/{doc}/translations/{lang}": {
+      "delete": {
+        "operationId": "deleteWorkspaceDoctreeTranslation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the source document id (a translation's id stands for its source)",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the translation's language, one of the hub's 19 codes",
+            "in": "path",
+            "name": "lang",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "What was deleted. Contract: csi-spl-doc/specs/202-qto-docs-multilang/spec.md §4.2.",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    },
+                    "lang": {
+                      "type": "string"
+                    },
+                    "source_doc_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deleted",
+                    "lang",
+                    "source_doc_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Delete a translation and its document",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "patch": {
+        "operationId": "patchWorkspaceDoctreeTranslation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "description": "the source document id (a translation's id stands for its source)",
+            "in": "path",
+            "name": "doc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the translation's language, one of the hub's 19 codes",
+            "in": "path",
+            "name": "lang",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Exactly one of: state; check_run, check_rev and check_item_rev together; confirm (true: a signed-in member only, else 403 confirm_needs_human; false clears it). Contract: csi-spl-doc/specs/202-qto-docs-multilang/spec.md §4.2.",
+                "properties": {
+                  "check_item_rev": {
+                    "type": "integer"
+                  },
+                  "check_rev": {
+                    "type": "integer"
+                  },
+                  "check_run": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  },
+                  "state": {
+                    "enum": [
+                      "draft",
+                      "published"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The translation after the write. Contract: csi-spl-doc/specs/202-qto-docs-multilang/spec.md §4.2.",
+                  "properties": {
+                    "confirmed": {
+                      "type": "boolean"
+                    },
+                    "doc_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "lang": {
+                      "type": "string"
+                    },
+                    "machine": {
+                      "description": "a machine wrote it and no person confirmed it yet",
+                      "type": "boolean"
+                    },
+                    "made_by": {
+                      "enum": [
+                        "gct",
+                        "agent",
+                        "human"
+                      ],
+                      "type": "string"
+                    },
+                    "on": {
+                      "description": "its language is turned on for the workspace",
+                      "type": "boolean"
+                    },
+                    "stale": {
+                      "description": "the source changed after it was made",
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "enum": [
+                        "draft",
+                        "published"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "confirmed",
+                    "doc_id",
+                    "lang",
+                    "machine",
+                    "made_by",
+                    "on",
+                    "stale",
+                    "state"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "check_stale: publish without a passed check of the text as it is now"
+          }
+        },
+        "summary": "Publish, unpublish, record a check of, or confirm a translation",
         "tags": [
           "workspace"
         ]

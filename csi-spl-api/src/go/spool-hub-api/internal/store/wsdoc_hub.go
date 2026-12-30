@@ -47,12 +47,15 @@ type DocHit struct {
 // id or NULL, $3 = the limit, $4 = the tenant, $5 = namespace ids or NULL (RLS also lets every tenant
 // read the system tenant's docs, rdb 0191, and spec 114's share_read will
 // admit docs shared with it: a workspace lists only its own, by this filter).
+// A list holds no translation, only its source (spec 202 section 3.1 rule 4);
+// a read by id does: the hub checked the source first (wsdoc_translation.go).
 const wsDocHeadSQL = `SELECT d.id::text, d.title, d.description, d.rev, coalesce(r.attrs->>'topic_id', ''), d.updated_at,
 		(SELECT count(*) FROM workspace_doc_item i WHERE i.doc_id = d.id), r.id::text, r.rev, r.attrs,
 		coalesce(d.restricted_to_human, ''), d.tenant_id, d.namespace_id::text
 	FROM workspace_doc d JOIN workspace_doc_item r ON r.doc_id = d.id AND r.parent_id IS NULL
 	WHERE d.tenant_id = $4 AND ($1::uuid IS NULL OR d.id = $1) AND ($2::text IS NULL OR r.attrs->>'topic_id' = $2)
 	  AND ($5::uuid[] IS NULL OR d.namespace_id = ANY($5))
+	  AND ($1::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM workspace_doc_translation t WHERE t.doc_id = d.id))
 	ORDER BY d.updated_at DESC, d.id LIMIT $3`
 
 func (s *Postgres) docHeads(ctx context.Context, tenant string, doc, topic any, limit int, ns []string) ([]DocHead, error) {
@@ -110,6 +113,8 @@ func (s *Postgres) DocHeadOf(ctx context.Context, tenant, doc string) (DocHead, 
 // Another tenant's items never match by its i.tenant_id filter, not by RLS
 // alone: RLS admits the system tenant's items (rdb 0191) and, with spec 114,
 // items of documents shared with this one, which are searched separately.
+// A search over every document leaves the translations out (spec 202 section
+// 3.1 rule 4): a draft is never a hit.
 func (s *Postgres) DocSearch(ctx context.Context, tenant, doc, q string, limit int) ([]DocHit, error) {
 	var d any
 	if doc != "" {
@@ -125,11 +130,101 @@ func (s *Postgres) DocSearch(ctx context.Context, tenant, doc, q string, limit i
 		FROM workspace_doc_item i, q
 		WHERE i.tenant_id = $4 AND ($1::uuid IS NULL OR i.doc_id = $1) AND i.parent_id IS NOT NULL
 			AND ` + tsv + ` @@ q.q
+			AND ($1::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM workspace_doc_translation t WHERE t.doc_id = i.doc_id))
 		ORDER BY 4 DESC, 1, 2 LIMIT $3`, args: []any{d, q, limit, tenant},
 		each: func(r pgx.Rows) error {
 			var h DocHit
 			err := r.Scan(&h.DocID, &h.ItemID, &h.Title, &h.Rank, &h.TenantID)
 			out = append(out, h)
+			return err
+		}})
+	return out, err
+}
+
+// DocTranslationRow is a translation with what the hub shows beside its row
+// (spec 202 section 4.2).
+type DocTranslationRow struct {
+	DocTranslation
+	Title string // the translation document's own title
+	On    bool   // its language is turned on for the workspace
+	Stale bool   // the source moved past the revs it was made from (section 6.3)
+}
+
+// DocLangs is a source document's language side.
+type DocLangs struct {
+	Source   string
+	Lang     string // workspace_doc.lang, else the workspace's, else the hub default
+	Readable bool   // the subjects may read the source: docReadableSQL
+	Rows     []DocTranslationRow
+}
+
+// docReadableSQL: the subjects ($3, 'user:<id>', 'agent:<id>', 'role:<name>',
+// 'workspace:*') may read document d. No deny of the doc ACL on its node or a
+// folder above it (rdb 0192), and every readers allowlist of its namespace
+// and the namespaces above names one of them (spec 137, Q2 = A). NULL
+// subjects pass no allowlist. restricted_to_human is not here: RLS hides that
+// document (rdb 0256).
+const docReadableSQL = `(coalesce((SELECT workspace_doc_acl_effect(d.tenant_id, n.id, $3::text[], 'read')
+		FROM workspace_doc_node n WHERE n.tenant_id = d.tenant_id AND n.doc_id = d.id), '') <> 'deny'
+	AND NOT EXISTS (WITH RECURSIVE up AS (
+			SELECT ns.parent_id, ns.rules FROM workspace_doc_namespace ns WHERE ns.tenant_id = d.tenant_id AND ns.id = d.namespace_id
+			UNION ALL
+			SELECT ns.parent_id, ns.rules FROM workspace_doc_namespace ns JOIN up ON ns.id = up.parent_id WHERE ns.tenant_id = d.tenant_id)
+		SELECT 1 FROM up WHERE up.rules->'readers'->>'mode' = 'allowlist'
+			AND NOT coalesce(up.rules->'readers'->'subjects' ?| $3::text[], false)))`
+
+const docTranslationRowsSQL = `SELECT x.source_doc_id::text, x.lang, x.doc_id::text, x.source_rev, x.source_item_rev, x.made_by, x.state,
+		x.check_run, x.check_rev, x.check_item_rev, x.confirmed_by, x.confirmed_at, x.created_at, x.updated_at,
+		tr.title, x.lang = ANY(t.doc_locales),
+		d.rev > x.source_rev OR (SELECT coalesce(max(i.rev), 0) FROM workspace_doc_item i WHERE i.doc_id = d.id) > x.source_item_rev
+	FROM workspace_doc_translation x JOIN workspace_doc d ON d.id = x.source_doc_id
+		JOIN workspace_doc tr ON tr.id = x.doc_id JOIN tenants t ON t.tenant_id = x.tenant_id
+	WHERE x.tenant_id = $1 `
+
+func scanDocTranslationRow(r pgx.Rows) (DocTranslationRow, error) {
+	var t DocTranslationRow
+	err := r.Scan(&t.SourceDocID, &t.Lang, &t.DocID, &t.SourceRev, &t.SourceItemRev, &t.MadeBy, &t.State,
+		&t.CheckRun, &t.CheckRev, &t.CheckItemRev, &t.ConfirmedBy, &t.ConfirmedAt, &t.CreatedAt, &t.UpdatedAt,
+		&t.Title, &t.On, &t.Stale)
+	return t, err
+}
+
+// DocLangsOf is source's language, whether subjects may read it, and its
+// translations in every state, by language; def is the hub's default locale.
+// ErrDocNotFound when source is gone, another tenant's or locked to another
+// human.
+func (s *Postgres) DocLangsOf(ctx context.Context, tenant, source, def string, subjects []string) (DocLangs, error) {
+	if !isUUID(source) {
+		return DocLangs{}, ErrDocNotFound
+	}
+	out := DocLangs{}
+	err := s.queryTenantBatch(ctx, tenant,
+		tenantRead{sql: `SELECT d.id::text, coalesce(d.lang, t.default_locale, $4), ` + docReadableSQL + `
+			FROM workspace_doc d JOIN tenants t ON t.tenant_id = d.tenant_id WHERE d.tenant_id = $1 AND d.id = $2`,
+			args: []any{tenant, source, subjects, def},
+			each: func(r pgx.Rows) error { return r.Scan(&out.Source, &out.Lang, &out.Readable) }},
+		tenantRead{sql: docTranslationRowsSQL + `AND x.source_doc_id = $2 ORDER BY x.lang`, args: []any{tenant, source},
+			each: func(r pgx.Rows) error {
+				t, err := scanDocTranslationRow(r)
+				out.Rows = append(out.Rows, t)
+				return err
+			}})
+	if err == nil && out.Source == "" {
+		err = ErrDocNotFound
+	}
+	return out, err
+}
+
+// DocTranslationsIn is the lang translations of those of sources that
+// subjects may read, by source id: the titles of a list read in lang.
+func (s *Postgres) DocTranslationsIn(ctx context.Context, tenant, lang string, sources, subjects []string) (map[string]DocTranslationRow, error) {
+	out := map[string]DocTranslationRow{}
+	err := s.queryTenantBatch(ctx, tenant, tenantRead{
+		sql:  docTranslationRowsSQL + `AND x.lang = $2 AND x.source_doc_id = ANY($4::uuid[]) AND ` + docReadableSQL,
+		args: []any{tenant, lang, subjects, sources},
+		each: func(r pgx.Rows) error {
+			t, err := scanDocTranslationRow(r)
+			out[t.SourceDocID] = t
 			return err
 		}})
 	return out, err

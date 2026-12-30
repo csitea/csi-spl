@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -44,8 +45,19 @@ func (s *Server) handleDocTreeNodes(w http.ResponseWriter, r *http.Request) {
 		docTreeFail(w, err)
 		return
 	}
+	var srcs []string
+	for _, n := range nodes {
+		if n.DocID != "" {
+			srcs = append(srcs, n.DocID)
+		}
+	}
+	titles, ok := s.docTranslationTitles(w, r, c, srcs)
+	if !ok {
+		return
+	}
 	out := make([]docTreeNode, 0, len(nodes))
 	for _, n := range nodes {
+		n.Title = cmp.Or(titles[n.DocID], n.Title)
 		out = append(out, docTreeNode{ID: n.ID, Kind: n.Kind, Name: n.Name, Title: n.Title,
 			Description: n.Description, Doc: n.DocID, ChildCount: n.Children, Restricted: n.Restricted})
 	}

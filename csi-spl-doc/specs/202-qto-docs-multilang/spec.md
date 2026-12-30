@@ -303,12 +303,14 @@ the UI language never disagree.
   its structural ops and edits are the spec 113 section 3.3 ops unchanged.
 - New:
   - `GET /v1/workspace/doctree/{doc}/translations`: the list above.
-  - `POST /v1/workspace/doctree/{doc}/translations/{lang}` `{made_by}`:
+  - `POST /v1/workspace/doctree/{doc}/translations` `{lang, made_by}` (the
+    language is in the body: a `POST .../{doc}/translations/{lang}` overlaps
+    `POST .../nodes/{node}/move`, which Go's ServeMux refuses to register):
     creates the translation, a copy of the source's structure with
     `attrs.translation_of` set and empty text, `state = draft`. The text is
     then written as for any document: by `do_spl_doctree_translate` (the
     machine draft of section 6.1, `made_by = gct`) or by a person.
-  - `PATCH` of the same, one of: `{state}` (publish or unpublish, section
+  - `PATCH /v1/workspace/doctree/{doc}/translations/{lang}`, one of: `{state}` (publish or unpublish, section
     6.2), `{check_run, check_rev, check_item_rev}` (recorded by the check,
     section 6.2), `{confirm: true}` (section 6.2).
   - `DELETE` of the same.
@@ -566,3 +568,25 @@ Q1 and Q2 are 9014384f's two questions, verbatim, with the keys it used.
   row, so deleting the source deletes its translations; `human_lock` on the
   source (0256); the copy leaves out the root's operational attrs. Red
   controls in `workspace_doc_translation_test.go`.
+- Row L2 built (2026-12-30, c-623, SPL-7156): `internal/hub/wsdoc_translation.go`
+  and the reads of `wsdoc_tree.go`, `wsdoc_nodes.go`, `wsdoc_media.go` and
+  `wsdoc_assets.go`. What a later row needs to know:
+  - The create is `POST .../{doc}/translations` with `lang` in the body
+    (section 4.2, changed above); row C1's `translation-add` sends that.
+  - `docTreeCaller` checks the source for every route with a `{doc}`, so a
+    translation's own id is `404` where its source is not readable, and for a
+    reader while it is a draft or its language is off. The doc ACL (0192) and
+    the namespace readers (spec 137) are checked for translations only: no
+    route checks them for the source document itself yet (spec 137 NS-2).
+  - The write right is the source's too: the translation of a `/prompts/sys`
+    document is written by the workspace's admins only (spec 200 section 6.3).
+  - Locking or unlocking the source does the same to its translations; a lock
+    on a translation itself is `422 refused`.
+  - Beside the list, the folder tree, the doctree search over all documents
+    and the prompt lookup by title leave translations out. The global search
+    (`search_docs_postgres.go`) does not yet: until row L3 lands it can return
+    a draft, once a workspace has turned a language on.
+  - `made_by: human` is a signed-in member's only (`403 confirm_needs_human`);
+    left out, it is the caller's kind. `{confirm: false}` clears a confirm:
+    row T1 sends it after a machine pass changed the text.
+  - An image or asset the translation does not hold is served from its source.

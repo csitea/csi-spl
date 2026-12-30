@@ -34,11 +34,14 @@ var (
 	_ StatusPromptStore = (*Memory)(nil)
 )
 
+// A translation starts with its source's title (spec 202): it is left out, or
+// the title would name two documents.
 const wsDocPromptHeadSQL = `SELECT d.id::text, d.title, d.description, d.rev, coalesce(r.attrs->>'topic_id', ''), d.updated_at,
 		(SELECT count(*) FROM workspace_doc_item i WHERE i.doc_id = d.id), r.id::text, r.rev, r.attrs,
 		coalesce(d.restricted_to_human, ''), d.tenant_id, d.namespace_id::text
 	FROM workspace_doc d JOIN workspace_doc_item r ON r.doc_id = d.id AND r.parent_id IS NULL
 	WHERE d.tenant_id = $1 AND btrim(d.title) = $2
+	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_translation t WHERE t.doc_id = d.id)
 	ORDER BY d.updated_at DESC, d.id LIMIT 2`
 
 const wsDocOperatorPromptHeadSQL = `SELECT d.id::text, d.title, d.description, d.rev, coalesce(r.attrs->>'topic_id', ''), d.updated_at,
@@ -46,6 +49,7 @@ const wsDocOperatorPromptHeadSQL = `SELECT d.id::text, d.title, d.description, d
 		coalesce(d.restricted_to_human, ''), d.tenant_id, d.namespace_id::text
 	FROM workspace_doc d JOIN workspace_doc_item r ON r.doc_id = d.id AND r.parent_id IS NULL
 	WHERE d.tenant_id = $1 AND btrim(d.title) = $2 AND d.restricted_to_human IS NULL
+	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_translation t WHERE t.doc_id = d.id)
 	ORDER BY d.updated_at DESC, d.id LIMIT 2`
 
 func readPromptInTx(ctx context.Context, tx pgx.Tx, headSQL, tenant, title string) (DocHead, []DocItem, int, error) {

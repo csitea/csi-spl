@@ -30,6 +30,7 @@ import (
 //	DELETE /v1/workspace/doctree/folders/{folder} ?recursive=1: delete (409 folder_not_empty without it)
 //	GET    /v1/workspace/doctree/search           ?q= [&doc=]: items matching q (spec 100's words)
 //	GET    /v1/workspace/doctree/{doc}            one document's head: rev, items, root, topic
+//	GET    /v1/workspace/doctree/{doc}/translations         its languages; POST {lang} adds one, PATCH, DELETE .../{lang} (wsdoc_translation.go)
 //	PATCH  /v1/workspace/doctree/{doc}            rename {title, rev} ("" = "Untitled document")
 //	DELETE /v1/workspace/doctree/{doc}            ?rev= : delete the document, its items and rev log
 //	GET    /v1/workspace/doctree/{doc}/children   ?parent= (none = top level): the lazy unit
@@ -74,6 +75,10 @@ import (
 // (do_spl_doctree_import_md, spec 137 T030a), which runs as an agent or an
 // admin of the operator workspace; any other caller's write with fs=repo
 // answers 403 repo_docs_read_only. Any other fs value is 400 bad_query.
+//
+// Languages (spec 202 section 4.2, wsdoc_translation.go): ?locale= on a read
+// of one document serves its translation; on the list and the nodes it picks
+// the titles shown.
 
 // DocTreeMaxItems is the whole-document read limit (spec 113 section 2.1).
 const DocTreeMaxItems = 20000
@@ -150,7 +155,8 @@ func (s *Server) routeDocTree(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/workspace/media-signed/{tenant}/{key...}", s.handleDocMediaSigned)   // spec 190 B1, Dir stores only (DocMediaSignedPath)
 	mux.HandleFunc("PUT /v1/workspace/doctree/{doc}/assets/{path...}", s.handleDocTreeAssetPut)
 	mux.HandleFunc("GET /v1/workspace/doctree/{doc}/assets/{path...}", s.handleDocTreeAssetGet)
-	s.routeDocTags(mux) // spec 196 section 9: /v1/workspace/doctree/{doc}/tags (wsdoc_tags.go)
+	s.routeDocTranslations(mux) // spec 202 section 4.2 (wsdoc_translation.go)
+	s.routeDocTags(mux)         // spec 196 section 9: /v1/workspace/doctree/{doc}/tags (wsdoc_tags.go)
 	mux.HandleFunc("OPTIONS /v1/workspace/doctree", s.docTreePreflight)
 	mux.HandleFunc("OPTIONS /v1/workspace/doctree/{rest...}", s.docTreePreflight)
 }
@@ -168,9 +174,13 @@ func (s *Server) docTreePreflight(w http.ResponseWriter, r *http.Request) {
 // docTreeCall is one resolved caller: tenant, who (member or box id), the
 // store, and human: who when it is a signed-in member who is not an act-as
 // clone, the only caller a restricted document opens to (spec 125 B8,
-// wsdoc_lock.go), else "".
+// wsdoc_lock.go), else "". home is the caller's own workspace (tenant is the
+// system tenant with fs=repo); src is the source document when the route's
+// {doc} is a translation (wsdoc_translation.go), else "".
 type docTreeCall struct {
 	tenant string
+	home   string
+	src    string
 	who    string
 	human  string
 	agent  bool
@@ -197,6 +207,7 @@ func (s *Server) docTreeCaller(w http.ResponseWriter, r *http.Request, perm stri
 		writeErr(w, http.StatusNotFound, "workspace_doc_tree_off", "this hub's store has no workspace documents")
 		return docTreeCall{}, false
 	}
+	home := tenant
 	if fs == docTreeFSRepo {
 		if perm != rbac.DocsRead && !s.repoDocsWriter(r.Context(), tenant, who, agent) {
 			writeErr(w, http.StatusForbidden, "repo_docs_read_only",
@@ -206,7 +217,10 @@ func (s *Server) docTreeCaller(w http.ResponseWriter, r *http.Request, perm stri
 		}
 		tenant = store.SystemTenant
 	}
-	c := docTreeCall{tenant: tenant, who: who, human: human, agent: agent, st: st}
+	c := docTreeCall{tenant: tenant, home: home, who: who, human: human, agent: agent, st: st}
+	if !s.docTranslationGate(w, r, &c, perm, r.PathValue("doc")) {
+		return docTreeCall{}, false
+	}
 	if perm == rbac.DocsWrite && !s.promptDocsGuardPath(w, r, c) { // SPL-8920, wsdoc_prompt_guard.go
 		return docTreeCall{}, false
 	}
@@ -341,8 +355,17 @@ func (s *Server) handleDocTreeList(w http.ResponseWriter, r *http.Request) {
 		docTreeFail(w, err)
 		return
 	}
+	srcs := make([]string, 0, len(hs))
+	for _, h := range hs {
+		srcs = append(srcs, h.ID)
+	}
+	titles, ok := s.docTranslationTitles(w, r, c, srcs)
+	if !ok {
+		return
+	}
 	out := make([]docTreeHead, 0, len(hs))
 	for _, h := range hs {
+		h.Title = cmp.Or(titles[h.ID], h.Title)
 		out = append(out, docTreeHeadOf(h))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"docs": out})
@@ -449,7 +472,7 @@ func docTreeRevQuery(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func (s *Server) handleDocTreeHead(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
+	c, ok := s.docTreeReader(w, r)
 	if !ok {
 		return
 	}
@@ -459,8 +482,13 @@ func (s *Server) handleDocTreeHead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := docTreeHeadOf(h)
-	out.ReadOnly = s.promptDocsReadOnly(r.Context(), c, h.ID) // SPL-8920: the editor's read-only state
-	writeJSON(w, http.StatusOK, out)
+	out.ReadOnly = s.promptDocsReadOnly(r.Context(), c, cmp.Or(c.src, h.ID)) // SPL-8920: the editor's read-only state
+	lang, err := s.docHeadLangOf(r, c, h.ID)
+	if err != nil {
+		docTreeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, docTreeHeadFull{docTreeHead: out, docHeadLang: lang})
 }
 
 // handleDocTreeChildren is the lazy unit (spec 6): one node's children and
@@ -469,7 +497,7 @@ func (s *Server) handleDocTreeHead(w http.ResponseWriter, r *http.Request) {
 // outline is the store's number of the parent (spec 137 T012a: "" when it or
 // one above it is unnumbered), not its ord path.
 func (s *Server) handleDocTreeChildren(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
+	c, ok := s.docTreeReader(w, r)
 	if !ok {
 		return
 	}
@@ -531,7 +559,7 @@ func docTreeWhole(w http.ResponseWriter, r *http.Request, c docTreeCall, item st
 }
 
 func (s *Server) handleDocTreeSubtree(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
+	c, ok := s.docTreeReader(w, r)
 	if !ok {
 		return
 	}
@@ -852,7 +880,7 @@ func docTreeFacetOrder(a, b string) int {
 // the values the whole document holds for the pickers, ties kept in
 // document order. 413 above DocTreeMaxItems.
 func (s *Server) handleDocTreeGrid(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.docTreeCaller(w, r, rbac.DocsRead)
+	c, ok := s.docTreeReader(w, r)
 	if !ok {
 		return
 	}
@@ -904,6 +932,9 @@ func (s *Server) handleDocTreeSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(v.Get("q"))
 	if q == "" || utf8.RuneCountInString(q) > docTreeQueryMax {
 		writeErr(w, http.StatusBadRequest, "bad_query", "q is 1..200 characters")
+		return
+	}
+	if !s.docTranslationGate(w, r, &c, rbac.DocsRead, v.Get("doc")) {
 		return
 	}
 	hits, err := c.st.DocSearch(r.Context(), c.tenant, v.Get("doc"), q, docTreeHitsMax)

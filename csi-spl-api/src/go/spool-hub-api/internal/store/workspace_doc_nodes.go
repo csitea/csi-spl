@@ -260,7 +260,8 @@ func docFolderCreateTx(ctx context.Context, tx pgx.Tx, tenant string, f DocFolde
 // spec 137 namespace-toc Q3 = A, poll 09e51fe7, SPL-7489: a wiki page tree
 // keeps its interleaved sibling order); a document an older hub made without
 // a node goes last,
-// by title. A document node whose document the reader cannot see (rdb
+// by title; a translation, which has no node either, is not listed (spec 202
+// section 3.1 rule 1). A document node whose document the reader cannot see (rdb
 // 0256's human_lock: another human's restricted document) is not listed and
 // not counted: the node table has no such policy (its nested set needs every
 // row), so the join to workspace_doc, which has, decides. The last column
@@ -277,6 +278,7 @@ const docNodeSelect = `SELECT n.id::text, n.kind, n.name, n.title, n.description
 	FROM workspace_doc d
 	WHERE $3 AND d.tenant_id = $1 AND d.namespace_id = $5::uuid
 	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_node x WHERE x.doc_id = d.id)
+	  AND NOT EXISTS (SELECT 1 FROM workspace_doc_translation t WHERE t.doc_id = d.id)
 	ORDER BY 10 NULLS LAST, 2 DESC, 7, 6, 1
 	LIMIT $4`
 

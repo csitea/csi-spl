@@ -47,6 +47,9 @@ The folder tree (`GET .../doctree/nodes`) marks each listed node with
 app draws its lock sign without a head read per document. Another member's
 tree neither lists that document nor carries any node marked restricted.
 
+A document's translations (spec 202) are locked and unlocked with it; a lock
+on a translation itself gets `422 refused`.
+
 ## 3. Limits
 
 - A channel move or copy (spec 158) does not see a locked document, so it

@@ -49,31 +49,32 @@ var docTreeImageName = regexp.MustCompile(`^[0-9a-f]{64}\.(png|jpg|gif|webp)$`)
 func docTreeImageKey(doc, name string) string { return ".doctree/" + doc + "/" + name }
 
 // docTreeMedia resolves the caller, the doc (its tenant's, else 404) and
-// the workspace's docs store (doc id, tenant, store), or writes the refusal.
-func (s *Server) docTreeMedia(w http.ResponseWriter, r *http.Request, perm string) (string, string, blob.Store, bool) {
+// the workspace's docs store (doc id, caller, store), or writes the refusal.
+// A read takes ?locale= (docTreeLocale).
+func (s *Server) docTreeMedia(w http.ResponseWriter, r *http.Request, perm string) (string, docTreeCall, blob.Store, bool) {
 	c, ok := s.docTreeCaller(w, r, perm)
-	if !ok {
-		return "", "", nil, false
+	if !ok || (perm == rbac.DocsRead && !s.docTreeLocale(w, r, &c)) {
+		return "", c, nil, false
 	}
 	if s.o.WorkspaceDocs == nil {
 		writeErr(w, http.StatusNotFound, "workspace_docs_off", "this hub has no workspace docs store")
-		return "", "", nil, false
+		return "", c, nil, false
 	}
 	h, err := c.st.DocHeadOf(r.Context(), c.tenant, r.PathValue("doc"))
 	if err != nil {
 		docTreeFail(w, err)
-		return "", "", nil, false
+		return "", c, nil, false
 	}
 	st, err := s.o.WorkspaceDocs.Store(r.Context(), c.tenant)
 	if err != nil {
 		s.docsUnavailable(w, c.tenant, "open", err)
-		return "", "", nil, false
+		return "", c, nil, false
 	}
-	return h.ID, c.tenant, st, true
+	return h.ID, c, st, true
 }
 
 func (s *Server) handleDocTreeImagePut(w http.ResponseWriter, r *http.Request) {
-	doc, tenant, st, ok := s.docTreeMedia(w, r, rbac.DocsWrite)
+	doc, c, st, ok := s.docTreeMedia(w, r, rbac.DocsWrite)
 	if !ok {
 		return
 	}
@@ -96,7 +97,7 @@ func (s *Server) handleDocTreeImagePut(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256(data)
 	name := hex.EncodeToString(sum[:]) + "." + ext
 	if err := putDoc(context.WithoutCancel(r.Context()), st, docTreeImageKey(doc, name), data); err != nil {
-		s.docsUnavailable(w, tenant, "put image "+name, err)
+		s.docsUnavailable(w, c.tenant, "put image "+name, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "bytes": len(data),
@@ -105,7 +106,7 @@ func (s *Server) handleDocTreeImagePut(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDocTreeImageGet(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	doc, tenant, st, ok := s.docTreeMedia(w, r, rbac.DocsRead)
+	doc, c, st, ok := s.docTreeMedia(w, r, rbac.DocsRead)
 	if !ok {
 		return
 	}
@@ -115,12 +116,15 @@ func (s *Server) handleDocTreeImageGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rc, err := st.Get(r.Context(), docTreeImageKey(doc, name))
+	if errors.Is(err, blob.ErrNotFound) && c.src != "" { // a translation shows its source's images
+		rc, err = st.Get(r.Context(), docTreeImageKey(c.src, name))
+	}
 	if errors.Is(err, blob.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such image")
 		return
 	}
 	if err != nil {
-		s.docsUnavailable(w, tenant, "get image "+name, err)
+		s.docsUnavailable(w, c.tenant, "get image "+name, err)
 		return
 	}
 	defer rc.Close()

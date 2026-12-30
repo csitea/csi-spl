@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -144,9 +145,10 @@ func (s *Server) promptDocsGuardDest(w http.ResponseWriter, r *http.Request, c d
 // promptDocsGuardPath is docTreeCaller's guard of a write route's path: its
 // {doc}, {folder} or {node}. The writes whose target is in the body (a
 // create, a move's destination, a folder's new name) call
-// promptDocsGuardDest or promptDocsGuardRename too.
+// promptDocsGuardDest or promptDocsGuardRename too. A translation has no
+// place of its own: its source's decides (c.src, spec 202).
 func (s *Server) promptDocsGuardPath(w http.ResponseWriter, r *http.Request, c docTreeCall) bool {
-	if doc := r.PathValue("doc"); doc != "" {
+	if doc := cmp.Or(c.src, r.PathValue("doc")); doc != "" {
 		return s.promptDocsGuardNode(w, r, c, doc, true)
 	}
 	for _, k := range []string{"folder", "node"} {

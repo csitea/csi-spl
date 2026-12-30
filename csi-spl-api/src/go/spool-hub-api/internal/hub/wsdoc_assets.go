@@ -91,7 +91,7 @@ const docAssetPutTries = 3
 // and the object store, or writes the refusal.
 func (s *Server) docAsset(w http.ResponseWriter, r *http.Request, perm string) (docTreeCall, store.DocHead, string, bool) {
 	c, ok := s.docTreeCaller(w, r, perm)
-	if !ok {
+	if !ok || (perm == rbac.DocsRead && !s.docTreeLocale(w, r, &c)) {
 		return c, store.DocHead{}, "", false
 	}
 	if _, own, _ := s.docAssetBucket(r.Context(), c.tenant); !own && s.o.Blob == nil {
@@ -257,6 +257,14 @@ func (s *Server) handleDocTreeAssetGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := store.DocAssetOf(h.RootAttrs, path)
+	if id == "" && c.src != "" { // a translation shows its source's pictures
+		src, err := c.st.DocHeadOf(r.Context(), c.tenant, c.src)
+		if err != nil {
+			docTreeFail(w, err)
+			return
+		}
+		id = store.DocAssetOf(src.RootAttrs, path)
+	}
 	if id == "" {
 		writeErr(w, http.StatusNotFound, "not_found", "no such picture in this document")
 		return

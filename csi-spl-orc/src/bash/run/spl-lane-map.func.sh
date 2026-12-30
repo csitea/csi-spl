@@ -57,7 +57,7 @@
 # @param LANE_REPO_DIRS (optional) - space-separated repos whose local worktrees join the map; default the repo holding this tree
 # @param LANE_WT_JOBS (optional) - how many lane worktrees --check reads at a time, default 8
 # @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `lane <args>`, prints the hub's answer
-# @param LANE_HUB_TRIES / LANE_HUB_BACKOFF / LANE_HUB_BUDGET (optional) - the hub read: tries (default 3), seconds between them (default "1 2"), total seconds (default 24: 7 s a try)
+# @param LANE_HUB_TRIES / LANE_HUB_BACKOFF / LANE_HUB_BUDGET (optional) - the hub read: tries (default 3), seconds between them (default "1 2"), total seconds (default 24: 7 s a try; 10, 5, 5 s for a read of every row)
 # @param LANE_HTTPS_CMD (optional, tests) - replaces the plain https request to the hub beside the last try; exit 0: the hub answered
 # @param LANE_ALERT_GAP_S (optional) - an open alert record with no post id is posted again after this many seconds, default 900
 # @param LANE_ALERT_DIR (optional) - where the alert's per-box stamp lives, default <spool root>/dispatch
@@ -209,6 +209,9 @@ spl_lane_conf() {
 # the next ones (SPL-3503: the whole budget on try 1 was "1 tries"). The default 24 s
 # gives 7 s a try (SPL-5685): 15 s gave 4 s, at the home box's dial p99 of 3952 ms (n=7229,
 # max 11.7 s); the real read took 1.1..2.2 s on a fleet box (n=32, 2026-10-26).
+# A read of every row gives try 1 a longer share, out of the others' (SPL-10235,
+# spl_lane_hub_shares): 10, 5 and 5 s. On the home box (5 % packet loss) that read
+# took 3.6 s at the median, 6.7 s at most (n=20, 2026-12-30), too near 7 s.
 # LANE_HUB_TRY: the try that answered (0: none); LANE_HUB_TRIED: the tries made;
 # LANE_HUB_SECS: the seconds the read took; LANE_HUB_WHY: what the last failed
 # try did (its rc and its last stderr line). Each failed try is logged with its
@@ -219,7 +222,7 @@ spl_lane_conf() {
 # pane, with LANE_DONE=1 too; 0 when no try answered: the local map stays whole.
 spl_lane_hub_read() {
   local tries="${LANE_HUB_TRIES:-3}" budget="${LANE_HUB_BUDGET:-24}" max="${LANE_TIMEOUT:-30}" start=$SECONDS left n out wait
-  local share waits=0 w cut rc errf web=""
+  local first share waits=0 w cut rc errf web=""
   local -a back st=()
   read -r -a back <<<"${LANE_HUB_BACKOFF:-1 2}"
   [[ "$tries" =~ ^[1-9][0-9]*$ ]] || tries=3
@@ -230,16 +233,15 @@ spl_lane_hub_read() {
     [[ "$w" =~ ^[0-9]+$ ]] || w=1
     waits=$(( waits + w ))
   done
-  share=$(( (budget - waits) / tries ))
-  (( share >= 1 )) || share=1
-  (( share <= max )) || share=$max
+  read -r first share <<<"$(spl_lane_hub_shares "$(spl_lane_read_scope)" $(( budget - waits )) "$tries" "$max")"
   LANE_HUB_JSON="" LANE_HUB_TRY=0 LANE_HUB_TRIED=0 LANE_HUB_SECS=0 LANE_HUB_WHY="no try made" LANE_HUB_LIVE=0 LANE_HUB_WEB=0
   [[ "$(spl_lane_read_scope)" == all ]] || st=(--state live)
   errf="$(mktemp)" || errf=/dev/null
   for (( n = 1; n <= tries; n++ )); do
     left=$(( budget - (SECONDS - start) ))
     (( left > 0 )) || break
-    LANE_HUB_TRIED=$n cut=$(( left < share ? left : share )) rc=0
+    LANE_HUB_TRIED=$n cut=$(( n == 1 ? first : share )) rc=0
+    (( cut <= left )) || cut=$left
     (( n < tries )) || { spl_lane_hub_web "$cut" & web=$!; }
     out="$(LANE_TIMEOUT=$cut spl_lane_hub --fleet "$LANE_FLEET" "${st[@]}" 2>"$errf")" || rc=$?
     if (( rc == 0 )) && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out"; then
@@ -259,6 +261,25 @@ spl_lane_hub_read() {
   LANE_HUB_SECS=$(( SECONDS - start ))
   [[ "$errf" == /dev/null ]] || rm -f "$errf"
   return 1
+}
+
+# spl_lane_hub_shares <live|all> <s to share> <tries> <max s>: "<try 1's cut>
+# <each later try's cut>". live: equal shares. all: try 1 counts as two tries,
+# less the 1 s `timeout -k 1` may add to a hung one. Try 1, not a later one: a
+# slow read that is alive then ends in its own time, with no cut try before it.
+# Equal shares too with one try, or when the rest is too small to share out.
+spl_lane_hub_shares() {
+  local work="$2" tries="$3" max="$4" first share
+  share=$(( work / tries ))
+  (( share >= 1 )) || share=1
+  (( share <= max )) || share=$max
+  first=$share
+  if [[ "$1" == all ]] && (( tries > 1 && work > tries )); then
+    first=$(( work - work / (tries + 1) * (tries - 1) - 1 ))
+    (( first <= max )) || first=$max
+    if (( first > share )); then share=$(( (work - first) / (tries - 1) )); else first=$share; fi
+  fi
+  echo "$first $share"
 }
 
 # spl_lane_hub_web <s>: 0 when the hub answers one plain https request in <s>

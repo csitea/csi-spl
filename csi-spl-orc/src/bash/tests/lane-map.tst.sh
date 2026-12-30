@@ -63,6 +63,9 @@
 #      hub up is free and clears the alert; the next outage is a new alert; an
 #      epoch-only stamp from before, 15 min old, is posted again. RED on the
 #      action before it: one read, no marker, no alert
+#  15b. a read of every row has a longer try 1 in the same budget (SPL-10235):
+#      an answer that needs 8 s arrives, a hung try 1 leaves 5 s for the next;
+#      the live read keeps equal shares. RED before it: cuts 7 7 7, LOCAL-ONLY
 #  16. the cordon in the BOX-0 row (SPL-4380 W3): do_spl_box_cordon writes
 #      its marker on the orch holder's box only, so that box's BOX-0 row
 #      says `cordon=<box>:<until>` before live=, rewritten at once when it
@@ -699,6 +702,38 @@ read -r -a c <<<"$(cuts)"
   "${c[1]}" -ge 1 && "${c[1]}" -le 7 && "${c[2]}" -ge 1 && "${c[2]}" -le 7 && $el -lt 45 ]] &&
   pass "a hub that hangs every try, bound by tries and cuts not the wall clock: 3 tries cut at most 7 s each ((24 s budget - backoff 1 2) / 3, SPL-5685), LOCAL-ONLY, exit 5 (cuts $(cuts), ${el} s)" ||
   fail "hang always (rc=$rc, reads=$(reads), cuts=$(cuts), ${el} s, alerts=$(cat "$T/alerts-hang" 2>/dev/null)): $out"
+
+# 15b. the read of every row: a longer try 1 (SPL-10235). The stub spends no
+# time: a try whose cut is not above the seconds its answer needs fails as cut.
+cat >"$T/bin/hub-needs" <<STUB
+#!/usr/bin/env bash
+case " \$* " in *" --agent "*) exec "$T/bin/hub" "\$@" ;; esac
+echo "\$LANE_TIMEOUT" >>"\$HUB_DIR/cuts"
+read -r -a need <<<"\$HUB_NEEDS"
+n=\$(wc -l <"\$HUB_DIR/cuts")
+(( LANE_TIMEOUT > \${need[n - 1]:-\${need[-1]}} )) || exit 124
+exec "$T/bin/hub" "\$@"
+STUB
+chmod +x "$T/bin/hub-needs"
+# needs <seconds per try> <env...>: "<hub state> <hub_tries> <cuts>" of one map
+needs() {
+  local s="$1"; shift
+  rm -f "$T/hub/cuts"
+  on pc do_spl_lane_map "${F[@]}" LANE_HUB_CMD="$T/bin/hub-needs" LANE_ALERT_CMD=true LANE_ALERT_DIR="$T/alert-dir-needs" \
+    LANE_HUB_BACKOFF="1 2" LANE_FORMAT=json HUB_NEEDS="$s" "$@" | tail -1 | jq -r '"\(.hub) \(.hub_tries)"' | tr '\n' ' '
+  cuts
+}
+out="$(needs 8 LANE_ALL=1)"
+[[ "$out" == "ok 1 10" ]] && pass "every row, an answer that needs 8 s: try 1 (10 s) gets it" || fail "slow full read: $out"
+out="$(needs "60 4" LANE_ALL=1)"
+[[ "$out" == "ok 2 "*" "[5-7] ]] && pass "every row, try 1 hangs: try 2 has room for an answer that needs 4 s ($out)" || fail "hung full read: $out"
+out="$(needs "60 6")"
+[[ "$out" == "ok 2 7 7" ]] && pass "control: the live rows keep equal shares ($out)" || fail "live shares: $out"
+# <scope> <s to share> <tries> <max>: 24 s less the waits; 1 and 2 tries; a
+# LANE_TIMEOUT under the long share, under every share; too little to share out
+out="$(on pc 'while read -r a; do echo "$a: $(spl_lane_hub_shares $a)"; done' <<<$'live 21 3 30\nall 21 3 30\nall 24 1 30\nall 23 2 30\nall 21 3 8\nall 21 3 6\nall 3 3 30\nall -5 9 30')"
+[[ "$out" == $'live 21 3 30: 7 7\nall 21 3 30: 10 5\nall 24 1 30: 24 24\nall 23 2 30: 15 8\nall 21 3 8: 8 6\nall 21 3 6: 6 6\nall 3 3 30: 1 1\nall -5 9 30: 1 1' ]] &&
+  pass "the shares fit what there is to share, at most LANE_TIMEOUT each; too little to share is 1 s a try, as before" || fail "shares: $out"
 
 # 16. the cordon in the BOX-0 row
 FUT=$(( $(date +%s) + 3600 ))

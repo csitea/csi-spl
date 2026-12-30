@@ -212,6 +212,7 @@ var wsDelBefore = []wsDelStep{
 	{"public_export_workspace", `DELETE FROM public_export_workspace WHERE workspace_id = $1`},
 	{"fleet_token_burn_events", `DELETE FROM fleet_token_burn_events WHERE work_tenant = $1`},
 	{"fleet_token_burn_daily", `DELETE FROM fleet_token_burn_daily WHERE work_tenant = $1`},
+	{"box_lane_usage", `DELETE FROM box_lane_usage WHERE work_tenant = $1`},
 	{"human_pending_emails", `DELETE FROM human_pending_emails WHERE added_in = $1`},
 	// An instance task with an empty list runs in EVERY workspace, so a task
 	// for this one alone is deleted, never emptied.
@@ -243,6 +244,7 @@ const wsPaid = `(EXISTS (SELECT 1 FROM private_workspace_invoices WHERE tenant_i
 var wsDelAfter = []wsDelStep{
 	// the root delete writes one row here per document, so it cannot go first
 	{"workspace_doc_gone", `DELETE FROM workspace_doc_gone WHERE tenant_id = $1`},
+	{"cluster_share_waiting", `DELETE FROM cluster_share_waiting WHERE tenant_id = $1`},
 	{"demo_post_audit", `DELETE FROM demo_post_audit WHERE tenant_id = $1`},
 	{"file_stream_glob_audit", `DELETE FROM file_stream_glob_audit WHERE tenant_id = $1`},
 	{"lane_console", `DELETE FROM lane_console WHERE tenant_id = $1`},

@@ -212,6 +212,8 @@ var notChannelTables = concat(
 		"auth_replica_audit", "auth_replica_blobs", "auth_replica_boxes"),
 	notChannel("spec 192 L5: a workspace's agent kind pauses per box; names no spool channel",
 		"workspace_kind_pauses"),
+	notChannel("spec 199: a workspace's share of the cluster and its place in the waiting set; names no spool channel",
+		"workspace_cluster_shares", "cluster_share_waiting"),
 	notChannel("a workspace's repo, its commits and deploys; names no spool channel",
 		"software_projects", "workspace_repos", "release_notes", "estate_deploys", "commit_human_time"),
 	notChannel("workspace membership and roles; channel membership is channel_humans",

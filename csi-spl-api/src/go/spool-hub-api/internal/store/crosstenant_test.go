@@ -382,6 +382,11 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 		AgentCapActor{Tenant: "op-seed", Hum: hum}, now); err != nil {
 		t.Fatal(err)
 	}
+	// workspace_cluster_shares, cluster_share_waiting (rdb 0450, spec 199), written by the operator.
+	if _, err := pg.asOperator2(ctx, `WITH w AS (INSERT INTO cluster_share_waiting (tenant_id, published_at) VALUES ($1, now()))
+		INSERT INTO workspace_cluster_shares (tenant_id, updated_by) VALUES ($1, 'HUM-1')`, s.tenant); err != nil {
+		t.Fatal(err)
+	}
 	// software_projects, workspace_repos (rdb 0266, spec 143 row B-1): one of
 	// each, written by the operator. The slug is per tenant: it is unique
 	// across workspaces.
@@ -1120,12 +1125,14 @@ var appendOnlyTables = map[string]bool{"demo_post_audit": true, "usage_events": 
 // workspace_cancellations). A's unscoped UPDATE / DELETE reaches
 // NONE of its own rows: stronger than reaching only A's.
 var tenantReadOnlyTables = map[string]bool{"tenant_agent_caps": true, "software_projects": true, "workspace_repos": true,
-	"release_notes": true, "estate_deploys": true, "commit_human_time": true, "workspace_cancellations": true}
+	"release_notes": true, "estate_deploys": true, "commit_human_time": true, "workspace_cancellations": true,
+	"workspace_cluster_shares": true} // rdb 0450, spec 199
 
 // operatorOnlyTables have an operator_scope policy and no tenant_scope one
 // (rdb 0414 workspace_deletion_journal, spec 203 3.5): A's scope reads none
 // of its own rows either, and its unscoped writes reach none.
-var operatorOnlyTables = map[string]bool{"workspace_deletion_journal": true}
+var operatorOnlyTables = map[string]bool{"workspace_deletion_journal": true,
+	"cluster_share_waiting": true} // rdb 0450, spec 199 2.6
 
 // TestCrossTenantEveryTable: with A and B seeded in every tenant table, A's
 // scope sees none of B's rows in any of them, and A's unscoped UPDATE /

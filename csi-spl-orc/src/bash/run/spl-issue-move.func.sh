@@ -59,7 +59,7 @@ do_spl_issue_move() {
     if [[ ! "$k" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*$ ]]; then
       do_log "FATAL ISSUE_KEY must be issue keys like SPL-12, comma separated, got: '$k'"; failed=1; break
     fi
-    sim_get "$k" || { do_log "FATAL refused, nothing moved from here on: $k could not be read in $SIM_FROM_TENANT (the hub did not answer, or no such issue)"; failed=1; break; }
+    sim_get "$k" || sim_get "$k" || { do_log "FATAL refused, nothing moved from here on: $k could not be read in $SIM_FROM_TENANT (the hub did not answer, or no such issue)"; failed=1; break; }
     if [[ "$(sim_field "$k" kind)" == epic ]]; then epics+=("$k"); else rest+=("$k"); fi
   done
   SIM_SET=" ${keys[*]} "

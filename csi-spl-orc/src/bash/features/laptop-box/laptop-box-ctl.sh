@@ -25,7 +25,8 @@
 #   LAPTOP_EUID (default $EUID), LAPTOP_RUNUSER (default runuser),
 #   LAPTOP_ENV_FILE (default /etc/spl-laptop-box/laptop-box.env, root's),
 #   LAPTOP_ID (default id).
-# Exit: 0 ok, 2 usage, 3 refused (remove while agents run, or not root).
+# Exit: 0 ok, 2 usage, 3 refused (remove while agents run, or not root;
+#   stop with a LAPTOP_TZ that is no time zone).
 #------------------------------------------------------------------------------
 set -uo pipefail
 SR="${SPOOL_ROOT:-/var/spool-hub}"
@@ -36,14 +37,22 @@ NOW="${LAPTOP_NOW:-$(date +%s)}"
 put() { printf '%s\n' "$2" >"$D/$1.tmp" && mv -f "$D/$1.tmp" "$D/$1"; }
 envget() { sed -n "s/^$1=//p" "$ENVF" 2>/dev/null | tail -n 1; }
 # today: the date on her wall clock (LAPTOP_TZ, SPL-7985), as the tick reads it;
-# no zone in the file (an older install): this box's own
-today() { local z; z="$(envget LAPTOP_TZ)"; if [[ -n "$z" ]]; then TZ="$z" date -d "@$NOW" +%F; else date -d "@$NOW" +%F; fi; }
+# no zone in the file (an older install): this box's own. A name that is no
+# zone file is refused, as the tick refuses it (spl_laptop_tz_ok; this copy
+# runs alone): date would read it as UTC, silently
+today() {
+  local z f; z="$(envget LAPTOP_TZ)"; f="${TZDIR:-/usr/share/zoneinfo}/$z"
+  [[ -n "$z" ]] || { date -d "@$NOW" +%F; return; }
+  [[ "$z" =~ ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$ && -f "$f" ]] && cmp -s -n 4 "$f" <(printf TZif) 2>/dev/null ||
+    { echo "refused: LAPTOP_TZ in $ENVF is not a time zone of this box: '$z'" >&2; return 3; }
+  TZ="$z" date -d "@$NOW" +%F
+}
 lanes() { [[ -s "$D/lanes" ]] && grep -c . "$D/lanes" || echo 0; }
 
 status() {
-  local st="in use"
+  local st="in use" day
   [[ -e "$D/off" ]] && st="off (run: spl-laptop-box start)"
-  [[ "$(cat "$D/stopped" 2>/dev/null)" == "$(today)" ]] && st="stopped for today"
+  day="$(today)" && [[ "$(cat "$D/stopped" 2>/dev/null)" == "$day" ]] && st="stopped for today"
   echo "hours:  $(envget LAPTOP_HOURS)"
   echo "state:  $st"
   echo "agents: $(lanes) running here (as of the last check)"
@@ -100,7 +109,7 @@ github_token() {
 case "${1:-status}" in
   status) status ;;
   start) rm -f "$D/off" "$D/stopped" "$D/move-now"; echo "OK started: agents run again in your hours (next check within 5 min)" ;;
-  stop) put stopped "$(today)" && put move-now "$NOW" && echo "OK stopped for today: running agents move to the fleet within 5 min" ;;
+  stop) day="$(today)" || exit 3; put stopped "$day" && put move-now "$NOW" && echo "OK stopped for today: running agents move to the fleet within 5 min" ;;
   off) put off "$NOW" && put move-now "$NOW" && echo "OK off until you run: spl-laptop-box start" ;;
   continue) put continue-until "$((NOW + 3600))" && rm -f "$D/asked-at" "$D/ask-pending" "$D/answer" "$D/ask-wui" && echo "OK the agents keep running for 1 more hour" ;;
   remove) remove ;;

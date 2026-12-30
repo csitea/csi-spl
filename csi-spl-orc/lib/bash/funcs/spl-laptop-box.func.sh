@@ -132,9 +132,11 @@ spl_laptop_env_get() {
 }
 
 # spl_laptop_tz_ok <zone>: a zone name this box knows ("Europe/Helsinki").
-# Checked against the zone files: date reads an unknown name as UTC, silently.
+# The file must be a zone file (magic TZif): date reads an unknown name, and
+# any other file of the zone folder (leapseconds), as UTC, silently.
 spl_laptop_tz_ok() {
-  [[ "${1:-}" =~ ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/$1" ]]
+  local f="${TZDIR:-/usr/share/zoneinfo}/${1:-}"
+  [[ "${1:-}" =~ ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$ && -f "$f" ]] && cmp -s -n 4 "$f" <(printf TZif) 2>/dev/null
 }
 
 # spl_laptop_tz_detect: the laptop's own zone, the one her wall clock shows:

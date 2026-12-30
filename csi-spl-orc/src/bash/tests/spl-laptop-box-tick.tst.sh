@@ -28,7 +28,9 @@
 #      no channel configured -> "wui NOT posted", the lanes move after 15 min
 #  12. LAPTOP_TZ (SPL-7985): under TZ=UTC and TZ=America/New_York her hours
 #      and the stopped date are read in her zone; tick and controls agree on
-#      the date; no LAPTOP_TZ -> the box's zone; an unknown zone -> exit 3
+#      the date; no LAPTOP_TZ -> the box's zone; an unknown zone -> exit 3;
+#      a file of the zone folder that is no zone (leapseconds) -> the tick
+#      and stop refuse it (3), status names it and says no "stopped"
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -207,7 +209,16 @@ cp "$T/env.dsk" "$EW"; export TZ=America/New_York; reset; tick "$(at '2026-11-27
 grep -q "TICK in-hours" <<<"$a" && grep -q "TICK out" "$T/o" && pass "12 no LAPTOP_TZ (an older install): the box's own zone" || fail "12 no LAPTOP_TZ: $a / $(cat "$T/o")"
 echo LAPTOP_TZ=Europe/Nowhere >>"$EW"; reset; tick "$(at '2026-11-27 10:00')"; rc=$?
 [[ $rc -eq 3 ]] && grep -q "LAPTOP_TZ in .* is not a time zone" "$T/o" && pass "12 an unknown zone: exit 3, never UTC" || fail "12 unknown zone rc=$rc: $(cat "$T/o")"
-cp "$T/env.dsk" "$EW"; unset TZ NOW
+# a zone folder of our own: one real zone, one plain file (as leapseconds is)
+mkdir -p "$T/zi/Europe"; cp /usr/share/zoneinfo/Europe/Helsinki "$T/zi/Europe/Helsinki"; echo "# not a zone" >"$T/zi/leapseconds"; export TZDIR="$T/zi"
+sed -i 's|^LAPTOP_TZ=.*|LAPTOP_TZ=Europe/Helsinki|' "$EW"; reset; tick "$(at '2026-11-27 07:30')"; rc=$?
+[[ $rc -eq 0 ]] && grep -q "TICK in-hours" "$T/o" && pass "12 own zone folder: the real zone is taken" || fail "12 own zone folder rc=$rc: $(cat "$T/o")"
+sed -i 's|^LAPTOP_TZ=.*|LAPTOP_TZ=leapseconds|' "$EW"; reset; tick "$(at '2026-11-27 10:00')"; rc=$?
+[[ $rc -eq 3 ]] && grep -q "LAPTOP_TZ in .* is not a time zone" "$T/o" && pass "12 a file that is no zone: the tick exits 3" || fail "12 leapseconds tick rc=$rc: $(cat "$T/o")"
+NOW="$(at '2026-11-27 22:30')"; reset; s="$(ctl stop 2>&1)"; rc=$?; st="$(ctl status 2>&1)"
+[[ $rc -eq 3 && ! -e "$D/stopped" && ! -e "$D/move-now" ]] && grep -q "refused: LAPTOP_TZ" <<<"$s" && pass "12 a file that is no zone: stop refuses, writes nothing" || fail "12 leapseconds stop rc=$rc: $s"
+grep -q "LAPTOP_TZ .* not a time zone" <<<"$st" && grep -q "^state:  in use" <<<"$st" && pass "12 a file that is no zone: status names it, no false stopped" || fail "12 leapseconds status: $st"
+cp "$T/env.dsk" "$EW"; unset TZ NOW TZDIR
 
 echo "=== spl-laptop-box-tick: $fails failure(s) ==="
 (( fails == 0 ))

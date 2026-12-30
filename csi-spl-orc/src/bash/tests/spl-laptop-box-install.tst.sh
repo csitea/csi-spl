@@ -8,7 +8,7 @@
 #   2. bad values are refused before anything runs (exit 2): tag, hours,
 #      tenant, env, agent cap, move box, member user, ask way, ask person
 #   2b. LAPTOP_TZ (SPL-7985): the laptop's own zone by default (the link, else
-#      the name file), the flag wins; none found or unknown -> exit 2
+#      the name file), the flag wins; none found, unknown or no zone file -> exit 2
 #   3. not Debian -> exit 3, nothing run
 #   4. DRY_RUN (default): the root plan (packages, the agents' user with a
 #      locked password and no sudo group, box.env, laptop-box.env with the
@@ -103,6 +103,10 @@ echo Asia/Tokyo >"$T/timezone"; : >"$T/lt.copy"; run_install "${OK[@]}" LAPTOP_L
 rm -f "$T/timezone"; run_install "${OK[@]}" LAPTOP_LOCALTIME="$T/lt.copy"; rc=$?
 [[ "$a $b $c" == "'LAPTOP_TZ=Europe/Helsinki' 'LAPTOP_TZ=Europe/Sofia' 'LAPTOP_TZ=Asia/Tokyo'" ]] && pass "2b LAPTOP_TZ recorded: the laptop's own, the flag, the name file" || fail "2b LAPTOP_TZ: $a $b $c"
 [[ $rc -eq 2 && ! -s "$T/root.log" ]] && grep -q "FATAL LAPTOP_TZ" "$T/o" && pass "2b no zone found: exit 2, never UTC" || fail "2b no zone: rc=$rc $(head -2 "$T/o")"
+
+mkdir -p "$T/zi/Europe"; cp /usr/share/zoneinfo/Europe/Helsinki "$T/zi/Europe/Helsinki"; echo "# not a zone" >"$T/zi/leapseconds"
+run_install "${OK[@]}" TZDIR="$T/zi" LAPTOP_TZ=Europe/Helsinki; r1=$?; run_install "${OK[@]}" TZDIR="$T/zi" LAPTOP_TZ=leapseconds; rc=$?
+[[ $r1 -eq 0 && $rc -eq 2 && ! -s "$T/root.log" ]] && grep -q "FATAL LAPTOP_TZ" "$T/o" && pass "2b a file of the zone folder that is no zone: exit 2" || fail "2b leapseconds: rc=$r1/$rc $(head -2 "$T/o")"
 
 # 3
 OSREL="$T/nope" run_install "${OK[@]}"; rc=$?

@@ -47,6 +47,7 @@ spl_lane_issue_topic_probe() {
   local d out rc=0
   d="$(spl_desk_dir "$2" "$3" "$1")" || return 1
   [[ -d "$d/spool" ]] || return 1
+  [[ -n "${SPL_SPOOL:-}" ]] || spl_host_spool >/dev/null 2>&1 || return 2
   out="$(timeout "${SPL_TOPIC_WS_TIMEOUT:-30}" env SPOOL_ROOT="$d/spool" SPOOL_KEYS_DIR="$d/keys" SPOOL_BOX_ID="$3" \
     SPOOL_HUB_URL="$SPL_HUB_URL" SPOOL_TENANT="$2" "$SPL_SPOOL" hub-tail --task "$4" --json 2>&1)" || rc=$?
   (( rc == 0 )) || { do_log "WARN hub-tail of topic $4 in $2: rc $rc: $(tail -1 <<<"$out" | cut -c1-200)" >&2; return 2; }

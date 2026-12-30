@@ -109,7 +109,7 @@ sim_hub() {
 # sim_tail SIDE TASK: the posts of TASK as SIDE's desk, NDJSON (hub-tail).
 sim_tail() {
   local e="SIM_${1}_ENV" t="SIM_${1}_TENANT" b="SIM_${1}_BOX"
-  ( ENV="${!e}"; export ENV; do_spl_desk_cnf >/dev/null 2>&1 || exit 2
+  ( ENV="${!e}"; export ENV; do_spl_desk_cnf >/dev/null 2>&1 && spl_host_spool >/dev/null 2>&1 || exit 2
     local d; d="$(spl_desk_dir "${!t}" "${!b}" "${!e}")" || exit 2
     spl_desk_spool "$d" "${!b}" "${!t}" "$SPL_HUB_URL" -- hub-tail --task "$2" --json )
 }

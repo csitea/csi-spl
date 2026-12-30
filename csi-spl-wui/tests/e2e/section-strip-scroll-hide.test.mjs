@@ -104,7 +104,10 @@ const read = (p, keep = false) => p.evaluate((keep) => {
   const panes = [...document.querySelectorAll('.spool-shell > .spool-main *, .spool-shell > .topic *')].filter((e) => {
     if (!e.getClientRects().length || e.closest('[role=dialog], dialog')) return false
     const oy = getComputedStyle(e).overflowY
-    return (oy === 'auto' || oy === 'scroll') && e.scrollHeight - e.clientHeight >= 200 && e.clientHeight >= 150
+    /* SPL-9713: the bars stay over a pane that scrolls no further than the room
+       they would give it, at most what stands above it (+ 16 px) */
+    const room = Math.max(200, e.getBoundingClientRect().top + 16)
+    return (oy === 'auto' || oy === 'scroll') && e.scrollHeight - e.clientHeight >= room && e.clientHeight >= 150
   })
   const kept = keep ? document.querySelector('[data-e2e-scroller]') : null
   document.querySelectorAll('[data-e2e-scroller]').forEach((e) => e.removeAttribute('data-e2e-scroller'))

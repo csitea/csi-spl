@@ -141,7 +141,7 @@ function cardFacts(page) {
       menuBtn: size('[data-testid=msg-menu-btn]'),
       menuRight: Math.round(r.right - (row.querySelector('[data-testid=msg-menu-btn]')?.getBoundingClientRect().right ?? 0)),
       emojiBtn: size('[data-testid=msg-emoji-btn]'),
-      /* SPL-1000: the header items (reactions have their own row on a phone) share one line */
+      /* spec 086: the names on one line, every other header item on the next */
       /* the most header lines on any card in the list (sender -> recipient
          and "via terminal" rows are the long ones) */
       headerRows: Math.max(0, ...[...document.querySelectorAll('article.msg[data-msg-id] > div > .msg-meta')].map((meta) => {
@@ -149,7 +149,8 @@ function cardFacts(page) {
         const items = [...meta.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el]))
         const mids = items.filter((el) => !el.classList.contains('msg-reactions') && el.getClientRects().length)
           .map((el) => { const b = el.getBoundingClientRect(); return b.top + b.height / 2 })
-        return mids.length ? 1 + mids.filter((m, i) => i > 0 && m - mids[0] > 12).length : 0
+        mids.sort((a, b) => a - b)
+        return mids.filter((m, i) => i === 0 || m - mids[i - 1] > 12).length
       })),
       avatarLeft: Math.round((row.querySelector(':scope > .avatar')?.getBoundingClientRect().left ?? -1) - r.left),
       time: row.querySelector('.msg-time')?.textContent.trim() || '',
@@ -191,7 +192,7 @@ function chipFacts(page, id) {
       btn: { w: Math.round(b.width), h: Math.round(b.height) },
       hit44: [[-21, -21], [21, -21], [-21, 21], [21, 21]].every(([dx, dy]) => { const h = document.elementFromPoint(cx + dx, cy + dy); return !!h && btn.contains(h) }),
       hitBy: [[-21, -21], [21, -21], [-21, 21], [21, 21]].map(([dx, dy]) => { const h = document.elementFromPoint(cx + dx, cy + dy); return h && !btn.contains(h) ? `${dx},${dy}:${h.tagName}.${String(h.className).split(' ')[0]}` : '' }).filter(Boolean),
-      headerRows: 1 + mids.filter((m, i) => i > 0 && m - mids[0] > 12).length,
+      headerRows: mids.sort((a, b) => a - b).filter((m, i) => i === 0 || m - mids[i - 1] > 12).length,
       scrollW: document.scrollingElement.scrollWidth,
       vw: window.innerWidth,
     }
@@ -244,15 +245,15 @@ async function phone(browser, width, height) {
   const header = (card) => Boolean(card && card.menuBtn && card.menuBtn.w >= TAP && card.menuBtn.h >= TAP
     && card.scrollW <= card.vw && card.menuRight >= 0 && card.menuRight <= 24)
   /* SPL-1000 (owner, topic e0b12a2c): Add emoji stays in the header on a
-     phone (SPL-982), a 44 px target 5 px after the time; the header is one
-     line; the avatar sits 4 px from the card's left edge; this year's date
+     phone (SPL-982), a 44 px target 5 px after the time; the header is two
+     lines (spec 086); the avatar sits 4 px from the card's left edge; this year's date
      drops its year (hover keeps the whole value) */
   const smile = (card) => Boolean(card && card.emojiBtn && card.emojiBtn.shown && card.emojiBtn.w >= TAP && card.emojiBtn.h >= TAP
-    && card.emojiGap != null && Math.abs(card.emojiGap - 5) <= 2 && card.headerRows === 1 && card.avatarLeft === 4
+    && card.emojiGap != null && Math.abs(card.emojiGap - 5) <= 2 && card.headerRows === 2 && card.avatarLeft === 4
     && /^(\d{2}-\d{2} )?\d{2}:\d{2}/.test(card.time) && card.timeTitle.length > card.time.length)
   const card = await until(() => cardFacts(p), (v) => header(v) && smile(v))
   ok(`${tag} 2 card header controls >= 44 px, the menu at the right edge, no sideways scroll`, header(card), card)
-  ok(`${tag} 15 Add emoji visible in the header, 44 px, ~5 px after the time; header one line; avatar 4 px in; time without this year`,
+  ok(`${tag} 15 Add emoji visible in the header, 44 px, ~5 px after the time; header two lines; avatar 4 px in; time without this year`,
     smile(card), card)
   if (SHOTS) await p.screenshot({ path: join(SHOTS, `mobile-messages-${width}.png`) })
   if (!card) return p.close()
@@ -269,16 +270,16 @@ async function phone(browser, width, height) {
   /* 19-20 SPL-1007 (owner, topic 70c82b54): a reaction chip is half size (a
      22 px pill, 0.5rem glyph) 3 px after the smile, on its line, INSIDE the
      Add-emoji button - one 44 px target (its 44 px square answers a finger)
-     that opens the emoji sheet; the header stays one line */
+     that opens the emoji sheet; the header stays two lines */
   await p.tap(`article.msg[data-msg-id="${card.id}"] [data-testid=msg-emoji-btn]`).catch(() => {})
   await until(picker, pickerSheet)
   await p.tap('[data-testid=emoji-picker] .emoji-picker__glyph').catch(() => {})
   const pill = (chip) => Boolean(chip && chip.inBtn && chip.pill.h === 22 && chip.font <= 10 && Math.abs(chip.gap - 3) <= 1 && chip.sameLine
-    && chip.btn.w >= TAP && chip.btn.h >= TAP && chip.hit44 && chip.headerRows === 1 && chip.scrollW <= chip.vw
+    && chip.btn.w >= TAP && chip.btn.h >= TAP && chip.hit44 && chip.headerRows === 2 && chip.scrollW <= chip.vw
     && Math.abs(chip.timeGap - 5) <= 2)
   /* the pick closes the sheet: wait for both, so the next tap lands on the card */
   const chip = await until(async () => ((await picker()) ? null : chipFacts(p, card.id)), pill)
-  ok(`${tag} 19 a reaction chip: 22 px pill, 0.5rem glyph, 3 px after the smile on its line, inside Add emoji (44 px square), header one line`,
+  ok(`${tag} 19 a reaction chip: 22 px pill, 0.5rem glyph, 3 px after the smile on its line, inside Add emoji (44 px square), header two lines`,
     pill(chip), chip)
   if (SHOTS) await p.screenshot({ path: join(SHOTS, `mobile-messages-${width}-chip.png`) })
   await p.tap(`article.msg[data-msg-id="${card.id}"] [data-testid=msg-reaction]`).catch(() => {})

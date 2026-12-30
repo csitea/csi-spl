@@ -116,7 +116,7 @@
         message (no channel): only the sender's avatar and name.
       -->
       <div class="msg-meta">
-        <AgentBadge :id="author.id" :box="author.box || undefined" />
+        <AgentBadge :id="author.id" :box="author.box || undefined" :split="mobile" />
         <!-- specs/036 FR-011: the human typed this at the agent's terminal -->
         <span
           v-if="author.via"
@@ -141,11 +141,12 @@
           data-testid="msg-note-to-self"
           :title="t('feed.note_to_self.title')"
         >{{ t('feed.note_to_self.badge') }}</span>
-        <template v-if="recipient">
+        <!-- one box on a phone (spec 086), no box of its own elsewhere -->
+        <span v-if="recipient" class="msg-to">
           <span class="msg-to-arrow" aria-hidden="true">→</span>
           <SpoolAvatar class="avatar--to" :id="recipient.id" :box="recipient.box" :size="20" />
-          <AgentBadge :id="recipient.id" :box="recipient.box || undefined" />
-        </template>
+          <AgentBadge :id="recipient.id" :box="recipient.box || undefined" :split="mobile" />
+        </span>
         <KindBadge :kind="String(msg.kind)" :msg="msg" :readonly="mirrored" />
         <!-- spec 179 B6: the topic's agents are paused (who, when, why on hover) -->
         <LazyPausedBadge v-if="cardPaused" :task-id="String(msg.task_id || '')" :card="msg" />
@@ -1169,7 +1170,8 @@ onMounted(() => {
    narrow pane (the issue discussion is ~355px): the names give way first
    (ellipsis, full text on hover), and many chips wrap inside their own box */
 .msg-meta { align-items: center; flex-wrap: nowrap; }
-.msg-meta > :deep(.msg-author) { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-to { display: contents; }
+.msg-meta :deep(.msg-author) { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* CLE-77840 (owner, topic d837af50): the time is what gives way on a narrow
    pane (ellipsis; the full time is its title). It used to be fixed, so the
    topic pane's long "2026-09-27 11:16:01 sent 94h 23m" pushed the smile
@@ -1449,9 +1451,9 @@ onMounted(() => {
 .msg-issue-open__p {
   margin: 0;
 }
-/* SPL-991 phone (<= 820 px): the card is full width and the header is one
-   line - the names give way first (ellipsis) and the reactions take their own
-   wrapping row under it, so nothing ever widens the page. The smile and the
+/* SPL-991 phone (<= 820 px): the card is full width and the header is two
+   lines, who above and what and when below (spec 086), and nothing ever
+   widens the page. The smile and the
    Open-topic icons leave the row (the long-press sheet has Add emoji and
    Open, and a tap on the card opens it); the ⋯ stays as the visible way to
    the sheet. Every control left is a 44 px target. A long press must not
@@ -1485,30 +1487,42 @@ onMounted(() => {
   .msg-main { display: contents; }
   .msg-main > * { grid-column: 1 / -1; min-width: 0; }
   .msg-main > .msg-meta { grid-column: 2; }
-  /* SPL-1000: the header is ONE line at 360 px with Add emoji in it.
-     SPL-4731 (owner HUM-10, t1 5c657679): it never wraps - a wrapping row
-     broke at the item's basis before anything shrank, so one more chip (a
-     reaction pill) put the menu alone on a second line under the avatar.
-     Every name-like item has basis 0 and a small floor: the names give way
-     first, with an ellipsis, then the time and the optional chips */
-  .msg-meta { flex-wrap: nowrap; gap: 4px; }
-  .msg-meta > :deep(.msg-author) { flex: 1 1 0; max-width: max-content; min-width: 1em; }
-  /* the name takes the free space first (up to its own width); an auto
-     margin then takes what is left, so the menu sits at the right edge
-     (a grow below 1 would hand out only that fraction
-     of the free space and strand the menu mid-row) */
+  /* spec 086 (owner HUM-10, t1 6a249c48, msg e5a70a0a: "sender and receiver on
+     the first line of a message card"): two lines. The names come first (order
+     -2), ::before breaks the row, everything else follows on the second line.
+     SPL-4731 (owner HUM-10, t1 5c657679) still holds: the menu never drops
+     alone. A row wraps on its items' basis, before anything shrinks, so every
+     item of the second line that can give way has basis 0 and grows up to its
+     own width */
+  .msg-meta { flex-wrap: wrap; gap: 0 4px; }
+  /* 6 px tall: the 44 px targets below reach 6 px up, to the names, not into them */
+  .msg-meta::before { content: ""; order: -1; flex: 0 0 100%; height: 6px; }
+  .msg-meta > :deep(.msg-author),
+  .msg-to { order: -2; flex: 1 1 0; min-width: min-content; max-width: max-content; }
+  .msg-to { display: flex; align-items: center; gap: 4px; }
+  /* the id is never cut, the muted box gives way: this grid's smallest width is
+     the id alone, so the recipient moves under the sender, its arrow with it,
+     only when two ids do not fit. Left to right in every language, as an id is */
+  .msg-meta :deep(.msg-author) {
+    display: inline-grid; grid-template-columns: max-content minmax(0, max-content);
+    align-items: baseline; min-width: min-content; direction: ltr;
+  }
+  .msg-meta :deep(.msg-author > *) { overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+  /* a person's long chosen name still ends inside the card */
+  .msg-meta :deep(.msg-author__id) { max-width: 70vw; }
+  .msg-meta :deep(.msg-author__box) { color: var(--color-muted); font-size: 0.75rem; }
+  /* the items take the free space up to their own width; an auto margin then
+     takes what is left, so the menu sits at the right edge */
   .msg-meta-spacer { flex: 0 0 0; margin-inline-start: auto; }
   .msg-meta > .msg-via-terminal { flex: 1 1 0; max-width: max-content; min-width: 1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* spec 068 L8: the seat gives way on the header line, as the typist does */
   .msg-meta > .msg-responsible { flex: 1 1 0; max-width: max-content; min-width: 1em; }
   .msg-actions [data-test="open-topic"] { display: none; }
-  /* SPL-1750 (item 5, phone): the sender's name gets the header. "0 >>" goes
-     (a tap on the card opens its topic); the name takes the free space up to
-     its full width before the typist and seat badges do. The kind icon stays:
+  /* SPL-1750 (item 5, phone): "0 >>" goes (a tap on the card opens its
+     topic). The kind icon stays:
      a hold just under the header lands on it (touch adjustment) and lifts the
      card or opens its menu, where the body text would select instead */
   .msg-actions .replies[data-zero] { display: none; }
-  .msg-meta > :deep(.msg-author) { flex-grow: 100; }
   /* spec 164 11.7: the box names share that space, so neither pushes the other out */
   .msg-meta > .box-pins { flex: 100 1 0; max-width: max-content; }
   /* SPL-1000 (owner, SPL-982 rule on every card): Add emoji stays in the
@@ -1538,9 +1552,7 @@ onMounted(() => {
   .msg-reactions--phone { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; line-height: 1; }
   .msg-reactions--phone .msg-reaction { min-height: 22px; min-width: 0; padding: 0 5px; gap: 2px; font-size: 0.5rem; }
   .msg-reactions--phone .msg-reaction__n { font-size: 0.5rem; }
-  /* its 44 px target reaches the card's 4 px right padding, and the
-     arrow gives back its side bearing: a sender -> recipient header fits one
-     line at 360 px (SPL-1000) */
+  /* its 44 px target reaches the card's 4 px right padding */
   .msg-actions .msg-menu-btn { width: var(--tap); height: var(--tap); min-width: var(--tap); min-height: var(--tap); margin-block: -6px; margin-inline-end: -4px; flex-shrink: 0; }
   .msg-to-arrow { margin-inline: -2px; }
   /* SPL-4731 (R7 W1): 6 px sides, never under a 44 px target, so a
@@ -1548,7 +1560,7 @@ onMounted(() => {
   .msg-actions .replies { min-height: var(--tap); min-width: var(--tap); margin-block: -6px; padding-inline: 6px; flex-shrink: 0; }
   /* SPL-4731: the optional tags give way (ellipsis) before the menu does */
   .msg-meta > .msg-prio,
-  .msg-meta > .msg-edited { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg-meta > .msg-edited { flex: 1 1 0; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* SPL-4731 (R7 W1): the time is never cut. Its two parts wrap inside a
      one-line box: a crowded header (sender -> recipient, reactions, ">>")
      pushes HH:MM whole onto the clipped second line, so "09-18" stays and the
@@ -1557,9 +1569,10 @@ onMounted(() => {
      hourglass after it is the part that wraps away first. The box is the
      hourglass's 20 px drawing tall, and the hourglass keeps its 16 px box
      with room after it for the drawing's 2 px spill, so it is never clipped */
+  .msg-meta > .msg-time { flex: 100 1 0; max-width: max-content; }
   .msg-meta > .msg-time--split {
     display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 0.25em;
-    flex: 0 1 auto; min-width: min-content;
+    flex: 100 1 0; max-width: max-content; min-width: min-content;
     line-height: 21px; height: 21px; overflow: hidden; text-overflow: clip;
   }
   .msg-time--split > .await-reply { margin-inline: 0 3px; }

@@ -147,7 +147,7 @@ function edges(page) {
           partsL: parts.map((r) => Math.round((r.left - edge) * 10) / 10),
           table: Boolean(a.querySelector('.msg-body table')),
           avatarW: av ? Math.round(av.getBoundingClientRect().width * 10) / 10 : null,
-          headRows: mids.length ? 1 + mids.filter((m, i) => i > 0 && m - mids[0] > 12).length : 0,
+          headRows: mids.sort((a, b) => a - b).filter((m, i) => i === 0 || m - mids[i - 1] > 12).length,
         }
       }).filter((c) => c.textL != null),
     }
@@ -211,11 +211,8 @@ try {
           f.cards.every((c) => c.nameL == null || c.avatarL == null || Math.abs(c.nameL - c.avatarL - AVATAR_COL) <= 1.5), f.cards.map((c) => [c.avatarL, c.nameL]))
         ok(`${tag}: card text ${MIN}..${MAX}px from the right edge`, minR >= MIN && worstR <= MAX, ev)
         ok(`${tag}: the avatar sits at the text inset`, avatars.every((x) => x >= MIN && x <= MAX), ev.avatarL)
-        /* at 360 a sender -> recipient card with "via terminal" and a
-           replies button needs ~324 px of a 308 px header: it may take a
-           second line there; from 390 (the owner's phone) every header is one */
-        if (w >= 390) ok(`${tag}: the header is one line`, rows === 1, rows)
-        else console.log(`  --   ${tag}: header lines ${rows}`)
+        /* spec 086: who above, what and when below */
+        ok(`${tag}: the header is two lines`, rows === 2, rows)
         ok(`${tag}: no sideways scroll`, f.scrollW <= f.vw, [f.scrollW, f.vw])
       } else {
         /* desktop keeps the avatar column: the text starts right of it */

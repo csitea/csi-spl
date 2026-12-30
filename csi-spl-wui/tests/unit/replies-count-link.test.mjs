@@ -61,13 +61,13 @@ describe('SPL-982 the reactions sit in the header, 3px after the Add-emoji icon'
   })
   it('paints emoji, chips, (edited), spacer, then the right-hand controls', () => {
     assert.match(vue, /\.msg-meta > \.msg-reactions \{ order: 1; margin-inline-start: -13px; flex: 0 1 auto; align-self: center; \}/)
-    // one header line (a narrow pane keeps the chips beside the emoji); SPL-991: on a
-    // phone the names ellipsize; SPL-4731: the phone header never wraps either, so
-    // one more chip can never put the menu on a second line (SPL-1007: a phone's
-    // chips sit inside Add emoji, the strip below is desktop-only)
+    // one header line (a narrow pane keeps the chips beside the emoji); spec 086: on a
+    // phone the names have the first line and the rest the second, where every item
+    // that can give way has basis 0, so (SPL-4731) one more chip never drops the menu
+    // (SPL-1007: a phone's chips sit inside Add emoji, the strip below is desktop-only)
     assert.match(vue, /\.msg-meta \{ align-items: center; flex-wrap: nowrap; \}/)
-    assert.match(vue, /@media \(max-width: 820px\) \{[\s\S]*?\.msg-meta \{ flex-wrap: nowrap;/)
-    assert.doesNotMatch(vue, /\.msg-meta \{ flex-wrap: wrap;/)
+    assert.match(vue, /@media \(max-width: 820px\) \{[\s\S]*?\.msg-meta \{ flex-wrap: wrap;/)
+    for (const item of ['msg-time', 'msg-edited']) assert.match(vue, new RegExp(`\\.msg-meta > \\.${item} \\{ flex: \\d+ 1 0; max-width: max-content;`))
     /* R7 N2: the phone never renders that strip (chips.length && !mobile), so
        no phone rule for it; a 100% basis under nowrap would overflow */
     assert.doesNotMatch(vue, /\.msg-meta > \.msg-reactions \{ order: 10;/)

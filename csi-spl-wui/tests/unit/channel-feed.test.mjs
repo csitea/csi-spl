@@ -495,7 +495,7 @@ describe('SPL-981 a direct message header shows only the sender', () => {
   it('MessageCard reads the header recipient from headerRecipientOf', () => {
     const vue = messageCardSrc()
     assert.match(vue, /const recipient = computed\(\(\) => headerRecipientOf\(props\.msg\)\)/)
-    assert.match(vue, /<template v-if="recipient">\s*<span class="msg-to-arrow"/)
+    assert.match(vue, /<span v-if="recipient" class="msg-to">\s*<span class="msg-to-arrow"/)
   })
 })
 

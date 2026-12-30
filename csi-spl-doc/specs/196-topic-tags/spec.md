@@ -309,7 +309,7 @@ One shared pure function `store.NormalizeTopicTag(raw string) (slug string, err 
   - Joins `topic_tags tt` -> `topic_tag_links ttl` -> live, non-archived, non-expired, non-issue **channel topics** passing the caller's read door (`PublicChannels` union `ReaderChannels`, channel topics only per form `115fd5b2` #1A), using `topic_heads` when enabled (else `messages`):
     - Topic must have at least one non-expired, non-loop channel message in a channel the caller can read (`channel IS NOT NULL`, `channel = ANY($pub) OR channel = ANY($mine)`).
     - Topic must not be archived (`NOT card_archived AND archived_rows = 0`), must not be an issue discussion (`NOT EXISTS (SELECT 1 FROM issues ...)`), and must not be hidden by demo moderation or box-owner lock.
-  - Groups by `tt.slug`, `HAVING COUNT(DISTINCT ttl.task_id) > 0`.
+  - Counts each listed topic's readable channel lines once, whatever its number of tags (SPL-8193), then groups the topics by `tt.slug` in Go; a topic with no such line is not listed.
   - Orders by `count DESC, tt.slug ASC` (canonical API order; WUI reverses for `newest-last`).
   - Result: tags used only in private channels the caller cannot see have visible count 0 and are **never returned** (D2).
 - **`ViewTopics` with `TopicQuery.Tags []string`** (`GET /v1/view/topics?tag=<slug>[,<slug2>...]` or repeated `&tag=` — multi-tag AND, form `115fd5b2` #4B):

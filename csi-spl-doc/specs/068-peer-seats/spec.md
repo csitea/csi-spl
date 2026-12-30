@@ -493,4 +493,28 @@ None open. The v0.3 questions and their answers (all quoted in 1.3):
 | 5 | a grok OD may spawn, close lanes and run the pre-approved prd actions | **yes**, same skills (`220915e8`) |
 | 6 | the PC restarts 7 minutes after sat | **yes** (`5f00eaed`) |
 
+## 10. What a dispatcher may read of a seat on another box (SPL-7751)
+
+The peer box's key runs only the forced command
+`csi-spl-orc/src/bash/scripts/peer-ssh-gate.sh`
+(`do_box_peer_ssh_grant`, SPL-1766). Beside `ping` and `lease` it answers two
+read-only verbs, so a dispatcher sees a seat without asking the other box's
+orchestrator (owner go `9fc96a25`):
+
+| verb | answer |
+|---|---|
+| `relay <id>` | one line per Playwright relay in the seat's process tree: `relay <id> port=<n> started=<utc> connections=<n>`. `started` is the start of the process that holds the port; `connections` counts every client on it, the seat's own included. `port=none`: no relay; `port=unknown`: it could not be read |
+| `state <id>` | `state <id> alive=yes\|no state=working\|idle\|unknown tool=<name>\|- last_output_s=<n>\|-`, from the process and the seat's `heartbeat.json` (093). `last_output_s` counts from its last tool event (`progress_ts`). A seat with no heartbeat (agy), or with one an earlier session left, is `unknown` |
+
+- `<id>` is exactly `[acgmq]-[0-9]{3}`; an extra word refuses the call.
+- The box answers only for the seats listed in
+  `<spool root>/dispatch/peer-gate-allow`, one id per line, `#` starts a
+  comment. No file, or no line for the seat: refused. A finance seat is never
+  listed, and a seat's line goes when the seat retires, because ids are used
+  again.
+- No pane text, file content, argv, token or connect URL is printed, and
+  nothing is written. A refusal is exit 3. Every call is one syslog line (tag
+  `spl-peer-ssh`).
+- Test: `csi-spl-orc/src/bash/tests/peer-ssh-gate.tst.sh`.
+
 <!-- version: 0.4.2 · updated: 2026-10-03 · last-edit: 2026-10-03T14:25:05Z -->

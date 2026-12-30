@@ -578,7 +578,7 @@ The agent user's AI CLI logins on the satellite (interactive, 7.5), its desks (1
 <a id="ws-doc-5de400df-231b-48c4-b879-820a2efd1c26"></a>
 ## 12.4 Let the satellite reach this box
 
-The satellite has no route to this box. This box keeps a reverse ssh tunnel to it instead (SPL-1766): the satellite reaches this box's sshd at its own `127.0.0.1:2222`, and its key may run only the verbs of the forced command `csi-spl-orc/src/bash/scripts/peer-ssh-gate.sh` (`ping`, `lease`). Both actions run on this box, as the owner user, from the main checkout; each is a dry run until `DRY_RUN=0`.
+The satellite has no route to this box. This box keeps a reverse ssh tunnel to it instead (SPL-1766): the satellite reaches this box's sshd at its own `127.0.0.1:2222`, and its key may run only the verbs of the forced command `csi-spl-orc/src/bash/scripts/peer-ssh-gate.sh` (`ping`, `lease`, and for the seats listed in `<spool root>/dispatch/peer-gate-allow` the read-only `relay <id>` and `state <id>`, spec 068 section 10). Both actions run on this box, as the owner user, from the main checkout; each is a dry run until `DRY_RUN=0`.
 
 <a id="ws-doc-e4e3bad2-4888-4d0a-aa67-d98c5fffe984"></a>
 ### 12.4.1 Grant the satellite's key

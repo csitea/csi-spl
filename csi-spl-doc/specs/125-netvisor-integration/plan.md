@@ -124,3 +124,89 @@ parallel with phase 1; they SHIP to the owner in this order.
   double-counts against spec 123 until the card is booked per line.
 - B9 before B11 would put the figures where agent seats read: B9's gate
   refuses any document not in `persons` mode.
+
+## 5. Writing to Netvisor, part 1 (spec section 13, `SPL-10153`)
+
+Base: csi-spl `origin/master`, `csitea/csi-int-nvs` `origin/master`
+`1243997` (2026-12-30). W1..W5 and W10 live in the private repository
+(spec 1.1 item 4); W8 and W9 are csi-spl orc code and name no provider
+(spec 11, answer B). Kind `secret`: `claude` main, `grok` backup.
+
+### 5.1 W1, the guard (no Netvisor call)
+
+`csi-int-nvs-utl/src/bash/run/nvs-write-gate.func.sh`, called first by
+every write action, built from `do_nvs_private_cost`. In order:
+1. **Box**: this box's id (`SPOOL_DESK_BOX`, else the short host name)
+   must equal the settings' `NVS_WRITE_BOX`; else, or unset, exit 14
+   before the keys are read (R11).
+2. **Settings file** mode `0600`, else exit 11 (R7).
+3. **Dry run** unless `DRY_RUN=0`: it writes the request, its summary and
+   the request key `nvs-<row>-<12 hex of sha256(business key)>`; the
+   agent posts a go form (a `poll` whose option names the key, never an
+   amount or a name) in the asker's discussion (R5, R6). One form may
+   carry the keys of every invoice of one ask (spec 13.5).
+4. **The go, read on the hub** (`spool tail --url <hub>/m/<id> --json`,
+   read only): `NVS_REQ_MSG_ID` is sent on only if its author, as the hub
+   stored it, is in the settings' `NVS_WRITE_ASKERS` (`HUM-10`, `HUM-24`),
+   it is in `NVS_REQ_TOPIC`, and it answers the form naming THIS key. An
+   agent's message, another key, free text or an unreadable hub: 0 calls.
+   Not checked: the JSON field that holds the author (W1 reads the hub's
+   message schema).
+5. **Run once, by the business key** (R4, R13): one 0600 record per
+   business key (W3: supplier business id + invoice number; W4: invoice
+   key + the PDF's sha256), created with an exclusive create inside the
+   call lock, holding every request id that asked. `sending` before the
+   POST, then `sent:<netvisor key>`, or `unconfirmed` when no answer was
+   readable. Each of the three refuses every request with that key.
+6. **Who clears** (R14): `sending` whose writer pid is not alive and
+   holds no call lock is read as `unconfirmed`. `unconfirmed` turns into
+   `sent:<key>` only when a read-back FINDS it (W2 for an entry), or by
+   `--resolve booked:<key>|not-booked` with a go checked as in item 4
+   against the settings' `NVS_WRITE_RESOLVERS` (`HUM-10` only), not the
+   askers list. A read-back that finds nothing changes nothing: the list
+   may lag.
+7. **The POST**, signed like the GETs, under the call lock; the answer to a
+   0600 file; the log line: resource, status, request id, byte count.
+
+Test `csi-int-nvs-utl/src/bash/tests/nvs-write-gate.tst.sh`, with a stub
+transport and a stub hub reader that count calls; red: every W1 cell of
+spec 13.4, plus a dead `sending` and a new go -> 0 calls. About 240
+lines. Can break: the existing reads if the shared signer changes; a hub
+outage stops every send, by design.
+
+### 5.2 Rows W2..W5, W8..W10 (payments, W6 and W7: part 2)
+
+- **W2** `do_nvs_purchase_invoice_find --supplier <id> --number <n>`:
+  `purchaseinvoicelist.nv` over the invoice-date window, then
+  `getpurchaseinvoice.nv` per candidate; answers `found:<key>` or `none`;
+  numbers never on the console; W1 items 1, 2 and 7 hold.
+- **W3** `do_nvs_purchase_invoice --invoice-file <json> --pdf <file> --env
+  test|prd`: `purchaseinvoice.nv` with status `open` and the PDF inside
+  (`InvoiceSource` finvoice, S33), W2 first, sent through W1; the summary
+  names the fee (R1, R4, R9). It records on the test company the approve
+  page, the clicks of spec 13.5 and whether the invoice arrives posted.
+  Can break: a wrong invoice in the books, and the fee; risk high.
+- **W4** `purchaseinvoiceattachment.nv`: no vendor page, so it starts by
+  reading the schema on the test company and ends unbuilt if it does not
+  add a PDF to an existing invoice.
+- **W5** `purchaseinvoicecirculation.nv`, only if W3 shows an imported
+  invoice reaches nobody's list; checker and approver from the settings,
+  never from the asker's text.
+- **W8** a brief line `Box-only: <box>`: `do_spl_spawn_enqueue` refuses
+  such a row unless hand-pinned to that box (SPL-2088); the placer gives
+  it no fall-over (overflow, review seat, vendor out) and holds it while
+  the box cannot take it (R10, R11).
+- **W9** the queue row of a held `Box-only:` request: the placer of the
+  box holding the dispatch lease (never the box that is down) posts ONE
+  note in the ask's discussion tagging `HUM-10` (the short id, that it
+  waits for its box, never elsewhere); a marker per row and outage keeps
+  it to one; the row is acked once at launch (R12, R13). Not checked:
+  how soon the lease leaves a box that stops renewing it.
+- **W10** after every row of both parts:
+  `csi-int-nvs-doc/purchase-invoice-howto.bg.md`, what to write to the
+  agent, examples each tried on the test company, and what stays for a
+  person (spec 13.5); its text passes `do_spl_lang_review_gct`. The
+  holder posts it to `HUM-24`.
+
+Each row's function file, test file and red test: [tasks.md](tasks.md)
+section 9.

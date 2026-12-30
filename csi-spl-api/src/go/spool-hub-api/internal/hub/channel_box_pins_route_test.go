@@ -31,11 +31,13 @@ import (
 var errPinsDown = errors.New("channel box pins: store down")
 
 // pinsFlaky fails GetChannelBoxPins while fail is set; every other call is
-// the real store's (its fallback store too, which the hub type-asserts).
+// the real store's (its fallback and dedicated stores too, which the hub type-asserts).
 type pinsFlaky struct {
 	store.Store
 	store.Fallbacks
-	fail atomic.Bool
+	store.DedicatedStore
+	fail      atomic.Bool
+	failTopic atomic.Bool // ListTopicBoxPins, topic_box_pins_route_test.go
 }
 
 func (p *pinsFlaky) GetChannelBoxPins(ctx context.Context, tenant, channel string) ([]string, error) {
@@ -63,7 +65,8 @@ func newPinRig(t *testing.T, fallbackOn bool) *pinRig {
 	r.e = newEnv(t, func(o *hub.Options) {
 		fallbackOpts(o, key, fallbackOn)
 		fb, _ := o.Store.(store.Fallbacks)
-		r.flaky = &pinsFlaky{Store: o.Store, Fallbacks: fb}
+		ds, _ := o.Store.(store.DedicatedStore)
+		r.flaky = &pinsFlaky{Store: o.Store, Fallbacks: fb, DedicatedStore: ds}
 		o.Store = r.flaky
 	})
 	r.tid, _ = r.e.tenant()

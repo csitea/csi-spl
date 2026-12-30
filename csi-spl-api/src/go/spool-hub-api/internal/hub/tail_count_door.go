@@ -42,7 +42,7 @@ func (s *Server) channelCarryDoor(ctx context.Context, x *session, task string) 
 	if err != nil {
 		return "", false
 	}
-	if ch = store.NormalizeChannel(ch); !s.boxCarriesChannel(ctx, x.tenant, x.box, ch) {
+	if ch = store.NormalizeChannel(ch); !s.boxCarriesChannel(ctx, x.tenant, x.box, ch, task) {
 		return "", false
 	}
 	ds, ok := s.o.Store.(store.DedicatedStore)
@@ -55,12 +55,13 @@ func (s *Server) channelCarryDoor(ctx context.Context, x *session, task string) 
 
 // boxCarriesChannel is the door's channel half: not a DM, not hidden, its
 // agents hear and its box pins admit box. The agent search asks it too
-// (searchBoxOf).
-func (s *Server) boxCarriesChannel(ctx context.Context, tenant, box, ch string) bool {
+// (searchBoxOf), with no topic; a door on one topic names it, and the topic's
+// own box pins count too (spec 164 11.3).
+func (s *Server) boxCarriesChannel(ctx context.Context, tenant, box, ch string, topics ...string) bool {
 	if ch == "" || store.ChannelHidden(ch) || !s.channelAgentsHear(ctx, tenant, ch) {
 		return false
 	}
-	allowed, err := s.channelBoxAllowed(ctx, tenant, ch, box)
+	allowed, err := s.channelBoxAllowed(ctx, tenant, ch, box, topics...)
 	return err == nil && allowed
 }
 

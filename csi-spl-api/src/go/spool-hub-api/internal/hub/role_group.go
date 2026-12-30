@@ -144,7 +144,7 @@ func (r roleSeats) narrow(id string, boxes, pins []string) []string {
 // roleTagBoxes is narrow for a bare tag m.To in channel ("" = the channel of
 // m's topic). Unreadable pins narrow by the lease alone: dispatchCheckIn's
 // own pin check runs next and refuses (fail closed).
-func (s *Server) roleTagBoxes(ctx context.Context, tenant, channel string, m *msg.Message, boxes []string) []string {
+func (s *Server) roleTagBoxes(ctx context.Context, tenant, channel string, m *msg.Message, boxes []string, parent ...string) []string {
 	seats := s.roleSeats(ctx, tenant)
 	if seats[roleNumber(m.To)] == nil {
 		return boxes
@@ -152,7 +152,7 @@ func (s *Server) roleTagBoxes(ctx context.Context, tenant, channel string, m *ms
 	if channel == "" {
 		channel, _ = s.o.Store.TopicChannel(ctx, tenant, m.TaskID) //nolint:errcheck // read again, and refused, by dispatchCheckIn
 	}
-	pins, _ := s.channelBoxPins(ctx, tenant, channel) //nolint:errcheck // as above
+	pins, _ := s.boxPinsFor(ctx, tenant, channel, append([]string{m.TaskID}, parent...)...) //nolint:errcheck // as above
 	return seats.narrow(m.To, boxes, pins)
 }
 

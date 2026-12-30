@@ -218,8 +218,8 @@ func (s *Server) seatServesChannel(ctx context.Context, tenant, box, as, ch stri
 // very box holding the post: a prd picture posted into a new channel a
 // second before its agents were invited could not be fetched by them. It
 // admits only what the back-fill would have handed the box: the channel's
-// agents hear (SPL-1684 / SPL-2423), its box pins admit the box (spec 164
-// 5.3) and the box's lock admits the carrier's sender (spec 025 B3). A lock
+// agents hear (SPL-1684 / SPL-2423), its box pins and the topic's admit the
+// box (spec 164 5.3, 11.3) and the box's lock admits the carrier's sender (spec 025 B3). A lock
 // or pin that cannot be read refuses (fail closed).
 func (s *Server) boxMemberReadsFile(ctx context.Context, tenant, fileID, box string, now time.Time) (bool, error) {
 	carriers, err := s.o.Store.FileChannelCarriers(ctx, tenant, fileID, now)
@@ -240,27 +240,28 @@ func (s *Server) boxMemberReadsFile(ctx context.Context, tenant, fileID, box str
 			continue
 		}
 		if _, read := members[ch]; !read {
-			if members[ch], err = s.fileChannelSeats(ctx, tenant, ch, box); err != nil {
+			if members[ch], err = s.fileChannelSeats(ctx, tenant, ch); err != nil {
 				return false, err
 			}
 		}
 		for _, as := range members[ch][box] {
-			if s.seatReadsTopic(ctx, tenant, box, as, c.TaskID, ch) {
+			if !s.seatReadsTopic(ctx, tenant, box, as, c.TaskID, ch) {
+				continue
+			}
+			if allowed, err := s.channelBoxAllowed(ctx, tenant, ch, box, c.TaskID); err == nil && allowed { // unreadable = refused
 				return true, nil
 			}
+			break // the carrier's pins say no for every seat of the box
 		}
 	}
 	return false, nil
 }
 
 // fileChannelSeats is channel ch's members when box may receive its posts
-// (the agents switch is on, not humans-only, the box pins admit box); nil
-// otherwise, and nil with no error when the pins are unreadable.
-func (s *Server) fileChannelSeats(ctx context.Context, tenant, ch, box string) (map[string][]string, error) {
+// (the agents switch is on, not humans-only); nil otherwise. The box pins are
+// the carrier's discussion's, so boxMemberReadsFile asks them per carrier.
+func (s *Server) fileChannelSeats(ctx context.Context, tenant, ch string) (map[string][]string, error) {
 	if !s.channelAgentsHear(ctx, tenant, ch) {
-		return nil, nil
-	}
-	if allowed, err := s.channelBoxAllowed(ctx, tenant, ch, box); err != nil || !allowed {
 		return nil, nil
 	}
 	return s.o.Store.ChannelMembers(ctx, tenant, ch)

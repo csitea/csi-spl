@@ -136,7 +136,7 @@ func (s *Server) boxMoveTarget(ctx context.Context, x *session, task, as, hum st
 		return card, &issueErr{http.StatusConflict, token, moveRefusals[token]}
 	}
 	return card, s.targetChannel(ctx, x.tenant, card.Channel, func() (bool, error) {
-		in, err := s.agentInChannel(ctx, x.tenant, card.Channel, x.box, as)
+		in, err := s.agentInChannel(ctx, x.tenant, card.Channel, x.box, as, task)
 		if err != nil || in || hum == "" {
 			return in, err
 		}
@@ -154,7 +154,7 @@ func (s *Server) boxReachesMsg(ctx context.Context, x *session, m store.Editable
 	if m.Channel == "" {
 		return false
 	}
-	in, err := s.agentInChannel(ctx, x.tenant, m.Channel, x.box, as)
+	in, err := s.agentInChannel(ctx, x.tenant, m.Channel, x.box, as, m.TaskID)
 	return err == nil && in
 }
 

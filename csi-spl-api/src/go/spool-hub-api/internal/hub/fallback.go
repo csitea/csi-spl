@@ -241,13 +241,17 @@ func (s *Server) fallbackPost(ctx context.Context, tenant, channel string, env *
 		return
 	}
 	log := s.o.Log.With().Str("tenant", tenant).Str("msg_id", m.MsgID).Str("channel", channel).Logger()
-	pins, err := s.channelBoxPins(ctx, tenant, channel)
+	task := esc.taskID // where a sweep read the row back; else as sent
+	if task == "" {
+		task = m.TaskID
+	}
+	pins, err := s.boxPinsFor(ctx, tenant, channel, task, env.ParentTaskID)
 	if err != nil { // spec 164 5.1: fail closed, no fallback
 		log.Error().Err(err).Msg("channel box pins lookup failed; no fallback")
 		return
 	}
 	boxes := pinnedFallbackBoxes(s.fallbackBoxes(tenant), pins)
-	if len(boxes) == 0 { // nobody who could take it (on a pinned channel: no listed box online)
+	if len(boxes) == 0 { // nobody who could take it (on a pinned channel or discussion: no listed box online)
 		return
 	}
 	if env.Sig == "" {

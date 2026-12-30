@@ -130,8 +130,9 @@ func (s *Server) dispatchCheck(ctx context.Context, c *wuiConn, m *msg.Message, 
 // dispatchCheckIn is dispatchCheck for a post into channel; "" = the channel
 // of m's topic, if it has one. On a pinned channel the target box, and every
 // box an @<id>@<box> mention names, must be listed (spec 164 5.1, 403
-// channel_box_mismatch; unreadable pins or topic 503 channel_pins_unavailable).
-func (s *Server) dispatchCheckIn(ctx context.Context, c *wuiConn, m *msg.Message, want, channel string) (box string, pin ed25519.PublicKey, tok string, status int, detail string) {
+// channel_box_mismatch; unreadable pins or topic 503 channel_pins_unavailable);
+// so on a pinned discussion: m's topic, or parent, the frame's parent_task_id.
+func (s *Server) dispatchCheckIn(ctx context.Context, c *wuiConn, m *msg.Message, want, channel string, parent ...string) (box string, pin ed25519.PublicKey, tok string, status int, detail string) {
 	if c.member == "" {
 		return "", nil, "dispatch_unauthenticated", http.StatusUnauthorized, "commanding an agent needs a signed-in member session"
 	}
@@ -149,7 +150,7 @@ func (s *Server) dispatchCheckIn(ctx context.Context, c *wuiConn, m *msg.Message
 		}
 	}
 	if want == "" && len(boxes) > 1 { // a role id: its lease holder's box
-		boxes = s.roleTagBoxes(ctx, c.tenant, channel, m, boxes)
+		boxes = s.roleTagBoxes(ctx, c.tenant, channel, m, boxes, parent...)
 	}
 	switch len(boxes) {
 	case 0:
@@ -173,7 +174,7 @@ func (s *Server) dispatchCheckIn(ctx context.Context, c *wuiConn, m *msg.Message
 			return "", nil, CodeChannelPinsUnavailable, http.StatusServiceUnavailable, "the topic's channel is unavailable; nothing was sent"
 		}
 	}
-	if rf := s.channelBoxRefusal(ctx, c.tenant, channel, box, m.Body); rf != nil {
+	if rf := s.channelBoxRefusal(ctx, c.tenant, channel, "", box, m.Body, append([]string{m.TaskID}, parent...)...); rf != nil {
 		return "", nil, rf.token, rf.status, rf.detail
 	}
 	if _, err := s.o.Store.GetPin(ctx, c.tenant, box); err != nil {

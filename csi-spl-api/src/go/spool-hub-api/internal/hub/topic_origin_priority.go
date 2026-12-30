@@ -121,7 +121,7 @@ func (s *Server) originReadable(ctx context.Context, tenant, task, ch string, o 
 	if o.browser {
 		ok, _, err = s.canReadTopic(ctx, tenant, task, o.member)
 	} else {
-		ok, err = s.agentInChannel(ctx, tenant, ch, o.box, o.from)
+		ok, err = s.agentInChannel(ctx, tenant, ch, o.box, o.from, task)
 	}
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("channel", ch).Msg("origin read door")

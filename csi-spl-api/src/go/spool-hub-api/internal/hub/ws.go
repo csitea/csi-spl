@@ -832,7 +832,8 @@ func (s *Server) sendRouteRefusal(ctx context.Context, x *session, env *wire.Env
 // channels.go channelBoxRefusal). The channel is the one the envelope signs;
 // an untagged reply into a channel topic still goes to its to_box, so a
 // direct leg to another box takes the topic's channel (an unreadable topic
-// refuses, fail closed).
+// refuses, fail closed). A discussion's own pins (11.3) hold for every leg,
+// and for the sending box.
 func (s *Server) sendChannelBoxRefusal(ctx context.Context, x *session, env *wire.Envelope, m *msg.Message) *frameRefusal {
 	channel := s.tagChannel(env.Channel, m.TaskID)
 	if channel == "" && env.ToBox != WUIBox && env.ToBox != x.box {
@@ -841,7 +842,7 @@ func (s *Server) sendChannelBoxRefusal(ctx context.Context, x *session, env *wir
 			return &frameRefusal{CodeChannelPinsUnavailable, http.StatusServiceUnavailable, "the topic's channel is unavailable; nothing was sent"}
 		}
 	}
-	return s.channelBoxRefusal(ctx, x.tenant, channel, env.ToBox, m.Body)
+	return s.channelBoxRefusal(ctx, x.tenant, channel, x.box, env.ToBox, m.Body, m.TaskID, env.ParentTaskID)
 }
 
 // sendTenantRefusal: the tenant pays and is within its message quota.
@@ -884,7 +885,7 @@ func (s *Server) sendContentRefusal(ctx context.Context, x *session, env *wire.E
 		return &frameRefusal{tok, status, detail}
 	}
 	if env.Channel != "" {
-		switch in, err := s.agentInChannel(ctx, x.tenant, env.Channel, env.FromBox, m.From); {
+		switch in, err := s.agentInChannel(ctx, x.tenant, env.Channel, env.FromBox, m.From, m.TaskID, env.ParentTaskID); {
 		case err != nil:
 			return &frameRefusal{"internal", http.StatusInternalServerError, "channel lookup failed"}
 		case !in:

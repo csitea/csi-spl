@@ -23,7 +23,7 @@ import (
 // 80ecfc2d: "Only on boxes that are in both lists"). A demo or visitor role
 // (no channels.edit) is 403 before any of them. A discussion in a
 // default channel may be pinned (QD1). "box_pins": [] clears the pin.
-// Nothing here routes a post: the readers take the list in row D3.
+// The readers route by it through boxPinsFor (channels.go, row D3).
 
 func (s *Server) routeTopicBoxPins(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/topics/{task_id}/box-pins", s.handleGetTopicBoxPins)

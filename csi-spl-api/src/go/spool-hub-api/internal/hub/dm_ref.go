@@ -78,7 +78,7 @@ func (s *Server) wuiOpenRef(ctx context.Context, tenant, task string) string {
 func (s *Server) boxDMRef(ctx context.Context, x *session, from, claimed string) context.Context {
 	var r dmRef
 	if task, ch := s.refTopic(ctx, x.tenant, claimed); ch != "" {
-		switch in, err := s.agentInChannel(ctx, x.tenant, ch, x.box, from); {
+		switch in, err := s.agentInChannel(ctx, x.tenant, ch, x.box, from, task); {
 		case err != nil:
 			s.o.Log.Error().Err(err).Str("ref_task_id", task).Msg("dm ref door")
 		case in:

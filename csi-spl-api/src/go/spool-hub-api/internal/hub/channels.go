@@ -229,12 +229,15 @@ func (s *Server) checkTags(ctx context.Context, tenant, channel, parent, taskID 
 //
 // A non-member is answered like a channel that does not exist
 // (unknown_channel, 404 - never 403, the read door's rule, rdb 0028).
-func (s *Server) agentInChannel(ctx context.Context, tenant, channel, box, agent string) (bool, error) {
+//
+// topics is the discussion posted into or read (boxPinsFor), when the caller
+// has one: its own box pins count too, in #lobby as well (spec 164 QD1).
+func (s *Server) agentInChannel(ctx context.Context, tenant, channel, box, agent string, topics ...string) (bool, error) {
 	if s.channelHumansOnly(ctx, tenant, store.NormalizeChannel(channel)) { // SPL-2423: no agent posts there
 		return false, nil
 	}
-	if store.NormalizeChannel(channel) == store.ChannelLobby {
-		return true, nil
+	if store.NormalizeChannel(channel) == store.ChannelLobby { // no pins of its own (channel_default_unpinnable)
+		return s.channelBoxAllowed(ctx, tenant, "", box, topics...)
 	}
 	members, err := s.o.Store.ChannelMembers(ctx, tenant, store.NormalizeChannel(channel))
 	if err != nil {
@@ -243,7 +246,7 @@ func (s *Server) agentInChannel(ctx context.Context, tenant, channel, box, agent
 	if !contains(members[box], agent) {
 		return false, nil
 	}
-	return s.channelBoxAllowed(ctx, tenant, channel, box) // spec 164 5.3: a member on an unlisted box posts nothing
+	return s.channelBoxAllowed(ctx, tenant, channel, box, topics...) // spec 164 5.3: a member on an unlisted box posts nothing
 }
 
 // Channel box pins (spec 164 section 5, row B3; the table is rdb 0246, the
@@ -289,13 +292,90 @@ func pinnedMembers(members map[string][]string, pins []string) map[string][]stri
 	return out
 }
 
-// channelBoxAllowed reports whether box may receive or post in channel;
-// false with the error when the pins are unreadable.
-func (s *Server) channelBoxAllowed(ctx context.Context, tenant, channel, box string) (bool, error) {
-	if channel == "" || box == WUIBox {
+// noBoxPins is the list of a discussion that runs on no box: its boxes and
+// its channel's share none (spec 164 11.1). "-" is no valid box id, so
+// pinsAllow, which reads an empty list as unpinned, admits no box by it.
+var noBoxPins = []string{"-"}
+
+// pinScope is where one message may run: pins is the effective list for
+// pinsAllow (nil = any box, noBoxPins = none); byTopic says the discussion
+// has pins of its own.
+type pinScope struct {
+	channel string
+	pins    []string
+	byTopic bool
+}
+
+// pinScopeOf works out the effective list of spec 164 11.1 for a message in
+// channel. topics is its task id, then its envelope's parent_task_id: a reply
+// thread with a task of its own runs where its discussion does, and when both
+// are pinned only a box in both lists counts. Without a tag, a pinned
+// discussion takes the channel its topic lives in. An error is "pinned to
+// nobody": the caller refuses or drops.
+func (s *Server) pinScopeOf(ctx context.Context, tenant, channel string, topics ...string) (pinScope, error) {
+	p := pinScope{channel: channel}
+	ids := slices.DeleteFunc(slices.Clone(topics), func(id string) bool { // the lobby task is a container, never pinned
+		return id == "" || strings.EqualFold(id, s.o.LobbyTaskID)
+	})
+	var own map[string][]string
+	var err error
+	if len(ids) > 0 {
+		if own, err = s.o.Store.ListTopicBoxPins(ctx, tenant, ids); err != nil {
+			return p, err
+		}
+	}
+	p.byTopic = len(own) > 0
+	if p.byTopic && channel == "" {
+		if p.channel, err = s.o.Store.TopicChannel(ctx, tenant, ids[0]); err != nil {
+			return p, err
+		}
+	}
+	if p.pins, err = s.channelBoxPins(ctx, tenant, p.channel); err != nil {
+		return p, err
+	}
+	for _, list := range own {
+		if p.pins = effectiveBoxPins(p.pins, list); len(p.pins) == 0 {
+			p.pins = noBoxPins
+			break
+		}
+	}
+	return p, nil
+}
+
+// boxPinsFor is pinScopeOf's list alone.
+func (s *Server) boxPinsFor(ctx context.Context, tenant, channel string, topics ...string) ([]string, error) {
+	p, err := s.pinScopeOf(ctx, tenant, channel, topics...)
+	return p.pins, err
+}
+
+// refuse is the 403 channel_box_mismatch of the first of boxes p does not
+// list; nil = all listed.
+func (p pinScope) refuse(boxes ...string) *frameRefusal {
+	for _, b := range boxes {
+		if pinsAllow(p.pins, b) {
+			continue
+		}
+		where := "#" + p.channel
+		if p.byTopic {
+			where = "this discussion"
+		}
+		detail := where + " runs only on " + strings.Join(p.pins, ", ") + "; box " + b + " is not one of them"
+		if slices.Equal(p.pins, noBoxPins) {
+			detail = where + " runs on no box: its boxes and the channel's share none"
+		}
+		return &frameRefusal{CodeChannelBoxMismatch, http.StatusForbidden, detail}
+	}
+	return nil
+}
+
+// channelBoxAllowed reports whether box may receive or post in channel, and
+// in the discussion topics names (boxPinsFor); false with the error when the
+// pins are unreadable.
+func (s *Server) channelBoxAllowed(ctx context.Context, tenant, channel, box string, topics ...string) (bool, error) {
+	if box == WUIBox {
 		return true, nil
 	}
-	pins, err := s.channelBoxPins(ctx, tenant, channel)
+	pins, err := s.boxPinsFor(ctx, tenant, channel, topics...)
 	if err != nil {
 		return false, err
 	}
@@ -315,23 +395,24 @@ func mentionedBoxes(body string) []string {
 }
 
 // channelBoxRefusal is the direct-leg check of both doors (spec 164 5.1,
-// onSend and dispatchCheck): on a pinned channel a to_box, or a box named in
-// an @<id>@<box> mention, outside the list is 403 channel_box_mismatch, so
-// it fails before anything is stored or queued; unreadable pins are 503
-// channel_pins_unavailable. nil = no channel, unpinned, or every box listed.
-func (s *Server) channelBoxRefusal(ctx context.Context, tenant, channel, toBox, body string) *frameRefusal {
-	pins, err := s.channelBoxPins(ctx, tenant, channel)
+// onSend and dispatchCheck): on a pinned channel or discussion (topics,
+// boxPinsFor) a to_box, or a box named in an @<id>@<box> mention, outside the
+// list is 403 channel_box_mismatch, so it fails before anything is stored or
+// queued; unreadable pins are 503 channel_pins_unavailable. fromBox is the
+// sending box, "" for a browser: a pinned discussion refuses it off the list
+// too (an untagged reply meets no agentInChannel). nil = unpinned, or every
+// box listed.
+func (s *Server) channelBoxRefusal(ctx context.Context, tenant, channel, fromBox, toBox, body string, topics ...string) *frameRefusal {
+	p, err := s.pinScopeOf(ctx, tenant, channel, topics...)
 	if err != nil {
-		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("channel", channel).Msg("channel box pins lookup failed; send refused")
-		return &frameRefusal{CodeChannelPinsUnavailable, http.StatusServiceUnavailable, "the box pins of #" + channel + " are unavailable; nothing was sent"}
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Str("channel", channel).Strs("topics", topics).Msg("box pins lookup failed; send refused")
+		return &frameRefusal{CodeChannelPinsUnavailable, http.StatusServiceUnavailable, "the box pins of this discussion or its channel are unavailable; nothing was sent"}
 	}
-	for _, b := range append([]string{toBox}, mentionedBoxes(body)...) {
-		if !pinsAllow(pins, b) {
-			return &frameRefusal{CodeChannelBoxMismatch, http.StatusForbidden,
-				"#" + channel + " runs only on " + strings.Join(pins, ", ") + "; box " + b + " is not one of them"}
-		}
+	boxes := append([]string{toBox}, mentionedBoxes(body)...)
+	if p.byTopic && fromBox != "" {
+		boxes = append(boxes, fromBox)
 	}
-	return nil
+	return p.refuse(boxes...)
 }
 
 // withoutAgent is agents minus id (a fresh slice; the input is not touched).
@@ -378,7 +459,7 @@ func (s *Server) routeChannel(ctx context.Context, tenant, channel string, env *
 		s.o.Log.Error().Err(err).Str("msg_id", m.MsgID).Msg("channel members")
 		return
 	}
-	pins, err := s.channelBoxPins(ctx, tenant, channel)
+	pins, err := s.boxPinsFor(ctx, tenant, channel, m.TaskID, env.ParentTaskID)
 	if err != nil { // spec 164 5.1: fail closed, no box gets it; the message stays stored
 		s.o.Log.Error().Err(err).Str("msg_id", m.MsgID).Str("channel", channel).Msg("channel box pins lookup failed; fan-out dropped")
 		return
@@ -425,19 +506,27 @@ func (s *Server) routeChannel(ctx context.Context, tenant, channel string, env *
 // the lease moved, and it is delivered rather than lost (role_group.go).
 func (s *Server) recvAgents(ctx context.Context, x *session, raw []byte) ([]string, bool) {
 	e, err := wire.ParseEnvelope(raw)
-	if err != nil || e.Channel == "" {
+	if err != nil {
 		return nil, true
 	}
 	own := e.ToBox == x.box
+	var task, from string // "" = an inner message nobody can read: the channel's list alone
+	if m, err := e.Inner(); err == nil {
+		task, from = m.TaskID, m.From
+	}
 	// spec 164 5.1: a pinned channel's row on an unlisted box is dropped, its
 	// own to_box leg too (queued before the pin, or a leg a refusal missed);
-	// unreadable pins drop it as well.
-	pins, err := s.channelBoxPins(ctx, x.tenant, e.Channel)
+	// unreadable pins drop it as well. A pinned discussion's row likewise,
+	// untagged ones included (11.3).
+	pins, err := s.boxPinsFor(ctx, x.tenant, e.Channel, task, e.ParentTaskID)
 	if err != nil || !pinsAllow(pins, x.box) {
 		if err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("channel box pins lookup failed; delivery dropped")
 		}
 		return nil, false
+	}
+	if e.Channel == "" {
+		return nil, true
 	}
 	if !s.channelAgentsHear(ctx, x.tenant, store.NormalizeChannel(e.Channel)) { // SPL-1684 / SPL-2423: a row queued before the switch
 		return nil, own
@@ -449,9 +538,7 @@ func (s *Server) recvAgents(ctx context.Context, x *session, raw []byte) ([]stri
 	members = pinnedMembers(members, pins)
 	mine := members[x.box]
 	if e.FromBox == x.box { // specs/038: an agent never receives its own post
-		if m, err := e.Inner(); err == nil {
-			mine = withoutAgent(mine, m.From)
-		}
+		mine = withoutAgent(mine, from)
 	}
 	if held := s.roleSeats(ctx, x.tenant).seated(members).filter(x.box, mine); len(held) > 0 {
 		mine = held

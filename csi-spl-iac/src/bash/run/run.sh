@@ -271,10 +271,12 @@ do_run_top_pad() {
 do_root_dispatch() {
   local _rd_root _rd_mods=() _rd_argv=() _rd_acts=() _rd_pick="" _rd_help=0
   do_root_find_modules || return 0
+  [[ "${1:-}" != --find ]] || do_find_actions "${2:-}"
   while (($# > 0)); do
     case "$1" in
     -m | --module) _rd_pick="${2:-}"; shift; (($# > 0)) && shift ;;
     -a | --actions)
+      (($# > 1)) || do_usage_exit "$1 needs an action name"
       local _rd_w=()
       read -r -a _rd_w <<<"${2:-}" || true
       _rd_acts+=("${_rd_w[@]}"); _rd_argv+=("$1" "${2:-}")
@@ -325,6 +327,7 @@ do_root_pick_target() {
     do_root_owners "$_rd_a"
     if ((${#_rd_own[@]} == 0)); then
       echo "FATAL action(s) requested: \"$_rd_a\" NOT found !!!" >&2
+      echo "FATAL nearest names: $(do_nearest_actions "$_rd_a")" >&2
       echo "FATAL 1. check the spelling of your action" >&2
       echo "FATAL 2. check the available actions by: ./run --help" >&2
       echo "FATAL the run failed !" >&2
@@ -380,26 +383,97 @@ do_root_names() {
 # do_root_help: the actions of the root and of each module, grouped, one
 # line per name the module's ./run dispatches from its src/bash/run/.
 do_root_help() {
-  local _rd_m _rd_f _rd_b _rd_n _rd_body _rd_list
-  echo "   Usage: ./run -a <action> [-m <module>]"
+  local _rd_m _rd_list
+  echo "   Usage: ./run -a <action> [-m <module>] | ./run --find <word>"
   echo "   At the repo root, ./run hands the action to the module that defines it."
-  shopt -s globstar nullglob
   for _rd_m in "$_rd_root" "${_rd_mods[@]}"; do
-    _rd_list=""
+    _rd_list=$(do_root_action_list "$_rd_m" | sed 's/^/\t .\/run -a /; s/\t[^\t]*$//' | sort -u)
+    [[ -n "$_rd_list" ]] || continue
+    echo ""
+    echo "   $(do_root_names "$_rd_m"):"
+    echo "$_rd_list"
+  done
+}
+
+# do_root_action_list <dir...>: "<action><TAB><file>" for each action that a
+# file under <dir>/src/bash/run/ defines, read from the files, nothing loaded.
+# A subshell body, so the glob options stay in it.
+do_root_action_list() (
+  shopt -s globstar nullglob
+  for _rd_m in "$@"; do
     for _rd_f in "$_rd_m"/src/bash/run/**/*.func.sh; do
       _rd_b="${_rd_f##*/}" && _rd_b="${_rd_b%.func.sh}"
       [[ "$_rd_b" == *.pre || "$_rd_b" == *.post ]] && continue
       _rd_n="do_${_rd_b//-/_}" && _rd_body=""
       read -r -d '' _rd_body <"$_rd_f" || true
-      [[ "$_rd_body" =~ (^|$'\n')[[:space:]]*(function[[:space:]]+)?${_rd_n}[[:space:]]*\(\) ]] &&
-        _rd_list+="	 ./run -a ${_rd_n}"$'\n'
+      [[ ! "$_rd_body" =~ (^|$'\n')[[:space:]]*(function[[:space:]]+)?${_rd_n}[[:space:]]*\(\) ]] ||
+        printf '%s\t%s\n' "$_rd_n" "$_rd_f"
     done
-    [[ -n "$_rd_list" ]] || continue
-    echo ""
-    echo "   $(do_root_names "$_rd_m"):"
-    printf '%s' "$_rd_list" | sort -u
   done
-  shopt -u globstar nullglob
+)
+
+# do_action_list: the same lines, one per name, sorted: in a module from the
+# loader's map (what -a accepts), at the root from the root and its modules.
+do_action_list() {
+  local _n
+  if declare -p _func_to_file &>/dev/null; then
+    for _n in "${!_func_to_file[@]}"; do
+      [[ "${_func_to_file[$_n]}" != "$PROJ_PATH/src/bash/run/"* ]] || printf '%s\t%s\n' "$_n" "${_func_to_file[$_n]}"
+    done
+  else
+    do_root_action_list "$_rd_root" "${_rd_mods[@]}"
+  fi | LC_ALL=C sort -u -t $'\t' -k1,1
+}
+
+# do_usage_exit <why>: a call ./run cannot read. Exit 64 (EX_USAGE), a code
+# no other path of this file uses; stderr only, so --json stays clean.
+do_usage_exit() {
+  printf '%s\n' "FATAL $1" "   Usage: ./run -a <action> [--flag value ...]" \
+    "          ./run --find <word>    the actions whose name or description holds <word>" \
+    "          ./run --help           every action" >&2
+  exit 64
+}
+
+# do_find_actions <word>: `./run --find <word>` (--find only as the FIRST
+# argument, an action may own a --find flag). One line per action whose name
+# or first @description line holds <word>: plain text, any case. Exits 0, 1
+# when nothing matches, 64 with no word.
+do_find_actions() {
+  [[ -n "${1:-}" ]] || do_usage_exit "--find needs a word"
+  local LC_ALL=C _w="${1,,}" _n _f _d _hit=1
+  while IFS=$'\t' read -r _n _f; do
+    _d=""
+    read -r -d '' _d <"$_f" || true
+    if [[ "$_d" =~ (^|$'\n')#[[:space:]]*@description[[:blank:]]+([^$'\n']*) ]]; then _d="${BASH_REMATCH[2]}"; else _d=""; fi
+    [[ "$_n" == *"$_w"* || "${_d,,}" == *"$_w"* ]] || continue
+    printf '%-45s  %s\n' "$_n" "$_d"
+    _hit=0
+  done < <(do_action_list)
+  ((_hit == 0)) || echo "no action holds \"$1\" in its name or description" >&2
+  exit "$_hit"
+}
+
+# do_nearest_actions <name>: the 3 action names with the smallest edit
+# distance to <name> (its first 80 characters), "a, b, c".
+do_nearest_actions() {
+  local _w="${1//-/_}" _n _near=()
+  [[ "$_w" == do_* ]] || _w="do_$_w"
+  mapfile -t _near < <(do_action_list | _W="${_w:0:80}" LC_ALL=C awk -F '\t' '
+    BEGIN { w = ENVIRON["_W"]; n = length(w) }
+    { for (j = 0; j <= n; j++) p[j] = j
+      for (i = 1; i <= length($1); i++) {
+        d = p[0]; p[0] = i; c = substr($1, i, 1)
+        for (j = 1; j <= n; j++) {
+          x = d + (c != substr(w, j, 1)); d = p[j]
+          if (d + 1 < x) x = d + 1
+          if (p[j - 1] + 1 < x) x = p[j - 1] + 1
+          p[j] = x
+        }
+      }
+      print p[n] "\t" $1 }' | LC_ALL=C sort -k1,1n -k2,2)
+  _w=""
+  for _n in "${_near[@]:0:3}"; do _w+=", ${_n#*$'\t'}"; done
+  echo "${_w#, }"
 }
 
 main() {
@@ -409,6 +483,10 @@ main() {
   do_detect_log_mode
   [[ "${RUN_STDOUT_IS_DATA:-0}" == "1" || "$RUN_LOG_COMPACT" == "1" ]] || do_flush_screen
   do_set_vars "$@"
+  if [[ "${1:-}" == --find ]]; then
+    do_load_functions
+    do_find_actions "${2:-}"
+  fi
   TZ=UTC printf -v ts '%(%Y%m%d_%H%M%S)T' -1
   main_log_dir=~/var/log/${PROJ:-run.sh}/
   [[ -d $main_log_dir ]] || mkdir -p $main_log_dir
@@ -524,7 +602,9 @@ get_function_list() {
 do_read_cmd_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-    -a | --actions) shift && actions="${actions:-}${1:-} " && shift ;;
+    -a | --actions)
+      (($# > 1)) || do_usage_exit "$1 needs an action name"
+      shift && actions="${actions:-}${1:-} " && shift ;;
     -h | --help) actions=' do_print_help ' && ENV='dev' && shift ;;
     *) shift ;;  # Pass unrecognized arguments to the functions
     esac
@@ -583,6 +663,9 @@ do_run_actions() {
   do_log "DEBUG actions_found=$actions_found"
   test $actions_found -eq 0 && {
     do_log "FATAL action(s) requested: \"$actions\" NOT found !!!"
+    while IFS= read -r arg_action; do
+      [[ -z "$arg_action" ]] || do_log "FATAL nearest names: $(do_nearest_actions "$arg_action")"
+    done <<< "$actions"
     do_log "FATAL 1. check the spelling of your action"
     do_log "FATAL 2. check the available actions by: ./run --help"
     do_log "FATAL the run failed !"
@@ -1082,10 +1165,13 @@ main "$@"
 
 #==============================================================================
 # run.sh — minimalistic bash framework
-# Version:  3.10.0
+# Version:  3.11.0
 # Upstream: a sibling project (its -utl, v3.8.2)
 #------------------------------------------------------------------------------
 # Version history (newest first):
+#   3.11.0 2026-12-30  -a with no value prints the usage (exit 64), --find
+#                      <word> lists actions, an unknown name gets its three
+#                      nearest names. SPL-10212.
 #   3.10.0 2026-11-15  The repo root carries its own copy: at the root, ./run
 #                      hands -a do_x to the module that defines it (-m picks
 #                      one of two), --help groups the actions by module
@@ -1132,4 +1218,4 @@ main "$@"
 # When copying this file into a downstream project: bump the version above and
 # append a new entry describing the local change. Keep the banner intact.
 #==============================================================================
-# csi-spl ::: v3.10.0
+# csi-spl ::: v3.11.0

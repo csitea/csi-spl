@@ -38,6 +38,21 @@ At the root:
 Guard: `csi-spl-orc/src/bash/tests/run-root-dispatch.tst.sh` (a fixture repo
 with two modules, and a control on the old root link).
 
+### 1.3 Find an action, and a call that names none
+
+The same in a module and at the root (SPL-10212):
+
+- `./run --find <word>` lists each action whose name or first `@description`
+  line holds the word: plain text, any case, one line each. Exit 0; 1 when
+  nothing matches. `--find` counts only as the first argument, so an action
+  may have a `--find` flag of its own.
+- `./run -a`, `./run --actions` or `./run --find` with no value prints the
+  usage on stderr and exits 64.
+- When no action of the call is found, `./run` also prints the three nearest
+  names for each one; the exit code stays 1.
+
+Guard: `csi-spl-orc/src/bash/tests/run-actions-find.tst.sh`.
+
 ## 2. Cost
 
 Same box, the same hour, load average 35..41 (n = 12 per arm, interleaved,

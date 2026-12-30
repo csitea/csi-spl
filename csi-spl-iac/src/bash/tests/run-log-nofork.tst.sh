@@ -11,10 +11,11 @@
 #   2. compact stdout is still LEVEL msg, with DEBUG and framework banners
 #      dropped
 #   3. eight do_log calls fork cut 0, date 0, mkdir 1
-#   4. ./run -a do_no_such_action forks cut 0, tr 0, sed 2, awk 1, date 0
+#   4. ./run -a do_no_such_action forks cut 0, tr 0, sed 2, awk 2, date 0
 #      (the one date is main's run stamp, not a log line; the two seds are
 #      the private-key masks of the out and err log tees, one per run, not
-#      per line: SPL-3614; the one awk is the lazy loader's index pass over
+#      per line: SPL-3614; one awk is the nearest names of an unknown action,
+#      on this path only, SPL-10212; the other is the lazy loader's index pass over
 #      every *.func.sh, one per run, spec 027 row 1, SPL-5421; on a fresh
 #      index cache, so a miss: a hit runs it 0 times, perf round 7 row 03)
 #   5. action names still split and normalise, a missing action still exits 1,
@@ -181,8 +182,8 @@ MSGS
   c_tr=$(count_of "$calls" tr)
   c_sed=$(count_of "$calls" sed)
   c_awk=$(count_of "$calls" awk)
-  [[ "$rc" -eq 1 && "$c_cut" == 0 && "$c_date" == 0 && "$c_tr" == 0 && "$c_sed" == 2 && "$c_awk" == 1 ]] \
-    && pass "$mod: ./run -a do_no_such_action cut 0, tr 0, sed 2 (log masks), awk 1 (loader index), date 0, rc 1" \
+  [[ "$rc" -eq 1 && "$c_cut" == 0 && "$c_date" == 0 && "$c_tr" == 0 && "$c_sed" == 2 && "$c_awk" == 2 ]] \
+    && pass "$mod: ./run -a do_no_such_action cut 0, tr 0, sed 2 (log masks), awk 2 (loader index, nearest names), date 0, rc 1" \
     || fail "$mod: ./run forks" "rc=$rc cut=$c_cut date=$c_date tr=$c_tr sed=$c_sed awk=$c_awk"
 
   # 5. Dispatcher and @arg, no awk/sed/tr.

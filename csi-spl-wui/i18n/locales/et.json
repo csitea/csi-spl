@@ -1300,6 +1300,8 @@
       "gone": "Pole enam selles tööruumis",
       "outside": "Ei ole kanali kastide seas",
       "no_box": "See ei tööta üheski kastis: sellel ja kanalil pole ühtegi ühist kasti.",
+      "badge": "Töötab ainult nendes kastides: {boxes}",
+      "badge_none": "Kasti pole",
       "unpinned": "Kinnitus eemaldatud: arutelul pole oma kaste.",
       "err": {
         "outside": "Kanal on kinnitatud teiste kastide külge: vali ainult kaste selle loendist.",

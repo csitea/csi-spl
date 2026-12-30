@@ -1300,6 +1300,8 @@
       "gone": "Finns inte längre i den här arbetsytan",
       "outside": "Inte en av kanalens maskiner",
       "no_box": "Den körs inte på någon maskin: den och kanalen har ingen maskin gemensam.",
+      "badge": "Körs bara på: {boxes}",
+      "badge_none": "Ingen maskin",
       "unpinned": "Lösgjord: diskussionen har inga egna maskiner.",
       "err": {
         "outside": "Kanalen är fäst vid andra maskiner: välj bara maskiner från dess lista.",

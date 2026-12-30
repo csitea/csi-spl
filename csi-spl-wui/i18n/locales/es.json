@@ -1300,6 +1300,8 @@
       "gone": "Ya no está en este espacio de trabajo",
       "outside": "No es uno de los equipos del canal",
       "no_box": "No funciona en ningún equipo: sus equipos y los del canal no tienen ninguno en común.",
+      "badge": "Funciona solo en: {boxes}",
+      "badge_none": "Ningún equipo",
       "unpinned": "Fijación quitada: la conversación no tiene equipos propios.",
       "err": {
         "outside": "El canal está fijado a otros equipos: elige solo equipos de su lista.",

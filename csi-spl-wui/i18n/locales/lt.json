@@ -1300,6 +1300,8 @@
       "gone": "Nebėra šioje darbo srityje",
       "outside": "Nėra tarp kanalo dėžių",
       "no_box": "Ji neveikia jokioje dėžėje: jos ir kanalo dėžės neturi nė vienos bendros.",
+      "badge": "Veikia tik šiose dėžėse: {boxes}",
+      "badge_none": "Nėra dėžės",
       "unpinned": "Atsegta: diskusija neturi savo dėžių.",
       "err": {
         "outside": "Kanalas prisegtas prie kitų dėžių: rinkitės tik dėžes iš jo sąrašo.",

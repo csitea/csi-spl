@@ -17,6 +17,7 @@
 import { h, render } from 'vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
+import { noteBoxPins, topicBoxPins } from '~/utils/topic-box-pin-state.mjs'
 import { useTopicBulkNotice } from '~/composables/useTopicBulkNotice'
 import { noteError } from '~/composables/errorJournal.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
@@ -25,12 +26,10 @@ import { PIN_CLEARED_KEY, PIN_READY_KEY, normalizeTopicBoxPins, topicBoxPinsErro
 
 type PinsDialog = { show(taskId: string): void }
 
-/* each discussion's pins as last read or saved in this tab */
-const known = reactive(new Map<string, string[]>())
 let dialog: Promise<PinsDialog> | null = null
 
 export function noteTopicBoxPins(taskId: string, boxPins: string[]) {
-  known.set(taskId, boxPins)
+  noteBoxPins(topicBoxPins, taskId, boxPins)
 }
 
 export function useTopicBoxPins(taskId: string, rowPins?: string[]) {
@@ -41,7 +40,7 @@ export function useTopicBoxPins(taskId: string, rowPins?: string[]) {
   const { tell } = useTopicBulkNotice()
   const { te } = useI18n({ useScope: 'global' })
   const allowed = computed(() => Boolean(taskId) && taskId !== lobbyTask.value && access.can('tenant.settings'))
-  const pinned = computed(() => (known.get(taskId) || rowPins || []).length > 0)
+  const pinned = computed(() => (topicBoxPins.get(taskId) || rowPins || []).length > 0)
 
   if (allowed.value) {
     void withSessionRetry(api, () => api.getTopicBoxPins(taskId))

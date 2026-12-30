@@ -1300,6 +1300,8 @@
       "gone": "Niet meer in deze werkruimte",
       "outside": "Niet een van de boxen van het kanaal",
       "no_box": "De discussie draait op geen enkele box: haar boxen en die van het kanaal hebben er geen gemeen.",
+      "badge": "Draait alleen op: {boxes}",
+      "badge_none": "Geen box",
       "unpinned": "Losgemaakt: de discussie heeft geen eigen boxen.",
       "err": {
         "outside": "Het kanaal is op andere boxen vastgezet: kies alleen boxen uit de lijst van het kanaal.",

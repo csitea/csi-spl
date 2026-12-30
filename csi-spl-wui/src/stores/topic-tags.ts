@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useLive } from '~/composables/useLive'
+import { noteBoxPins, topicBoxPins } from '~/utils/topic-box-pin-state.mjs'
 import { currentPageSize } from '~/composables/usePageSize'
 import { hasEveryTag, normalizeTopicTag } from '~/utils/topic-tags'
 import type { TopicRow, TopicTagRow, TopicTagsChange } from '~/types/spool'
@@ -170,9 +171,10 @@ function tagSync(s: TagState, reads: Reads) {
    * tag list (absent = untagged); a poll says nothing about tags.
    */
   function noteRead(taskId: string, raw: unknown) {
-    const r = raw as { paused?: unknown, tags?: unknown } | null
+    const r = raw as { paused?: unknown, tags?: unknown, box_pins?: unknown } | null
     if (!taskId || !r || typeof r !== 'object' || typeof r.paused !== 'boolean') return
     noteTags(String(taskId), Array.isArray(r.tags) ? r.tags.map(String) : [])
+    noteBoxPins(topicBoxPins, String(taskId), r.box_pins) // spec 164 11.7: the badge's
   }
   /** An archived or deleted topic leaves the AND list and the counts. */
   function dropTopic(taskId: string) {

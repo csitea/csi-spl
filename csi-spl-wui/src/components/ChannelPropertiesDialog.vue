@@ -430,6 +430,7 @@ import { invitedMembers, inviteeKeys } from '~/utils/invited-members-client.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { useLive } from '~/composables/useLive'
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { channelBoxPins, noteBoxPins } from '~/utils/topic-box-pin-state.mjs'
 import { useChannelAgentPick } from '~/composables/useChannelAgentPick'
 import { useChannelPersonPick } from '~/composables/useChannelPersonPick'
 import { useAccessStore } from '~/stores/access'
@@ -580,6 +581,7 @@ function resetBoxes() {
   Object.assign(boxes, { asked: false, loaded: false, failed: false, any: true, ticked: [], saved: [], choices: [], error: '', notice: '' })
 }
 function showBoxPins(pins: string[]) {
+  noteBoxPins(channelBoxPins, props.channelId, pins) // the badges of its discussions (spec 164 11.7)
   boxes.saved = pins
   boxes.ticked = [...pins]
   boxes.any = pins.length === 0

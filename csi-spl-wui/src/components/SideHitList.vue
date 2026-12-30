@@ -49,6 +49,7 @@
           <span v-else-if="item.badge" class="side-hit__badge" aria-hidden="true">{{ item.badge }}</span>
           <HumanName v-if="item.who && item.who.id" class="side-hit__who" :id="item.who.id" :box="item.who.box || ''" />
           <span v-if="item.where" class="side-hit__where muted">{{ item.where }}</span>
+          <LazyTopicBoxPinsBadge v-if="item.pinned" :task-id="item.pinned.task" :channel="item.pinned.channel" />
           <span v-if="item.when" class="side-hit__when muted">{{ item.when }}</span>
           <span v-if="item.unread" class="side-hit__dot unread-dot" data-testid="left-entry-unread" aria-hidden="true" />
           <!-- SPL-6675: the chosen search hit's Open - the hit opened for real, the search closed -->

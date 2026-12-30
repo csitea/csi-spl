@@ -149,6 +149,8 @@
         <KindBadge :kind="String(msg.kind)" :msg="msg" :readonly="mirrored" />
         <!-- spec 179 B6: the topic's agents are paused (who, when, why on hover) -->
         <LazyPausedBadge v-if="cardPaused" :task-id="String(msg.task_id || '')" :card="msg" />
+        <!-- spec 164 11.7: the boxes a pinned discussion runs on, on its card in the list -->
+        <LazyTopicBoxPinsBadge v-if="cardPinned" :task-id="String(msg.task_id)" :channel="msg.channel || ''" />
         <!-- spec 189 D4 / C7: my own new topic, pinned at the list edge until I leave the channel -->
         <span
           v-if="pinnedNew"
@@ -642,6 +644,7 @@ import { useAccessStore } from '~/stores/access'
 import { useOmniboxStore } from '~/stores/omnibox'
 import { isTopicCard, mayArchiveTopic, mayChangeTopic, paneArchiveOffer, paneArchiveSwipe } from '~/utils/topic-archive.mjs'
 import { useTopicPause } from '~/composables/useTopicPause'
+import { topicBoxPins } from '~/utils/topic-box-pin-state.mjs'
 import { useTopicFree } from '~/composables/useTopicFree'
 import { useTopicCloseAsk } from '~/composables/useTopicCloseAsk'
 import { useDeleteUndo } from '~/composables/useDeleteUndo'
@@ -831,6 +834,7 @@ const opening = computed(() => props.msg.opening === true && Boolean(props.msg.i
 const issueTo = computed(() => localePath({ path: '/issues', query: { issue: String(props.msg.issue_key || '') } }))
 const tagStore = useTopicTagsStore()
 const tagCard = computed(() => Boolean(props.topicLink) && props.msg.is_parent !== 0 && Boolean(props.msg.task_id))
+const cardPinned = computed(() => tagCard.value && Boolean(topicBoxPins.get(String(props.msg.task_id))?.length))
 const cardTags = computed(() => (tagCard.value ? tagStore.tagsByTask[String(props.msg.task_id)] || [] : []))
 /* spec 212 M3: the message's own tags, only where a tag filter can show them (R7 W1: the host
    opts in; never a middle-pane topic card, the Issues page or BornTopics) */
@@ -1505,6 +1509,8 @@ onMounted(() => {
      card or opens its menu, where the body text would select instead */
   .msg-actions .replies[data-zero] { display: none; }
   .msg-meta > :deep(.msg-author) { flex-grow: 100; }
+  /* spec 164 11.7: the box names share that space, so neither pushes the other out */
+  .msg-meta > .box-pins { flex: 100 1 0; max-width: max-content; }
   /* SPL-1000 (owner, SPL-982 rule on every card): Add emoji stays in the
      header on a phone too - a 44 px target whose 16 px glyph sits 5 px after
      the time (4px row gap + 14px padding - 13px). Long-press keeps it too. */

@@ -1300,6 +1300,8 @@
       "gone": "Už nie je v tomto pracovnom priestore",
       "outside": "Nepatrí medzi boxy kanála",
       "no_box": "Nebeží na žiadnom boxe: jej boxy a boxy kanála nemajú žiadny spoločný.",
+      "badge": "Beží iba na: {boxes}",
+      "badge_none": "Žiadny box",
       "unpinned": "Odopnuté: diskusia nemá vlastné boxy.",
       "err": {
         "outside": "Kanál je pripnutý k iným boxom: vyberte iba boxy z jeho zoznamu.",

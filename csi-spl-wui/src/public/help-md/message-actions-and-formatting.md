@@ -73,6 +73,8 @@ On a phone the same menu is the long-press sheet. Swipe a topic card left to arc
 
 A topic card lists every action for every viewer. One you may not use stays in the list, greyed, with the reason. **Pin to box…** and **Unpin** are the exception: they are left out for whoever may not change the workspace settings.
 
+A discussion with its own boxes shows them to everyone who can read it, on a desktop and on a phone: a small server icon with the box names, on its line in the Flow list, on its card in the channel's list and in the open discussion's header. A long list is cut short in a row; the header shows it whole. If the channel leaves out some of these boxes, only the ones the discussion runs on are named. A red **No box** with a warning sign means it runs on no box: its boxes and the channel's share none.
+
 ### 2.1 Reorganising topics and messages
 
 Three actions move a conversation to where it belongs. Each is on the **⋮** menu

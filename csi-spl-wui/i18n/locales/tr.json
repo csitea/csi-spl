@@ -1300,6 +1300,8 @@
       "gone": "Artık bu çalışma alanında değil",
       "outside": "Kanalın kutularından biri değil",
       "no_box": "Hiçbir kutuda çalışmıyor: kendi kutuları ile kanalın kutuları arasında ortak kutu yok.",
+      "badge": "Yalnızca şu kutularda çalışır: {boxes}",
+      "badge_none": "Kutu yok",
       "unpinned": "Sabitleme kaldırıldı: tartışmanın kendi kutusu yok.",
       "err": {
         "outside": "Kanal başka kutulara sabitlenmiş: yalnızca onun listesindeki kutuları seçin.",

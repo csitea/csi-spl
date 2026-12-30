@@ -256,6 +256,8 @@
 # bundle (n=1, 2026-12-20, local), until a refresh measures CI.
 # pane-arrange (SPL-8708) is new: 11 s, the median of its three runner lines (13, 11, 11 s)
 # on a generated mock bundle (n=3, 2026-12-20), until a refresh measures CI.
+# topic-box-pins-badge (spec 164 row D6 part 2, SPL-10223) is new: 68 s, its one
+# timed local run on a generated bundle (2026-12-30).
 # topic-box-pins (spec 164 row D6, SPL-10183) is new: 54 s, its one local run on a
 # generated mock bundle (n=1, 2026-12-30, local), until a refresh measures CI.
 # topic-pane-line (SPL-9805) is new: 13 s, the median of three runner lines (13, 12, 14 s)
@@ -790,6 +792,7 @@ tests/e2e/top-bar-tenant.test.mjs 11
 tests/e2e/topic-archive-any-message.test.mjs 21
 tests/e2e/topic-archive-policy.test.mjs 14
 tests/e2e/topic-archived-state.test.mjs 12
+tests/e2e/topic-box-pins-badge.test.mjs 68
 tests/e2e/topic-box-pins.test.mjs 54
 tests/e2e/topic-card-countless-mark.test.mjs 5
 tests/e2e/topic-card-space-select.test.mjs 5

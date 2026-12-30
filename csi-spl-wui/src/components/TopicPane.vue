@@ -37,6 +37,8 @@
       <div class="topic-head__row2" data-test="topic-head-row2">
         <div v-if="topic.parentTaskId" class="prio-slot"><span class="prio-slot__room" aria-hidden="true">{{ t('topic.priority.short') }}</span><LazyTopicPriorityChooser :task-id="topic.parentTaskId" /></div>
         <div v-if="tagRow && te('topic_tags.placeholder')" class="tags-slot" data-test="topic-head-tags"><LazyTopicTagsBar :task-id="String(topic.parentTaskId || '')" :editable="tagsEditable" /></div>
+        <!-- spec 164 11.7: the boxes a pinned discussion runs on -->
+        <LazyTopicBoxPinsBadge v-if="topic.parentTaskId" header :task-id="String(topic.parentTaskId || '')" :channel="(openingCard || paneRows[0])?.channel || ''" />
         <!-- SPL-8708 (spec 078 3.6): beside / below the list, this view; desktop only -->
         <PaneArrangeToggle v-if="!phone" />
         <!-- SPL-8867: stacked only, the topic above or below the list, this view -->

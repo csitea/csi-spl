@@ -1300,6 +1300,8 @@
       "gone": "Nie ma go już w tym obszarze roboczym",
       "outside": "Nie należy do boxów kanału",
       "no_box": "Nie działa na żadnym boxie: jej boxy i boxy kanału nie mają żadnego wspólnego.",
+      "badge": "Działa tylko na: {boxes}",
+      "badge_none": "Brak boxa",
       "unpinned": "Odpięto: dyskusja nie ma własnych boxów.",
       "err": {
         "outside": "Kanał jest przypięty do innych boxów: wybierz tylko boxy z jego listy.",

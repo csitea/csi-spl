@@ -9,6 +9,7 @@
 import { belongsTo, isPublicChannel, normalizeChannelId } from './channel-feed.mjs'
 import { mockDmPointers } from './dm-pointer.mjs'
 import { isAgentId } from './agent-id.mjs'
+import { noteBoxPins, topicBoxPins } from './topic-box-pin-state.mjs'
 import { topicMessages, topicsFromMessages } from './view-api.mjs'
 import { storageGetJson, storageSetJson } from './prefs.mjs'
 import { mockReadFault } from './plain-error.mjs'
@@ -135,7 +136,7 @@ export function mockListTopics(state, { limit = 50, channel, dm, peer, tags = []
   const prio = mockPriorities(state)
   const tagsOf = mockTopicTags(state)
   const topics = withEveryTag(topicsFromMessages(rows), tagsOf, Array.isArray(tags) ? tags : []).slice(0, limit)
-    .map((t) => ({ ...t, priority: prio[t.task_id] || TOPIC_PRIORITY_DEFAULT, ...mockPauseFields(state, t.task_id), ...(tagsOf[t.task_id]?.length ? { tags: tagsOf[t.task_id].slice().sort() } : {}) }))
+    .map((t) => ({ ...t, priority: prio[t.task_id] || TOPIC_PRIORITY_DEFAULT, ...mockPauseFields(state, t.task_id), box_pins: mockBoxPinsOf(state, t.task_id), ...(tagsOf[t.task_id]?.length ? { tags: tagsOf[t.task_id].slice().sort() } : {}) }))
   return { topics, next: null }
 }
 
@@ -300,6 +301,8 @@ export function mockListMessages(state, { channel, peer, limit = 50, since, befo
      an opening line (is_parent 1, or msg_id = task_id): an old reply that is
      its task's first held row stays outside the window, as live, where the
      opener is read only for a topic the page lists */
+  /* spec 164 11.3: the hub's rows carry each topic's own box pins */
+  for (const m of rows) noteBoxPins(topicBoxPins, m.task_id, mockBoxPinsOf(state, m.task_id))
   const isRoot = (m) => Number(m.is_parent) === 1 || Boolean(m.msg_id && m.msg_id === m.task_id)
   const openers = new Set()
   const seenTask = new Set()
@@ -753,16 +756,30 @@ function mockTopicPins(state) {
   return state.topicBoxPins
 }
 
+/** A row's own pins in this mock, as the hub's lists carry them (box_pins, spec 164 11.3). */
+const mockBoxPinsOf = (state, id) => mockTopicPins(state)[id] || []
+
+/** e2e hook: the box-pins reads so far, once a test has set `spool.mock.box-pin-reads` to []. */
+export function mockCountPinRead(what) {
+  const reads = storageGetJson('spool.mock.box-pin-reads', null)
+  if (Array.isArray(reads)) storageSetJson('spool.mock.box-pin-reads', [...reads, what])
+}
+
+/** The mock twin of GET /v1/channels/{ch}/box-pins: the tenant mock's pins, else the SPL-7023 hook's. */
+export function mockChannelBoxPins(channel, tenant) {
+  const hook = storageGetJson('spool.mock.channel-box-pins', null) || {}
+  const set = channel ? tenant.channelBoxPins(channel).box_pins : []
+  const boxes = set.length ? set : (hook[channel] || []).slice()
+  return { channel, box_pins: boxes, is_pinned: boxes.length > 0 }
+}
+
 /** The mock twin of GET /v1/topics/{id}/box-pins; `tenant` is the tenant mock (the channel's pins). */
 export function mockTopicBoxPins(state, id, tenant) {
   const card = id === MOCK_LOBBY_TASK ? null : state.messages.find((m) => m.task_id === id)
   if (!card) throw mockErr(404, 'unknown_topic')
   const channel = String(card.channel || '')
   const pins = mockTopicPins(state)[id] || []
-  /* the channel's pins: the tenant mock's, else the SPL-7023 hook's */
-  const hook = storageGetJson('spool.mock.channel-box-pins', null) || {}
-  const set = channel ? tenant.channelBoxPins(channel).box_pins : []
-  const channelPins = set.length ? set : (hook[channel] || []).slice()
+  const channelPins = mockChannelBoxPins(channel, tenant).box_pins
   const effective = !pins.length ? channelPins : channelPins.length ? pins.filter((b) => channelPins.includes(b)) : pins
   return { task_id: id, channel, box_pins: pins.slice(), is_pinned: pins.length > 0, channel_box_pins: channelPins, effective }
 }

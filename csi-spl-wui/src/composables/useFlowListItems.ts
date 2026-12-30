@@ -15,6 +15,7 @@ import type { SideHitItem } from '~/utils/side-hit-list'
 import { loadCursors } from '~/utils/read-cursor.mjs'
 import { formatMsgListTs, phoneCardTime, shownPerson } from '~/utils/channel-feed.mjs'
 import { isAiMessage } from '~/utils/typed-by.mjs'
+import { noteBoxPins, topicBoxPins } from '~/utils/topic-box-pin-state.mjs'
 import type { useFlowStore } from '~/stores/flow'
 import type { useHumanNames } from '~/composables/useHumanNames'
 
@@ -86,6 +87,7 @@ function flowLines(c: ItemsCtx) {
       title: t('flow.kind.' + l.kind) + ' · ' + summary + (l.title && l.text ? '\n' + l.text : ''),
       unread: l.unread && !flow.opened.has(l.key),
       fold: true,
+      pinned: topicBoxPins.get(l.task_id || '')?.length ? { task: String(l.task_id), channel: String(l.channel || '') } : undefined,
     }
   }
 
@@ -138,6 +140,17 @@ export function useFlowListItems(o: FlowListItemsOptions) {
 
   const ctx: ItemsCtx = { ...o, channelName }
   const { isLine, lineSummary, lineItem } = flowLines(ctx)
+
+  /* spec 164 11.7: each line says its discussion's own box pins, once per read: a
+     line marked read is a copy with the same box_pins, which a save may have passed */
+  const told = new WeakSet<string[]>()
+  watch(() => flow.mine, (lines) => {
+    for (const l of lines) {
+      if (!l.box_pins || told.has(l.box_pins)) continue
+      told.add(l.box_pins)
+      noteBoxPins(topicBoxPins, l.task_id || '', l.box_pins)
+    }
+  }, { immediate: true })
 
   const items = computed<SideHitItem[]>(() => flow.visible.map((r: FlowLine | FlowEntry) => {
     if (isLine(r)) return lineItem(r)

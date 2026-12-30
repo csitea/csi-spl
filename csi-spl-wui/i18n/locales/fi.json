@@ -1300,6 +1300,8 @@
       "gone": "Ei ole enää tässä työtilassa",
       "outside": "Ei kuulu kanavan koneisiin",
       "no_box": "Se ei toimi millään koneella: sillä ja kanavalla ei ole yhtään yhteistä konetta.",
+      "badge": "Toimii vain näillä koneilla: {boxes}",
+      "badge_none": "Ei konetta",
       "unpinned": "Kiinnitys poistettu: keskustelulla ei ole omia koneita.",
       "err": {
         "outside": "Kanava on kiinnitetty muihin koneisiin: valitse vain koneita sen luettelosta.",

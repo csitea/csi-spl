@@ -116,6 +116,8 @@ export const ON_DEMAND_COMPONENTS = {
   // waits for its own title key, so their words stay off ci_home_gzip_kb
   "utils/topic-box-pins.mjs": "idle",
   "components/TopicBoxPinsDialog.vue": "idle",
+  // SPL-10223: the badge draws once te() of its own label holds
+  "components/TopicBoxPinsBadge.vue": "idle",
   // spec 187 S8: the one Scheduled tasks dialog (a channel row's and a topic
   // card's menu open it); it renders once its own title key holds, so its
   // list, editor and history text stays off ci_home_gzip_kb

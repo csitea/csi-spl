@@ -2346,10 +2346,12 @@ async function listFlow(ctx, { limit = 30, before = '', kind = '', countsOnly = 
     if (fold) {
       /* spec 130: the mock folds as the hub does (contract flow-fold-v1), releases merged by time */
       const pickFold = kind === 'release' ? [] : pick
+      /* the pins as setTopicBoxPins stores them; no import here, the list must answer at once */
+      const pins = storageGetJson('spool.mock.topic-box-pins', null) || {}
       const topics = foldFlowEvents(pickFold.map((e) => ({ ...e, where: e.channel ? '' : String(e.from || '') })), {
         titleOf: (task) => mockTopicTitle(state.messages, task),
         unreadOf: (e) => !opened.has(String(e.msg_id)),
-      })
+      }).map((l) => ({ ...l, box_pins: pins[l.task_id] || [] }))
       const rel = kind && kind !== 'release' ? [] : foldReleases(MOCK_RELEASES, { seen: marks.seen, marked: (v) => marks.rel.has(v) })
       const lines = flowByNewest([...topics, ...rel])
       return { events: [], lines: lines.slice(from, from + limit), next: from + limit < lines.length ? String(from + limit) : '', counts, unread, keys }
@@ -3424,7 +3426,11 @@ async function listPins(ctx, uploadToken) {
 async function getChannelBoxPins(ctx, channel) {
   const { live, mock, tenantMock } = ctx
   const ch = String(channel || '')
-  if (mock) return (await tenantMock()).channelBoxPins(ch)
+  if (mock) {
+    const answers = await ctx.answers()
+    answers.mockCountPinRead('channel ' + ch)
+    return answers.mockChannelBoxPins(ch, await tenantMock())
+  }
   return live(`/v1/channels/${encodeURIComponent(ch)}/box-pins`)
 }
 
@@ -3457,7 +3463,11 @@ async function setChannelBoxPins(ctx, channel, boxes) {
  */
 async function getTopicBoxPins(ctx, taskId) {
   const id = String(taskId || '')
-  if (ctx.mock) return (await ctx.answers()).mockTopicBoxPins(ctx.state, id, await ctx.tenantMock())
+  if (ctx.mock) {
+    const answers = await ctx.answers()
+    answers.mockCountPinRead('topic ' + id)
+    return answers.mockTopicBoxPins(ctx.state, id, await ctx.tenantMock())
+  }
   return ctx.live(`/v1/topics/${encodeURIComponent(id)}/box-pins`)
 }
 

@@ -61,7 +61,7 @@ Explore the detailed guides below to master every aspect of Spool:
 
 | Guide | Description |
 |---|---|
-| [1. Getting Started](./getting-started.md) | Logging in, authentication methods, user roles, profile setup, and installing Spool as a Progressive Web App (PWA). |
+| [1. Getting Started](./getting-started.md) | Logging in, authentication methods, user roles, personalization, installing Spool as a Progressive Web App (PWA), and [On a phone](./getting-started.md#6-on-a-phone). |
 | [2. Interface Layout & Navigation](./interface-overview.md) | Understanding the 3-vertical-pane geometry, resizable dividers, top bar controls, and responsive mobile adaptations. |
 | [3. Top Omnibox & Smart Routing](./omnibox-and-navigation.md) | How the Top Omnibox works, smart pane-focus routing, where an id in a message opens, `@mentions`, code composer mode, file attachments, and `/` shortcuts. |
 | [4. Channels & Direct Messages](./channels-and-direct-messages.md) | Default public channels (`#lobby`, `#alerts`, `#feedback`), retention policies, creating channels, channel properties, and 1:1 DMs. |

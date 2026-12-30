@@ -11,7 +11,7 @@ The Spool Web User Interface (`csi-spl-wui`) is engineered around a **three-vert
 
 ```text
 +-------------------------------------------------------------------------------------------------------------+
-| TOP BAR: [spool] [🌓]            [ Top Omnibox: compose or /search ]            [Language ▾] [User Avatar ▾]|
+| TOP BAR: [Logo] [Workspace ▾] [🎨]  [ Top Omnibox: compose or /search ]        [⏱] [User Avatar ▾]          |
 +--------------------------+--------------------------------------------------+-------------------------------+
 | PANE 1: LEFT             | PANE 2: MIDDLE                                   | PANE 3: RIGHT                 |
 | Navigation & Discovery   | Active Message Feed                              | Expanded Thread View          |
@@ -61,13 +61,13 @@ How the three panes share a wide screen:
 
 Pinned at the very top of the screen across the entire viewport, the **Top Bar** provides global system access:
 
-1. **Brand Logo (`spool`)**: Clicking the logo navigates immediately to the home page (`/`): `#lobby` on a wide screen, the Channels list on a phone.
-2. **Theme Picker (`🎨`)**: A palette-icon button opens a list of the **seven themes** — **Dark** (the default) and six light themes (Light, Light Violet, Light Green, Light Yellow, Light Orange, Light Red) — each showing its own colour swatch. Your choice applies at once and is remembered.
+1. **Brand Logo (`spool`) & Workspace Picker**: Clicking the logo opens the Spool logo dialog; beside it on a wide screen is the **Workspace Picker** dropdown (on a phone, `820 px` and below, the workspace switcher sits next to the logo).
+2. **Theme Picker (`🎨`)**: On a wide screen, a palette-icon button opens a list of the **seven themes** — **Dark** (the default) and six light themes (Light, Light Violet, Light Green, Light Yellow, Light Orange, Light Red) — each showing its own colour swatch. Your choice applies at once and is remembered. On a phone (`820 px` and below), the theme picker moves into the **User Menu** bottom sheet.
 3. **The Top Omnibox**: The central control cockpit. Type plain text to send a message, type `@` to mention someone, attach files with 📎, or type `/search <query>` to execute workspace search. (See [Top Omnibox & Smart Routing](./omnibox-and-navigation.md)).
-4. **Language Switcher**: Instant dropdown supporting 19 languages. Changes take effect immediately without reloading the page.
-5. **User Menu**:
+4. **User Menu** (with the **Hours Timer** button beside it when signed in):
    - Displays your profile avatar, display name, member ID (`HUM-*`), and your role in the current workspace.
-   - Links directly to **Settings** (`/settings`), and — for workspace admins — **Workspace settings** (`/tenant-settings`).
+   - Holds the **Language Switcher** (19 languages, applied immediately without reloading; also under **Settings > Language**). On a phone (`820 px` and below), the **User Menu** bottom sheet also holds the **Theme Picker**, **Notifications** (browser alerts bell and chime), and **Connection** status.
+   - Links directly to **Settings** (`/settings`), and — for workspace admins — **Workspace settings** (`/tenant-settings`, when the left rail gear is hidden).
    - Offers one-click **Sign out**.
    - See [User Settings & Key Management](./user-settings.md) for everything the settings screen holds.
 

@@ -92,13 +92,13 @@ spl_spawn_brief_refresh() {  # ROWS DRY
 }
 
 # 0 = FILE is the brief SHA, or that brief plus the key lines a placer adds at
-# its end (Issue:, Issue-Filed:, Ask-Topic:). Without this a row whose launch
+# its end (Issue:, Issue-Filed:, Ask-Topic:, and Workspace: SPL-10083). Without this a row whose launch
 # failed would be replaced and written again on every run.
 spl_spawn_brief_same() {  # FILE SHA
   local t h
   h="$(sha256sum <"$1")"; [[ "${h%% *}" != "$2" ]] || return 0
   t="$(<"$1")"
-  while [[ "${t##*$'\n'}" =~ ^((Issue|Issue-Filed|Ask-Topic):.*)?$ && "$t" == *$'\n'* ]]; do
+  while [[ "${t##*$'\n'}" =~ ^((Issue|Issue-Filed|Ask-Topic|Workspace):.*)?$ && "$t" == *$'\n'* ]]; do
     t="${t%$'\n'*}"
     [[ -n "${t##*$'\n'}" ]] || continue
     for h in "$(printf '%s\n' "$t" | sha256sum)" "$(printf '%s' "$t" | sha256sum)"; do [[ "${h%% *}" != "$2" ]] || return 0; done

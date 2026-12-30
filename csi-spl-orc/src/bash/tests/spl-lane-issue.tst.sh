@@ -21,7 +21,7 @@
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
-export IN_ORC_RUN="spl-lane-issue spl-lane-issue-applied spl-lane-issue-seat spl-desk-up"  # perf p15-01: only the run files whose functions it runs (in_orc, test-lib.inc.sh)
+export IN_ORC_RUN="spl-lane-issue spl-lane-issue-applied spl-lane-issue-seat spl-lane-issue-topic-ws spl-desk-up"  # perf p15-01: only the run files whose functions it runs (in_orc, test-lib.inc.sh)
 fails=0
 
 S="$T/spool"
@@ -1239,6 +1239,55 @@ run AGENT_ID=c-321 BRIEF="$T/ws-zed.md" DRY_RUN=0
 run AGENT_ID=c-321 LANE_ISSUE_OP=end LANE_ISSUE_REASON='superseded' DRY_RUN=0
 [[ $rc -eq 0 && "$(sort -u "$T/calls.log.tenant")" == "acme dev" ]] && grep -q '^update|--ref|SPL-42|--status|diss|' "$T/calls.log" &&
   pass "workspace end: the issue is ended in its workspace" || fail "ws end (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log.tenant")"
+
+# SPL-10083 (owner HUM-10, csitea c147d3cc msg b69140b3: "you MUST use the CSI
+# code"): a brief with no Workspace: line whose Topic: line is a topic of
+# another workspace files there, through its map row, and records the line.
+# RED on c9b464b3b6 (origin/master): filed in t1 as c-002, the brief unchanged.
+# The desks of box-a and the hub's answer are stubbed (PROBE_HIT / PROBE_BAD).
+cat >"$T/tw-brief.md" <<'EOF_TW'
+# Lane brief: acme - the price table, by topic
+
+Topic: 8fb04ca9-e5d5-4000-af23-c92177d8e4a6 (acme; context only)
+Spec: csi-spl-doc/specs/135-work-process
+Epic: SPL-1
+
+## Do
+Edit the page.
+EOF_TW
+TW_STUBS='spl_lane_issue_topic_ws_tenants() { printf "%s\n" t1 acme zed; }
+spl_lane_issue_topic_probe() { echo "$2 $4" >>"$STUB_LOG.probe"; case "$2" in "${PROBE_BAD:-none}") return 2 ;; "${PROBE_HIT:-none}") return 0 ;; esac; return 1; }
+'
+tw() {  # VAR=value...: place c-323 on a fresh copy of tw-brief.md
+  rm -rf "$S/c-323"; mkdir -p "$S/c-323/lifetime"; cp "$T/tw-brief.md" "$T/tw.md"; : >"$T/calls.log.probe"
+  : >"$T/calls.log"; : >"$T/calls.log.as"; : >"$T/calls.log.tenant"
+  SNIPPET="${STUBS}${TW_STUBS}do_spl_lane_issue" in_orc SPOOL_ROOT="$S" SPOOL_DESK_BOX=box-a TENANT_ID= AGENT_ID=c-323 BRIEF="$T/tw.md" "$@" >"$T/o" 2>&1; rc=$?
+}
+tw PROBE_HIT=acme DRY_RUN=0
+[[ $rc -eq 0 && "$(sort -u "$T/calls.log.tenant")" == "acme dev" && "$(sort -u "$T/calls.log.as")" == c-900 ]] &&
+  [[ "$(cat "$S/c-323/lifetime/issue-tenant" 2>/dev/null)" == $'acme\tdev' ]] &&
+  pass "SPL-10083: a topic of workspace acme files in acme, as its map desk c-900, issue-tenant acme" || fail "topic ws (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log.tenant")"
+[[ "$(grep -c '^Workspace: acme$' "$T/tw.md")" == 1 && "$(tail -1 "$T/tw.md")" == 'Workspace: acme' ]] &&
+  pass "... the brief now ends with Workspace: acme" || fail "topic ws stamp: $(tail -3 "$T/tw.md")"
+[[ "$(cat "$T/calls.log.probe")" == $'acme 8fb04ca9-e5d5-4000-af23-c92177d8e4a6\nzed 8fb04ca9-e5d5-4000-af23-c92177d8e4a6' ]] &&
+  pass "... every other workspace's desk is asked for the full topic id, never t1's" || fail "topic ws probes: $(cat "$T/calls.log.probe")"
+grep -q 'no spec' "$T/o" && fail "topic ws: the csi-spl spec guard ran: $(cat "$T/o")" || pass "... as a workspace lane: no csi-spl spec guard"
+tw DRY_RUN=0
+[[ $rc -eq 0 && "$(sort -u "$T/calls.log.tenant")" == "t1 dev" && ! -e "$S/c-323/lifetime/issue-tenant" ]] && cmp -s "$T/tw.md" "$T/tw-brief.md" &&
+  pass "control: a topic no other workspace answers for files in the lease's t1, the brief unchanged" || fail "topic t1 (rc=$rc): $(cat "$T/o") / $(cat "$T/tw.md")"
+tw PROBE_HIT=zed DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing filed: lane c-323 works in workspace zed (its topic 8fb04ca9-e5d5-4000-af23-c92177d8e4a6 is a topic of zed), which has no row in the box map' "$T/o" &&
+  cmp -s "$T/tw.md" "$T/tw-brief.md" && pass "topic of a workspace with no map row: refused in one line, nothing filed, the brief unchanged" || fail "topic zed (rc=$rc): $(cat "$T/o")"
+tw PROBE_HIT=acme PROBE_BAD=zed DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL refused, nothing filed: the workspace of topic 8fb04ca9-e5d5-4000-af23-c92177d8e4a6 .* could not be read in zed' "$T/o" &&
+  cmp -s "$T/tw.md" "$T/tw-brief.md" && pass "a workspace read that fails: refused, nothing filed (never a guess of t1)" || fail "topic bad (rc=$rc): $(cat "$T/o")"
+tw PROBE_HIT=acme
+[[ $rc -eq 0 && ! -s "$T/calls.log" ]] && cmp -s "$T/tw.md" "$T/tw-brief.md" && grep -q "would add 'Workspace: acme'" "$T/o" &&
+  pass "topic ws, dry run: says where, writes nothing, files nothing" || fail "topic dry (rc=$rc): $(cat "$T/o")"
+printf 'Issue: SPL-77\n' >>"$T/tw-brief.md"
+tw PROBE_HIT=acme DRY_RUN=0
+[[ ! -s "$T/calls.log.probe" && "$(sort -u "$T/calls.log.tenant")" == "t1 dev" ]] &&
+  pass "a brief that names its key already asks no workspace (the key's issue stays where it is)" || fail "topic key (rc=$rc): $(cat "$T/calls.log.probe") / $(cat "$T/o")"
 rm -f "$S/workspace-repos.tsv"
 
 # Spec 153 3.12 (SPL-4620; owner HUM-10, t1 4e9f7153, msg 9a89d1e1): the issue a

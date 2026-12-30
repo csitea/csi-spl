@@ -6,7 +6,8 @@
 # stub logs its start and adds the tick's length ($T/len, one per tick, else 1).
 # The stub logs the lanes pass (ARCHIVED_PARK_ONLY=lanes, SPL-9613) to $T/lanes, no tick of its own.
 # No case waits. RED CONTROL: without the script every case fails; without
-# `end + 60` c stops at 50 s; without the flock e ticks.
+# `end + 60` c stops at 50 s; without the flock e ticks; without the 10 min limit h and j never end
+# (the ./run stub kills a loop at its 100th tick, rc 143).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +22,8 @@ cat >"$TK/run" <<EOF
 #!/usr/bin/env bash
 [ "\${ARCHIVED_PARK_ONLY:-}" != lanes ] || { echo "\$2 after \$(wc -l <"$T/ticks")" >>"$T/lanes"; exit "\${LANES_RC:-0}"; }
 c=\$(cat "$T/clk"); echo "\$c" >>"$T/ticks"; echo "\$2" >>"$T/acts"
-n=\$(wc -l <"$T/ticks"); l=\$(sed -n "\${n}p" "$T/len" 2>/dev/null); echo \$((c + \${l:-1})) >"$T/clk"
+n=\$(wc -l <"$T/ticks"); (( n < 100 )) || kill "\$(cat "$T/pid")"
+l=\$(sed -n "\${n}p" "$T/len" 2>/dev/null); echo \$((c + \${l:-1})) >"$T/clk"
 echo "the same line"
 [ "\$n" != "\${FAIL_AT:-0}" ]
 EOF
@@ -29,7 +31,7 @@ chmod +x "$TK/run" "$T/bin/clock" "$T/bin/nap"
 tick() { # <tick lengths> [env...]: a loop from second 0, its output in $out, its starts in $starts
   printf '%s\n' $1 >"$T/len"; shift; echo 0 >"$T/clk"; : >"$T/ticks"; : >"$T/acts"; : >"$T/lanes"
   out="$(env ARCHIVED_SEATS_CLOCK_CMD="$T/bin/clock" ARCHIVED_SEATS_SLEEP_CMD="$T/bin/nap" ARCHIVED_SEATS_TICK_LOCK="$T/tick.lock" \
-    "$@" bash "$TK/src/bash/scripts/archived-seats-tick-cron.sh" 2>&1)"; rc=$?
+    "$@" bash -c 'echo $$ >"$1"; exec bash "$2"' _ "$T/pid" "$TK/src/bash/scripts/archived-seats-tick-cron.sh" 2>&1)"; rc=$?
   starts="$(paste -sd' ' "$T/ticks")"
 }
 slow() { : >"$T/acts"; env ARCHIVED_SEATS_LOCK="$T/slow.lock" ARCHIVED_SEATS_TICK_LOCK="$T/tick.lock" bash "$TK/src/bash/scripts/archived-seats-free-cron.sh" 2>&1; }
@@ -59,6 +61,19 @@ tick "" ARCHIVED_SEATS_TICK_S=0
 tick "5 5 5 5 5 5"; worst=0
 for a in $(seq 0 20); do for t in $starts; do (( t - a >= 30 )) && { (( t - a > worst )) && worst=$((t - a)); break; }; done; done
 (( worst >= 30 && worst <= 45 )) && pass "g ticks of 5 s: a close starts at most $worst s after the archive" || fail "g worst $worst s, starts '$starts'"
+# the limit (SPL-10064): a run that is 10 min old ends with its minute, before cron's start at 660 s
+all() { for _ in $(seq 100); do echo "$1"; done; }
+for l in 7 8 12 20; do
+  tick "$(all $l)"; e="$(cat "$T/clk")"
+  [[ $rc -eq 0 && $e -ge 600 && $e -lt 660 && "$out" == *"STOP archived-seats-tick"* ]] &&
+    pass "h ticks of $l s: the run ends at $e s" || fail "h ticks of $l s: rc=$rc, clock $e s after $(wc -l <"$T/ticks") ticks"
+done
+tick "$(all 3)"
+[[ $rc -eq 0 && "$starts" == "0 10 20 30 40 50" ]] && pass "h2 ticks of 3 s end in their first minute, as before" || fail "h2 rc=$rc starts '$starts'"
+tick "900"
+[[ $rc -eq 0 && "$starts" == "0 900 910 920 930 940 950" ]] && pass "i one tick of 15 min: the minute it ends in is still covered" || fail "i rc=$rc starts '$starts'"
+tick "$(all 8)" FAIL_AT=70; f1=$rc; tick "$(all 8)" FAIL_AT=3
+[[ $f1 -eq 0 && $rc -eq 1 && "$(cat "$T/clk")" -lt 660 && "$out" == *"failed=1 "* ]] && pass "j a failed tick in a long run: it ends at the limit, exit 1" || fail "j rc=$f1/$rc, clock $(cat "$T/clk")"
 
 echo "archived-seats-tick-cron: $fails failure(s)"
 [[ $fails -eq 0 ]]

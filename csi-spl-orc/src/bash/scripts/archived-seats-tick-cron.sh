@@ -11,7 +11,8 @@
 # installed by do_install_box_crons as the row archived-seats-tick of
 # cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:archived-seats-tick`),
 # on every box. A tick that outlasts its minute (a slow close) made cron's next
-# start skip, so this run then covers that minute too. A failed tick is logged
+# start skip, so this run then covers that minute too. A run that is 10 min old ends with
+# the minute it is in, and cron's next start takes over (SPL-10064). A failed tick is logged
 # and the loop goes on. A tick whose output is the last one's prints nothing.
 # <lock>.ok is touched by each tick whose discussion step ran clean: archived-seats-free-cron.sh frees the
 # lanes itself when it is old. A cron job reads no profile: the PATH is set here.
@@ -58,16 +59,20 @@ tick() {
   [ "$rc$rl" = 00 ] || { say "WARN archived-seats-tick: a tick failed rc=$rc (discussions) rc=$rl (issues), the loop goes on"; return 1; }
 }
 
-start="$(clock)" at=0 end=60 n=0 bad=0
+# limit: well under the 30 min after which cron-no-stack.sh reports a job
+start="$(clock)" at=0 end=60 n=0 bad=0 el=0 limit=600 last=0
 while :; do
-  n=$((n + 1)); tick || bad=$((bad + 1))
+  was=$el; n=$((n + 1)); tick || bad=$((bad + 1))
   el=$(( $(clock) - start ))
   # within 3 s of the minute's end cron's next start finds the lock held and skips: cover its minute
-  while (( el >= end - 3 )); do end=$((end + 60)); done
+  while (( ! last && el >= end - 3 )); do end=$((end + 60)); done
   next=$((at + every)); (( next > el )) || next=$el
   (( next < end - 3 )) || break
+  # past the limit this minute is the last: no tick that, as long as the one before, would outlast it
+  (( ! last || next + el - was < end - 3 )) || break
+  (( el < limit )) || last=1
   "${ARCHIVED_SEATS_SLEEP_CMD:-sleep}" "$((next - el))"
-  at=$next
+  at=$next el=$next
 done
 say "STOP archived-seats-tick ticks=$n failed=$bad seconds=$el"
 [ "$bad" = 0 ] || exit 1

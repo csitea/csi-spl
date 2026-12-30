@@ -50,7 +50,8 @@ archived discussion is another lane's work and is not described here.
   50 under its own lock, so a close starts at most about 10 s after the archive has settled
   while a tick takes under 10 s. A tick that outlasts its minute (a slow close) makes cron skip the next
   start, so the loop then covers that minute too; an archive made during such a close waits for
-  its end. The CPU guard never sheds this row (`cron-no-stack.md` section 4). A failed tick is logged and the loop goes on. The 5-minute row `archived-seats-free` keeps the two slow steps (the
+  its end. A run that is 10 minutes old ends with the minute it is in, and cron's next start
+  takes over (SPL-10064). The CPU guard never sheds this row (`cron-no-stack.md` section 4). A failed tick is logged and the loop goes on. The 5-minute row `archived-seats-free` keeps the two slow steps (the
   follow-up and the queue park); it frees lanes itself, with a WARN, only where no tick ended
   clean in the last 10 minutes (the new row not installed there yet, or failing).
 - **Declined rows only since SPL-5284; issues follow at archive time.** The issues now follow

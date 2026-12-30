@@ -122,6 +122,8 @@ var rlsTables = []string{
 	"message_tag_stamps",
 	// rdb 0428, spec 194 B3 (SPL-9141): uploads of posted files to the workspace's Drive and their audit
 	"drive_uploads", "drive_upload_events",
+	// rdb 0451, spec 112 L11a (SPL-9960): a workspace's milestones
+	"milestones",
 }
 
 // TestRLSCoversEveryTenantTable: a table that gains a tenant_id column must

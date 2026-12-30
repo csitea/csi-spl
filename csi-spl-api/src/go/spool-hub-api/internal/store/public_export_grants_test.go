@@ -185,10 +185,10 @@ var grantLine = regexp.MustCompile(`(?m)^GRANT SELECT \(([^)]*)\) ON ([a-z_][a-z
 func TestPublicExportGrantsEqualAllowList(t *testing.T) {
 	al := parseAllowList(t, latestAllowList(t))
 	// specs/112 STORE-1: synced calendar events (db: ones internal) never
-	// reach the spec 091 public dataset (spec 8.2).
+	// reach the spec 091 public dataset (spec 8.2), nor do milestones (13.3.1).
 	for _, tb := range al.tables {
-		if tb == "calendar_events" {
-			t.Errorf("calendar_events is on the public-dataset allow-list %s: specs/112 8.2 keeps it off", al.path)
+		if tb == "calendar_events" || tb == "milestones" {
+			t.Errorf("%s is on the public-dataset allow-list %s: specs/112 8.2 and 13.3.1 keep it off", tb, al.path)
 		}
 	}
 	raw, err := os.ReadFile(grantsFile(t))

@@ -840,6 +840,14 @@ func seedTenantAll(t *testing.T, pg *Postgres) crossSeed {
 	if _, _, err := pg.QueueDriveUpload(ctx, s.tenant, driveQueueReq(driveFile(s.marker), ""), now); err != nil {
 		t.Fatal(err)
 	}
+	// milestones (rdb 0451, spec 112 13.3.1): one milestone carrying the
+	// marker. No store API yet (STORE-2), so a raw row under inTenant.
+	if err := pg.inTenant(ctx, s.tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, msInsert, s.tenant, s.marker)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// tenant_agent_model and agent_model_reading (rdb 0309, spec 184 row H1):
 	// one default-model cell and one box reading per tenant.
 	if err := pg.SetAgentModels(ctx, s.tenant, AgentModelPatch{By: "HUM-1",

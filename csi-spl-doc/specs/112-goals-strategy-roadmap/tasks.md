@@ -213,6 +213,7 @@ after the other, never side by side.
 ## 8. Milestones, epic dates, explicit mark-done / transfer and /roadmap timeline (spec 13, v1.3)
 
 - [ ] **RDB-3**: Migration `<next>_milestones_and_epic_dates.sql` (spec 13.3.1, 13.3.4).
+  - Split (SPL-9960): L11a is built (rdb `0451`: `milestones`, epic dates and link); L11b (transfer flag, audit) and L11c (`issue_events`) are open. The `deadline` backfill and `issues_epic_no_deadline_check` are dropped, superseded by SPL-8737 (spec 13.3.1).
   - Depends: none. Apply to dev and prd BEFORE STORE-2 deploys.
   - Owns: `csi-spl-rdb/src/sql/postgres/spool-hub/<next>_milestones_and_epic_dates.sql` (claim with `do_rdb_migration_next`; highest on disk `0323_fleet_ask_queue_order.sql`), `seedTenantAll` (`:30`, for `milestones` and `roadmap_completion_audit`) and `appendOnlyTables` (`:908`, for `roadmap_completion_audit`) in `csi-spl-api/src/go/spool-hub-api/internal/store/crosstenant_test.go`, non-export assertions in `public_export_grants_test.go`, new `milestones_migrate_test.go`.
   - Done: `SET CONSTRAINTS ALL IMMEDIATE; SET LOCAL lock_timeout = '5s';` first; `milestones` table with RLS (`ENABLE + FORCE`, `tenant_scope` with `NULLIF`, `operator_scope`), status CHECK `('planned','active','reached','canceled')` (no stored `missed`, N4), `UNIQUE (tenant_id, milestone_id)`, partial indexes; `issues.start_date`, `issues.end_date`, `issues.milestone_id`, one-time backfill of existing epic `deadline` rows into `end_date` + clearing `deadline`, `issues_epic_no_deadline_check` (W2), PG16 composite FK `(tenant_id, milestone_id) -> milestones ON DELETE SET NULL (milestone_id)` (Q1 = A), range & level-1 CHECKs; `issues.needs_transfer`, `transfer_from_epic`, `transfer_from_milestone`, `transfer_flagged_at`, `transfer_flagged_by` with same-tenant FKs, `issues_transfer_issue_only_check`, `issues_transfer_meta_check`, and `issues_needs_transfer_idx` (Q3); append-only `roadmap_completion_audit` table (`action IN ('epic_mark_done','epic_close_cascade','milestone_mark_done','issue_transfer','transfer_cleared')`) with RLS (`ENABLE + FORCE`, `tenant_scope` + `operator_scope`) and append-only trigger (0174 shape); `issue_events` field CHECK & `issue_events_record()` extended for `start_date`, `end_date`, `milestone_id`, `needs_transfer`; `PRE_PUSH_TIER=full ./run -a do_check_pre_push` green (`TestCrossTenantEveryTable`, `TestRLSPoliciesFailClosed`, `TestPublicExportGrantsEqualAllowList`). Control: drop `tenant_scope` on `roadmap_completion_audit` -> `TestRLSPoliciesFailClosed` fails; plant `deadline` or `needs_transfer = true` on an epic, or drop append-only trigger -> `milestones_migrate_test.go` fails.
@@ -282,8 +283,10 @@ after the other, never side by side.
 
 | lane | tasks | kind | vendor | starts after |
 |---|---|---|---|---|
-| L11 | RDB-3 (apply to dev and prd before L12 deploys) | `complex_coding` | `claude` | now (Q1–Q6 answered) |
-| L12 | STORE-2 | `complex_coding` | `claude` | L11 live on dev and prd |
+| L11a | RDB-3 part 1, built (SPL-9960) | `complex_coding` | `claude` | none |
+| L11b | RDB-3 part 2: transfer flag, audit | `complex_coding` | `claude` | L11a landed |
+| L11c | RDB-3 part 3: `issue_events` | `complex_coding` | `claude` | L11b landed |
+| L12 | STORE-2 | `complex_coding` | `claude` | L11a, L11b and L11c live on dev and prd |
 | L13 | HUB-5 | `complex_coding` | `claude` | L12 (parallel with L14) |
 | L14 | HUB-6 | `simple_coding` | `claude` | L12 (parallel with L13) |
 | L15 | CLI-1 | `simple_coding` | `claude` (or `agy`) | L13 (parallel with L16–L19) |

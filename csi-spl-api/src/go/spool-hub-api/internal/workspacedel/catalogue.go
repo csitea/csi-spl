@@ -118,7 +118,7 @@ var cascadeTables = concat(
 	cascade("issues, tasks, projects and the calendar",
 		"calendar_events", "calendar_guests", "calendar_tags", "commit_human_time", "commit_token_burn", "estate_deploys",
 		"gcal_event_map", "issue_counters", "issue_discussion_closes", "issue_discussions", "issue_events",
-		"issue_labels", "issue_opens", "issues", "release_notes", "scheduled_task_runs", "software_projects",
+		"issue_labels", "issue_opens", "issues", "milestones", "release_notes", "scheduled_task_runs", "software_projects",
 		"spec_sync_map", "workspace_repos"),
 	cascade("documents and uploads",
 		"drive_uploads", "workspace_doc_acl", "workspace_doc_item", "workspace_doc_item_snap",

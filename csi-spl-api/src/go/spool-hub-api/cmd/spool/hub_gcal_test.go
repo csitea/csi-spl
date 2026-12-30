@@ -105,6 +105,7 @@ func TestGcalConnectNotConfigured(t *testing.T) {
 
 func TestGcalConnectOn(t *testing.T) {
 	adcFile(t, adcStub)
+	t.Setenv("SPOOL_HUB_OPERATOR_AUDIENCE", "https://api.example.com/")
 	hc := gcalOnHub()
 	hc.WUITenantHosts, hc.WUIApexTenant = true, "t1"
 	var buf bytes.Buffer
@@ -114,6 +115,9 @@ func TestGcalConnectOn(t *testing.T) {
 	}
 	if g.CookieName != "st" || g.CookieDomain != "example.com" || !g.CookieSecure || len(g.Workspaces) != 1 {
 		t.Fatalf("cookie / workspaces wiring = %+v", g)
+	}
+	if g.PushURL != "https://api.example.com"+hub.GcalPushPath {
+		t.Fatalf("PushURL = %q, want the API origin", g.PushURL)
 	}
 	want := `"workspaces":1,"redirect_uri":"https://app.example.com` + hub.GcalCallbackPath + `","message":"gcal: on"`
 	if !strings.Contains(buf.String(), want) {

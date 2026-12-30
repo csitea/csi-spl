@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -47,6 +48,10 @@ func gcalConnect(ctx context.Context, hc *config.Hub, ac *auth.Config, log zerol
 	if err != nil || appURL == "" {
 		log.Warn().Bool("app_url", appURL != "").Str("err", errText(err)).Msg("gcal: not configured, connect answers 503")
 		return g
+	}
+	// spec 149 B7: Google posts to the hub's own API origin
+	if api := strings.TrimRight(strings.TrimSpace(os.Getenv("SPOOL_HUB_OPERATOR_AUDIENCE")), "/"); api != "" {
+		g.PushURL = api + hub.GcalPushPath
 	}
 	key := strings.TrimSpace(hc.MarketingKMSKey)
 	if key == "" {

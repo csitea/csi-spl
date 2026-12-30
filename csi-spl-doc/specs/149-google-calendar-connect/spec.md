@@ -264,8 +264,13 @@ Without pushes the 60 s cycle still syncs: a lost push costs only latency.
 The channel is B7's alone: B7 adds one call in B6's sync cycle
 (`hub/gcal_sync.go`, after the lease is taken) to `s.gcalWatchTick`, which
 creates a channel for a connected row that has none and renews one ending
-within 24 h; disconnect stops it; before B7 lands no
-channel exists, so nothing pushes to a route that is not there yet.
+within 24 h; disconnect stops it. The new channel is stored before the old
+one is stopped. A channel Google refuses (S6) never fails the sync: the row
+keeps no channel and `watch_expiry` = the next try, an hour later. The push
+address is the hub's API origin, `SPOOL_HUB_OPERATOR_AUDIENCE` (as the
+marketing links); unset, no channel is opened. Only the target calendar is
+watched: the member's existing calendars (2.10) are still read on the 60 s
+cycle alone.
 
 ### 2.7 WUI
 
@@ -1383,7 +1388,7 @@ backup. "api tests" = `bash csi-spl-api/src/bash/tests/run-all-tests.sh`;
 | B5 connect routes (Implemented, 01e3724d4) | api, cnf | new `hub/gcal_connect.go` + `_test.go`; new `api/cmd/spool/hub_gcal.go`; one opts line in `api/cmd/spool/hub.go` (as :284); one block in `api/internal/config/config.go`; `hub/server.go`: one Options field (as :225-227) and one route line (:411-450); a `gcal:` block in `cnf/all.env.yaml` (`workspaces: []`, `scopes` holding only `openid email` until S2) and its tpl-gen output | B2, B3, B4 | C7-C12, C24-C24c | `hub/gcal_connect_test.go`; api tests; `ENV=<env> ./run -a do_tpl_gen` + `git diff --exit-code` | claude | agy (mistral) |
 | B6a sync out | api | new `hub/gcal_sync.go` + `_test.go` (claim, lease, refresh, the Spool -> Google half); new `hub/gcal_map.go` (mapping, hash) + test; one line in `hub/server.go` `RunSweeper` (:585) | B5 | C13-C13c, C14, C20, C21 | `hub/gcal_sync_test.go`, `hub/gcal_map_test.go`; api tests; full tier | claude | agy (mistral) |
 | B6b sync in | api | new `hub/gcal_sync_in.go` + `_test.go` (the Google -> Spool half, called from B6a's cycle by one line in `hub/gcal_sync.go`) | B6a, **O1 = A or C** | C15-C19 | `hub/gcal_sync_in_test.go`; api tests; full tier | claude | agy (mistral) |
-| B7 push | api | new `hub/gcal_push.go` + `_test.go` (the route registered from `gcal_connect.go`'s route func: no new `server.go` line); channel create, renew and stop live here; one call to `s.gcalWatchTick` in `hub/gcal_sync.go` (a B6a file, B7 runs after it) and one in the disconnect path of `hub/gcal_connect.go` (a B5 file) | B6a (B6b too if placed) | C22-C23b | `hub/gcal_push_test.go`; api tests | claude | agy (mistral) |
+| B7 push (Implemented, SPL-9962) | api | new `hub/gcal_push.go` + `_test.go` (the route registered from `gcal_connect.go`'s route func: no new `server.go` line); channel create, renew and stop live here; one call to `s.gcalWatchTick` in `hub/gcal_sync.go` (a B6a file, B7 runs after it) and one in the disconnect path of `hub/gcal_connect.go` (a B5 file) | B6a (B6b too if placed) | C22-C23b | `hub/gcal_push_test.go`; api tests | claude | agy (mistral) |
 | B8 WUI | wui | `wui/utils/settings-nav.mjs`; one import in `wui/components/SettingsDialog.vue`; new `wui/components/settings/calendar-google.vue`; new `wui/utils/gcal-client.mjs`; `csi-spl-wui/i18n/locales/en.json` (new keys only, the placeholder title of 2.5 included); a new `tests/unit/settings-nav.test.mjs` and its e2e | B5 | C25-C27 | `pnpm run typecheck`; the new unit test; `BASE_URL=<mock bundle> pnpm run test:e2e`; `perf-budget.py` | claude | agy (mistral) |
 | B9 i18n | wui | `csi-spl-wui/i18n/locales/*.json` except `en.json` (new keys only); the agy review of the text is the last step before it ships (`LANE_MIX_KIND=i18n`) | B8 | C28 | the `i18n-untranslated` and `i18n-no-raw-text` ratchet tests | agy | claude (mistral) |
 | B10 help | doc | a new help page: how to connect, what is shared, how to disconnect; written in its qto doc and exported (`do_spl_doctree_export_md`), as every `csi-spl-doc/doc/help/*.md` is (`csi-spl-doc/doc/help/calendar.md:3`); agy review | B8 | - | `cd csi-spl-iac && ./run -a do_check_dist_hygiene`; the qto doc drift check | agy | claude (mistral) |
@@ -1685,8 +1690,8 @@ Risks:
   `updated_at` to the cycle's time, not to Google's. So if member A's cycle
   takes A's edit after member B made a later edit but before B's cycle
   runs, B's edit is older than Spool's `updated_at` and loses: B's phone is
-  overwritten with A's values. The window is one cycle (60 s; push, B7, is
-  not built: `ls hub/gcal_push.go` -> absent). Accepted for v1; the web
+  overwritten with A's values. The window is one cycle (60 s;
+  a push, B7, makes the row due for the next tick). Accepted for v1; the web
   app's own last-write-wins has the same shape.
 - **A member who lost edit rights.** The check runs every cycle, so a role
   change or removal takes effect on the next cycle; their Google edits are

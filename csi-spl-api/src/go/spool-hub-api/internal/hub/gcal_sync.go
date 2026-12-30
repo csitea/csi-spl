@@ -255,6 +255,9 @@ func (cy *gcalCycle) sync(ctx context.Context) (*time.Time, error) {
 	if err != nil {
 		return cursor, err
 	}
+	if err := cy.s.gcalWatchTick(ctx, cy); err != nil {
+		return nil, err
+	}
 	return cursor, cy.sources(ctx)
 }
 
@@ -453,6 +456,7 @@ func (cy *gcalCycle) forgetCalendar(ctx context.Context) error {
 		}
 	}
 	cy.c.CalendarID, cy.c.OutCursor = "", nil
+	cy.c.WatchExpiry = nil // its push channel watches the gone calendar: open a new one
 	return nil
 }
 

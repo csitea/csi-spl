@@ -50,6 +50,9 @@ type GcalConnect struct {
 	// WorkspaceURL answers the WUI origin of a workspace, where the callback
 	// sends the browser back (GcalWorkspaceURL).
 	WorkspaceURL func(tenant string) string
+	// PushURL is GcalPushPath on the hub's API origin, where Google posts a
+	// changed calendar (gcal_push.go). Empty = no push channel is opened.
+	PushURL string
 	// ReadCalendars: the cnf scopes hold a read scope, so the sync reads the
 	// member's existing Google calendars in (GcalReadsCalendars, poll
 	// d93654e1 B).
@@ -438,6 +441,7 @@ func (s *Server) gcalRevoke(ctx context.Context, gs store.Gcal, c store.GcalConn
 	}
 	tok, err := gs.GcalTokens(ctx, c.Tenant, c.Human)
 	if err == nil {
+		s.gcalWatchEnd(ctx, c, tok)
 		var p marketing.Plaintext
 		if p, err = g.Sealer.Open(ctx, tok.RefreshSealed); err == nil {
 			err = g.Google.Revoke(ctx, p)

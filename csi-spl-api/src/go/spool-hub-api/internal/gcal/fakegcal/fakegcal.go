@@ -744,7 +744,7 @@ func (f *Fake) eventsWatch(w http.ResponseWriter, r *http.Request) {
 		ID, Type, Address, Token string
 		Expiration               string
 	}
-	if json.NewDecoder(r.Body).Decode(&in) != nil || in.ID == "" || in.Type != "web_hook" || in.Address == "" {
+	if json.NewDecoder(r.Body).Decode(&in) != nil || in.ID == "" || in.Type != "web_hook" || !strings.HasPrefix(in.Address, "https://") {
 		apiErr(w, http.StatusBadRequest, "required")
 		return
 	}

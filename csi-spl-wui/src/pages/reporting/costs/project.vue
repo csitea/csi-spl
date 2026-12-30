@@ -14,7 +14,9 @@
      the hub's human_mask says what is hidden. Its own route and chunk, the
      first label of the Costs bar and its default (owner Q-9 A, t1 e2c0e6b4,
      msg 3a795cdb). SPL-6300: the header's month range (`?from=&to=`) is
-     one hub read over its months, its table "<from> – <to>". -->
+     one hub read over its months, its table "<from> – <to>". P06 (SPL-9961):
+     the year figure's name picks the year to date (`?month=ytd`), and that
+     period draws one bar per month (CostProjectBars.vue, its own chunk). -->
 <template>
   <section class="cost-project" data-test="cost-project" data-section="project">
     <h3 class="cost-project-title" data-test="costs-label-title">{{ t('reporting.costs.project.title') }}</h3>
@@ -24,7 +26,8 @@
     <template v-else-if="monthView && yearView && periodView">
       <div class="cost-project-figures" role="group" :aria-label="t('reporting.costs.project.figures_label')" data-test="project-figures">
         <div v-for="f in figures" :key="f.id" class="cost-project-figure" :data-test="'project-figure-' + f.id" :data-micros="micros(f.view.total)">
-          <span class="muted">{{ f.label }}</span>
+          <NuxtLink v-if="f.id === 'year' && !spansYear" :to="{ query: ytdQuery }" data-test="project-pick-ytd">{{ f.label }}</NuxtLink>
+          <span v-else class="muted">{{ f.label }}</span>
           <strong class="cost-project-figure-value" data-test="project-figure-value">{{ cell(f.view.total) }}</strong>
           <span v-if="f.view.total.partial" class="cost-project-partial" data-test="project-figure-partial">{{ t('reporting.costs.project.total_partial') }}</span>
           <ul class="cost-project-figure-parts">
@@ -41,6 +44,8 @@
         <span v-if="periodView.status === 'so_far'" class="cost-project-so-far" data-test="costs-so-far">{{ t('monitoring.costs.so_far', { n: periodView.daysEnded, total: periodView.days }) }}</span>
       </div>
       <p v-if="l12m" class="muted" data-test="project-l12m-note">{{ t('reporting.costs.project.l12m_note') }}</p>
+
+      <CostProjectBars v-if="spansYear" :closed="closed" :current="monthView" :currency="currency" :pick="pick" :money="moneyText" />
 
       <div class="cost-project-table-wrap">
         <table class="cost-project-table" data-test="project-table">
@@ -89,8 +94,11 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useSessionStore } from '~/stores/session'
 import { COST_PROJECT_LINKS, costProjectAmount, costProjectDoneOf, costProjectOf } from '~/utils/cost-project.mjs'
-import { COSTS_L12M, COSTS_YTD, costsCurrency, costsCurrencyOptions, costsMonthOptions, costsPeriodOf, costsRangeOf } from '~/utils/reporting-costs.mjs'
+import { COSTS_L12M, COSTS_YTD, costsCurrency, costsCurrencyOptions, costsMonthOptions, costsPeriodMonths, costsPeriodOf, costsQueryWith, costsRangeOf } from '~/utils/reporting-costs.mjs'
 import { COSTS_READ, costMoney } from '~/utils/tenant-costs.mjs'
+
+/* P06: the month bars are their own chunk, loaded when the year is picked */
+const CostProjectBars = defineAsyncComponent(() => import('~/components/reporting/CostProjectBars.vue'))
 
 type View = ReturnType<typeof costProjectOf>
 type Money = { usd: number | null, eur: number | null, second: number | null }
@@ -122,6 +130,9 @@ const pastView = ref<View | null>(null)
 const state = ref<'loading' | 'ok' | 'forbidden' | 'error'>('loading')
 const forbiddenPerm = ref(COSTS_READ)
 
+const ytdQuery = computed(() => costsQueryWith(route.query, { month: COSTS_YTD }) as Record<string, string>)
+const closed = costsPeriodMonths(COSTS_YTD, new Date()).slice(0, -1)
+
 /* the table's period: the year to date for ytd and l12m, else the month */
 const spansYear = computed(() => period.value === COSTS_YTD || l12m.value)
 const periodView = computed(() => (spansYear.value ? yearView.value : period.value === current ? monthView.value : pastView.value))
@@ -137,10 +148,8 @@ function amount(m: Money | undefined | null) {
   return m ? costProjectAmount(m, currency.value, periodView.value?.secondCurrency || '') : null
 }
 /** an amount's cell: the money, or a dash when the hub does not know it (never 0.00) */
-function cell(m: Money) {
-  const v = amount(m)
-  return v === null ? DASH : costMoney(v, currency.value, locale.value)
-}
+const cell = (m: Money) => moneyText(amount(m))
+const moneyText = (v: number | null) => (v === null ? DASH : costMoney(v, currency.value, locale.value))
 const micros = (m: Money) => { const v = amount(m); return v === null ? '' : String(v) }
 const amountTitle = (p: Part) => (amount(p) === null ? t('reporting.costs.project.unknown') : undefined)
 const shareText = (v: number) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }).format(v) + ' %'

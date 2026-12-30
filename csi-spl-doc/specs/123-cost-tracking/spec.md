@@ -445,7 +445,7 @@ One list, merged from Q-C1..Q-C5 (s123-claude) and Q-1..Q-7 (s123-claude-2), plu
 
 ## 13. The project's cost: cloud + AI tokens + human (v1.1..v1.6, plan only)
 
-**Status: P01 built (SPL-6054), P02 built (SPL-6075), P03 built (SPL-6078), P05 built (SPL-6117, the page, first in the Costs bar and the default, owner 2026-11-21 Q-9 A again, below), P07 built (SPL-6118, the help section), the other rows Planned.** Lane issue
+**Status: P01 built (SPL-6054), P02 built (SPL-6075), P03 built (SPL-6078), P05 built (SPL-6117, the page, first in the Costs bar and the default, owner 2026-11-21 Q-9 A again, below), P06 built (SPL-9961, the month bars), P07 built (SPL-6118, the help section), the other rows Planned.** Lane issue
 SPL-4189, epic SPL-2373. It is the level ABOVE the near-term three-sections
 build (ask `156c8939`: Costs gets Cloud / AI tokens / Human sections), and it
 does not duplicate it.
@@ -612,7 +612,12 @@ written at the top of `store/cost_project_human.go`), and P03: **built** (SPL-60
 `hub/cost_project_mask_http_test.go`; 13.6), and P05: **built** (SPL-6117,
 `pages/reporting/costs/project.vue` over `utils/cost-project.mjs` and the
 client's `getTenantCostsProject`, e2e `tests/e2e/reporting-costs-project.test.mjs`
-at 1400 and 390 px), and P07: **built** (SPL-6118, "The project's cost" in
+at 1400 and 390 px), and P06: **built** (SPL-9961,
+`components/reporting/CostProjectBars.vue` over `costProjectBars` in
+`utils/cost-project.mjs`: the year figure's name picks the year to date, and
+that period draws the bars; the read answers no months inside a year, so each
+closed month is one read, made only then; the pie of 13.2 is in no row and
+is not built), and P07: **built** (SPL-6118, "The project's cost" in
 the Reporting help, qto doc `d29362c7` and its export
 `csi-spl-doc/doc/help/reporting.md`, served copy refreshed; the Costs section
 above it now names five labels and the project's cost as the default). Where P05 predates master: since SPL-5312 (spec 143

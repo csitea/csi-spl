@@ -15,7 +15,7 @@
 // total.priced. Loaded only by the page and the client's mock.
 
 import { storageGet } from './prefs.mjs'
-import { COSTS_MOCK_KEY, COSTS_READ, MOCK_FX_RATES } from './tenant-costs.mjs'
+import { COSTS_MOCK_KEY, COSTS_READ, COST_PIE_COLORS, MOCK_FX_RATES } from './tenant-costs.mjs'
 
 /** The parts in the order the page draws them (store/cost_project.go). */
 const COST_PROJECT_PARTS = Object.freeze(['cloud', 'owned_hardware', 'ai_tokens', 'human'])
@@ -116,6 +116,38 @@ export function costProjectDoneOf(p) {
   if (key === 'partial') return { key, params: { n: p.daysRead ?? 0, total: p.days ?? 0 } }
   if (key === 'unpriced') return { key, params: { n: p.unpriced } }
   return { key, params: {} }
+}
+
+/** A part's colour in the month bars, the same in every month. @param {string} part */
+export const costProjectColor = (part) => COST_PIE_COLORS[Math.max(0, COST_PROJECT_PARTS.indexOf(part))]
+
+/**
+ * The month bars (spec 123 13.2, row P06): one bar per month answer, split
+ * in its parts, drawn 0..100 wide against the dearest month. A part the hub
+ * does not know is in no segment and no sum; a month where none is known has
+ * the total null, never 0. A credit (below 0) counts in the sum, with no width.
+ * @param {ReturnType<typeof costProjectOf>[]} views oldest first
+ * @param {string} currency
+ */
+export function costProjectBars(views, currency) {
+  const rows = views.map((v) => {
+    const parts = v.parts.flatMap((p) => {
+      const amount = costProjectAmount(p, currency, v.secondCurrency)
+      return amount === null ? [] : [{ part: p.part, v: amount }]
+    })
+    return { month: v.month, soFar: v.status === 'so_far', partial: v.total.partial, parts, total: parts.length ? parts.reduce((a, p) => a + p.v, 0) : null }
+  })
+  const wide = (r) => r.parts.reduce((a, p) => a + Math.max(0, p.v), 0)
+  const max = Math.max(0, ...rows.map(wide))
+  return rows.map((r) => {
+    let x = 0
+    const segments = r.parts.map((p) => {
+      const w = max ? Math.max(0, p.v) * 100 / max : 0
+      x += w
+      return { ...p, x: x - w, w }
+    })
+    return { month: r.month, soFar: r.soFar, partial: r.partial, total: r.total, segments }
+  })
 }
 
 /* ---- the mock hub (the e2e and the mock bundle) ---- */

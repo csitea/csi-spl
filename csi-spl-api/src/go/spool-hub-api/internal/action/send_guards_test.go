@@ -134,10 +134,12 @@ func TestSendGuardCheckOrigin(t *testing.T) {
 	}{
 		{"no origin", "", SendArgs{}, ""},
 		{"local mode", "", SendArgs{Origin: sgUUID, Channel: "ops"}, "--origin needs hub mode ($SPOOL_HUB_URL)"},
-		{"not a topic or key", sgHub, SendArgs{Origin: "/t/" + sgUUID, Channel: "ops"}, `--origin must be a topic uuid (task_id) or an issue key (SPL-123), got "/t/` + sgUUID + `"`},
+		{"not a topic or key", sgHub, SendArgs{Origin: "/t/" + sgUUID, Channel: "ops"}, `--origin must be a topic uuid (task_id), an issue key (SPL-123) or prio:1..prio:5, got "/t/` + sgUUID + `"`},
 		{"no channel", sgHub, SendArgs{Origin: sgUUID}, "--origin names where a new channel topic starts from: it needs --channel"},
 		{"a topic", sgHub, SendArgs{Origin: sgUUID, Channel: "ops"}, ""},
 		{"an issue key", sgHub, SendArgs{Origin: "SPL-9415", Channel: "ops"}, ""},
+		{"a priority", sgHub, SendArgs{Origin: "prio:1", Channel: "ops"}, ""},
+		{"a priority out of range", sgHub, SendArgs{Origin: "prio:6", Channel: "ops"}, `--origin must be a topic uuid (task_id), an issue key (SPL-123) or prio:1..prio:5, got "prio:6"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

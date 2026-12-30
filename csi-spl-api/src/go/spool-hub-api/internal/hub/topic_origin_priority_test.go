@@ -253,6 +253,26 @@ func TestTopicOriginPriorityTakes(t *testing.T) {
 	})
 }
 
+// SPL-10195: a box send may claim the priority itself (an alert starts at the
+// one of its kind). RED CONTROL: drop the boxPrioRe case in originPriority and
+// every box case reads the channel's 2; drop its !o.browser and the browser
+// case reads 1.
+func TestTopicOriginPriorityBoxClaim(t *testing.T) {
+	e, tid := dpEnv(t)
+	mustDefaultPrio(t, e, tid, store.ChannelLobby, 2)
+	b := originBox(t, e, tid)
+	for claim, want := range map[string]int{"prio:1": 1, "prio:4": 4, "prio:5": 5, "prio:0": 2, "prio:6": 2, "prio:12": 2, "xprio:1": 2, "prio:1\n": 1} {
+		if got := storedPriority(t, e, tid, originBoxTopic(t, b, claim)); got != want {
+			t.Errorf("box claim %q: new topic %d, want %d", claim, got, want)
+		}
+	}
+	task := uuidV4()
+	originSend(t, e, tid, "HUM-2", store.ChannelLobby, task, "a tangent", "prio:1")
+	if got := storedPriority(t, e, tid, task); got != 2 {
+		t.Errorf("browser claim prio:1: new topic %d, want the channel's 2", got)
+	}
+}
+
 // C-origin doors: a claim that does not count is answered like none at all;
 // a reply and a resend take nothing.
 func TestTopicOriginPriorityDoors(t *testing.T) {

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
@@ -30,6 +31,13 @@ import (
 // any member or agent of the workspace; a guest reads none); any other claim
 // is treated as no claim at all, so the post learns nothing about it. It is a copy at the start: a
 // later change of the origin does not move the new topic.
+
+// A box send may claim a priority itself, `prio:N` (SPL-10195: an alert starts
+// at the priority of its kind, csi-spl-orc spl_alert_prio). A box's body is
+// signed, so it has no prio:N token; the claim is its way to say one. A
+// browser's prio:N claim is no origin: its token has its own check
+// (mayCreatePrio).
+var boxPrioRe = regexp.MustCompile(`^prio:[1-5]$`)
 
 // topicOriginKey carries a send's topicOrigin from wuiSend / onSend to
 // channelDefaultNewTopic.
@@ -82,6 +90,8 @@ func (s *Server) originPriority(ctx context.Context, tenant, channel, task strin
 	switch {
 	case o.claim == "":
 		return newTopicPrio{}
+	case !o.browser && boxPrioRe.MatchString(o.claim):
+		return newTopicPrio{prio: int(o.claim[len(o.claim)-1] - '0'), by: o.from}
 	case uuidRe.MatchString(strings.ToLower(o.claim)):
 		return s.originTopicPriority(ctx, tenant, o)
 	}

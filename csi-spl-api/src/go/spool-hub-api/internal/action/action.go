@@ -74,7 +74,8 @@ type SendArgs struct {
 	ReplyTo string
 	// Origin is the discussion (topic uuid) or issue (key) a --channel post
 	// starts its new topic from (spec 150 3.3.3, `spool send --origin`): the
-	// topic takes its priority. Hub mode only: rides on the send frame.
+	// topic takes its priority; prio:N names the priority itself. Hub mode
+	// only: rides on the send frame.
 	Origin string
 	// Answers makes the send the answer to that message (spec 068 4.2,
 	// `spool send --answers <msg_id> [--if-gen <n>]`), from the seat that
@@ -261,8 +262,9 @@ func checkRef(cfg *config.Config, in SendArgs) error {
 	return nil
 }
 
-// originRe is a --origin: a topic uuid or an issue key <PREFIX>-<n>.
-var originRe = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8})$`)
+// originRe is a --origin: a topic uuid, an issue key <PREFIX>-<n>, or the
+// priority itself, prio:1..prio:5 (SPL-10195).
+var originRe = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8}|prio:[1-5])$`)
 
 // checkOrigin refuses a --origin the hub could not use: it names where a new
 // channel topic starts from (spec 150 3.3.3), so it needs hub mode and --channel.
@@ -273,7 +275,7 @@ func checkOrigin(cfg *config.Config, in SendArgs) error {
 	case cfg.HubURL == "":
 		return fmt.Errorf("--origin needs hub mode ($SPOOL_HUB_URL)")
 	case !originRe.MatchString(in.Origin):
-		return fmt.Errorf("--origin must be a topic uuid (task_id) or an issue key (SPL-123), got %q", in.Origin)
+		return fmt.Errorf("--origin must be a topic uuid (task_id), an issue key (SPL-123) or prio:1..prio:5, got %q", in.Origin)
 	case in.Channel == "":
 		return fmt.Errorf("--origin names where a new channel topic starts from: it needs --channel")
 	}

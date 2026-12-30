@@ -1198,7 +1198,10 @@ member owns op, the `topic_priority` frame).
 names it in one optional frame field, `origin`: a topic uuid or an issue
 key `<PREFIX>-<n>`, outside the signed envelope like `ref_task_id` (browser:
 the `send` frame; box: `wire.Frame.Origin`, `spool send --channel <c>
---origin <uuid|KEY>`). A topic of `#issues` needs no claim: it is its
+--origin <uuid|KEY>`). A box send may name the priority itself, `prio:1` to
+`prio:5` (SPL-10195, the alerts: [spec 175](../175-alert-root-causes-99-9/spec.md)
+section 3.5); from a browser that claim counts for nothing, it has the token of
+3.3.1. A topic of `#issues` needs no claim: it is its
 issue's discussion, and takes that issue's priority when its first message is
 stored. That message is a comment at `is_parent` 0, from the issue pane
 (`useIssueComments.ts`) or `spool issue comment` (`agentComment`), so the

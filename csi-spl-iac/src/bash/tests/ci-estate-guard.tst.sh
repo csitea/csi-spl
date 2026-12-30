@@ -34,6 +34,7 @@ declare -A EXEMPT=(
   [13]="wf 10 on the next runner image, by workflow_call: probes no host"
   [14]="weekly prune of the running repo's own Actions caches via its GITHUB_TOKEN, no host"
   [15]="dependency + secret scan of the tree, no host"
+  [17]="weekly memory check of the WUI page build, on a hosted runner: builds the tree, no secret, no host"
   [20]="hub deploy: skips without the WIF variables; its call of 22 is asserted below"
   [30]="WUI deploy: skips without the WIF variables"
   [56]="GHCR image publish: builds the tree, pushes to the repo owner's own registry, no host"

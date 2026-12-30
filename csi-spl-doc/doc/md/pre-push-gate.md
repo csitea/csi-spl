@@ -1300,7 +1300,9 @@ The report is `~/.cache/csi-spl/weekly-scan/<date>.md`, and a short summary
 goes to #spool-hub-ops as OPS-01. The cron line is
 `./run -a do_install_weekly_full_scan_cron` (DRY_RUN=1 prints the crontab
 diff; exact end-of-line tag `# csi-spl:weekly-full-scan`). GitHub keeps a
-weekly schedule only for CodeQL (60) and DAST (68).
+weekly schedule of these scanners only for CodeQL (60) and DAST (68). The
+memory check of the WUI page build (`check:generate-heap`) also runs there,
+Wednesdays 02:33 UTC (17).
 
 **One part per runtime** (SPL-8313, owner HUM-10 2026-12-17: "the link /
 syntax checks should be by runtime each one in a separate function and each

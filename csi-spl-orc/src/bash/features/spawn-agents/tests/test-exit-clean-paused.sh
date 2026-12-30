@@ -88,6 +88,35 @@ g="$(gate c-959)"
 eq "5b. PAUSED + an issue ended onhold: runs through the issue gate" 0 "${g%%|*}"
 has "5b. the issue gate names the onhold end" "SPL-9201 ended without landing: onhold" "$g"
 
+# 5c. SPL-7824 W3: a shared brief with no Author: line. The sole holder is
+# asked for its onhold end (the end takes it, the same li_share_owner); with a
+# holder on another box, a silent fleet read or no registry the end is refused,
+# so the lane exits with none. A LAND lane is such a brief too.
+sgate() {  # ID HUB OTHER-KEY [BRIEF LINE] -> gate, box-b's c-700 on OTHER-KEY
+  life "$1"; echo SPL-9202 | tee "$SPOOL_ROOT/$1/lifetime/issue" >"$SPOOL_ROOT/$1/lifetime/origin-issue"
+  printf 'Issue-Role: shared\n%s\n' "${4:-}" >>"$SPOOL_ROOT/$1/lifetime/brief.md"
+  msg "$1" 2026-12-01T10:01:00Z c-001@sat note "$PAUSED_BODY"
+  jq -cn --arg h "$2" --arg k "$3" '{hub: $h, load: [{box: "box-a", here: true}], lanes: [{agent_id: "c-700", agent_box: "box-b", issue_key: $k, state: "live"}]}' >"$T_TMP/fleet.json"
+  LANE_ISSUE_LANES_CMD="cat '$T_TMP/fleet.json'" gate "$1"
+}
+cp "$SPOOL_ROOT/registry.tsv" "$T_TMP/reg.bak" 2>/dev/null
+printf 'c-964\tclaude\t%%1\t/wt/c-964\t20261201T000000Z\tc-001\n' >"$SPOOL_ROOT/registry.tsv"
+g="$(sgate c-964 ok SPL-1)"
+eq "5c. PAUSED, the sole holder of a shared key, no end: refused" 3 "${g%%|*}"
+has "5c. ... asked for its onhold end" "its issue is not ended onhold" "$g"
+printf 'onhold\tdiscussion paused by HUM-10\tx\n' >"$SPOOL_ROOT/c-964/lifetime/issue-end"
+eq "5c. ... and with that end it exits" 0 "$(gate c-964 | sed -n '1s/|.*//p')"
+g="$(sgate c-965 ok SPL-9202)"
+eq "5c. a lane of another box holds the key: exits with no end" 0 "${g%%|*}"
+has "5c. ... naming the holder" "the issue is c-700@box-b's, this lane shares it" "$g"
+g="$(sgate c-966 unreachable SPL-1)"
+eq "5c. the fleet read is silent: exits with no end" 0 "${g%%|*}"
+has "5c. ... saying why" "its holder was not read: the fleet lane map did not answer" "$g"
+eq "5c. an Author: line naming another lane: exits with no end, as before" 0 "$(sgate c-967 ok SPL-1 'Author: c-700@box-b' | sed -n '1s/|.*//p')"
+rm -f "$SPOOL_ROOT/registry.tsv"
+eq "5c. no registry.tsv: exits with no end" 0 "$(sgate c-968 ok SPL-1 | sed -n '1s/|.*//p')"
+[ ! -e "$T_TMP/reg.bak" ] || mv "$T_TMP/reg.bak" "$SPOOL_ROOT/registry.tsv"
+
 # 6. tcw_f3_outcome / tcw_journal_f3 of the real tmux-close-window.sh: a
 # paused onhold end writes `paused`, never fail:F3. The functions are read
 # from the script (its top level closes windows), tcw_lane_worktree stubbed

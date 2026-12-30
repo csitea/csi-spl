@@ -64,7 +64,7 @@
 # whose body starts with PAUSED, from the senders an ACCEPTED counts from (the
 # role seats, do_spl_paused_seats_free's sender, among them), when the
 # lane's lifetime/issue-end records onhold (or the lane only shares its issue,
-# li_review_lane, e.g. `Issue-Role: shared`: do_spl_lane_issue refuses it an
+# li_share_owner, e.g. `Issue-Role: shared`: do_spl_lane_issue refuses it an
 # end, SPL-9008) and its push is not RUNNING; the issue gate (li_gate) still
 # runs. do_spl_paused_seats_free sends that note.
 # A FREED note (Free up resources / Close lane, SPL-7064) counts the same way.
@@ -194,14 +194,20 @@ ksr_is_bounce() {  # body
     [[ "$1" == *"(msg "* ]]
 }
 
-# ksr_shared_owner -> the lane that owns this lane's issue, rc 0, when this
-# lane only shares or reviews it: the test do_spl_lane_issue's
-# spl_lane_issue_shared refuses an end with (li_review_lane on the placed key,
-# e.g. `Issue-Role: shared`). rc 1 for a lane that owns its issue.
+# ksr_shared_owner -> rc 0 when this lane needs no onhold end, the owner
+# printed: do_spl_lane_issue refuses it one by the same li_share_owner (another
+# lane owns the issue, or who holds it cannot be read: then "the owning lane",
+# why in KSR_SHARE_WHY). rc 1: the lane owns its issue. One fleet read, kept when
+# ksr_gate first calls it outside a $(...).
 ksr_shared_owner() {
   local key
-  key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
-  [ -n "$key" ] && li_review_lane "$SPOOL_ROOT" "$ID" "$key" 2>/dev/null
+  if [ -z "${KSR_SHARE_RC:-}" ]; then
+    KSR_SHARE_RC=1 KSR_SHARE="" KSR_SHARE_WHY=""
+    key="$(li_key_of_agent "$SPOOL_ROOT" "$ID")"
+    [ -z "$key" ] || { KSR_SHARE="$(li_share_owner "$SPOOL_ROOT" "$ID" "$key" 2>/dev/null)"; KSR_SHARE_RC=$?; }
+    [ "$KSR_SHARE_RC" != 2 ] || KSR_SHARE_WHY="$KSR_SHARE" KSR_SHARE="the owning lane"
+  fi
+  [ "$KSR_SHARE_RC" != 1 ] && printf '%s\n' "$KSR_SHARE"
 }
 
 # ksr_paused_why: nothing when a PAUSED may close the lane, else why not:
@@ -355,7 +361,7 @@ ksr_review_landed_ok() {
 
 # The exit gate (see the header). 0 = may exit; 3 = refused, one line on stderr.
 ksr_gate() {
-  local reason ts from kind task body id up bare rep_bare why REV_SHA="" REV_VERDICT=""
+  local reason ts from kind task body id up bare rep_bare why end REV_SHA="" REV_VERDICT=""
   local acc_ts="" acc_id="" acc_task="" rej_ts="" rej_id="" rej_from="" pau_ts="" pau_id="" pau_from=""
   if [ -z "$ID" ]; then
     echo "exit-clean refused: no agent id (SPOOL_AGENT_ID, worktree path or window); nothing retired, closed or reported" >&2
@@ -393,6 +399,8 @@ ksr_gate() {
     fi
   done < <(find "$SPOOL_ROOT/$ID/inbox" "$SPOOL_ROOT/$ID/archive" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null |
     xargs -0 -r jq -r 'select(type == "object") | [(.ts // ""), (.from // ""), (.kind // ""), (.task_id // ""), ((.body // "") | .[0:120]), (.msg_id // "")] | @tsv' 2>/dev/null)
+  end="$(sed -n '1s/\t.*//p' "$SPOOL_ROOT/$ID/lifetime/issue-end" 2>/dev/null)"
+  if [ "$end" != onhold ] && { [ -n "$pau_ts" ] || [ -z "$acc_ts" ]; }; then ksr_shared_owner >/dev/null; fi
   # a PAUSED that may not close the lane yet: refused, unless an ACCEPTED does
   if [ -n "$pau_ts" ] && why="$(ksr_paused_why)" && [ -n "$why" ]; then
     [ -n "$acc_ts" ] || { echo "exit-clean refused: PAUSED $pau_id from $pau_from, but $why (nothing retired, closed or reported)" >&2; return 3; }
@@ -406,8 +414,8 @@ ksr_gate() {
     fi
   fi
   if [ -n "$pau_ts" ]; then
-    if why="$(ksr_shared_owner)" && [ "$(sed -n '1s/\t.*//p' "$SPOOL_ROOT/$ID/lifetime/issue-end" 2>/dev/null)" != onhold ]; then
-      echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is $why's, this lane shares it (spec 179, SPL-9008)" >&2
+    if [ "$end" != onhold ] && why="$(ksr_shared_owner)"; then
+      echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is $why's, this lane shares it (spec 179, SPL-9008)${KSR_SHARE_WHY:+; its holder was not read: $KSR_SHARE_WHY}" >&2
     else
       echo "exit gate: PAUSED $pau_id from $pau_from at $pau_ts: the discussion is paused, the issue is ended onhold (spec 179)" >&2
     fi

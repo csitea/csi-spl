@@ -623,23 +623,54 @@ li_review_head() {
   grep -m1 '^# ' "$1" 2>/dev/null | grep -qiE '\b(R7|re-?review(er)?|reviewer|language review|review seat|review only|panel seat|doc review)\b'
 }
 
-# li_other_holder ROOT SELF KEY -> the first other live lane of this box (a
-# registry.tsv row) whose lifetime/issue is KEY and that has not ended it (no
-# lifetime/issue-end); rc 1: none. Lanes of other boxes are not read. Used by
-# do_spl_lane_issue's end (SPL-7824): a shared brief with no Author: line and
-# no review heading names no owner but "the owning lane"; with no such holder
-# it is that owner and may end KEY (c-024 on SPL-7557, paused: its onhold end
-# was refused, and the issue stayed wip with nobody on it).
+# li_share_owner ROOT ID KEY: who owns the KEY that lane ID is placed on, one
+# answer for do_spl_lane_issue's onhold end and /exit-clean's PAUSED gate
+# (SPL-7824). rc 0: another lane, printed; rc 1: ID itself; rc 2: cannot tell,
+# the reason printed. Only a shared brief with no Author: line and no review
+# heading asks li_other_holder: it names no owner but "the owning lane".
+li_share_owner() {
+  local owner root="${1%/.retired}" brief="$1/$2/lifetime/brief.md"
+  owner="$(li_review_lane "$1" "$2" "$3")" || return 1
+  if grep -qiE '^Author[*_ ]*:' "$brief" 2>/dev/null || li_review_head "$brief"; then
+    printf '%s\n' "$owner"; return 0
+  fi
+  li_other_holder "$root" "${2%%.*}" "$3"
+}
+
+# li_other_holder ROOT SELF KEY -> another live lane that holds KEY and has not
+# ended it (rc 0): a registry.tsv row of this box whose lifetime/issue is KEY,
+# else a live row of the fleet lane map (<id>@<box>). rc 1: none; rc 2: the
+# registry or the fleet was not read, the reason printed, never "none".
 li_other_holder() {
-  local id
-  [ -r "$1/registry.tsv" ] || return 1
+  local id ids rows box reg="$1/registry.tsv"
+  ids="$(cut -f1 "$reg" 2>/dev/null | sed -E 's/^.*: //; s/@.*//' | awk 'NF && !seen[$0]++')"
+  [ -n "$ids" ] || { echo "$reg is missing, unreadable or empty"; return 2; }
   while IFS= read -r id; do
-    [ -n "$id" ] && [ "$id" != "$2" ] || continue
-    [ -e "$1/$id/lifetime/issue-end" ] && continue
+    [ "$id" != "$2" ] && [ ! -e "$1/$id/lifetime/issue-end" ] || continue
     [ "$(grep -m1 -oE "^${LI_KEY_RE}\$" "$1/$id/lifetime/issue" 2>/dev/null)" = "$3" ] || continue
     printf '%s\n' "$id"; return 0
-  done < <(cut -f1 "$1/registry.tsv" | sed -E 's/^.*: //; s/@.*//' | awk '!seen[$0]++')
+  done <<<"$ids"
+  rows="$(li_fleet_holders "$3")" || { echo "the fleet lane map did not answer for every box (LOCAL-ONLY)"; return 2; }
+  while IFS=$'\t' read -r id box; do
+    [ -n "$id" ] || continue
+    [ "$box" = here ] && { [ "$id" = "$2" ] || [ -e "$1/$id/lifetime/issue-end" ]; } && continue
+    printf '%s\n' "$id${box:+@$box}"; return 0
+  done <<<"$rows"
   return 1
+}
+
+# li_fleet_holders KEY -> `<id> TAB <box>` per live lane of the fleet lane map
+# (lane-map.sh) on KEY, the box of this machine as "here". rc 1: the hub did not
+# answer, so the map holds this box only. LANE_ISSUE_LANES_CMD (tests) prints
+# the map's JSON instead; a test with none set reads no hub.
+li_fleet_holders() {
+  local read_cmd="${LANE_ISSUE_LANES_CMD:-}"
+  [ -n "$read_cmd" ] || [ "${SPOOL_TEST:-}" != 1 ] || return 1
+  [ -n "$read_cmd" ] || read_cmd="timeout 90 bash '$(dirname "${BASH_SOURCE[0]}")/../scripts/lane-map.sh' list --json"
+  bash -c "$read_cmd" 2>/dev/null </dev/null | sed -n '/^{/,$p' | jq -rse --arg k "$1" '
+    .[0] | (first(.load[] | select(.here) | .box) // "") as $b
+    | if .hub != "ok" or $b == "" then error("local only") else "", (.lanes[] | select(.state == "live" and .issue_key == $k)
+      | [.agent_id, (if .agent_box == $b then "here" else .agent_box end)] | @tsv) end' 2>/dev/null
 }
 
 # li_author_of BRIEF SELF -> the brief's first Author: line as an owner: the

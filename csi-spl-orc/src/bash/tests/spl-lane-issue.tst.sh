@@ -1308,12 +1308,34 @@ rm -rf "$S/m-486"
 # through, else the issue stays wip with nobody on it. RED on
 # 894244ac7: "SPL-7557 is the owning lane's, lane c-024 only reviews or shares it".
 mkdir -p "$S/c-024/lifetime" "$S/c-025/lifetime"
+fleet() {  # HUB [ID BOX KEY STATE]: the fleet lane map the end reads, box-a is this box
+  jq -cn --arg h "$1" --arg i "${2:-c-024}" --arg b "${3:-box-a}" --arg k "${4:-SPL-7557}" --arg s "${5:-live}" '{hub: $h, load: [{box: "box-a", here: true}, {box: "box-b", here: false}],
+    lanes: [{agent_id: "c-024", agent_box: "box-a", issue_key: "SPL-7557", state: "live"}, {agent_id: $i, agent_box: $b, issue_key: $k, state: $s}]}' >"$T/fleet.json"
+}
+export LANE_ISSUE_LANES_CMD="cat '$T/fleet.json'"; fleet ok
+end24() { rm -f "$S/c-024/lifetime/issue-end"; run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS="$1" LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0; }
+refused24() {  # LABEL TEXT: the end changed nothing and its FATAL line says TEXT
+  [[ $rc -ne 0 && ! -s "$T/calls.log" && ! -e "$S/c-024/lifetime/issue-end" ]] && grep -q "FATAL refused, nothing changed: .*$2" "$T/o" && pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o")"
+}
 echo SPL-7557 >"$S/c-024/lifetime/issue"; echo SPL-7557 >"$S/c-024/lifetime/origin-issue"
 printf '%s\n' '# Lane brief: docs - the paused-lane runbook line (claude, one small task)' '' 'Issue: SPL-7557' 'Kind: specs_and_docs' 'Issue-Role: shared' >"$S/c-024/lifetime/brief.md"
 printf 'c-024\tclaude\t%%1\t/wt/c-024\t20261212T000000Z\tc-001\n' >"$S/registry.tsv"
 run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
 [[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7557|--status|onhold|' "$T/calls.log" && [[ "$(cut -f1 "$S/c-024/lifetime/issue-end" 2>/dev/null)" == onhold ]] &&
   pass "SPL-7824: the only live lane on its placed shared key (no Author:, no review heading) ends it onhold" || fail "SPL-7824 sole lane (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+# W1a: only onhold goes through; every other status stays refused, as on master.
+for st in diss blocked "done"; do end24 "$st"; refused24 "SPL-7824 W1a: the same lane's end as $st is refused" "SPL-7557 is the owning lane's, lane c-024 only"; done
+# W1b: the owner lane on ANOTHER box holds the key (the same id there is another lane); a done row holds nothing.
+fleet ok c-024 box-b; end24 onhold; refused24 "SPL-7824 W1b: a live lane of another box holds the key: refused, naming it" "SPL-7557 is c-024@box-b's"
+fleet ok c-031 box-b SPL-7557 "done"; end24 onhold
+[[ $rc -eq 0 ]] && pass "SPL-7824 W1b control: a done row of another box holds nothing" || fail "SPL-7824 done row (rc=$rc): $(cat "$T/o")"
+fleet unreachable; end24 onhold; refused24 "SPL-7824 W1b: the hub is silent, the map is this box only: refused" "cannot tell whether another lane holds SPL-7557: the fleet lane map did not answer .*LOCAL-ONLY"
+: >"$T/fleet.json"; end24 onhold; refused24 "SPL-7824 W1b: the fleet read prints nothing: refused" "LOCAL-ONLY"
+fleet ok
+# W2: a registry that is missing or empty is not "no holder".
+mv "$S/registry.tsv" "$T/reg.bak"; end24 onhold; refused24 "SPL-7824 W2: no registry.tsv: refused, naming the file" "$S/registry.tsv is missing, unreadable or empty"
+: >"$S/registry.tsv"; end24 onhold; refused24 "SPL-7824 W2: an empty registry.tsv: refused" "$S/registry.tsv is missing, unreadable or empty"
+mv "$T/reg.bak" "$S/registry.tsv"
 # CONTROL: another live lane here holds the key (not ended): still refused, naming it.
 rm -f "$S/c-024/lifetime/issue-end"; echo SPL-7557 >"$S/c-025/lifetime/issue"
 printf 'c-025\tclaude\t%%2\t/wt/c-025\t20261212T000001Z\tc-001\n' >>"$S/registry.tsv"
@@ -1343,7 +1365,7 @@ printf 'c-025\tclaude\t%%2\t/wt/c-025\t20261212T000001Z\tc-001\n' >>"$S/registry
 run AGENT_ID=c-024 LANE_ISSUE_OP=end LANE_ISSUE_STATUS=onhold LANE_ISSUE_REASON='paused by c-001' DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q "FATAL refused, nothing changed: SPL-7557 is c-025's, lane c-024" "$T/o" &&
   pass "SPL-7824: a retired generation still sees the live holder c-025 in the root's registry" || fail "SPL-7824 retired (rc=$rc): $(cat "$T/o")"
-rm -rf "$S/.retired/c-024.20261212T000000Z" "$S/c-024" "$S/c-025" "$S/registry.tsv"
+rm -rf "$S/.retired/c-024.20261212T000000Z" "$S/c-024" "$S/c-025" "$S/registry.tsv"; unset LANE_ISSUE_LANES_CMD
 
 # b40-02 (SPL-6294): an R7 reviewer lane (a review heading, an Author: line
 # naming the fixer) placed on a key the closer already set done leaves its

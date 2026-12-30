@@ -72,7 +72,8 @@
        Spec 130 (owner t1 1cde1dd4, f4b6977e): a folded line's menu is what
        it points to - Open discussion, Open issue, Open release log, Copy
        link, Copy text, Mark read (FLOW_LINE_ACTIONS, the table its Shift keys
-       share) - and on a topic line the AI actions group.
+       share) - and on a topic line Pin to box… / Unpin (spec 164 11.7, added
+       by the lazy menu) and the AI actions group.
        Mounted on open only: not in the initial JS (027). -->
   <LazySearchRowMenu
     v-if="menu.row"
@@ -81,6 +82,8 @@
     :y="menu.y"
     :items="menuItems"
     :ai-msg="menuAi"
+    :pin-topic="menuLine?.task_id"
+    :row-pins="menuLine?.box_pins"
     :label="t(menuLine ? 'flow.menu.label' : 'feed.msg_menu.label')"
     testid="flow-menu"
     @close="menu.row = null"

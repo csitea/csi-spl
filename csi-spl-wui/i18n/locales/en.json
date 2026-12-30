@@ -1291,6 +1291,21 @@
       "closed": "Topic closed: it is archived and its agents save their work and stop.",
       "discarded": "Topic discarded: its waiting agent requests are cancelled, it is archived and its agents stop."
     },
+    "box_pins": {
+      "menu": "Pin to box…",
+      "title": "Pin to box",
+      "same": "Same as the channel (default)",
+      "channel_runs": "The channel #{channel} runs only on: {boxes}",
+      "channel_any": "The channel #{channel} runs on any box.",
+      "gone": "No longer in this workspace",
+      "outside": "Not one of the channel's boxes",
+      "no_box": "It runs on no box: its boxes and the channel's share none.",
+      "unpinned": "Unpinned: the discussion has no boxes of its own.",
+      "err": {
+        "outside": "The channel is pinned to other boxes: choose only boxes from its list.",
+        "unknown_topic": "This discussion no longer exists, or you cannot read it."
+      }
+    },
     "close_confirm": {
       "close_title": "Close the topics ({count})?",
       "close_body": "They are archived and their agents save their work and stop now. The Archive page restores them.",

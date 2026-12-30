@@ -70,12 +70,14 @@ Every message row features a dedicated action menu. You can access it by clickin
 | **Close** | On a topic card, on a desktop, after **Close lanes**: the topic is archived and every agent working on it is told to save its work and stop now, as **Free up resources**. Its open linked issues are set to discarded, as an archive does. You confirm once. Also offered while the topic is paused (closing it lifts the pause). An issue's discussion is closed with its issue, not here. The Archive page restores the topic. | — |
 | **Discard** | As **Close**, after first cancelling the topic's waiting agent requests (those still open or queued to start); you confirm once. | — |
 | **Discussion loops…** | On a topic card, on a desktop, opens the topic's loops: the prompts posted into it on a schedule or an event. Each loop shows its prompt formatted as markdown (headings, lists, code); **Maximize prompt** (the corner-arrows button) on a loop or in its form opens the whole prompt as a formatted page, and Esc closes it. In the form, **Preview** shows the prompt formatted and **Edit** brings the text box back. Greyed, with the reason, for whom the topic's archive setting does not allow it; then the key does nothing too. | `Shift + L` |
+| **Pin to box…** | On a topic card, and on a discussion's line in the Flow list, on a desktop and on a phone: chooses the boxes this discussion's agents may run on. **Same as the channel** (or **Any box**, when the channel names none) is the default; **Only these boxes** lets you tick them. When the channel has its own boxes, the others are greyed out. If the discussion's boxes and the channel's share none, it runs on no box, and the dialog says so. Only for whoever may change the workspace settings; nobody else sees it. | — |
+| **Unpin** | Right after **Pin to box…**, on a discussion that has its own boxes: takes them off at once, and the discussion follows its channel again. | — |
 | **Archive** | Archives the topic. To bring it back, click **Undo** on the "Archived" note, or the topic's **Archived** label. On a phone it sits high in the menu, next to Edit. Archiving a topic, here, by an agent or by a scheduled task, pauses all its discussion loops; bringing it back resumes none, so resume each one in **Discussion loops…**. | `Shift + A` |
 | **Delete Message** | Removes the message, or the topic and its replies. Asks first. | `Shift + D` |
 
 On a phone the same menu is the long-press sheet. Swipe a topic card left to archive it, and swipe right to open this menu. Swipe a reply in the topic view left to hide it, as **Hide from flow** does. A swipe that starts at the screen's start edge is **Back**, not the menu.
 
-A topic card lists every action for every viewer. One you may not use stays in the list, greyed, with the reason.
+A topic card lists every action for every viewer. One you may not use stays in the list, greyed, with the reason. **Pin to box…** and **Unpin** are the exception: they are left out for whoever may not change the workspace settings.
 
 <a id="ws-doc-52910f3b-866b-4e51-a295-ceaeb5a5f8a1"></a>
 ### 2.1 Reorganising topics and messages

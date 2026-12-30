@@ -107,7 +107,7 @@ async function withPolicy(p, policy, path, role = 'developer') {
 /* spec 179 (SPL-7064): Free up resources, Close lanes, Close and Discard follow Pause agents */
 /* spec 187 S8 (SPL-7559): Scheduled tasks follows Discussion loops, right before Archive */
 /* spec 185 F3: Forward… right after Copy link, on every desktop card */
-const SHAPE = ['msg-menu-topic-select', 'msg-menu-open', 'msg-menu-copy', 'msg-menu-forward', 'msg-menu-add-to-note', 'msg-menu-export-pdf', 'msg-menu-export-topic-pdf', 'msg-menu-edit', 'msg-menu-move-channel', 'msg-menu-merge-topic', 'msg-menu-edit-tags', 'msg-menu-topic-pause', 'msg-menu-topic-free', 'msg-menu-topic-close-lanes', 'msg-menu-topic-close', 'msg-menu-topic-discard', 'msg-menu-topic-loops', 'msg-menu-topic-tasks', 'msg-menu-archive', 'msg-menu-delete-topic']
+const SHAPE = ['msg-menu-topic-select', 'msg-menu-open', 'msg-menu-copy', 'msg-menu-forward', 'msg-menu-add-to-note', 'msg-menu-export-pdf', 'msg-menu-export-topic-pdf', 'msg-menu-edit', 'msg-menu-move-channel', 'msg-menu-merge-topic', 'msg-menu-edit-tags', 'msg-menu-topic-pause', 'msg-menu-topic-free', 'msg-menu-topic-close-lanes', 'msg-menu-topic-close', 'msg-menu-topic-discard', 'msg-menu-topic-loops', 'msg-menu-topic-tasks', 'msg-menu-topic-box-pins', 'msg-menu-archive', 'msg-menu-delete-topic']
 /* t1 b6c742f0: a PERSON's card also ends with the AI actions group (never an
    agent's, by the owner's order) - the topic entries are what stays the same */
 /* SPL-7228: Jump to lane is listed once the second catalogue is merged, usable

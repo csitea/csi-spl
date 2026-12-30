@@ -3397,6 +3397,8 @@ export const lazySpoolMethods = {
   listPins,
   getChannelBoxPins,
   setChannelBoxPins,
+  getTopicBoxPins,
+  setTopicBoxPins,
   channelWorkspaceMoveProbe,
   channelWorkspaceMovePlan,
   channelWorkspaceMoveConfirm,
@@ -3447,6 +3449,28 @@ async function setChannelBoxPins(ctx, channel, boxes) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
+}
+
+/**
+ * GET /v1/topics/{id}/box-pins (spec 164 11.3) → { task_id, channel, box_pins,
+ * is_pinned, channel_box_pins, effective }; box_pins [] = the channel's list.
+ */
+async function getTopicBoxPins(ctx, taskId) {
+  const id = String(taskId || '')
+  if (ctx.mock) return (await ctx.answers()).mockTopicBoxPins(ctx.state, id, await ctx.tenantMock())
+  return ctx.live(`/v1/topics/${encodeURIComponent(id)}/box-pins`)
+}
+
+/**
+ * PUT /v1/topics/{id}/box-pins { box_pins } (tenant.settings); [] clears the
+ * pin. Refused: 404 unknown_topic, 403 forbidden, 400 unknown_box, 400
+ * topic_box_outside_channel.
+ */
+async function setTopicBoxPins(ctx, taskId, boxes) {
+  const id = String(taskId || '')
+  const body = { box_pins: (Array.isArray(boxes) ? boxes : []).map((b) => String(b)) }
+  if (ctx.mock) return (await ctx.answers()).mockSetTopicBoxPins(ctx.state, id, body.box_pins, await ctx.tenantMock(), mockMeGet())
+  return ctx.live(`/v1/topics/${encodeURIComponent(id)}/box-pins`, { method: 'PUT', headers: JSON_HEAD, body: JSON.stringify(body) })
 }
 
 /**

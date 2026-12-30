@@ -1291,6 +1291,21 @@
       "closed": "Subiect închis: este arhivat, iar agenții săi își salvează munca și se opresc.",
       "discarded": "Subiect șters: solicitările agenților în așteptare sunt anulate, este arhivat și agenții săi se opresc."
     },
+    "box_pins": {
+      "menu": "Fixează pe un box…",
+      "title": "Fixează pe un box",
+      "same": "La fel ca pe canal (implicit)",
+      "channel_runs": "Canalul #{channel} rulează doar pe: {boxes}",
+      "channel_any": "Canalul #{channel} rulează pe orice box.",
+      "gone": "Nu mai este în acest spațiu de lucru",
+      "outside": "Nu este unul dintre boxurile canalului",
+      "no_box": "Nu rulează pe niciun box: boxurile ei și cele ale canalului nu au niciunul în comun.",
+      "unpinned": "Fixare anulată: discuția nu are boxuri proprii.",
+      "err": {
+        "outside": "Canalul este fixat pe alte boxuri: alege doar boxuri din lista lui.",
+        "unknown_topic": "Această discuție nu mai există sau nu o poți citi."
+      }
+    },
     "close_confirm": {
       "close_title": "Închideți subiectele ( {count} )?",
       "close_body": "Acestea sunt arhivate, iar agenții lor își salvează munca și se opresc acum. Pagina Arhivă le restaurează.",

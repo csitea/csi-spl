@@ -1291,6 +1291,21 @@
       "closed": "Tema uždaryta: ji archyvuota, o jos agentai išsaugo savo darbą ir sustoja.",
       "discarded": "Tema atmesta: laukiančių agentų užklausos atšauktos, tema archyvuojama, o agentai sustoja."
     },
+    "box_pins": {
+      "menu": "Prisegti prie dėžės…",
+      "title": "Prisegti prie dėžės",
+      "same": "Kaip kanalo (numatytoji)",
+      "channel_runs": "Kanalas #{channel} veikia tik šiose dėžėse: {boxes}",
+      "channel_any": "Kanalas #{channel} veikia bet kurioje dėžėje.",
+      "gone": "Nebėra šioje darbo srityje",
+      "outside": "Nėra tarp kanalo dėžių",
+      "no_box": "Ji neveikia jokioje dėžėje: jos ir kanalo dėžės neturi nė vienos bendros.",
+      "unpinned": "Atsegta: diskusija neturi savo dėžių.",
+      "err": {
+        "outside": "Kanalas prisegtas prie kitų dėžių: rinkitės tik dėžes iš jo sąrašo.",
+        "unknown_topic": "Šios diskusijos nebėra arba negalite jos skaityti."
+      }
+    },
     "close_confirm": {
       "close_title": "Uždaryti temas ( {count} )?",
       "close_body": "Jie yra archyvuoti, o jų agentai išsaugo savo darbą ir dabar sustoja. Archyvo puslapyje jie atkuriami.",

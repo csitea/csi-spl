@@ -1291,6 +1291,21 @@
       "closed": "Tema cerrado: está archivado y sus agentes guardan su trabajo y se detienen.",
       "discarded": "Tema descartado: se cancelan las solicitudes de sus agentes en espera, se archiva y sus agentes se detienen."
     },
+    "box_pins": {
+      "menu": "Fijar a un equipo…",
+      "title": "Fijar a un equipo",
+      "same": "Igual que el canal (predeterminado)",
+      "channel_runs": "El canal #{channel} funciona solo en: {boxes}",
+      "channel_any": "El canal #{channel} funciona en cualquier equipo.",
+      "gone": "Ya no está en este espacio de trabajo",
+      "outside": "No es uno de los equipos del canal",
+      "no_box": "No funciona en ningún equipo: sus equipos y los del canal no tienen ninguno en común.",
+      "unpinned": "Fijación quitada: la conversación no tiene equipos propios.",
+      "err": {
+        "outside": "El canal está fijado a otros equipos: elige solo equipos de su lista.",
+        "unknown_topic": "Esta conversación ya no existe o no puedes leerla."
+      }
+    },
     "close_confirm": {
       "close_title": "Cerrar los temas ( {count} )?",
       "close_body": "Están archivados y sus agentes guardan su trabajo y se detienen ahora. La página de archivo los restaura.",

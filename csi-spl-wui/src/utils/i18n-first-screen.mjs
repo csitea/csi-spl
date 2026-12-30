@@ -111,6 +111,11 @@ export const ON_DEMAND_COMPONENTS = {
   // the card menu adds the four entries once te(FREE_READY_KEY) holds
   // (MessageMenu.vue); the bar's Free up menu opens only on ticked topics
   "utils/topic-free.mjs": "idle",
+  // spec 164 11.7 (SPL-10183): Pin to box… / Unpin join the lazy card and
+  // Flow menus once te(PIN_READY_KEY) holds; the dialog opens from them and
+  // waits for its own title key, so their words stay off ci_home_gzip_kb
+  "utils/topic-box-pins.mjs": "idle",
+  "components/TopicBoxPinsDialog.vue": "idle",
   // spec 187 S8: the one Scheduled tasks dialog (a channel row's and a topic
   // card's menu open it); it renders once its own title key holds, so its
   // list, editor and history text stays off ci_home_gzip_kb

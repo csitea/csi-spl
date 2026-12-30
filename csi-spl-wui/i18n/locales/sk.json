@@ -1291,6 +1291,21 @@
       "closed": "Téma uzavretá: je archivovaná a jej agenti si uložia svoju prácu a zastavia sa.",
       "discarded": "Téma zahodená: jej čakajúce požiadavky na agentov sú zrušené, je archivovaná a jej agenti sa zastavia."
     },
+    "box_pins": {
+      "menu": "Pripnúť k boxu…",
+      "title": "Pripnúť k boxu",
+      "same": "Rovnako ako kanál (predvolené)",
+      "channel_runs": "Kanál #{channel} beží iba na: {boxes}",
+      "channel_any": "Kanál #{channel} beží na ľubovoľnom boxe.",
+      "gone": "Už nie je v tomto pracovnom priestore",
+      "outside": "Nepatrí medzi boxy kanála",
+      "no_box": "Nebeží na žiadnom boxe: jej boxy a boxy kanála nemajú žiadny spoločný.",
+      "unpinned": "Odopnuté: diskusia nemá vlastné boxy.",
+      "err": {
+        "outside": "Kanál je pripnutý k iným boxom: vyberte iba boxy z jeho zoznamu.",
+        "unknown_topic": "Táto diskusia už neexistuje alebo ju nemôžete čítať."
+      }
+    },
     "close_confirm": {
       "close_title": "Zatvoriť témy ( {count} )?",
       "close_body": "Sú archivované a ich agenti si uložia svoju prácu a teraz ju zastavia. Stránka Archív ich obnoví.",

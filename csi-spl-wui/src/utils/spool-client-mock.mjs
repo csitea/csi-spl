@@ -10,7 +10,7 @@ import { belongsTo, isPublicChannel, normalizeChannelId } from './channel-feed.m
 import { mockDmPointers } from './dm-pointer.mjs'
 import { isAgentId } from './agent-id.mjs'
 import { topicMessages, topicsFromMessages } from './view-api.mjs'
-import { storageGetJson } from './prefs.mjs'
+import { storageGetJson, storageSetJson } from './prefs.mjs'
 import { mockReadFault } from './plain-error.mjs'
 import { mentionedIds } from './notify.mjs'
 import { mockBoxSendRefusal } from './box-lock.mjs'
@@ -741,6 +741,45 @@ export function mockCloseTopic(state, id, act) {
     state.archived = [{ ...card, archived_at: at, archived_by: state.me.id }, ...(state.archived || [])]
   }
   return { task_id: id, act, scope: 'all', requested_by: state.me.id, requested_at: at, declined, archived_at: at }
+}
+
+/* spec 164 11.3 (SPL-10183): the mock's discussion pins, { <task_id>: [box, ...] },
+   kept in this tab's storage too, so a reload reads them back as from a hub (and an e2e can seed them) */
+const TOPIC_PINS_KEY = 'spool.mock.topic-box-pins'
+const mockErr = (status, token) => Object.assign(new Error(`spool ${status} ${token}`), { status, token })
+
+function mockTopicPins(state) {
+  state.topicBoxPins ||= storageGetJson(TOPIC_PINS_KEY, null) || {}
+  return state.topicBoxPins
+}
+
+/** The mock twin of GET /v1/topics/{id}/box-pins; `tenant` is the tenant mock (the channel's pins). */
+export function mockTopicBoxPins(state, id, tenant) {
+  const card = id === MOCK_LOBBY_TASK ? null : state.messages.find((m) => m.task_id === id)
+  if (!card) throw mockErr(404, 'unknown_topic')
+  const channel = String(card.channel || '')
+  const pins = mockTopicPins(state)[id] || []
+  /* the channel's pins: the tenant mock's, else the SPL-7023 hook's */
+  const hook = storageGetJson('spool.mock.channel-box-pins', null) || {}
+  const set = channel ? tenant.channelBoxPins(channel).box_pins : []
+  const channelPins = set.length ? set : (hook[channel] || []).slice()
+  const effective = !pins.length ? channelPins : channelPins.length ? pins.filter((b) => channelPins.includes(b)) : pins
+  return { task_id: id, channel, box_pins: pins.slice(), is_pinned: pins.length > 0, channel_box_pins: channelPins, effective }
+}
+
+/** The mock twin of the PUT, with the hub's refusals in its order (hub/topic_box_pins.go). */
+export function mockSetTopicBoxPins(state, id, boxes, tenant, me) {
+  const now = mockTopicBoxPins(state, id, tenant)
+  if (me && !me.permissions.includes('tenant.settings')) throw mockErr(403, 'forbidden')
+  const list = [...new Set(boxes.map((b) => b.trim()))].sort()
+  const known = tenant.pins().pins.map((p) => p.box_id)
+  if (list.some((b) => !known.includes(b))) throw mockErr(400, 'unknown_box')
+  if (now.channel_box_pins.length && list.some((b) => !now.channel_box_pins.includes(b))) throw mockErr(400, 'topic_box_outside_channel')
+  const pins = mockTopicPins(state)
+  if (list.length) pins[id] = list
+  else delete pins[id]
+  storageSetJson(TOPIC_PINS_KEY, pins)
+  return mockTopicBoxPins(state, id, tenant)
 }
 
 /** The receiving side: fn(task_id, frame) for each `topic_paused` frame another tab sends. */

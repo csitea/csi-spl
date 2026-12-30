@@ -39,6 +39,11 @@
 #     (the probe's narrow list plans the lender); a missing root is skipped;
 #     a root nested in another is walked once, unless it is on another
 #     device (W1, R7 c-849: -xdev never enters that mount)
+#   - SPL-10161: the lane worktree roots cannot be known (a bad or unreadable
+#     box.env, a missing or broken paths library, no root dir): exit 2, one
+#     REFUSE line on stderr, the copy a lane borrows from still there; no
+#     box.env is fine; a borrower in a dir this user cannot read is found
+#     through sudo; an unread registry.tsv or packed-refs keeps the dir
 #   - red controls: with each keep check cut from a copy of the script, the
 #     dir it guarded is planned (W6: the worktree removal fails half way)
 set -uo pipefail
@@ -137,6 +142,8 @@ done
 # the link-root default's temp dirs and lane worktree root are the sandbox's (never the box's /tmp)
 run() { env HOME_SCRATCH_SUDO=0 HOME_SCRATCH_REPO="$M" HOME_SCRATCH_ROOTS="$H $H/tmp $H/scratch" HOME_SCRATCH_LANES="${LANES:-$T/lanes.json}" \
   HOME_SCRATCH_TMP_ROOTS="$T/systmp $T/nope" SPL_WT_ROOT="$T/wt" SPOOL_ROOT="$T/spool" "$@" bash "${S:-$SCRIPT}" >"${OUT:-$T/out}" 2>&1; }
+# a control copy sits in a tree of its own, so it finds the paths library
+C="$T/ctree/csi-spl-utl/src/bash/scripts"; mkdir -p "$C"; ln -s "$(cd "$HERE/../../../.." && pwd)/csi-spl-orc" "$T/ctree/csi-spl-orc"
 has() { grep -qE -- "$1" "${OUT:-$T/out}"; }
 # SPL-7637: the dry runs that need no other run first go in the background,
 # each to its own output ($T/out.<tag>); CONTROL_JOBS (default 4) at once.
@@ -225,9 +232,9 @@ bg_wait link-roots && { OUT="$o" has "PLAN remove [0-9]+MB $H/rev-lender-tmp kin
 if [[ -d /dev/shm && "$(stat -c %d /dev)" != "$(stat -c %d /dev/shm)" ]]; then
   run HOME_SCRATCH_LINK_ROOTS="$H /dev /dev/shm"
   has " START .* link_roots=/dev /dev/shm $H age_h=" && pass "4. W1 a nested link root on another device (/dev/shm under /dev) stays a find start" || fail "4. W1 nested mount root dropped ($(grep START "$T/out"))"
-  sed -E 's/\[\[ "\$\(stat -c %d -- "\$w"\)" == "\$\(stat -c %d -- "\$l"\)" \]\] && continue 2/continue 2/' "$SCRIPT" >"$T/ctl.sh"
-  if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control w1-nested-mount: pattern matched nothing"
-  else S="$T/ctl.sh" run HOME_SCRATCH_LINK_ROOTS="$H /dev /dev/shm"
+  sed -E 's/\[\[ "\$\(stat -c %d -- "\$w"\)" == "\$\(stat -c %d -- "\$l"\)" \]\] && continue 2/continue 2/' "$SCRIPT" >"$C/ctl.sh"
+  if cmp -s "$SCRIPT" "$C/ctl.sh"; then fail "5. control w1-nested-mount: pattern matched nothing"
+  else S="$C/ctl.sh" run HOME_SCRATCH_LINK_ROOTS="$H /dev /dev/shm"
     has " START .* link_roots=/dev $H age_h=" && pass "5. control: without the W1 device check, /dev/shm is dropped: link_roots=/dev $H" || fail "5. control w1-nested-mount ($(grep START "$T/out"))"; fi
 else echo "SKIP 4. W1 nested mount root: /dev/shm shares /dev's device on this box"; fi
 # W5: roots with a trailing slash, and under a symlinked ancestor, are canonical
@@ -244,6 +251,45 @@ o="$(wait "${bgpid[slow]}" 2>/dev/null; echo "$T/out.slow")"
   pass "5. control: a wait inside \$(...) returns before a slow run ends, its output not there yet"
 bg_wait slow && { OUT="$o" has "DONE slow" && pass "4. W1 bg_wait waits in this shell for a slow run, its output complete" || fail "4. W1 bg_wait read the slow run early"; }
 
+# SPL-10161: a home whose one copy is borrowed from under the box's own lane
+# root ($T/main-wt); every run is live (DRY_RUN=0) on that planted home
+B="$T/home-b" BE="$T/box.env"; mkdir -p "$B" "$T/main-wt" "$M/csi-spl-cnf/csi-spl"; echo 'env:' >"$M/csi-spl-cnf/csi-spl/all.env.yaml"
+lender() { [[ -d "$B/rv-lender" ]] || { clone "$B/rv-lender" review/a; find "$B" -exec touch -h -d '3 days ago' {} +; }; }
+lender; git clone -q --shared "$B/rv-lender" "$T/main-wt/lane-y" 2>/dev/null
+# planted anew when a case before it lost it, so each case is red on its own
+runb() { lender; run DRY_RUN=0 HOME_SCRATCH_ROOTS="$B" APP_PATH="$M" SPL_WT_ROOT= SPL_WT_ROOTS= SPOOL_BOX_ENV="$BE" "$@"; }
+# refused <label> <ERE of the reason> [VAR=value...]
+refused() {
+  local label="$1" why="$2" rc; shift 2; runb "$@"; rc=$?
+  [[ $rc == 2 && -d "$B/rv-lender/.git" && "$(grep -c . "$T/out")" == 1 ]] && has "REFUSE .*$why.*: nothing removed$" && pass "7. $label: refused, the borrowed copy is still there" || fail "7. $label (rc $rc: $(cat "$T/out"))"
+}
+runb; [[ $? == 0 ]] && has "KEEP host-of:$T/main-wt/lane-y " && pass "7. no box.env: works, the lane's borrower is seen" || fail "7. no box.env ($(cat "$T/out"))"
+echo 'SPL_WT_ROOT=relative/bad' >"$BE"; refused "a bad SPL_WT_ROOT in box.env" "must be an absolute path, got 'relative/bad'"
+runb HOME_SCRATCH_LINK_ROOTS="$T/main-wt"; [[ $? == 0 ]] && has "KEEP host-of:$T/main-wt/lane-y " && pass "7. ...the caller's own HOME_SCRATCH_LINK_ROOTS works as before" || fail "7. own link roots ($(cat "$T/out"))"
+echo "SPL_WT_ROOT=$T/unmounted" >"$BE"; runb; [[ $? == 0 ]] && has "WARN the lane worktree root $T/unmounted is no dir" && has "KEEP host-of:$T/main-wt/lane-y " && pass "7. one missing worktree root is a WARN, the others are searched" || fail "7. one missing root ($(cat "$T/out"))"
+: >"$BE"; mv "$T/main-wt" "$T/main-gone"; runb; rc=$?
+[[ $rc == 2 && -d "$B/rv-lender/.git" ]] && has "REFUSE no lane worktree root is a dir" && pass "7. no worktree root there at all: refused, the copy is still there" || fail "7. no root dir (rc $rc: $(cat "$T/out"))"
+mv "$T/main-gone" "$T/main-wt"
+: >"$BE"; if [[ "$(id -u)" != 0 ]]; then chmod 000 "$BE"; refused "a box.env this user cannot read" "cannot read $BE"; fi; rm -f "$BE"
+N="$T/nolib/csi-spl-utl/src/bash/scripts" NF="$T/nolib/csi-spl-orc/lib/bash/funcs"; mkdir -p "$N" "$NF"; cp "$SCRIPT" "$N/s.sh"
+for f in spl-run-paths spl-cloud-cnf spl-desk-box; do
+  cp "$HERE/../../../../csi-spl-orc/lib/bash/funcs/"{spl-run-paths,spl-cloud-cnf,spl-desk-box}.func.sh "$NF/"; rm "$NF/$f.func.sh"
+  S="$N/s.sh" refused "no $f library" "cannot read the paths library .*$f"
+done
+# a borrower in another user's 0700 dir: read through sudo -n; a box without it refuses
+q "$T/main-wt/lane-y" status; mkdir "$T/main-wt/shut"; mv "$T/main-wt/lane-y" "$T/main-wt/shut/"; chmod 000 "$T/main-wt/shut"
+runb HOME_SCRATCH_SUDO=1; rc=$?
+if sudo -n true 2>/dev/null; then [[ $rc == 0 ]] && has "KEEP host-of:$T/main-wt/shut/lane-y "; else [[ $rc == 2 ]] && has "REFUSE no sudo -n"; fi \
+  && [[ -d "$B/rv-lender/.git" ]] && pass "7. a borrower in a dir this user cannot read keeps the copy" || fail "7. unread borrower (rc $rc: $(cat "$T/out"))"
+if [[ "$(id -u)" != 0 ]]; then
+  lender; run HOME_SCRATCH_ROOTS="$B" HOME_SCRATCH_LINK_ROOTS="$T/main-wt"; has "WARN 1 dirs under the link roots could not be read" && pass "7. without sudo that dir is a WARN" || fail "7. unread WARN ($(cat "$T/out"))"
+  mkdir "$T/spool2"; : >"$T/spool2/registry.tsv"; chmod 000 "$T/spool2/registry.tsv"
+  run HOME_SCRATCH_ROOTS="$B" SPOOL_ROOT="$T/spool2"; has "KEEP owner-unknown [0-9]+MB $B/rv-lender$" && pass "7. a registry.tsv that cannot be read keeps every dir" || fail "7. registry ($(cat "$T/out"))"
+fi
+chmod 755 "$T/main-wt/shut"
+clone "$B/rv-refs" review/a; q "$B/rv-refs" pack-refs --all; echo garbage >>"$B/rv-refs/.git/packed-refs"; find "$B/rv-refs" -exec touch -h -d '3 days ago' {} +
+run HOME_SCRATCH_ROOTS="$B"; has "KEEP git-unreadable [0-9]+MB $B/rv-refs$" && pass "7. a clone whose refs cannot be read is kept, not taken for a snapshot" || fail "7. broken refs ($(cat "$T/out"))"
+
 # control <label> <sed -E script> <dir> [ERE]: with that check cut from a
 # copy of the script, the guarded dir is planned (or shows the ERE).
 # SPL-7637: each control is a dry run on its own copy and its own output, so
@@ -252,11 +298,11 @@ bg_wait slow && { OUT="$o" has "DONE slow" && pass "4. W1 bg_wait waits in this 
 # their verdicts in order and counts the failures; the real run waits for it.
 control() {
   local want="${4:-PLAN remove [0-9]+MB $H/$3 }" i=$((++cn))
-  sed -E "$2" "$SCRIPT" >"$T/ctl.$i.sh"
-  if cmp -s "$SCRIPT" "$T/ctl.$i.sh"; then echo "FAIL 5. control $1: pattern matched nothing" >"$T/res.$i"; return; fi
+  sed -E "$2" "$SCRIPT" >"$C/ctl.$i.sh"
+  if cmp -s "$SCRIPT" "$C/ctl.$i.sh"; then echo "FAIL 5. control $1: pattern matched nothing" >"$T/res.$i"; return; fi
   control_slot
   # shellcheck disable=SC2086 # CTL_ENV is a list of VAR=value words
-  ( OUT="$T/out.$i"; S="$T/ctl.$i.sh" run ${CTL_ENV:-}
+  ( OUT="$T/out.$i"; S="$C/ctl.$i.sh" run ${CTL_ENV:-}
     if has "$want"; then echo "PASS 5. control: without the $1 check, $3: $want"
     else echo "FAIL 5. control $1 ($(grep "$3" "$OUT"))"; fi >"$T/res.$i.tmp"; mv "$T/res.$i.tmp" "$T/res.$i" ) &
   cpids+=("$!")
@@ -290,8 +336,8 @@ control no-git 's/\[\[ "\$nogit" == 1 \]\] \|\| why="no-git"/true/' rv-nogit
 # SPL-7248: each new check cut; a keep check's dir is planned, a new proof's dir is kept as before
 control f2-links '/\[\[ -n "\$w" \]\] && \{ why="host-of:\$w"; return 0; \}/d' rev-lender
 # SPL-7288: the link-root default cut back to the scan roots (81ffc9aba): the lenders are planned
-control link-default-tmp 's/\$\(link_default\)/${root_list[*]}/' rev-lender-tmp
-control link-default-wt 's/ "\$wt"$//' rev-lender-wt
+control link-default-tmp 's/ \$\{HOME_SCRATCH_TMP_ROOTS:-.*\} \$wt"$/ $wt"/' rev-lender-tmp
+control link-default-wt 's/ \$wt"$/"/' rev-lender-wt
 control f2-admin 's/^      why="host-of:\$w"; return 0$/      :/' review-host2
 control f3-own-origin 's/if foreign_url "\$url"; then/if false; then/' r7-sub "KEEP unpushed [0-9a-f]{12}:tpl-gen [0-9]+MB $H/r7-sub$"
 control f4-snapshot 's/if ! g "\$r" rev-parse -q --verify HEAD/if false \&\& ! g "$r" rev-parse -q --verify HEAD/' rv-snap "KEEP dirty [0-9]+MB $H/rv-snap$"
@@ -303,9 +349,9 @@ control f6-freed 's/mb="\$\(freed_mb "\$p"\)"/mb="$(du -sm -- "$p" | cut -f1)"/'
 
 controls_wait
 # after controls_wait (R7 a-365 N1): at most CONTROL_JOBS sweeps share $H at once
-sed -E 's/^      while IFS= read -r -d .. c; do settle "\$c" 1; done.*/      :/' "$SCRIPT" >"$T/ctl.sh"
-if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control f1-container: pattern matched nothing"
-else S="$T/ctl.sh" run; has "KEEP loose-files [0-9]+MB $H/rv-box$" && ! has "$H/rv-box/" && pass "5. control: without the F1 descent, rv-box is kept whole, rv-box/clean gets no line" || fail "5. control f1-container ($(grep rv-box "$T/out"))"; fi
+sed -E 's/^      while IFS= read -r -d .. c; do settle "\$c" 1; done.*/      :/' "$SCRIPT" >"$C/ctl.sh"
+if cmp -s "$SCRIPT" "$C/ctl.sh"; then fail "5. control f1-container: pattern matched nothing"
+else S="$C/ctl.sh" run; has "KEEP loose-files [0-9]+MB $H/rv-box$" && ! has "$H/rv-box/" && pass "5. control: without the F1 descent, rv-box is kept whole, rv-box/clean gets no line" || fail "5. control f1-container ($(grep rv-box "$T/out"))"; fi
 run DRY_RUN=0; rc=$?
 [[ $rc == 0 ]] && pass "6. real run exits 0" || fail "6. real run rc=$rc ($(tail -3 "$T/out"))"
 gone=1; for d in rv-relwt review-ro scratch/rv-s1 rv-from-main rv-c100 rev-patch review-wt g-600-gocache tmp/g-700-review \
@@ -329,20 +375,20 @@ has "DONE removed=19 " && pass "6. the real run counts 19" || fail "6. count ($(
 # read-only ignored dir makes the removal fail half way
 q "$M" worktree add --detach "$H/review-ro2" origin/review/a; mkdir -p "$H/review-ro2/ro"; echo r >"$H/review-ro2/ro/f"
 find "$H/review-ro2" -exec touch -h -d '3 days ago' {} +; chmod 555 "$H/review-ro2/ro"
-sed -E '/^  chmod -R u\+w -- "\$p" 2>\/dev\/null$/d' "$SCRIPT" >"$T/ctl.sh"
-if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control w6-chmod: pattern matched nothing"
+sed -E '/^  chmod -R u\+w -- "\$p" 2>\/dev\/null$/d' "$SCRIPT" >"$C/ctl.sh"
+if cmp -s "$SCRIPT" "$C/ctl.sh"; then fail "5. control w6-chmod: pattern matched nothing"
 else
-  S="$T/ctl.sh" run DRY_RUN=0
+  S="$C/ctl.sh" run DRY_RUN=0
   has "WARN could not remove $H/review-ro2" && pass "5. control: without the chmod first, review-ro2 is left half removed (W6)" || fail "5. control w6-chmod ($(grep review-ro2 "$T/out"))"
 fi
 
 # F4 red control: without --force for a deletion-only worktree, git worktree remove refuses it
 q "$M" worktree add --detach "$H/review-wtdel2" origin/review/a; rm "$H/review-wtdel2/ra"
 find "$H/review-wtdel2" -exec touch -h -d '3 days ago' {} +
-sed -E '/^    \(\( linked \)\) && wt_force\["\$r"\]=1$/d' "$SCRIPT" >"$T/ctl.sh"
-if cmp -s "$SCRIPT" "$T/ctl.sh"; then fail "5. control f4-force: pattern matched nothing"
+sed -E '/^    \(\( linked \)\) && wt_force\["\$r"\]=1$/d' "$SCRIPT" >"$C/ctl.sh"
+if cmp -s "$SCRIPT" "$C/ctl.sh"; then fail "5. control f4-force: pattern matched nothing"
 else
-  S="$T/ctl.sh" run DRY_RUN=0
+  S="$C/ctl.sh" run DRY_RUN=0
   has "WARN could not remove $H/review-wtdel2" && pass "5. control: without --force, the deletion-only worktree review-wtdel2 is not removed" || fail "5. control f4-force ($(grep review-wtdel2 "$T/out"))"
 fi
 

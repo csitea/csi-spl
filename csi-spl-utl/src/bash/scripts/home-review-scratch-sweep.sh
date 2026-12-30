@@ -69,7 +69,8 @@
 #   HOME_SCRATCH_LINK_ROOTS dirs searched for .git files and alternates that
 #                          point into a candidate (default: HOME_SCRATCH_ROOTS,
 #                          HOME_SCRATCH_TMP_ROOTS and the lane worktree roots
-#                          SPL_WT_ROOTS; a missing one is skipped)
+#                          SPL_WT_ROOTS; a missing one is skipped; none of the
+#                          SPL_WT_ROOTS known or there refuses the run, exit 2)
 #   HOME_SCRATCH_TMP_ROOTS the temp dirs of that default (/tmp /var/tmp)
 #   HOME_SCRATCH_SUDO      1 (default) | 0: read /proc with sudo -n
 #   HOME_SCRATCH_LANES     (tests) a file holding lane-map.sh --json output
@@ -81,6 +82,8 @@
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 
+say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+refuse() { say "REFUSE $*: nothing removed" >&2; exit 2; }
 self_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 dry="${DRY_RUN:-1}"
 use_sudo="${HOME_SCRATCH_SUDO:-1}"
@@ -100,23 +103,47 @@ for w in "${root_words[@]}"; do
   [[ -n "${is_root[$w]:-}" ]] && continue
   is_root["$w"]=1; root_list+=("$w")
 done
-# link_default (SPL-7288, R7 N1 of SPL-7248): the scan roots plus the temp
+# the link-root default (SPL-7288, R7 N1 of SPL-7248): the scan roots plus the temp
 # dirs (HOME_SCRATCH_TMP_ROOTS) and the lane worktree roots (SPL_WT_ROOTS,
 # spl_run_paths: this box's cnf lane root and <main checkout>-wt), where a lane puts a clone that borrows
 # objects (--reference) or a linked worktree. Git keeps no back-pointer for
 # alternates: a borrower outside every link root is still not seen.
-link_default() {
-  local wt="" lib="$self_dir/../../../../csi-spl-orc/lib/bash/funcs/spl-run-paths.func.sh"
+# SPL-10161: lane_roots prints those roots; rc 1 with the reason in their place
+# when they cannot be known, and the run is refused: a borrower there would not
+# be seen. A box with no box.env is fine, one that cannot be read is not.
+lane_roots() {
+  local f m err funcs="$self_dir/../../../../csi-spl-orc/lib/bash/funcs"
+  for f in spl-run-paths spl-cloud-cnf spl-desk-box; do
+    [[ -r "$funcs/$f.func.sh" ]] || { echo "cannot read the paths library $funcs/$f.func.sh"; return 1; }
+  done
   # shellcheck source=/dev/null
-  [[ -r "$lib" ]] && source "$lib" && spl_run_paths 2>/dev/null && wt="${SPL_WT_ROOTS:-${SPL_WT_ROOT:-}}" && wt="${wt//:/ }"
-  printf '%s ' "${root_list[@]}" "${HOME_SCRATCH_TMP_ROOTS:-/tmp /var/tmp}" "$wt"
+  source "$funcs/spl-run-paths.func.sh" || { echo "cannot load the paths library"; return 1; }
+  err="$(spl_run_paths 2>&1)" || { echo "the lane worktree roots are unknown: ${err//$'\n'/; }"; return 1; }
+  [[ -z "$err" ]] || say "WARN ${err//$'\n'/; }" >&2
+  spl_run_paths 2>/dev/null
+  m="$(spl_code_root "$(spl_main_checkout)" 2>/dev/null)"
+  for f in "${SPOOL_BOX_ENV:-${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}/box.env}" "$m/csi-spl-cnf/csi-spl/all.env.yaml"; do
+    [[ ! -e "$f" || -r "$f" ]] || { echo "the lane worktree roots are unknown: cannot read $f"; return 1; }
+  done
+  m=0
+  for f in ${SPL_WT_ROOTS//:/ }; do
+    if [[ -d "$f" ]]; then m=1; else say "WARN the lane worktree root $f is no dir, skipped" >&2; fi
+  done
+  (( m )) || { echo "no lane worktree root is a dir: '${SPL_WT_ROOTS:-}'"; return 1; }
+  echo "${SPL_WT_ROOTS//:/ }"
 }
+# its own assignment: an exit inside a here-string's $(...) ends only that subshell
+link_words="${HOME_SCRATCH_LINK_ROOTS:-}"
+if [[ -z "$link_words" ]]; then
+  wt="$(lane_roots)" || refuse "$wt"
+  link_words="${root_list[*]} ${HOME_SCRATCH_TMP_ROOTS:-/tmp /var/tmp} $wt"
+fi
 # link roots canonical, shortest first; one that does not exist is skipped,
 # and one under another link root on the same device (that root's -xdev find
 # already walks it); a nested root on another device (its own mount, which
 # -xdev never enters) stays a find start of its own (W1, R7 c-849)
 link_roots=()
-read -ra root_words <<<"${HOME_SCRATCH_LINK_ROOTS:-$(link_default)}"
+read -ra root_words <<<"$link_words"
 while IFS= read -r w; do
   for l in "${link_roots[@]}"; do
     [[ "$w" == "$l" ]] && continue 2
@@ -135,8 +162,6 @@ n_rm=0 mb_rm=0 n_keep=0 fail=0 lanes_ok=1 why="" kind="" proof="" trees_loaded=0
 declare -A live_id=() live_sha=() twin=() main_ref=() tree_at=() wt_force=()
 wts=()
 
-say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
-refuse() { say "REFUSE $*: nothing removed"; exit 2; }
 as_root() { if [[ "$use_sudo" == 1 && "$(id -u)" != 0 ]]; then sudo -n -- "$@"; else "$@"; fi; }
 # GIT_OPTIONAL_LOCKS=0: git status never rewrites an index, so a read leaves no mtime behind
 g() { GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 timeout 120 git -c safe.directory='*' -C "$@"; }
@@ -158,7 +183,7 @@ held="$tmpd/held" found="$tmpd/found" links="$tmpd/links"
 scan_held() {
   as_root find /proc -mindepth 2 -maxdepth 3 \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/fd/*' \) \
     -printf '%l\n' 2>/dev/null | sort -u >"$held"
-  [[ -s "$held" ]]
+  (( PIPESTATUS[1] == 0 )) && [[ -s "$held" ]]  # find's own rc is 1 whenever a process ended meanwhile
 }
 is_held() { grep -qxF -e "$1" "$held" || grep -qF -e "$1/" "$held"; }
 scan_held || refuse "the /proc scan read nothing"
@@ -193,7 +218,8 @@ for l in d["lanes"]:
         print("id", l.get("agent_id") or "-")
 print("ok", 1)' <<<"$json" 2>/dev/null)
   (( ok )) || return 1
-  if [[ -r "$spool/registry.tsv" ]]; then
+  if [[ -e "$spool/registry.tsv" ]]; then
+    [[ -r "$spool/registry.tsv" ]] || return 1
     local id; while IFS=$'\t' read -r id _; do [[ -n "$id" ]] && live_id["${id%%@*}"]=1; done <"$spool/registry.tsv"
   fi
   return 0
@@ -226,6 +252,7 @@ unpushed() {
   while read -r s typ; do
     if [[ "$typ" == commit ]]; then have+=("$s"); else miss+=("$s"); fi
   done < <(g "$main" cat-file --batch-check='%(objectname) %(objecttype)' <<<"$all")
+  (( ${#have[@]} + ${#miss[@]} == $(grep -c '' <<<"$all") )) || return 1  # cat-file died: not "all pushed"
   ((${#miss[@]})) && printf '%s\n' "${miss[@]}"
   ((${#have[@]})) || return 0
   { printf '%s\n' "${have[@]}"; for s in "${!live_sha[@]}"; do echo "^$s"; done; } | g "$main" rev-list --stdin || return 1
@@ -252,11 +279,12 @@ norm_url() {
 # origin is another URL: its commits on no branch of ITS origin now (one
 # ls-remote per URL per run, kept in the run's temp dir); no twin rule
 unpushed_ext() {
-  local r="$1" linked="$2" f ref s refs=(HEAD)
+  local r="$1" linked="$2" f ref s own refs=(HEAD)
   f="$tmpd/ls-$(printf '%s' "$3" | md5sum | cut -c1-16)"
   [[ -f "$f" ]] || g "$r" ls-remote origin 'refs/heads/*' >"$f" 2>/dev/null || { rm -f "$f"; return 1; }
   if [[ "$linked" == 0 ]]; then
-    while read -r ref s; do [[ -n "$s" ]] && refs+=("$s"); done < <(g "$r" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags)
+    own="$(g "$r" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags)" || return 1
+    while read -r ref s; do [[ -n "$s" ]] && refs+=("$s"); done <<<"$own"
   fi
   awk '{ print $1 }' "$f" | sort -u | g "$r" cat-file --batch-check='%(objectname) %(objecttype)' |
     awk '$2 == "commit" { print "^" $1 }' | g "$r" rev-list --stdin "${refs[@]}"
@@ -301,31 +329,44 @@ tree_proof() {
   proof="${proof:+$proof,}tree-equal:${c:0:12}"
 }
 
+# read_any <file>: its text, through as_root when another user keeps it from us
+read_any() { if [[ -r "$1" ]]; then cat -- "$1"; else as_root cat -- "$1"; fi 2>/dev/null </dev/null; }
+
 # load_links (F2): one line "<target>\t<from>" per pointer found under the
 # link roots: a .git file (target: its gitdir; from: its worktree) and each
-# objects/info/alternates line (target: the lent objects dir; from: the borrower)
+# objects/info/alternates line (target: the lent objects dir; from: the borrower).
+# Searched as_root: a borrower may sit in another user's 0700 dir. A search or a
+# write that breaks off refuses the run; a dir still unread is a WARN (SPL-10161)
 load_links() {
-  local f l d from
+  local f l d from text n bad=0
+  # one find per link root, -xdev; node_modules and an objects dir's fan-out
+  # and pack dirs pruned (not objects/ whole: objects/info/alternates is the target);
+  # find's rc 1 is an unread or vanished dir, more is a find that died
+  for d in "${link_roots[@]}"; do
+    as_root find "$d" -xdev \( -name node_modules -o -path '*/objects/[0-9a-f][0-9a-f]' -o -path '*/objects/pack' \) -prune \
+      -o \( -name .git -type f -o -path '*/objects/info/alternates' -type f \) -print0 2>>"$links.err" || (( $? == 1 )) || exit 3
+  done | sort -zu >"$links.at" || refuse "the search for borrowers under the link roots failed"
+  grep -q '^sudo:' "$links.err" 2>/dev/null && refuse "sudo failed in the search for borrowers"
+  n="$(grep -c 'Permission denied' "$links.err" 2>/dev/null)"
+  (( ${n:-0} == 0 )) || say "WARN $n dirs under the link roots could not be read: a borrower in one is not seen"
   while IFS= read -r -d '' f; do
+    text="$(read_any "$f")" || { as_root test ! -e "$f" || bad=1; continue; }
     if [[ "${f##*/}" == .git ]]; then
-      l="$(sed -n 's/^gitdir: //p' "$f" 2>/dev/null)"
+      l="$(sed -n 's/^gitdir: //p' <<<"$text")"
       [[ -n "$l" ]] || continue
       [[ "$l" == /* ]] || l="${f%/.git}/$l"
-      printf '%s\t%s\n' "$(realpath -m -- "$l")" "${f%/.git}"
+      printf '%s\t%s\n' "$(realpath -m -- "$l")" "${f%/.git}" || bad=1
     else
       d="${f%/info/alternates}" from="${f%/objects/info/alternates}"
       from="${from%/.git}"
       while IFS= read -r l; do
         [[ -n "$l" && "$l" != \#* ]] || continue
         [[ "$l" == /* ]] || l="$d/$l"
-        printf '%s\t%s\n' "$(realpath -m -- "$l")" "$from"
-      done <"$f"
+        printf '%s\t%s\n' "$(realpath -m -- "$l")" "$from" || bad=1
+      done <<<"$text"
     fi
-  # one find per link root, -xdev; node_modules and an objects dir's fan-out
-  # and pack dirs pruned (not objects/ whole: objects/info/alternates is the target)
-  done < <(for d in "${link_roots[@]}"; do
-    find "$d" -xdev \( -name node_modules -o -path '*/objects/[0-9a-f][0-9a-f]' -o -path '*/objects/pack' \) -prune \
-      -o \( -name .git -type f -o -path '*/objects/info/alternates' -type f \) -print0 2>/dev/null; done | sort -zu) >"$links"
+  done <"$links.at" >"$links" || bad=1
+  (( bad == 0 )) || refuse "a borrower's pointer file could not be read or noted"
 }
 
 # host_why <path> [repo...] (F2): rc 0 and why=host-of:<path> when something
@@ -334,15 +375,16 @@ load_links() {
 host_why() {
   local p="$1" a w r
   shift
-  w="$(awk -F'\t' -v p="$p" '($1 == p || index($1, p "/") == 1) && $2 != p && index($2, p "/") != 1 { print $2; exit }' "$links")"
+  w="$(awk -F'\t' -v p="$p" '($1 == p || index($1, p "/") == 1) && $2 != p && index($2, p "/") != 1 { print $2; exit }' "$links")" || { why="links-unread"; return 0; }
   [[ -n "$w" ]] && { why="host-of:$w"; return 0; }
   for r in "$@"; do
     for a in "$r"/.git/worktrees/*/gitdir; do
       [[ -f "$a" ]] || continue
-      w="$(head -n 1 -- "$a")"
+      w="$(head -n 1 -- "$a")" && [[ -n "$w" ]] || { why="unreadable"; return 0; }
       [[ "$w" == /* ]] || w="${a%/gitdir}/$w"
       w="$(realpath -m -- "${w%/.git}")"
-      [[ "$w" == "$p" || "$w" == "$p"/* || ! -e "$w/.git" ]] && continue
+      [[ "$w" == "$p" || "$w" == "$p"/* ]] && continue
+      [[ -e "$w/.git" ]] || as_root test -e "$w/.git" || continue  # another user's 0700 dir hides it from us
       why="host-of:$w"; return 0
     done
   done
@@ -367,7 +409,7 @@ repo_gitfile() {
 # repo_why <repo> <scratch dir>: sets why (empty when the repo may go) and
 # appends a linked worktree to wts
 repo_why() {
-  local r="$1" top="$2" linked=0 broken=0 st list sha pid n=0 at="" url
+  local r="$1" top="$2" linked=0 broken=0 refs st list sha pid n=0 at="" url
   why=""
   [[ "$r" == "$top" ]] || at=":${r#"$top"/}"
   # W4 (R7 a-092): a symlinked .git points anywhere; a gitdir is compared canonical
@@ -377,7 +419,9 @@ repo_why() {
     [[ -n "$why" || "$broken" == 1 ]] && return
   fi
   # F4: a snapshot (git init + git add, no commit, no ref): only its files count
-  if ! g "$r" rev-parse -q --verify HEAD >/dev/null 2>&1 && [[ -z "$(g "$r" for-each-ref --count=1 2>/dev/null)" ]]; then
+  # refs that cannot be read are not "no refs"
+  refs="$(g "$r" for-each-ref --count=1 2>/dev/null)" || { why="git-unreadable$at"; return; }
+  if ! g "$r" rev-parse -q --verify HEAD >/dev/null 2>&1 && [[ -z "$refs" ]]; then
     tree_proof "$r" || why="snapshot-differs$at"
     return
   fi
@@ -388,7 +432,10 @@ repo_why() {
     proof="${proof:+$proof,}deleted:$(grep -c '' <<<"$st")"
     (( linked )) && wt_force["$r"]=1
   fi
-  [[ "$linked" == 0 ]] && g "$r" rev-parse -q --verify refs/stash >/dev/null 2>&1 && { why="stash$at"; return; }
+  if [[ "$linked" == 0 ]]; then
+    g "$r" rev-parse -q --verify refs/stash >/dev/null 2>&1
+    case $? in 0) why="stash$at"; return ;; 1) ;; *) why="git-unreadable$at"; return ;; esac
+  fi
   url="$(g "$r" config --get remote.origin.url 2>/dev/null)"
   if foreign_url "$url"; then
     list="$(unpushed_ext "$r" "$linked" "$url")" || { why="origin-unreadable$at"; return; }

@@ -265,9 +265,10 @@ homescratch_step() {
     grep -E ' (PLAN|REMOVE|WARN|REFUSE) ' <<<"$out"
     say "HOME-SCRATCH user=$u rc=$r $(awk '
       / KEEP / { sub(/.* KEEP /, ""); sub(/[: ].*/, ""); if (!n[$0]++) k[++c] = $0 }
+      / REFUSE / { sub(/.* REFUSE /, ""); refused = $0 }
       / DONE (would-remove|removed)=/ { sub(/.* DONE /, ""); done = $0 }
       END { for (i = 1; i <= c; i++) s = s (i > 1 ? "," : "") k[i] ":" n[k[i]]
-            print (done ? done : "no DONE line (no sudo -n to that user, or a REFUSE line)") " kept_why=" (s ? s : "-") }' <<<"$out")"
+            print (refused ? "refused: " refused : done ? done : "no DONE line (no sudo -n to that user?)") " kept_why=" (s ? s : "-") }' <<<"$out")"
     (( r == 0 )) || rc=1
   done < <(runlog_users | awk 'NF && !seen[$0]++')
   return "$rc"

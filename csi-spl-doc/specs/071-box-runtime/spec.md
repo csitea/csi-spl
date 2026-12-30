@@ -193,7 +193,9 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
   `objects/info/alternates` line found under `HOME_SCRATCH_LINK_ROOTS`. That
   list defaults to the scan roots plus `/tmp`, `/var/tmp`
   (`HOME_SCRATCH_TMP_ROOTS`) and the lane worktree root (`SPL_WT_ROOT`); a
-  root that does not exist is skipped, and an explicit
+  root that does not exist is skipped, but when this box's lane worktree roots
+  cannot be known (a bad or unreadable `box.env`, a missing paths library) or none is
+  a dir, the run is refused: exit 2, one `REFUSE` line on stderr, nothing removed. An explicit
   `HOME_SCRATCH_LINK_ROOTS` wins. One `find -xdev` per root, with
   `node_modules` and the objects fan-out and pack dirs pruned; a root nested
   in another is walked once, unless it is on another device (its own mount,

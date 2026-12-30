@@ -491,7 +491,7 @@ cat >"$HU/run" <<EOF
 #!/bin/sh
 echo "\$USER \$* DRY_RUN=\$DRY_RUN" >>$HL
 env | grep -vE '^(PWD|OLDPWD|SHLVL|_)=' | sort >$HL.env.\$USER
-[ "\$USER" = bad ] && { echo "t REFUSE no sudo -n: nothing removed"; exit 2; }
+[ "\$USER" = bad ] && { echo "t REFUSE the lane worktree roots are unknown: nothing removed" >&2; exit 2; }
 echo "t REMOVE 5MB /h/rv-1 kind=git:1 proof=on-origin wt=0"
 echo "t KEEP recent 1MB /h/rv-2"; echo "t KEEP unpushed 0123456789ab:sub 1MB /h/rv-3"; echo "t KEEP recent 1MB /h/rv-4"
 echo "t DONE removed=1 (5 MB) kept=3 dry_run=\$DRY_RUN"
@@ -541,8 +541,8 @@ $me $act DRY_RUN=0" ] && [ "$(cat "$HL.sudo")" = "nosudo
 bad" ] && pass "3h. a day later it is due; root, uid 0 under another name, an unknown user and one with no home never run" || fail "3h. users ($out / $(cat "$HL" "$HL.sudo"))"
 [ "$(grep -c 'SKIP homescratch user=\(root\|toor\): never as root' <<<"$out")" = 2 ] && grep -q "INFO homescratch user=nohome: no $T/no-such-home" <<<"$out" && grep -q 'WARN homescratch user=ghost: no such user' <<<"$out" \
   && pass "3h. ...each with one log line" || fail "3h. skip lines ($out)"
-[ "$rc" = 1 ] && grep -q 'user=nosudo rc=1 no DONE line' <<<"$out" && grep -q 'user=bad rc=2 no DONE line' <<<"$out" && grep -q "user=$me rc=0 removed=1" <<<"$out" \
-  && grep -q 'FAIL step homescratch rc=1' <<<"$out" && grep -q journal-sweep "$L" && pass "3h. a refused sudo and a failing user stop neither the next user nor the next step" || fail "3h. failing (rc $rc: $out)"
+[ "$rc" = 1 ] && grep -q 'user=nosudo rc=1 no DONE line' <<<"$out" && grep -q 'user=bad rc=2 refused: the lane worktree roots are unknown: nothing removed kept_why=-$' <<<"$out" && grep -q "user=$me rc=0 removed=1" <<<"$out" \
+  && grep -q 'FAIL step homescratch rc=1' <<<"$out" && grep -q journal-sweep "$L" && pass "3h. a refused sudo and a refusing user (its reason on the line, no done count) stop neither the next user nor the next step" || fail "3h. failing (rc $rc: $out)"
 out="$(hs BOX_SWEEP_HOME_SCRATCH=yes)"; rc=$?
 [ "$rc" = 2 ] && grep -q 'BOX_SWEEP_HOME_SCRATCH must be 0 or 1' <<<"$out" && [ ! -s "$HL" ] && pass "3h. a BOX_SWEEP_HOME_SCRATCH that is not 0 or 1 is refused" || fail "3h. bad switch (rc $rc: $out)"
 

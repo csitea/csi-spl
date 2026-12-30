@@ -50,11 +50,19 @@ describe('formatLastDataClock', () => {
     const src = read('src/utils/last-data.mjs')
     assert.match(src, /isoDateTimeSec/)
     assert.doesNotMatch(src, /getUTC|getHours/)
-    const d = new Date(2026, 5, 15, 15, 4, 5)
-    assert.equal(formatLastDataClock(d.getTime()), localClock(d))
-    if (d.getTimezoneOffset() !== 0) {
-      const utc = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
-      assert.notEqual(formatLastDataClock(d.getTime()), utc)
+    /* spec 207 T14: the zone is named here; the test scripts run under TZ=UTC,
+       where local and UTC read the same. Node re-reads process.env.TZ on assignment */
+    const at = Date.UTC(2026, 5, 15, 22, 4, 5)
+    const tz0 = process.env.TZ
+    try {
+      process.env.TZ = 'Europe/Helsinki'
+      assert.equal(formatLastDataClock(at), '01:04:05')
+      assert.equal(formatLastDataDate(at), '2026-06-16 01:04:05')
+      process.env.TZ = 'UTC'
+      assert.equal(formatLastDataClock(at), '22:04:05')
+    } finally {
+      if (tz0 === undefined) delete process.env.TZ
+      else process.env.TZ = tz0
     }
   })
 

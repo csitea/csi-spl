@@ -69,7 +69,7 @@ check('cli: no pick exits 2', r.status === 2 && /nothing picked/.test(r.stderr),
 
 // --- package.json carries the one script ---------------------------------------------
 const scripts = JSON.parse(readFileSync(join(WUI, 'package.json'), 'utf8')).scripts ?? {}
-check('scripts.test:live:proofs is the picker', scripts['test:live:proofs'] === 'node src/node/test/run-live-proofs.mjs', `got: ${scripts['test:live:proofs']}`)
+check('scripts.test:live:proofs is the picker', scripts['test:live:proofs'] === 'TZ=UTC node src/node/test/run-live-proofs.mjs', `got: ${scripts['test:live:proofs']}`)
 
 if (failed) { console.log(`\nlive-proof-runner: ${failed} FAILED`); process.exit(1) }
 console.log('\nlive-proof-runner: all passed')

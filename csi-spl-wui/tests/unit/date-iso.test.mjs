@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url"
 import { isoDate, isoDateTime, isoDateTimeSec, parseIsoDate, setTimeZoneSource } from "../../src/utils/date-iso.mjs"
 import { isoDateTimeOffset } from "../../src/utils/date-iso-offset.mjs"
 
-const SRC = join(dirname(fileURLToPath(import.meta.url)), "../../src")
+const WUI = join(dirname(fileURLToPath(import.meta.url)), "../..")
+const SRC = join(WUI, "src")
 const BANNED = /toLocale(?:Date|Time)?String|Intl\.DateTimeFormat/
 
 function files(dir) {
@@ -19,6 +20,27 @@ function files(dir) {
   }
   return out
 }
+
+/* the viewer's zone: Node re-reads process.env.TZ on assignment */
+function inZone(zone, fn) {
+  const tz0 = process.env.TZ
+  process.env.TZ = zone
+  try { return fn() } finally { if (tz0 === undefined) delete process.env.TZ; else process.env.TZ = tz0 }
+}
+
+/* spec 207 T14 (rule 4): no test script inherits the box's zone */
+describe("the test scripts pin TZ", () => {
+  const { scripts } = JSON.parse(readFileSync(join(WUI, "package.json"), "utf8"))
+  const names = Object.keys(scripts).filter((k) => /^test(:|$)/.test(k))
+  it("finds them", () => assert.ok(names.includes("test:unit") && names.includes("test:e2e"), names.join()))
+  for (const name of names) {
+    it(`${name}: every node it starts runs under TZ=UTC`, () => {
+      const starts = scripts[name].split("&&").map((s) => s.trim()).filter((s) => /\bnode /.test(s))
+      assert.ok(starts.length > 0, scripts[name])
+      for (const s of starts) assert.match(s, /^TZ=UTC node /)
+    })
+  }
+})
 
 describe("iso dates", () => {
   const stamp = new Date(2026, 8, 26, 15, 4)
@@ -37,6 +59,20 @@ describe("iso dates", () => {
     assert.equal(isoDateTime(new Date(2026, 0, 5, 7, 8, 9)), "2026-01-05 07:08")
     assert.equal(isoDateTimeSec("not a date"), "")
     assert.equal(isoDateTimeSec(""), "")
+  })
+  /* spec 207 T14 (rule 6): one instant, printed on the viewer's own clock */
+  it("prints an instant in the browser's zone: Helsinki summer, winter and next day", () => {
+    const render = () => ["2026-07-28T21:30:05Z", "2026-12-31T22:00:00Z", "2026-01-05T12:00:09Z"].map((s) => [isoDate(s), isoDateTimeSec(s)])
+    assert.deepEqual(inZone("Europe/Helsinki", render), [
+      ["2026-07-29", "2026-07-29 00:30:05"],
+      ["2027-01-01", "2027-01-01 00:00:00"],
+      ["2026-01-05", "2026-01-05 14:00:09"],
+    ])
+    assert.deepEqual(inZone("UTC", render), [
+      ["2026-07-28", "2026-07-28 21:30:05"],
+      ["2026-12-31", "2026-12-31 22:00:00"],
+      ["2026-01-05", "2026-01-05 12:00:09"],
+    ])
   })
   /* spec 162 C3 (E7): the event log's When, ISO 8601 with seconds and the
      viewer's offset at that instant: summer and winter time differ */

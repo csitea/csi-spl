@@ -39,11 +39,12 @@ import { channelSidebarSrc } from './lib/channel-sidebar-src.mjs'
 
 
 /* the viewer's zone: Node re-reads process.env.TZ on assignment */
-const inUtc = (fn) => () => {
+const inZone = (zone, fn) => () => {
   const tz0 = process.env.TZ
-  process.env.TZ = 'UTC'
+  process.env.TZ = zone
   try { fn() } finally { if (tz0 === undefined) delete process.env.TZ; else process.env.TZ = tz0 }
 }
+const inUtc = (fn) => inZone('UTC', fn)
 
 describe('channel-feed', () => {
   it('splits top-level from topic replies', () => {
@@ -329,6 +330,17 @@ describe('pane 2 row is the starter and carries the starter sender', () => {
     /* CONTROL: the old formatter is still the old formatter, untouched */
     assert.equal(formatAbsTs('2026-09-22T11:58:03Z'), '2026-09-22 11:58:03')
     assert.notEqual(formatIsoTs('2026-09-22T11:58:03Z'), formatAbsTs('2026-09-22T11:58:03Z'))
+  }))
+
+  /* spec 207 T14 (rule 6): the card clocks are the viewer's, the hover stays UTC */
+  it('Europe/Helsinki: every card clock is local, past midnight too, and the ISO stamp stays UTC', inZone('Europe/Helsinki', () => {
+    const ts = '2026-09-22T21:58:03Z'
+    assert.equal(formatTs(ts), '00:58')
+    assert.equal(formatAbsTs(ts), '2026-09-23 00:58:03')
+    assert.equal(formatMsgListTs(ts), '2026-09-23 00:58')
+    assert.equal(formatTopicTs(ts, Date.parse('2026-09-22T21:58:10Z')), '2026-09-23 00:58:03 sent 7s')
+    assert.equal(formatMsgListTs('2026-12-22T11:58:03Z'), '2026-12-22 13:58')
+    assert.equal(formatIsoTs(ts), ts)
   }))
 
   it('the list clock is local yyyy-mm-dd HH:MM and the card hover keeps full ISO UTC', () => {

@@ -17,11 +17,11 @@
     "postinstall": "nuxt prepare",
     "shims": "node src/node/generate-mjs-shims.mjs",
     "shims:check": "node src/node/generate-mjs-shims.mjs --check",
-    "test:unit": ". src/node/pick-node.sh && node src/node/test/run-unit-tests.mjs",
-    "test": ". src/node/pick-node.sh && node src/node/test/run-unit-tests.mjs",
-    "test:e2e": ". src/node/pick-node.sh && node src/node/test/run-e2e-tests.mjs",
-    "test:live": "node --experimental-websocket tests/e2e/live-interop.test.mjs",
-    "test:live:proofs": "node src/node/test/run-live-proofs.mjs"
+    "test:unit": ". src/node/pick-node.sh && TZ=UTC node src/node/test/run-unit-tests.mjs",
+    "test": ". src/node/pick-node.sh && TZ=UTC node src/node/test/run-unit-tests.mjs",
+    "test:e2e": ". src/node/pick-node.sh && TZ=UTC node src/node/test/run-e2e-tests.mjs",
+    "test:live": "TZ=UTC node --experimental-websocket tests/e2e/live-interop.test.mjs",
+    "test:live:proofs": "TZ=UTC node src/node/test/run-live-proofs.mjs"
   },
   "dependencies": {
     "@headlessui/vue": "^1.7.23",

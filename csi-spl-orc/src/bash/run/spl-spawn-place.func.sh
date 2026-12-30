@@ -2512,8 +2512,9 @@ spl_spawn_place_pin_unknown() {  # PLACEMENT
 # only when the pick read BOX_PICK_WORKSPACES), its hardware load (HW THROTTLE,
 # every kind of row, SPL-9529: before, the mark was not read here, and a-079 and
 # a-081 started on a box over its cpu pressure mark) or, with BOX_PICK_KIND,
-# that vendor's weekly quota (SPL-6539). No line for it: returns 1
-# (spawn-window judges it). PICK_OUT is do_spl_box_pick's output when the caller
+# that vendor's weekly quota (SPL-6539). No line for it (it sent no load
+# sample): held when it is cordoned (spl_spawn_place_pin_dark_cordon,
+# SPL-10063), else returns 1 (spawn-window judges it). PICK_OUT is do_spl_box_pick's output when the caller
 # already read it. A box's own "review-seat overflow N%" on its line (a review
 # seat's pick only) is the mark judged, in place of BOX_PICK_OVERFLOW.
 # SPAWN_PLACE_PIN_HIGH=1 (a row hand-pinned to BOX, no review seat: SPL-9736)
@@ -2524,8 +2525,8 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
   local line out="${2-}"
   [[ -n "$out" ]] || out="$(spl_spawn_place_pick_out)"
   line="$(grep -E "^BOX $1 " <<<"$out" | tail -1)"
-  [[ -n "$line" ]] || return 1
   declare -F spl_box_cordon_says >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
+  [[ -n "$line" ]] || { spl_spawn_place_pin_dark_cordon "$1"; return; }
   awk -v b="$1" -v cord="$(spl_box_cordon_says "$1")" -v over="${BOX_PICK_OVERFLOW:-200}" -v hm="${SPAWN_PLACE_PIN_HIGH:-}" '{
     for (i = 1; i <= NF; i++) {
       if (!seen && $i ~ /^[0-9]+%$/) { p = $i + 0; seen = 1 }
@@ -2545,6 +2546,18 @@ spl_spawn_place_pin_full() {  # BOX [PICK_OUT]
     if (!/  LOAD NOT JUDGED/ && seen && hi > 0 && p >= hi * over / 100) { printf "box %s at %d%% is past its overflow mark (%d%%, %d%% of its high %d%%)", b, p, hi * over / 100, over, hi; exit 0 }
     if (hm == 1 && !/  LOAD NOT JUDGED/ && seen && hi > 0 && p >= hi) { printf "box %s at %d%% is at or over its high mark (%d%%)", b, p, hi; exit 0 }
     exit 1 }' <<<"$line"
+}
+
+# SPL-10063: "box <spl_box_cordon_says>" and 0 when BOX, which has no BOX line,
+# is cordoned here or by another box (spl_box_cordon_fleet), else 1. The other
+# boxes' cordons come from the hub rows the run's box pick already read, never a
+# read per row; without them this box's own markers decide and one line says so.
+spl_spawn_place_pin_dark_cordon() {  # BOX
+  local f="${SPAWN_PLACE_RUN_DIR:-}/reads/rows" rows=""
+  if [[ -n "${SPAWN_PLACE_RUN_DIR:-}" && -s "$f" ]]; then rows="$(<"$f")"
+  else do_log "INFO box $1 has no BOX line and the hub rows were not read: only the cordons of this box are judged (SPL-10063)" >&2; fi
+  spl_box_cordon_fleet "$rows" "${LANE_BOX_ROW_ID:-BOX-0}" "${LANE_BOX:-${ASKS_BOX:-}}" | jq -e --arg b "$1" 'has($b)' >/dev/null || return 1
+  printf 'box %s' "$(spl_box_cordon_says "$1")"
 }
 
 # SPL-9730: why a home placer leaves an author row with no pin of its own in line

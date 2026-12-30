@@ -3,7 +3,8 @@
 # STARTS IN FLIGHT (SPL-9542, spec 157 section 4.13): once a row's launcher, a
 # process of its own, places it on another box, its answer is landed later.
 # <asks dir>/.place.flight/<ask id>/: args (NUL separated), pid, out, err, rc
-# (last: the launcher ended), box and stamp (it is in flight).
+# (last: the launcher ended), box and stamp (it is in flight: "<sent epoch>
+# <.place.last before it> <.place.agent's epoch before it> <the lane in it>").
 # shellcheck disable=SC2034 # the locals SPAWN_PLACE_* are read by the functions called
 
 # "ask <id>" per start in flight to BOX.
@@ -37,8 +38,8 @@ spl_spawn_place_flight_left() {  # DIR ASK_ID
     sleep 0.2
   done
   [[ -n "$box" ]] || return 1
+  echo "$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) ${prev:-0} $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) $(head -1 "$d/.place.agent" 2>/dev/null)" >"$1/stamp"  # prev: spl_spawn_place_take's
   : >"$d/.place.agent"  # sent, no lane yet: the gap runs, the fill goes on
-  echo "$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) ${prev:-0}" >"$1/stamp"  # prev: spl_spawn_place_take's
   echo "$box" >"$1/box"; spl_spawn_place_fill_note sent
   do_log "INFO ask ${2:0:8} is in flight to $box since $(date -u +%H:%M:%SZ), $(spl_spawn_place_flight_on "$box" | grep -c .) there now (SPL-9542)"
 }
@@ -64,12 +65,13 @@ spl_spawn_place_flight_collect() {  # [home]
 # One flight that ended. Its launch gap is as if the placer had waited: a hold
 # burns none, nor a failed one that started nothing (it goes to another box), nor
 # one whose result is not known: that one holds its own row and its box only
-# (SPL-9730). The fifth failure in a row holds from now (.place.agent older).
+# (SPL-9730): the lane started before it is the last one again
+# (spl_spawn_place_flight_undo). The fifth failure in a row holds from now (.place.agent older).
 spl_spawn_place_flight_land() {  # DIR ASK_ID
-  local d rc=0 was sent=0 before=0 floor="" SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FILL_NOW=""
+  local d rc=0 was sent=0 before=0 at=0 agent="" floor="" SPAWN_PLACE_FILL_STARTS=0 SPAWN_PLACE_FILL_NOW=""
   SPAWN_PLACE_FAILED_ASK=""
   d="$(spool_asks_dir)"; was="$(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0)"
-  [[ ! -s "$1/stamp" ]] || read -r sent before <"$1/stamp"
+  [[ ! -s "$1/stamp" ]] || read -r sent before at agent <"$1/stamp"
   do_log "INFO ask ${2:0:8}: its start in flight to $(cat "$1/box" 2>/dev/null || echo "?") ended at $(date -u -r "$1/rc" +%H:%M:%SZ), exit $(<"$1/rc") (SPL-9542)"
   touch -d @0 "$d/.place.agent"
   ! grep -qa '"_f":true' "$1/args" 2>/dev/null || floor=1  # a refactor floor pick (SPL-9837)
@@ -78,6 +80,22 @@ spl_spawn_place_flight_land() {  # DIR ASK_ID
   (( $(stat -c %Y "$d/.place.agent") == 0 )) || return 0
   (( rc == 10 || rc == 11 )) || { touch "$d/.place.last"; return 0; }
   touch -d "@$was" "$d/.place.agent"
-  (( $(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) != sent )) || touch -d "@$before" "$d/.place.last"
+  spl_spawn_place_flight_undo "$sent" "$before" "$at" "$agent"
   [[ "${SPAWN_PLACE_FAILED_ASK:-}" == "$2" ]] || SPAWN_PLACE_FILL_SKIP="$(jq -c --arg i "$2" '. + [$i]' <<<"${SPAWN_PLACE_FILL_SKIP:-[]}")"
+}
+
+# A start in flight that started nothing burns no gap (SPL-10063): .place.last and
+# the lane of .place.agent are again what its stamp kept. Before, the lane's name
+# was lost, so its progress was not seen and the gap held to its 10 min. A start
+# still in flight that was sent after it takes those values over in its own stamp.
+spl_spawn_place_flight_undo() {  # SENT BEFORE AT AGENT
+  local d f s b wait=0; d="$(spool_asks_dir)"
+  for f in "$d"/.place.flight/*/stamp; do
+    [[ -s "$f" ]] && read -r s b _ <"$f" || continue
+    (( b != $1 )) || echo "$s $2 $3 $4" >"$f"
+    (( s != $1 )) || wait=1  # sent in the same second
+  done
+  (( wait == 0 && $(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) == $1 )) || return 0
+  touch -d "@$2" "$d/.place.last"
+  [[ -z "$4" || -s "$d/.place.agent" ]] || { echo "$4" >"$d/.place.agent"; touch -d "@$3" "$d/.place.agent"; }
 }

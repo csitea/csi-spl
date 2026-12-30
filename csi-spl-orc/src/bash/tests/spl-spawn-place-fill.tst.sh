@@ -285,6 +285,17 @@ reset; five; far; for i in r1 r2 r3; do echo "echo c-90${i#r}@box-b %1" >"$T/ans
 has "12 in_flight_per_box 0: each answer is waited for, as before" "placed r1 c-901@box-b,placed r2 c-902@box-b,placed r3 c-903@box-b"
 flock -n "$T/lk" bash -c 'source "$1"; ( spl_spawn_place_flight_fds; exec sleep 20 ) >/dev/null 2>&1 &' _ "${PLACE_FUNC%.func.sh}-flight.func.sh"
 wait_event 10 flock -n "$T/lk" true && pass "12 a launcher that outlives its run does not keep the cron line's lock" || fail "12 lock"
+# SPL-10063: box-a in its band, a lane there that works since its start 4 min ago; r1 and
+# r2 go to the silent box-b at once, neither gets an answer
+nor='echo "spawn-window: the spawn on SPAWN_BOX=box-b did not start (spawn-remote exit 5)" >&2; exit 8'
+to() { row "$2" 2 | jq -c --arg b "$1" '._b = $b'; }  # BOX ID: the hold before chose the box
+quiet() { reset; q "$(to box-b r1)" "$(to box-b r2)" "$(to box-a r3)"; far; launched 240; mkdir -p "$T/spool/c-900"
+  jq -n --arg t "$(date -u -d '-1 min' +%FT%TZ)" '{progress_ts: $t}' >"$T/spool/c-900/heartbeat.json"
+  fly; picks "$(box box-a 19 25 70..85)"; }
+quiet; is "12 two starts for a silent box, both sent" "r1 box-b,r2 box-b"; fly
+[[ -z "$(took)" && "$(ls "$A/.place.flight" | wc -l)" == 2 ]] && pass "12 while the tries wait for their answer the gap holds" || fail "12 silent, waiting"
+ans r1 "$nor"; fly; is "12 one of the two ended with no reply, the other still waits: the gap holds" ""
+ans r2 "$nor"; fly; is "12 both ended with no reply, nothing started: the next row starts at the next tick" "r3 box-a"
 rm -rf "$T/ans"
 
 # 13. SPL-9730 -----------------------------------------------------------------------------

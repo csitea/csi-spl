@@ -79,10 +79,10 @@ done
 # 6. the placer's pinned-row check (spl_spawn_place_pin_full)
 pin() {
   printf '%s\n' "$1" >"$T/pick.out"
-  SPAWN_PLACE_PICK_CMD="cat $T/pick.out" bash -c '
+  SPOOL_ROOT="$T/spool" SPAWN_PLACE_RUN_DIR="${2:-}" LANE_BOX=box-m SPAWN_PLACE_PICK_CMD="cat $T/pick.out" bash -c '
     do_log() { echo "$*"; }
     source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"
-    spl_spawn_place_pin_full box-a'
+    '"${3:-spl_spawn_place_pin_full box-a}" 2>"$T/pin.err"
 }
 line='BOX box-a  load5 1  cpus 8  12%  under  band 50..75 (fleet)'
 out="$(pin "$line  CORDONED (until 2026-10-20T04:00:00Z)")"; rc=$?
@@ -90,6 +90,30 @@ out="$(pin "$line  CORDONED (until 2026-10-20T04:00:00Z)")"; rc=$?
   pass "6. a row pinned to a CORDONED box is held: $out" || fail "6. pinned cordoned: rc=$rc $out"
 out="$(pin "$line")"; rc=$?
 [[ $rc == 1 && -z "$out" ]] && pass "6. RED CONTROL the same line without CORDONED is not held" || fail "6. control: rc=$rc $out"
+# SPL-10063: box-a sent no load sample, so the pick has no BOX line for it
+says="box box-a is CORDONED (do_spl_box_cordon)"; other="${line//box-a/box-b}"
+mark() { printf 'until=%s at=x by=c-000 min=240%s\n' $(( $(date +%s) + $1 )) "${2:-}" >"$C/box-a"; }  # SECONDS [REASON]
+held() { out="$(pin "$2" "${3:-}")"; rc=$?; [[ $rc == 0 && "$out" == "$says" ]] && pass "6. $1" || fail "6. $1: rc=$rc $out"; }
+free() { out="$(pin "$2" "${3:-}")"; rc=$?; [[ $rc == 1 && -z "$out" ]] && pass "6. $1" || fail "6. $1: rc=$rc $out"; }
+rm -f "$C/box-a"; free "CONTROL no line and no marker: not held, no text" "$other"
+mark 600; held "a silent box with a live marker is held" "$other"
+held "the same with an empty pick output" ""
+mark 600 " reason=heat"; held "the same with a reason in the marker" "$other"
+mark -5; free "an expired marker is none" "$other"
+rm -f "$C/box-a"; mkdir -p "$T/rd/reads"
+jq -n --argjson u $(( $(date +%s) + 600 )) '{lanes: [{agent_id: "BOX-0", agent_box: "box-c", state: "live", age_s: 9, scope: "x cordon=box-a:\($u)"}]}' >"$T/rd/reads/rows"
+held "a cordon another box published, in the rows the pick already read" "$other" "$T/rd"
+[[ ! -s "$T/pin.err" ]] && pass "6. with those rows no log line" || fail "6. log: $(cat "$T/pin.err")"
+free "CONTROL without those rows it is not seen" "$other"
+grep -q '^INFO box box-a has no BOX line and the hub rows were not read: only the cordons of this box are judged' "$T/pin.err" && pass "6. and one line says so" || fail "6. log: $(cat "$T/pin.err")"
+# the last look: the cordon came after the pick, right before the launch
+look='spl_spawn_q_op() { echo "op $1 $2"; }; spl_spawn_place_wait() { echo "wait $2"; }; spl_spawn_place_reading() { :; }; spl_spawn_place_home_over() { return 1; }
+  spl_spawn_place_last_look c-001@box-m abcdefgh1 claude 0 200 box-a'
+out="$(pin "$other" "" "$look")"; rc=$?
+[[ $rc == 1 && -z "$out" ]] && pass "6. CONTROL the last look, no cordon: go" || fail "6. look control: rc=$rc $out"
+mark 600; out="$(pin "$other" "" "$look")"; rc=$?
+[[ $rc == 0 && "$out" == *"wait pinned to box-a: $says"* ]] && pass "6. the last look puts the row back in line with that reason" || fail "6. look: rc=$rc $out"
+rm -f "$C/box-a"
 
 # 7. SPL-9542: CORDON_REASON, the marker's last field; a cordon without it has none
 cordon BOX=box-a CORDON_CMD=on CORDON_MIN=2 CORDON_REASON=spawn-wait DRY_RUN=0 >/dev/null

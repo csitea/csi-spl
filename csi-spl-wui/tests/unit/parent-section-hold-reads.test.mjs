@@ -11,6 +11,7 @@ const { landCard, openParentSection } = await importTsStubbed('src/utils/parent-
   '~/composables/useSidePane': { useSidePane: () => ({ reveal() {} }) },
   './live-follow.mjs': { withSessionRetry: () => {} },
   './pane-scroll.mjs': { scrollRowToTop: () => {} },
+  './scroll-anchor.mjs': { FEED_LAND_EVENT: 'spool:feed-land' },
   './parent-section.mjs': { ...parentSection },
 })
 
@@ -45,6 +46,8 @@ function box({ top = 0, height = 100, children = [] } = {}) {
     addEventListener(t, f) { (el.listeners[t] ??= new Set()).add(f) },
     removeEventListener(t, f) { el.listeners[t]?.delete(f) },
     fire(t) { for (const f of [...(el.listeners[t] || [])]) f() },
+    /* SPL-10189: landCard tells the feed it landed */
+    dispatchEvent(ev) { el.landed = ev.type; return true },
     querySelector() { return el.pending ? {} : null },
   }
   for (const c of children) c.parentElement = el

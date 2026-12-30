@@ -213,7 +213,8 @@ function holdTargets(card, scroller) {
 /** Put the card at the reader's edge of its scroller and hold it there while the feed settles.
     SPL-10189: newest last, the feed glued to its bottom moved the card off
     screen on the next row it drew (useScrollAnchor toBottom); the landing
-    tells the feed to let go of the bottom first. */
+    tells the feed to let go of the bottom first.
+ */
 export function landCard(card, scroller, newestLast) {
   card.dispatchEvent(new CustomEvent(FEED_LAND_EVENT, { bubbles: true }))
   const apply = () => {

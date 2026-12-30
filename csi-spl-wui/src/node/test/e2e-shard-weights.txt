@@ -15,6 +15,8 @@
 # A file whose test changed inside the window takes the runs whose head
 # contains that change only: invited-inactive-member (8de44d393, 4 -> 8 s)
 # from 44274958796 (n=1; the held-out run also took 8 s).
+# issue-icon-lands-top (spec 150 v3.9, SPL-10189) is new: 69 s, its one runner line on a generated
+# mock bundle (n=1, 2026-12-30, 10 files in one run), until a refresh measures CI.
 # discussion-back-to-list (spec 087 3.5, SPL-9872) is new: 73 s, its one local run on a generated
 # mock bundle (n=1, 2026-12-28, 3 cells at a time, on a loaded box), until a refresh measures CI.
 # topic-loops-file (spec 182 section 13, SPL-9876) is new: 5 s, its one local green run on a generated
@@ -458,6 +460,7 @@ tests/e2e/issue-discussions.test.mjs 16
 tests/e2e/issue-dock-comment.test.mjs 15
 tests/e2e/issue-fields-edit.test.mjs 22
 tests/e2e/issue-fields.test.mjs 26
+tests/e2e/issue-icon-lands-top.test.mjs 69
 tests/e2e/issue-mirrored-comments.test.mjs 6
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7

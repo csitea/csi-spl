@@ -1560,28 +1560,43 @@ onMounted(() => {
   .msg-reaction { min-height: var(--tap); min-width: var(--tap); justify-content: center; font-size: 1rem; }
   .card-grip { height: var(--tap); margin-top: -16px; }
   .card-grip::after { margin-top: 20px; }
-  /* SPL-6485 R7 W1 (a-549): on a phone the body spans under the avatar
-     column, so the box (shown only while selecting) covered the text. While
-     selecting, everything under the header keeps to column 2 and the box
-     takes the avatar's 32 px column, 4 px from the edge (the move handle is
-     not rendered while selecting). Not selecting, the card reads as before.
-     W2: the card is then at least padding + avatar + gap + box + 2 px tall.
-     SPL-6510: the 16 px box sits centred in that 32 px column, which stays
-     its tap target.
-     Spec 150 B8b (SPL-9686): the priority label stands there before a
-     selection too, so its card has that column and height at all times and a
-     selection moves nothing. */
+  /* SPL-6485 R7 W1 (a-549), spec 150 B8b (SPL-9686): a card with a priority
+     label, or one being selected, keeps its text off the label and the box:
+     both stand in a strip under the avatar, at all times, so a selection
+     moves nothing. The card is at least padding + avatar + gap + box + 2 px
+     tall, so they fit under the avatar.
+     SPL-10192 (owner HUM-10, t1 ca30bb92, msg e01b4ba9: "two times narrower
+     than now"): that strip is 15 px, was the avatar's 32 + 8, so the text
+     starts 25 px from the screen edge, was 50. The avatar and the header line
+     stay where they were: 15 + 25 = 32 + 8. */
   .msg--selectable { min-height: 0; }
   .msg--prio,
-  .msg--selecting { min-height: calc(8px + 32px + 4px + 32px + 2px); }
+  .msg--selecting {
+    grid-template-columns: 15px 25px minmax(0, 1fr);
+    column-gap: 0;
+    min-height: calc(8px + 32px + 4px + 32px + 2px);
+  }
+  /* the avatar draws itself 36 px wide and fills its column: 32 px, as on a reply */
+  .msg--prio > .avatar,
+  .msg--selecting > .avatar { grid-column: 1 / 3; max-width: 32px; }
+  .msg--prio .msg-main > .msg-meta,
+  .msg--selecting .msg-main > .msg-meta { grid-column: 3; }
   .msg--prio .msg-main > :not(.msg-meta),
-  .msg--selecting .msg-main > :not(.msg-meta) { grid-column: 2; }
+  .msg--selecting .msg-main > :not(.msg-meta) { grid-column: 2 / -1; }
+  /* the strip with the card's 4 px padding: 19 px */
   .msg-select-hit,
   .msg-prio-at {
     inset-block-start: max(50%, calc(8px + 32px + 4px + 16px));
-    inset-inline-start: 4px;
-    width: 32px;
+    inset-inline-start: 0;
+    width: 19px;
     height: 32px;
   }
+  /* the box's tap target is 24 px wide (WCAG 2.2, 2.5.8) with the box centred
+     on the 19: the other 5 px reach over the list's 6 px inset, and the clip
+     margin lets a tap land there (paint containment ends at the card's edge) */
+  .msg-select-hit { width: 24px; margin-inline-start: -5px; padding-inline-start: 5px; }
+  .msg--selecting { overflow-clip-margin: 5px; }
+  /* the label fits the strip at every font size */
+  .msg-prio-at > .msg-prio { padding: 0 1px; font-size: min(0.6875rem, 11px); }
 }
 </style>

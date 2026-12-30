@@ -13,8 +13,11 @@
 // bit too much", 1 mm more), the
 // avatar at the same inset, no sideways scroll, one header line from 390 px.
 // SPL-9686 (owner, t1 8359ccff, msg 5ee7ac63): an opening card has its
-// priority label under the avatar, so its text starts right of that column
-// (32 + 8 px further in); a reply, which has none, keeps the 8..10.
+// priority label under the avatar, so its text starts right of that label; a
+// reply, which has none, keeps the 8..10. SPL-10192 (owner, t1 ca30bb92, msg
+// e01b4ba9: "two times narrower than now"): 15 px further in, was 40, so 25 px
+// from the screen edge, was 50; the same for text, a wide table, a file and
+// the clip, and the avatar and the header line stay where they were.
 // Desktop (1440): unchanged - text starts right of the avatar column.
 //
 // The header's line count is a width sum, so it is measured in ONE font
@@ -38,8 +41,10 @@ const MEASURE = !!process.env.MEASURE
 /* 6 px was "a bit too much" live (fd1e5be4): 10 px, about 1 mm more */
 const MIN = 8
 const MAX = 10
-/* the avatar's column and its gap, where the priority label stands */
-const LABEL_COL = 40
+/* the strip where the priority label stands (SPL-10192: half of 10 + 40, less the 10) */
+const LABEL_COL = 15
+/* the header line starts right of the avatar and its gap */
+const AVATAR_COL = 40
 const TASK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const LOBBY_TASK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const SURFACES = [
@@ -127,6 +132,9 @@ function edges(page) {
         const edge = a.closest('.spool-main, .topic')?.getBoundingClientRect().left || 0
         const meta = a.querySelector('.msg-meta')
         const items = meta ? [...meta.children].flatMap((el) => (getComputedStyle(el).display === 'contents' ? [...el.children] : [el])) : []
+        const name = items.find((el) => el.getClientRects().length)
+        /* everything under the header, as drawn: the text, files, clip, grip, and a table in the text */
+        const parts = [...a.querySelectorAll('.msg-main > :not(.msg-meta), .msg-body table')].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0)
         const mids = items.filter((el) => !el.classList.contains('msg-reactions') && el.getClientRects().length)
           .map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 })
         return {
@@ -135,6 +143,10 @@ function edges(page) {
           textL: b ? Math.round((b.left - edge + px(body, 'paddingLeft') + px(body, 'borderLeftWidth')) * 10) / 10 : null,
           textR: b ? Math.round((vw - (b.right - px(body, 'paddingRight') - px(body, 'borderRightWidth'))) * 10) / 10 : null,
           avatarL: av ? Math.round((av.getBoundingClientRect().left - edge) * 10) / 10 : null,
+          nameL: name ? Math.round((name.getBoundingClientRect().left - edge) * 10) / 10 : null,
+          partsL: parts.map((r) => Math.round((r.left - edge) * 10) / 10),
+          table: Boolean(a.querySelector('.msg-body table')),
+          avatarW: av ? Math.round(av.getBoundingClientRect().width * 10) / 10 : null,
           headRows: mids.length ? 1 + mids.filter((m, i) => i > 0 && m - mids[0] > 12).length : 0,
         }
       }).filter((c) => c.textL != null),
@@ -144,7 +156,10 @@ function edges(page) {
 
 /* a reply in the open discussion: a card with no priority label */
 const REPLY = { v: 1, msg_id: '96869686-9686-4968-8968-968696869699', task_id: TASK, ts: new Date().toISOString(), from: 'CLE-07', from_box: 'box-a', to: '@channel', kind: 'note', body: 'a reply', channel: 'lobby', parent_task_id: null, is_parent: 0, files: [] }
+/* an opening card with a table wider than a phone and a file */
+const WIDE = { ...REPLY, msg_id: '96869686-9686-4968-8968-968696869698', task_id: '96869686-9686-4968-8968-968696869698', is_parent: 1, body: `a wide table\n\n| ${Array.from({ length: 9 }, (_, i) => `column ${i}`).join(' | ')} |\n|${'---|'.repeat(9)}\n| ${Array.from({ length: 9 }, (_, i) => `a value ${i}`).join(' | ')} |\n`, files: [{ file_id: 'a'.repeat(64), name: 'notes.txt', size: 12, mime: 'text/plain' }] }
 let replies = 0
+let tables = 0
 const server = await startServer()
 const browser = await launch()
 let failed = false
@@ -152,7 +167,7 @@ try {
   for (const [w, h] of WIDTHS) {
     const phone = w <= 820
     const page = await browser.newPage()
-    await page.evaluateOnNewDocument((m) => { try { localStorage.setItem('spool.mock.extra-messages', JSON.stringify([m])) } catch { /* about:blank */ } }, REPLY)
+    await page.evaluateOnNewDocument((m) => { try { localStorage.setItem('spool.mock.extra-messages', JSON.stringify(m)) } catch { /* about:blank */ } }, [REPLY, WIDE])
     await page.setViewport({ width: w, height: h, hasTouch: phone, isMobile: phone })
     for (const [name, path, open] of SURFACES) {
       await page.goto(server.base + path, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
@@ -182,12 +197,18 @@ try {
       const minR = Math.min(...f.cards.map((c) => c.textR))
       const avatars = f.cards.map((c) => c.avatarL).filter((x) => x != null)
       const rows = Math.max(...f.cards.map((c) => c.headRows))
-      const ev = { cards: f.cards.length, textL: [minL, worstL], textR: [minR, worstR], avatarL: avatars.length ? [Math.min(...avatars), Math.max(...avatars)] : null, headRows: rows, scrollW: f.scrollW, vw: f.vw }
+      const ev = { cards: f.cards.length, textL: [minL, worstL], textR: [minR, worstR], labelL: [...new Set(f.cards.filter((c) => c.label).map((c) => c.textL))], plainL: [...new Set(f.cards.filter((c) => !c.label).map((c) => c.textL))], avatarL: avatars.length ? [Math.min(...avatars), Math.max(...avatars)] : null, headRows: rows, scrollW: f.scrollW, vw: f.vw }
       if (MEASURE) { console.log(`  ${tag} ${JSON.stringify(ev)}`); continue }
       if (phone) {
         replies += f.cards.filter((c) => !c.label).length
         ok(`${tag}: card text ${MIN}..${MAX}px from the left edge, an opening card's right of its label's column`,
           f.cards.every((c) => { const l = c.textL - (c.label ? LABEL_COL : 0); return l >= MIN && l <= MAX }), ev)
+        tables += f.cards.filter((c) => c.label && c.table).length
+        ok(`${tag}: a table, a file and the clip start where the text does`,
+          f.cards.every((c) => c.partsL.every((l) => Math.abs(l - c.textL) <= 1.5)), f.cards.filter((c) => c.partsL.some((l) => Math.abs(l - c.textL) > 1.5)))
+        ok(`${tag}: the avatar is 32 px wide, on a card with a label and on a reply`, f.cards.every((c) => c.avatarW == null || Math.abs(c.avatarW - 32) <= 0.5), f.cards.map((c) => [c.label, c.avatarW]))
+        ok(`${tag}: the header line starts right of the avatar, on every card`,
+          f.cards.every((c) => c.nameL == null || c.avatarL == null || Math.abs(c.nameL - c.avatarL - AVATAR_COL) <= 1.5), f.cards.map((c) => [c.avatarL, c.nameL]))
         ok(`${tag}: card text ${MIN}..${MAX}px from the right edge`, minR >= MIN && worstR <= MAX, ev)
         ok(`${tag}: the avatar sits at the text inset`, avatars.every((x) => x >= MIN && x <= MAX), ev.avatarL)
         /* at 360 a sender -> recipient card with "via terminal" and a
@@ -203,7 +224,10 @@ try {
     }
     await page.close()
   }
-  if (!MEASURE) ok('a reply (no label) was measured on a phone', replies > 0, replies)
+  if (!MEASURE) {
+    ok('a reply (no label) was measured on a phone', replies > 0, replies)
+    ok('an opening card with a wide table was measured on a phone', tables > 0, tables)
+  }
 } catch (e) {
   failed = true
   console.error(e)

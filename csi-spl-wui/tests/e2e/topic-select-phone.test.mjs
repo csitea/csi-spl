@@ -15,7 +15,8 @@
 //      on that target's margin ticks the card
 //   A' 360 + 390 phone, selecting, rows + titles: the box is off the avatar,
 //      the title/body and the next card, inside its card (R7 W1 + W2); the
-//      box is 16 px in a 32 px tap target that does the same (SPL-6510)
+//      box is 16 px in a 24 x 32 px tap target that does the same (SPL-6510,
+//      SPL-10192: 32 wide before the text moved half way to the edge)
 //
 // Run:
 //   BASE_URL=<generated bundle> node tests/e2e/topic-select-phone.test.mjs   # what CI does
@@ -126,10 +127,13 @@ const boxGeo = (p, id) => p.evaluate((sel) => {
   const av = r(c.querySelector('.avatar'))
   const cd = r(c)
   const h = c.querySelector('[data-testid=move-handle]')
-  /* SPL-6510: the 24 px (phone 32 px) target the 16 px box sits in */
+  /* SPL-6510: the 24 px (phone 24 x 32 px, SPL-10192) target the 16 px box sits in */
   const he = c.querySelector('[data-test=topic-select-hit]')
   const hb = he ? r(he) : null
+  /* a tap 1 px inside each side edge of the target reaches it, also where it reaches past the card */
+  const lands = (x) => Boolean(he && document.elementFromPoint(x, (hb.t + hb.b) / 2)?.closest('[data-test=topic-select-hit]') === he)
   return {
+    hitTaps: Boolean(hb) && lands(hb.l + 1) && lands(hb.r - 1),
     box, av, card: cd, hit: hb,
     size: { w: Math.round((box.r - box.l) * 10) / 10, h: Math.round((box.b - box.t) * 10) / 10 },
     hitOk: Boolean(hb) && hb.r - hb.l >= 23.5 && hb.b - hb.t >= 23.5
@@ -272,8 +276,8 @@ async function phoneGeo(browser, base, w, mode) {
     console.log(`  geo ${w} ${mode} ${name}`, JSON.stringify(g))
     ok(`A ${w} ${mode}: ${name} card while selecting, the box is off the avatar, the title/body and the next card, inside its card`,
       !g.overlap && !g.overlapBody && g.inside && !g.overlapNextCard, g)
-    ok(`A ${w} ${mode}: ${name} card, the box is ${BOX_PX} px in a 32 px tap target off the avatar, the body and the next card`,
-      sized(g) && g.hitOk && g.hit.r - g.hit.l >= 31.5 && !g.hitOverlapNextCard, g)
+    ok(`A ${w} ${mode}: ${name} card, the box is ${BOX_PX} px in a 24 x 32 px tap target off the avatar, the body and the next card`,
+      sized(g) && g.hitOk && g.hit.b - g.hit.t >= 31.5 && g.hitTaps && !g.hitOverlapNextCard, g)
   }
   if (process.env.SHOT_DIR) await (await p.$(card(tall))).screenshot({ path: `${process.env.SHOT_DIR}/phone-${w}-${mode}-selecting.png` })
   await p.close()

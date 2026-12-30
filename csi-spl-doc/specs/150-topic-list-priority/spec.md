@@ -1003,10 +1003,14 @@ Every `file:line` in this subsection was read on `origin/master` `7481e6cac`:
     instead, never both and never neither. A card with no checkbox (an open
     discussion, `/tag/`, a direct message) keeps the label;
   - a phone has no hover: the label shows until a selection starts. The text
-    under the header stays right of the avatar's column at all times (it did
-    so only while selecting), so a selection moves nothing and no text runs
-    under the label. The cost: 40 px of text width on an opening card. A
-    reply has no label and keeps the whole width;
+    under the header stays right of the label at all times, so a selection
+    moves nothing and no text runs under the label. A reply has no label and
+    keeps the whole width;
+  - on a phone that text (tables, files and the clip too) starts 25 px from
+    the screen edge, half of the 50 it had (SPL-10192; owner HUM-10, msg
+    `e01b4ba9`: "two times narrower than now"). The label is drawn at most
+    11 px to fit, the checkbox keeps a 24 px wide target, and the avatar and
+    the header line stay where they were;
   - a long press on any word of a phone card's text stays the browser's own
     (it selects the word). The text is a touch target of its own, so Chrome
     does not move a touch on its first line onto the kind icon above it
@@ -2349,7 +2353,7 @@ language rule, global CLAUDE.md "Spawn an agent"): build row B11.
 | C310 | 3 | header row 2 (v1.5) | the chooser is on the topic header's row 2, above the root, in both Message orders, one per pane | at the newest end | same |
 | C311 | 3 | failed save | the old value comes back and the error line shows | keep the clicked value | same |
 | C312 | 3 | card badge | `P2` on a card set to 2, `P5` at 5; `P3` at 3 and when nobody set it (SPL-9686) | no badge at 3 | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
-| C315 | 3 | the label's place (B8b) | at 1440 and 390 px, sorted by last update and by priority, every card P1 to P5 has its label on its checkbox's centre (1 px), none in the header line; hover, focus and select show the checkbox instead; on a phone a selection moves nothing and no text is under the label; font sizes 1, 3 and 5, titles and rows, right to left; the paused and pinned-new badges stay in the header line; a priority that arrives late moves nothing | the label in the header line | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
+| C315 | 3 | the label's place (B8b) | at 1440 and 390 px, sorted by last update and by priority, every card P1 to P5 has its label on its checkbox's centre (1 px), none in the header line; hover, focus and select show the checkbox instead; on a phone a selection moves nothing, no text is under the label and the text starts 25 px from the screen edge (SPL-10192); font sizes 1, 3 and 5, titles and rows, right to left; the paused and pinned-new badges stay in the header line; a priority that arrives late moves nothing | the label in the header line | `csi-spl-wui/tests/e2e/topic-priority-badge.test.mjs` |
 | C314 | 3 | the bar on row 2 (v1.5) | at 360 and 390 px the bar is 177 x 32 px (+-3%; >= 1.5x the v1.4 height, >= 1.8x its width), at 1440 px 132 x 18, as tall as the card-size control (80 x 18 at 1440), bar left and control right on row 2 under the whole title, labelled "prio:"; every value taps and saves, also 15 px above its cell; after a pick "✓ N" is on the bar's line and on neither the bar nor the card-size control, adds no height and is gone by 1000 ms, reduced motion too; at 320 px and for el and he at 320/360 row 2 stays one 44 px line | the v1.4 centred 64 x 14 bar | `csi-spl-wui/tests/e2e/topic-priority-phone.test.mjs` |
 | C422 | 3 | the phone's compact header (SPL-7320) | at 390 x 844 and 360 x 780, with a 100-character title, the header is at most 25% of the screen height; the title is alone with Back in its stripe (SPL-9713), 2 lines (SPL-9331; a tap shows it whole, a second cuts it; focused, it is a button with `aria-expanded`, Enter shows it whole and Space cuts it); the Pause button shows no text and is named "Pause agents"; the tag adder reads "T", named "Add tag"; at 1440 the title is at most 2 lines with the same toggle, Archive keeps its text and the tag adder has the new-topic (+) button's fill, text colour, shadow and round ends, less tall than it | before SPL-7320: 197 px at 360 x 780 (a 4-line title), the Pause and tag adder words | `csi-spl-wui/tests/e2e/phone-topic-head-compact.test.mjs` |
 | C313 | 3 | i18n parity + raw text | all 19 locales hold every new key; the raw-text count does not rise | a literal "Priority" in the template | `csi-spl-wui/tests/unit/i18n-parity.test.mjs`, `i18n-no-raw-text.test.mjs` |

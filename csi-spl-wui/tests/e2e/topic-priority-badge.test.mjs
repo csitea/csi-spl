@@ -179,7 +179,7 @@ async function run(browser, base, width) {
     const c = el.getBoundingClientRect()
     return { box: Boolean(el.querySelector('[data-test=topic-select-box]')), x: l.left + l.width / 2 - c.left, y: l.top + l.height / 2 - c.top, h: c.height }
   }, `${PANE} article.msg[data-task-id="${LIVE}"][data-opener=true]`)
-  const [cx, cy] = width < 600 ? [20, 60] : [24, 60]
+  const [cx, cy] = width < 600 ? [9.5, 60] : [24, 60]
   check(`${tag}: C312 a card without a checkbox: the label stands in the checkbox's place`,
     Boolean(pane) && !pane.box && Math.abs(pane.x - cx) <= 1.5 && Math.abs(pane.y - Math.max(pane.h / 2, cy)) <= 1.5, pane)
 
@@ -283,6 +283,7 @@ async function resting(p, tag, phone) {
     await sortBy(p, sort)
     const g = await all(p)
     check(`${tag}: C315 sorted by ${sort}: every card shows its label, P1 to P5, and no checkbox`, g.every((x, i) => x && x.text === `P${i + 1}` && labelOnly(x)), g)
+    if (phone) check(`${tag}: C315 sorted by ${sort}: the text starts 19 px into the card, 25 from the screen edge (SPL-10192)`, g.every((x) => Math.abs(x.textLeft - 19) <= 1), g.map((x) => x.textLeft))
     check(`${tag}: C315 sorted by ${sort}: no label in the header line; it takes no pointer; a screen reader reads "Priority Pn"`, g.every((x, i) => !x.inHead && !x.takesPointer && x.name === `Priority P${i + 1}`), g)
     if (!phone) check(`${tag}: C315 sorted by ${sort}: the label's centre is the checkbox's (1 px)`, g.every((x) => same(x.at, x.box)), g)
     await shot(p, `${tag.replace(' ', '-')}-${sort}-plain`)
@@ -365,7 +366,7 @@ const server = await startServer()
 const browser = await launch()
 let code = 0
 try {
-  for (const w of [390, 1440]) {
+  for (const w of [390, 360, 1440]) {
     await run(browser, server.base, w)
     await placed(browser, server.base, w)
   }

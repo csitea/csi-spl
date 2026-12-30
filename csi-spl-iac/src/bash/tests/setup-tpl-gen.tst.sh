@@ -46,10 +46,12 @@ SH2
 EOF
 chmod +x "$T/stub/python3"
 
-# run_setup <ref> [VAR=value ...] -> rc; output in $T/out
+pin_ref() { mkdir -p "$T/proj/cnf"; echo "$1" >"$T/proj/cnf/tpl-gen.ref"; }
+# run_setup <ref> [VAR=value ...] -> rc; output in $T/out. Ref "-" keeps the pin
+# file as it is: runs at once must not write it, one would read it while empty
 run_setup() {
   local ref="$1"; shift
-  mkdir -p "$T/proj/cnf"; echo "$ref" >"$T/proj/cnf/tpl-gen.ref"
+  [[ "$ref" == - ]] || pin_ref "$ref"
   env PATH="$T/stub:$PATH" PIP_LOG="$T/pip.log" PROJ_PATH="$T/proj" APP_PATH="$T/app" "$@" bash -c '
     do_log() { echo "$*"; }
     source "'"$PROJ_ROOT"'/src/bash/run/setup-tpl-gen.func.sh"
@@ -105,9 +107,9 @@ for how in fail noop; do
   [[ $rc -eq 0 && -e "$V/installed" ]] && pass "... and the next run builds it" || fail "after pip $how: rc=$rc $(cat "$T/out")"
 done
 
-kill_venv race; before=$(pips); rm -rf "$V".broken*
-OUT="$T/out1" run_setup "$PIN" "$URL" STUB_PIP=slow & p1=$!
-OUT="$T/out2" run_setup "$PIN" "$URL" STUB_PIP=slow & p2=$!
+kill_venv race; before=$(pips); rm -rf "$V".broken*; pin_ref "$PIN"
+OUT="$T/out1" run_setup - "$URL" STUB_PIP=slow & p1=$!
+OUT="$T/out2" run_setup - "$URL" STUB_PIP=slow & p2=$!
 wait "$p1"; r1=$?; wait "$p2"; r2=$?
 [[ $r1 -eq 0 && $r2 -eq 0 && $(($(pips) - before)) -eq 1 && "$(cat "$V".broken*/mark 2>/dev/null)" == race && -e "$V/installed" ]] \
   && pass "two runs at once: one builds, the other finds it" || fail "two at once: rc=$r1,$r2 pip +$(($(pips) - before)) $(cat "$T/out1" "$T/out2")"

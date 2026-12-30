@@ -20,13 +20,14 @@ spl_hub_operator_url() {
 }
 
 # spl_hub_operator_call <METHOD> <PATH> [JSON_BODY]
-# Preconditions: do_spl_cloud_cnf (SPL_HUB_URL, SPL_STATE_DIR) and
+# Preconditions: do_spl_cloud_cnf (SPL_HUB_URL) and
 # do_gcp_pin_account (GCP_ACCOUNT, a private CLOUDSDK_CONFIG) have run.
 # On success sets SPL_HUB_OP_STATUS (the HTTP code) and SPL_HUB_OP_BODY (the
 # response body) and returns 0 even for an HTTP 4xx/5xx — the caller reads the
 # code. Returns non-zero only when no token could be minted or no HTTP response
-# came back. The id token never rides argv (a -K config file, 0600), like the
-# relay password never did. SPL_HUB_OP_MAX_TIME (optional, default 30): curl's
+# came back. The id token reaches curl over a pipe (-K <(...)): never in argv,
+# never exported, and neither it nor the answer is ever a file, so a stopped run
+# leaves nothing behind and two runs share nothing (SPL-10062). SPL_HUB_OP_MAX_TIME (optional, default 30): curl's
 # cap in whole seconds, for the one caller whose request may run longer.
 # @output SPL_HUB_OP_STATUS — the HTTP code
 # @output SPL_HUB_OP_BODY — the response body
@@ -35,27 +36,23 @@ spl_hub_operator_call() {
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL SPL_HUB_OP_MAX_TIME must be whole seconds, got: '$max'"; return 1; }
   [[ -n "${SPL_HUB_URL:-}" ]] || { do_log "FATAL SPL_HUB_URL is empty (do_spl_cloud_cnf did not run)"; return 1; }
   [[ -n "${GCP_ACCOUNT:-}" ]] || { do_log "FATAL GCP_ACCOUNT is empty (do_gcp_pin_account did not run)"; return 1; }
-  [[ -n "${SPL_STATE_DIR:-}" ]] || { do_log "FATAL SPL_STATE_DIR is empty"; return 1; }
-  local tok
+  local +x tok
   tok="$(gcloud auth print-identity-token --audiences="$SPL_HUB_URL" --account="$GCP_ACCOUNT" 2>/dev/null)"
   [[ -n "$tok" ]] || { do_log "FATAL could not mint an id token as $GCP_ACCOUNT for audience $SPL_HUB_URL"; return 1; }
-  local hdr="$SPL_STATE_DIR/hub-op.hdr" out="$SPL_STATE_DIR/hub-op.body" code
-  ( umask 077; printf 'header = "Authorization: Bearer %s"\n' "$tok" >"$hdr"; )
-  local -a args=(-sS -m "$max" -o "$out" -w '%{http_code}' -K "$hdr" -X "$method")
+  # curl writes the body, then its 3-digit code (-w), to the one pipe
+  local -a args=(-sS -m "$max" -o /dev/stdout -w '%{http_code}' -X "$method")
   [[ -n "$body" ]] && args+=(-H 'Content-Type: application/json' --data "$body")
-  code="$(umask 077; curl "${args[@]}" "$SPL_HUB_URL$path" 2>/dev/null)"
-  local rc=$?
-  rm -f "$hdr"
-  if (( rc != 0 )) || [[ -z "$code" ]]; then
+  local resp rc=0 code
+  resp="$(curl -K <(printf 'header = "Authorization: Bearer %s"\n' "$tok") "${args[@]}" "$SPL_HUB_URL$path" 2>/dev/null)" || rc=$?
+  code="${resp: -3}"
+  if (( rc != 0 )) || [[ ! "$code" =~ ^[0-9]{3}$ ]]; then
     do_log "FATAL no HTTP response from $SPL_HUB_URL$path (as $GCP_ACCOUNT)"
-    rm -f "$out"
     return 1
   fi
   # shellcheck disable=SC2034 # SPL_HUB_OP_STATUS: contract in the header above
   SPL_HUB_OP_STATUS="$code"
   # shellcheck disable=SC2034 # SPL_HUB_OP_BODY: contract in the header above
-  SPL_HUB_OP_BODY="$(cat "$out" 2>/dev/null)"
-  rm -f "$out"
+  SPL_HUB_OP_BODY="$(printf '%s' "${resp%???}")" # $(): no trailing newlines
   return 0
 }
 

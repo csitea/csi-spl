@@ -117,6 +117,16 @@
 #      or no answer, ends the round as before
 #  18. SPL-9989: a box whose own run is on (env.box.intake any_row) starts any row
 #      it may run, once; the holder starts nothing there; off = as before
+#  19. SPL-7786: a row queued again with another SPAWN_PLACE while a tick runs
+#      (ask cb545c0a, 2026-12-12: agy -> claude at 02:16:38Z, seated as agy at
+#      02:17:36Z). (a) after the tick's read: the old vendor is not started, the
+#      row behind it goes, the next tick starts the new vendor (RED on
+#      8cec2358e1: agy started); (b) between the last read and the ack: put back
+#      in line at its place, the next tick starts the new vendor (RED: agy
+#      started); (c) CONTROL queued again with the same placement: started in
+#      the same tick; (d) CONTROL a review seat the tick itself moves off a
+#      vendor that is out (grok -> agy) starts in the same tick (RED with the
+#      _hp of spl_spawn_place_review_vendor taken out: never started)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -205,6 +215,8 @@ for r in rows:
         if race and r["state"] == "queued" and r["ask_id"].startswith(os.environ.get("RACE_ACK_ID", "")): r["state"], r["acked_by"] = "acked", race; save()
         if r["state"] == "acked" and r["acked_by"] != kv["by"]:
             print("hub refused: ask_held (409): acked by %s" % r["acked_by"], file=sys.stderr); sys.exit(1)
+        # RACE_PLACE: the row is queued again with that placement right before this ack (case 19)
+        if os.environ.get("RACE_PLACE"): r["placement"] = os.environ["RACE_PLACE"]
         r["state"], r["acked_by"], r["u"] = "acked", kv["by"], now
         # ACK_CLOSE: a hand close lands right after this ack (case 14)
         if os.environ.get("ACK_CLOSE"): r["state"], r["closed_by"], r["reason"] = "done", kv["by"], os.environ["ACK_CLOSE"]
@@ -841,6 +853,44 @@ for c18 in '' 'box-b: {any_row: yes-please}'; do
   one18 hand-box-b-far-row; out="$(tick box-a "${E18[@]}" 2>&1)"
   [[ "$(got18)" == "box-a box-b far-row" ]] && pass "18i switch off ('$c18'): box-b starts nothing, the holder starts box-b's row there, as before" || fail "18i ($c18) holder: $out | $(got18)"
 done
+
+# 19. SPL-7786: queued again with another vendor while the tick runs -------------
+V1=73100019-0000-4000-8000-000000000019 V2=7310001a-0000-4000-8000-00000000001a
+brief box-a vendor-row; brief box-a vendor-next
+again() { printf '%s ask queue --fleet main --id %s --by c-003@box-a --placement %s:vendor-row' "$T/bin/hub" "$V1" "$1"; }
+agy19() { fresh; queue box-a "$V1" vendor-row 3600; HUB_DIR="$T/hub" SPOOL_DESK_BOX=box-a bash -c "$(again agy)" >/dev/null; }
+tick19() { tick box-a LAUNCH_ID=c-919 SPAWN_SHARE_LANES_CMD=false "$@"; }
+vendors() { awk '{ print $2 ":" $NF }' "$T/launch.log" | paste -sd' '; }
+agy19; queue box-a "$V2" vendor-next 1800
+[[ "$(field "$V1" placement)" == agy:vendor-row ]] || fail "19 set-up: $(hubrow "$V1")"
+out="$(tick19 MID_TICK="$(again claude)" 2>&1)"
+[[ "$(vendors)" == "claude:vendor-next" && "$(field "$V1" state)" == queued ]] &&
+  grep -q "INFO ask ${V1:0:8} was queued again as claude:vendor-row since this tick read it as agy:vendor-row: not started, the next tick judges it (SPL-7786)" <<<"$out" &&
+  pass "19a queued again agy -> claude after the tick's read: agy is not started, the row behind it goes" || fail "19a: $(vendors) | $out | $(hubrow "$V1")"
+out="$(tick19 2>&1)"
+[[ "$(vendors)" == "claude:vendor-next claude:vendor-row" && "$(field "$V1" reason)" == "placed: c-919@box-a" ]] &&
+  pass "19a the next tick starts the new vendor, once" || fail "19a next: $(vendors) | $out | $(hubrow "$V1")"
+agy19; q19="$(field "$V1" q)"
+out="$(tick19 RACE_PLACE=claude:vendor-row 2>&1)"
+[[ -z "$(vendors)" && "$(field "$V1" state)" == queued && "$(field "$V1" q)" == "$q19" && "$(field "$V1" placement)" == claude:vendor-row ]] &&
+  grep -q "INFO ask ${V1:0:8} was queued again as claude:vendor-row since this tick read it as agy:vendor-row: put back in line" <<<"$out" &&
+  pass "19b queued again right before the ack: agy is not started, the row is back in line at its place" || fail "19b: $(vendors) | $out | $(hubrow "$V1")"
+out="$(tick19 2>&1)"
+[[ "$(vendors)" == "claude:vendor-row" ]] && pass "19b the next tick starts the new vendor" || fail "19b next: $(vendors) | $out | $(hubrow "$V1")"
+agy19; out="$(tick19 MID_TICK="$(again agy)" 2>&1)"
+[[ "$(vendors)" == "agy:vendor-row" ]] && pass "19c CONTROL queued again with the same placement: started in the same tick" || fail "19c: $(vendors) | $out | $(hubrow "$V1")"
+cat >"$T/bin/pick19" <<'STUB'
+#!/usr/bin/env bash
+k="${BOX_PICK_KIND:-}"; w="  $k weekly 10%"; [[ "$k" != grok ]] || w="  grok weekly 100% >= 90%: not picked"
+echo "BOX box-a  load5 1.0  cpus 16  6%  under  band 70..90 (box)${k:+$w}"
+echo "pick=box-a reason=box-a is under its band"
+STUB
+chmod +x "$T/bin/pick19"; brief box-a c919-reviewer
+fresh; queue box-a "$V2" hand-box-a-c919-reviewer 1800
+HUB_DIR="$T/hub" SPOOL_DESK_BOX=box-a "$T/bin/hub" ask queue --fleet main --id "$V2" --by c-003@box-a --placement grok:hand-box-a-c919-reviewer >/dev/null
+out="$(tick19 SPAWN_PLACE_PICK_CMD="$T/bin/pick19" 2>&1)"
+grep -q "review seat placed as grok, goes on as agy" <<<"$out" && [[ "$(vendors)" == "agy:c919-reviewer" ]] &&
+  pass "19d CONTROL a review seat the tick itself moved grok -> agy starts in the same tick" || fail "19d: $(vendors) | $out | $(hubrow "$V2")"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

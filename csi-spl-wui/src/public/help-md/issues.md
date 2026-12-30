@@ -157,9 +157,10 @@ Type & Priority: Feature, prio 2
   stays. The words `to be defined`, or a `pending` in the Definition of Done,
   never replace a value that is already there.
 - On an issue that has no value for one, it reads `to be defined` until you
-  give one.
+  give one, also when its line in the Description says something.
 - When an agent or a script empties a kept value, its line in the Description
-  changes to `to be defined` too, so the old value does not come back.
+  stays as it is. The value stays empty until somebody changes that line or
+  gives a new value.
 
 ---
 

@@ -13,25 +13,25 @@ import (
 // (its field) and at a read (issueAttrsOf, issueJSON.attrs). Spec 135
 // section 12.4.
 
-// SPL-9355, spec 135 section 14.4: the edges of rules 2 and 3 that need no
-// store; was is the description before, set the fields before.
+// SPL-9355, spec 135 section 14.4: the edges of rules 1 and 2 that need no
+// store; was is the description before, set the fields before. No case may
+// change the description.
 func TestIssueFollowLines(t *testing.T) {
 	review := func(v string) string {
 		return "Definition of Done:\r\n- [x] **Review passed**: " + v + "\r\n- Deployed: yes\r\n"
 	}
-	for _, c := range []struct{ name, was, desc, field, set, send, want, wantDesc string }{
-		{"a placeholder fills an unset field", "", review("pending"), "dod_review", "", "", "pending", ""},
-		{"a placeholder replaces a placeholder", review("pending"), review("tbd"), "dod_review", "pending", "", "tbd", ""},
-		{"evidence replaces a placeholder", review("pending"), review("PASS"), "dod_review", "pending", "", "PASS", ""},
-		{"a line that stays leaves the field", review("PASS"), review("PASS") + "x", "dod_review", "by hand", "", "by hand", ""},
-		{"an emptied line leaves the field", review("PASS"), review(""), "dod_review", "PASS", "", "PASS", ""},
-		{"the type follows its first word", "Type & Priority: Bug", "Type & Priority: Chore, prio 2", "attr_type", "Bug", "", "Chore", ""},
-		{"no type leaves the type", "Type & Priority: Bug", "Type & Priority: Bugfix", "attr_type", "", "", "Bug", ""},
-		{"clear keeps CRLF, box and bold", "", review("PASS 1a2b"), "dod_review", "PASS", " ", IssueAttrDefault, review(IssueAttrDefault)},
-		{"clear every item, no other text", "", "- Review passed: a\n" + review("b") + "\n" + review("c"), "dod_review", "", "To be defined",
-			IssueAttrDefault, "- Review passed: a\n" + review(IssueAttrDefault) + "\n" + review(IssueAttrDefault)},
-		{"clear every attribute line", "", "Context / Why: a\r\n- **Context / Why:** b\nContext / Why:\nNo Context / Why: c", "attr_context", "", " ",
-			IssueAttrDefault, "Context / Why: " + IssueAttrDefault + "\r\n- **Context / Why:** " + IssueAttrDefault + "\nContext / Why:\nNo Context / Why: c"},
+	for _, c := range []struct{ name, was, desc, field, set, send, want string }{
+		{"a placeholder fills an unset field", "", review("pending"), "dod_review", "", "", "pending"},
+		{"a placeholder replaces a placeholder", review("pending"), review("tbd"), "dod_review", "pending", "", "tbd"},
+		{"evidence replaces a placeholder", review("pending"), review("PASS"), "dod_review", "pending", "", "PASS"},
+		{"a line that stays leaves the field", review("PASS"), review("PASS") + "x", "dod_review", "by hand", "", "by hand"},
+		{"an emptied line leaves the field", review("PASS"), review(""), "dod_review", "PASS", "", "PASS"},
+		{"the type follows its first word", "Type & Priority: Bug", "Type & Priority: Chore, prio 2", "attr_type", "Bug", "", "Chore"},
+		{"no type leaves the type", "Type & Priority: Bug", "Type & Priority: Bugfix", "attr_type", "Bug", "", "Bug"},
+		{"a removed line leaves an unset field", review("PASS"), "", "dod_review", IssueAttrDefault, "", IssueAttrDefault},
+		{"a placeholder over an unset field's value", review("PASS"), review("pending"), "dod_review", IssueAttrDefault, "", "pending"},
+		{"a cleared field leaves its line", "", review("PASS 1a2b"), "dod_review", "PASS", " ", IssueAttrDefault},
+		{"cleared by the default's name", "", "Context / Why: a\r\n- **Context / Why:** b", "attr_context", "", "To be defined", IssueAttrDefault},
 	} {
 		i, p := store.Issue{Description: c.desc}, store.IssueFieldsPatch{}
 		for _, l := range issueFieldLines {
@@ -44,23 +44,20 @@ func TestIssueFollowLines(t *testing.T) {
 			p.AttrContext, p.DodReview = &c.send, &c.send
 		}
 		issueFollowLines(p, c.was, &i)
-		if c.wantDesc == "" {
-			c.wantDesc = c.desc
-		}
 		for _, l := range issueFieldLines {
 			if got := *l.of(&i.IssueFields); l.name == c.field && got != c.want {
 				t.Errorf("%s: %s = %q, want %q", c.name, c.field, got, c.want)
 			}
 		}
-		if i.Description != c.wantDesc {
-			t.Errorf("%s: description\n got %q\nwant %q", c.name, i.Description, c.wantDesc)
+		if i.Description != c.desc {
+			t.Errorf("%s: description\n got %q\nwant %q", c.name, i.Description, c.desc)
 		}
 	}
 }
 
 func TestIssueAttrsOf(t *testing.T) {
 	three := IssueAttrLines[:3]
-	got := issueAttrsOf(store.Issue{Description: "Context / Why: a\nAcceptance Criteria: \n"}, three)
+	got := issueAttrsOf(store.Issue{Description: "Scope & Non-Goals: a line\n", IssueFields: store.IssueFields{AttrContext: "a"}}, three)
 	want := map[string]string{"Context / Why": "a", "Scope & Non-Goals": IssueAttrDefault, "Acceptance Criteria": IssueAttrDefault}
 	if len(got) != len(want) {
 		t.Fatalf("attrs %v, want %v", got, want)
@@ -123,8 +120,9 @@ func TestIssueAttrDefaultsCreate(t *testing.T) {
 }
 
 // SPL-8206, SPL-8207: an issue stored before its attribute existed reads back the
-// default, never empty, and a given value is read as written. RED with the
-// default removed from issueAttrsOf.
+// default, never empty, also when only its line has a value (P2-08b), and a
+// given value is read as written. RED with the default removed from
+// issueFieldsOf.
 func TestIssueRequiredAttrsOldIssueReads(t *testing.T) {
 	old := "Context / Why: a\nScope & Non-Goals: b\nAcceptance Criteria: c\n"
 	none := func(int) (store.Issue, bool) { return store.Issue{}, false }
@@ -133,13 +131,19 @@ func TestIssueRequiredAttrsOldIssueReads(t *testing.T) {
 			t.Errorf("%s of an old issue = %q, want %q", name, v, IssueAttrDefault)
 		}
 	}
-	if v := toIssueJSON(store.Issue{TenantID: "t1", Number: 7, Description: old + "Traceability anchor: given\n"}, none).Attrs["Traceability anchor"]; v != "given" {
-		t.Errorf("anchor given = %q", v)
+	i := store.Issue{TenantID: "t1", Number: 7, Description: old + "Traceability anchor: a line\n"}
+	for _, want := range []string{IssueAttrDefault, "given"} {
+		if v := toIssueJSON(i, none).Attrs["Traceability anchor"]; v != want {
+			t.Errorf("anchor = %q, want %q", v, want)
+		}
+		i.AttrAnchor = "given"
 	}
 }
 
-// SPL-9355, spec 135 section 14.4: what an unset field reads from its line.
-func TestIssueFieldsFallback(t *testing.T) {
+// SPL-9355, spec 135 section 14.4: what a create's field takes from its
+// line. The line alone, the field unset, reads as the default: the fallback is
+// gone (row P2-08b).
+func TestIssueFieldsFromLines(t *testing.T) {
 	const dod = "Definition of Done:\r\n- [x] **GO given**: "
 	for _, c := range []struct {
 		desc string
@@ -159,8 +163,13 @@ func TestIssueFieldsFallback(t *testing.T) {
 		{dod + "pending\r\n", func(f store.IssueFields) string { return f.DodGo }, "pending"},
 		{dod + "\r\n", func(f store.IssueFields) string { return f.DodGo }, IssueAttrDefault},
 	} {
-		if got := c.of(issueFieldsOf(store.Issue{Description: c.desc})); got != c.want {
-			t.Errorf("%q reads %q, want %q", c.desc, got, c.want)
+		i := store.Issue{Description: c.desc}
+		if got := c.of(issueFieldsOf(i)); got != IssueAttrDefault {
+			t.Errorf("%q, the field unset, reads %q, want %q", c.desc, got, IssueAttrDefault)
+		}
+		issueFollowLines(store.IssueFieldsPatch{}, "", &i)
+		if got := c.of(issueFieldsOf(i)); got != c.want {
+			t.Errorf("%q gives %q, want %q", c.desc, got, c.want)
 		}
 	}
 }

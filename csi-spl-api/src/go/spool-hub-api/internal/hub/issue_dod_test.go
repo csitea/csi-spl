@@ -121,6 +121,7 @@ func TestIssueDoDGateFields(t *testing.T) {
 		{"every field cleared, no block", all(nil), none, removed, "", all(nil)},
 		{"every field cleared, the block dropped", obj{"description": dodDesc(ev...)}, func() obj { b := obj{"description": "x"}; maps.Copy(b, none); return b }(), removed, "", all(nil)},
 		{"every field cleared, the block kept", obj{"description": dodDesc(ev...)}, none, "", "", obj{"dod_ac": unset}},
+		{"every field cleared with the move, the block kept", obj{"description": dodDesc(ev...)}, done(none), incomplete, "missing: AC verified, ", obj{"status": "eval", "dod_ac": "ac"}},
 		{"the only evidence made pending", obj{"dod_ac": "ac"}, obj{"dod_ac": "pending"}, "", "", obj{"dod_ac": "pending"}},
 		{"another move", obj{"dod_review": "PASS"}, obj{"status": "wip"}, "", "", obj{"status": "wip"}},
 		{"an epic", obj{"kind": "epic", "dod_review": "PASS"}, done(nil), "", "", obj{"status": "done"}},
@@ -148,10 +149,10 @@ func TestIssueDoDGateFields(t *testing.T) {
 			}
 			check(c.name, issueOf(t, out)["key"].(string), c.patch, c.tok, c.missing, c.want)
 		}
-		// A row stored before P2-03c: an unset field reads as its line.
-		check("fallback, evidence", oldIssue(t, e, tid, dodDesc(ev...)), done(nil), "", "", all(done(nil)))
-		check("fallback, pending", oldIssue(t, e, tid, pend), done(nil), incomplete, "missing: AC verified, Review passed, GO given,", nil)
-		check("fallback, cleared", oldIssue(t, e, tid, dodDesc(ev...)), done(obj{"dod_go": ""}), incomplete, "missing: GO given (", all(nil))
+		// The fields unset (row P2-08b): the block gates, its lines are no evidence.
+		check("lines only", oldIssue(t, e, tid, dodDesc(ev...)), done(nil), incomplete,
+			"missing: AC verified, Review passed, GO given, Checks green, Traceability complete, Deployed (", unsetFields())
+		check("lines only, then the fields", oldIssue(t, e, tid, dodDesc(ev...)), done(all(nil)), "", "", all(done(nil)))
 	})
 }
 
@@ -162,7 +163,7 @@ func TestIssueDoDGateTwoAtOnce(t *testing.T) {
 	e := followEnv(t)
 	tid, _ := e.tenant()
 	for range 40 {
-		ref := oldIssue(t, e, tid, dodDesc("ac", "PASS", "GO", "CI", "sha", "lag 0"))
+		ref := linedIssue(t, e, tid, dodDesc("ac", "PASS", "GO", "CI", "sha", "lag 0"))
 		var wg sync.WaitGroup
 		var moved int
 		var cleared obj

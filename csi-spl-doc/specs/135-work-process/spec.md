@@ -517,15 +517,14 @@ no filer needs its own default:
 - **Create:** the default is in the attribute's own field (section 14, rdb
   0434: NOT NULL, `to be defined`), never in `description`, which is stored as
   it was sent. Until P2-03c the hub wrote a missing line into it.
-- **Lines and fields in step** (`issueFollowLines`, rules 2 and 3 of 14.4): a
+- **Fields follow their lines** (`issueFollowLines`, rules 1 and 2 of 14.4): a
   create takes the value of each line whose field the request does not name;
   an update takes a changed one, and a placeholder never replaces a value. A
-  field that is still unset counts as the value its old line had, for a
-  changed line as for a removed one, which is what it holds once P2-08 has
-  run. A field cleared by a request has its line set to `to be defined`.
+  removed line, and a field cleared by a request, change nothing else: the
+  hub never writes `description`.
 - **Read** (`toIssueJSON` -> `issueAttrsOf`): a single issue (not an epic or a
   feature) carries `attrs`, `{name: value}` for each attribute, `to be
-  defined` where neither the field nor its line has a value.
+  defined` where the field has no value, whatever its line says.
 - **Definition of Done (SPL-8208)** gets no default: it is a done-gate whose
   lines must carry evidence, and a default would be fake evidence; an issue
   without its block stays ungated, as SPL-8208 defines (phase 2 moves these
@@ -788,15 +787,15 @@ second run changes nothing.
 ### 14.4 One source of truth
 
 **The field is the truth.** `description` stays, with whatever lines it has;
-nothing strips them. New writers send fields and add no lines. The hub keeps
-the two in step while old writers exist:
+nothing strips or rewrites them. New writers send fields and add no lines. A
+field follows a line that somebody writes:
 
 **Read.** Every single-issue answer and live frame carries the 11 fields and
 `attrs`. `attrs["Type & Priority"]` is `<attr_type>, prio <priority>`, or
 `to be defined` when `attr_type` is unset. A list row carries neither, in the
 browser or for an agent: the agent list already met the 1 MiB answer limit
-(SPL-9290). **The fallback:** a field that is unset reads as its line, until
-P2-08b.
+(SPL-9290). A field that is unset reads `to be defined`, whatever its line
+says.
 
 **Write.** Each rule works on the row `UpdateIssue` has locked, not on an
 earlier read, so two edits at once cannot mix.
@@ -813,23 +812,21 @@ earlier read, so two edits at once cannot mix.
    | create | has a value | takes it |
    | update | changed or added | takes the new value; but a placeholder never replaces a value |
    | update | unchanged | stays |
-   | update | removed | stays; if it is still unset it first takes the value of the removed line (until P2-08b) |
+   | update | removed | stays |
 
    A placeholder may still fill a field that has no value yet. It is
    `to be defined`, or for the Definition of Done a value that
    `dodNoEvidenceValue` rejects, or for the type a line whose first word is
    not one of the three. So an old script that appends a block full of
    `pending` cannot wipe evidence.
-3. **Clearing a field clears its line** (until P2-08b). When a request sets a
-   field to blank or `to be defined` and the description it leaves has a value
-   for that line, the same update writes `to be defined` as the value of every
-   matching line. The rest of `description` is not touched. So neither the
-   fallback nor the backfill brings a withdrawn value back.
 
-Rules 1 and 2 stay for good: people and agents may go on writing lines by
-hand. P2-08b removes the fallback, rule 3 and the "first takes" half of the
-last row together, because each exists only for fields the backfill has not
-filled yet.
+Clearing a field leaves its line as it is: the field stays unset until the
+line is changed or the field is set.
+
+Both rules stay for good: people and agents may go on writing lines by hand.
+P2-08b removed what existed only for fields the backfill (14.3) had not filled
+yet: an unset field that read as its line, one that first took the value of a
+removed line, and a clear that wrote `to be defined` over the line.
 
 **The Definition of Done gate.**
 
@@ -838,8 +835,8 @@ filled yet.
   (12.4). The block counts for good, also after P2-08b.
 - The gate judges the values the request leaves, after the rules above.
 - `to be defined` is no evidence. The hub and its twin `no_evidence`
-  (`scripts/issue-dod.py`) learn this first, in P2-03a: today both take it for
-  evidence, so rule 3 would open the gate.
+  (`scripts/issue-dod.py`) learn this first, in P2-03a: before it both took it
+  for evidence.
 - `409 dod_removed` now means: the request sets fields so that a gated issue
   would end with all six unset and no block. To withdraw the only evidence,
   write `pending`. Dropping the block from `description` is allowed: rule 2

@@ -213,16 +213,13 @@ func issueLineValues(desc string) (vs [len(store.IssueFieldNames)]string) {
 	return vs
 }
 
-// issueFieldsOf is i's fields as a read shows them: one that is unset reads
-// as its line in the description (spec 135 section 14.4, until P2-08b), else
-// IssueAttrDefault.
+// issueFieldsOf is i's fields as a read shows them: the stored values, a blank
+// one as IssueAttrDefault. A line of the description is never read here (spec
+// 135 section 14.4).
 func issueFieldsOf(i store.Issue) store.IssueFields {
-	lines := issueLineValues(i.Description)
-	for n, l := range issueFieldLines {
+	for _, l := range issueFieldLines {
 		if f := l.of(&i.IssueFields); issueFieldUnset(*f) {
-			if *f = lines[n]; *f == "" {
-				*f = IssueAttrDefault
-			}
+			*f = IssueAttrDefault
 		}
 	}
 	return i.IssueFields
@@ -233,13 +230,13 @@ func issueFieldUnset(v string) bool {
 	return v == "" || strings.EqualFold(v, IssueAttrDefault)
 }
 
-// issueFollowLines keeps i's fields and the lines of its description in step
-// (spec 135 section 14.4, rules 2 and 3), after a create or an update was
-// applied to i; was is the description before it, "" on a create.
-//   - A field of the request that is unset clears its line (until P2-08b).
+// issueFollowLines makes i's fields follow the lines of its description (spec
+// 135 section 14.4, rules 1 and 2), after a create or an update was applied to
+// i; was is the description before it, "" on a create. The description is
+// never written.
+//   - A field of the request wins over its line.
 //   - A field not in the request takes its line's new value, but a placeholder
-//     never replaces a value. An unset one counts as the value its old line
-//     had, as the read shows it and P2-08 will store it (until P2-08b).
+//     never replaces a value. A line that is unchanged or gone changes nothing.
 func issueFollowLines(sent store.IssueFieldsPatch, was string, i *store.Issue) {
 	old, now := issueLineValues(was), issueLineValues(i.Description)
 	for n, l := range issueFieldLines {
@@ -249,42 +246,14 @@ func issueFollowLines(sent store.IssueFieldsPatch, was string, i *store.Issue) {
 		}
 		if sent.Values()[n] != nil {
 			if issueFieldUnset(*f) {
-				*f, i.Description = IssueAttrDefault, issueLineClear(i.Description, l.name, l.line)
+				*f = IssueAttrDefault
 			}
 			continue
 		}
-		if now[n] == old[n] {
-			continue
-		}
-		if issueFieldUnset(*f) {
-			*f = old[n]
-		}
-		if now[n] != "" && (none(*f) || !none(now[n])) {
+		if now[n] != old[n] && now[n] != "" && (none(*f) || !none(now[n])) {
 			*f = now[n]
 		}
 	}
-}
-
-// issueLineClear writes IssueAttrDefault as the value of every line of a
-// field that has one: each attribute line, or the item in each Definition of
-// Done block. The rest of desc stays as it is.
-func issueLineClear(desc, name, line string) string {
-	if strings.HasPrefix(name, "attr_") {
-		return issueAttrLineRe(line).ReplaceAllStringFunc(desc, func(m string) string {
-			v := issueAttrLineRe(line).FindStringSubmatch(m)[1]
-			return strings.TrimSuffix(m, v) + IssueAttrDefault + v[len(strings.TrimRight(v, " \t\r")):]
-		})
-	}
-	rows := strings.Split(desc, "\n")
-	for _, items := range dodBlockItems(rows) {
-		for _, n := range items {
-			m := dodItemRx.FindStringSubmatchIndex(rows[n])
-			if m[4] < m[5] && strings.EqualFold(strings.TrimSpace(rows[n][m[2]:m[3]]), line) {
-				rows[n] = rows[n][:m[4]] + IssueAttrDefault + rows[n][m[5]:]
-			}
-		}
-	}
-	return strings.Join(rows, "\n")
 }
 
 // issueAttrsOf is an issue's attrs as a read shows them: each of lines with

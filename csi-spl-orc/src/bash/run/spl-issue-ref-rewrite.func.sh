@@ -161,7 +161,7 @@ _spl_issue_ref_rewrite_flag() {
 
 # _spl_issue_ref_rewrite_set_fields <number> <rows.jsonl> -> flag and value of
 # each set field of the issue, NUL-terminated. An unset one (blank or `to be
-# defined`) is left out: sent, it would clear its line (14.4 rule 3).
+# defined`) is left out: there is no key in it to rewrite.
 _spl_issue_ref_rewrite_set_fields() {
   local fields; mapfile -t fields < <(spl_issue_ref_fields)
   python3 - "$1" "$2" "${fields[@]}" <<'EOF_PY'

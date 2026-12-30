@@ -15,7 +15,7 @@
 # @param DESK_AGENT (required) - the agent (the pane's id)
 # @param ISSUE_REF (required) - the issue key, e.g. SPL-12
 # @param ISSUE_TITLE ISSUE_DESCRIPTION ISSUE_DESCRIPTION_FILE ISSUE_STATUS ISSUE_PRIORITY ISSUE_LEVEL ISSUE_ASSIGNEE ISSUE_LABELS ISSUE_DEADLINE ISSUE_EPIC ISSUE_KIND (optional) - as for do_spl_issue_create (ISSUE_EPIC moves it to another epic)
-# @param ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE ISSUE_ANCHOR ISSUE_TYPE_PRIO (optional) - as for do_spl_issue_create, each to its own field; empty clears the field and its line in the description
+# @param ISSUE_CONTEXT ISSUE_SCOPE ISSUE_ACCEPTANCE ISSUE_ANCHOR ISSUE_TYPE_PRIO (optional) - as for do_spl_issue_create, each to its own field; empty clears the field, its line in the description stays
 # @param ISSUE_QAS_ASKED_BY (optional) - needed with ISSUE_STATUS=qas: the human (HUM-n) or the msg id that asked for the review
 # @param DESK_BOX (optional) - default box-desk
 # @param DRY_RUN (optional) - 1 (default) or 0

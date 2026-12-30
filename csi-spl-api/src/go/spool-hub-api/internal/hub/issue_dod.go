@@ -104,9 +104,9 @@ func dodMissing(ev map[string]string) []string {
 	return out
 }
 
-// dodState is i's six dod_* values as a read shows them (an unset field reads
-// as its line, until P2-08b), keyed as dodBlock keys them, and whether i is
-// gated: a value is set, or the description has the block.
+// dodState is i's six dod_* values as a read shows them, keyed as dodBlock
+// keys them, and whether i is gated: a value is set, or the description has
+// the block. The block only gates: its lines are no evidence.
 func dodState(i store.Issue) (ev map[string]string, gated bool) {
 	_, gated = dodBlock(i.Description)
 	fs := issueFieldsOf(i)

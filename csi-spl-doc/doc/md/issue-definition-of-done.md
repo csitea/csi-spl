@@ -18,7 +18,7 @@ The description may hold them too, as a block of `<name>: <value>` lines
 (owner msg 835e06b1); our scripts write the fields only and leave the block as
 it is. The hub copies a new or changed line into its field; a
 placeholder never replaces a value, and a removed line leaves its field as it
-is. A field nobody has filled reads as its line.
+is. A field nobody has filled reads `to be defined`, whatever its line says.
 
 ```
 Definition of Done:

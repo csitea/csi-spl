@@ -445,8 +445,8 @@ type IssuePatch struct {
 	// stamps priority_set_at (rdb 0273, spec 150 3.4 item 4, SPL-5223).
 	PriorityOwn bool
 	Fields      IssueFieldsPatch // rdb 0434
-	// Follow, when set, runs last, with the row as it was: the hub's rules 2
-	// and 3 of spec 135 section 14.4 (hub issueFollowLines). UpdateIssue runs
+	// Follow, when set, runs last, with the row as it was: the hub's rules 1
+	// and 2 of spec 135 section 14.4 (hub issueFollowLines). UpdateIssue runs
 	// it on the row it has locked, so two updates at once cannot mix.
 	Follow func(was Issue, i *Issue)
 	// Gate, when set, judges the row an update leaves, after Follow and on the

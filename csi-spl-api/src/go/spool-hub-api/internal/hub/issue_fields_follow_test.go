@@ -2,6 +2,7 @@ package hub_test
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,11 +12,11 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
-// SPL-9355 row P2-03c (spec 135 section 14.4, rules 2 and 3): the 11 fields
-// and the lines of description stay in step, on memory and, with
-// SPOOL_TEST_PG_DSN, on Postgres. RED CONTROLS, each in issueFollowLines: no
-// line is taken; an unset field does not take its old line; a placeholder
-// replaces a value; a cleared field leaves its line. For the two at once: the
+// SPL-9355 row P2-03c and P2-08b (spec 135 section 14.4, rule 2): a field
+// follows its line in description, and nothing writes the line, on memory and,
+// with SPOOL_TEST_PG_DSN, on Postgres. RED CONTROLS, each in issueFollowLines: no
+// line is taken; an unset field takes its removed line; a placeholder
+// replaces a value; a cleared field clears its line. For the two at once: the
 // function runs on a read made before UpdateIssue instead of the locked row.
 
 // linesOf is a description with all 11 lines.
@@ -41,9 +42,19 @@ func oldIssue(t *testing.T, e *env, tid, desc string) string {
 	return i.Key()
 }
 
+// linedIssue creates an issue as a door does: its fields follow its lines.
+func linedIssue(t *testing.T, e *env, tid, desc string) string {
+	t.Helper()
+	st, out := call(t, e, tid, http.MethodPost, "/v1/issues", "HUM-1", obj{"title": "lines", "description": desc})
+	if st != http.StatusCreated {
+		t.Fatalf("create: %d %v", st, out)
+	}
+	return issueOf(t, out)["key"].(string)
+}
+
 func TestIssueFieldsFollowLines(t *testing.T) {
 	const gone = "no lines\n\nDefinition of Done:\n"
-	old, pend := fieldSet("l-", "Bug"), fieldSet("", "Task, prio 2")
+	old, pend, unset := fieldSet("l-", "Bug"), fieldSet("", "Task, prio 2"), unsetFields()
 	for k := range pend {
 		if k != "attr_type" {
 			pend[k] = "pending"
@@ -73,26 +84,29 @@ func TestIssueFieldsFollowLines(t *testing.T) {
 		step("lines unchanged", "update", "SPL-1", obj{"title": "y", "description": linesOf(pend) + "more"}, now, linesOf(pend)+"more")
 		step("lines removed", "update", "SPL-1", obj{"description": gone}, now, gone)
 
-		step("removed, the fields unset", "update", oldIssue(t, e, tid, linesOf(old)), obj{"description": gone}, old, gone)
-		step("placeholders, the fields unset", "update", oldIssue(t, e, tid, linesOf(old)), obj{"description": linesOf(pend)}, old, linesOf(pend))
+		step("removed, the fields unset", "update", oldIssue(t, e, tid, linesOf(old)), obj{"description": gone}, unset, gone)
+		filled := maps.Clone(pend)
+		filled["attr_type"] = store.IssueFieldUnset
+		step("placeholders, the fields unset", "update", oldIssue(t, e, tid, linesOf(old)), obj{"description": linesOf(pend)}, filled, linesOf(pend))
 
-		blank, unset := obj{}, fieldSet("", store.IssueFieldUnset)
+		blank := obj{}
 		for k := range old {
-			blank[k], unset[k] = "", store.IssueFieldUnset
+			blank[k] = ""
 		}
-		ref := oldIssue(t, e, tid, linesOf(old))
-		step("every field cleared", "update", ref, blank, unset, linesOf(unset))
+		ref := linedIssue(t, e, tid, linesOf(old))
+		step("every field cleared", "update", ref, blank, unset, linesOf(old))
+		step("cleared, the lines unchanged", "update", ref, obj{"description": linesOf(old) + "more"}, unset, linesOf(old)+"more")
 		step("cleared, then lines removed", "update", ref, obj{"description": gone}, unset, gone)
 		one := fieldSet("l-", "Bug")
 		one["dod_review"] = store.IssueFieldUnset
-		ref = oldIssue(t, e, tid, linesOf(old))
+		ref = linedIssue(t, e, tid, linesOf(old))
 		if _, tok := do("update", ref, obj{"dod_review": ""}); tok != "" {
 			t.Fatal(tok)
 		}
 		out, _ := do("get", ref, nil)
 		wantFields(t, "dod_review cleared, the rest as it was", issueOf(t, out), one)
 		blank["title"], blank["description"] = "z", linesOf(old)
-		step("create, fields blank over lines", "create", "", blank, unset, linesOf(unset))
+		step("create, fields blank over lines", "create", "", blank, unset, linesOf(old))
 	})
 }
 
@@ -101,7 +115,7 @@ func TestIssueFieldsFollowTwoAtOnce(t *testing.T) {
 	tid, _ := e.tenant()
 	was := fieldSet("l-", "Bug")
 	for range 15 {
-		ref := oldIssue(t, e, tid, linesOf(was))
+		ref := linedIssue(t, e, tid, linesOf(was))
 		var wg sync.WaitGroup
 		for _, body := range []obj{{"dod_review": ""}, {"attr_context": ""}, {"attr_scope": "by field"}, {"dod_go": ""}} {
 			wg.Add(1)

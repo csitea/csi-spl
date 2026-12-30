@@ -23,10 +23,10 @@ func issueText(i store.Issue) []string {
 // issueTextShown is the same text for a person: the description, then a
 // `Name: value` line for each set field whose line there says something else.
 func issueTextShown(i store.Issue) string {
-	said, add := issueFieldsOf(store.Issue{Description: i.Description}), ""
-	for _, l := range issueFieldLines {
+	said, add := issueLineValues(i.Description), ""
+	for n, l := range issueFieldLines {
 		v := strings.TrimSpace(*l.of(&i.IssueFields))
-		if v != "" && v != IssueAttrDefault && v != *l.of(&said) {
+		if v != "" && v != IssueAttrDefault && v != said[n] {
 			add += "\n" + l.line + ": " + v
 		}
 	}

@@ -93,10 +93,10 @@ five required attributes and the six Definition of Done items, each a string.
 - Every single-issue answer, for a browser or an agent, and every live frame
   carries all 11. A list row carries neither them nor `attrs`, in the browser
   or for an agent.
-- A field nobody gave reads `to be defined`. Until the old issues are filled
-  (spec 135, row P2-08b) such a field reads as its line in `description`, when
-  that line has a value: `Context / Why: ...`, or `- AC verified: ...` in the
-  `Definition of Done:` block.
+- A field nobody gave reads `to be defined`, also when `description` has a line
+  for it (`Context / Why: ...`, or `- AC verified: ...` in the
+  `Definition of Done:` block): a line fills its field only when it is written
+  or changed (§3).
 - `attr_type` is `Feature`, `Bug`, `Chore` or `to be defined`. A
   `Type & Priority` line counts only when its first word is one of the three,
   in that spelling.
@@ -195,8 +195,8 @@ description line only).
 Any subset of `title, description, status, priority, level, assignee, reviewer, labels,
 deadline, parent, epic, kind, discussions` and the 11 fields of §2.0.1; unknown
 fields are refused (`bad_json`). A field in the request wins over its line in
-`description`, which stays as it is; a blank one is stored as `to be defined`,
-and so is the value of its line. A field not in the request follows its line:
+`description`, which stays as it is; a blank one is stored as `to be defined`.
+A field not in the request follows its line:
 it takes a new or changed value, keeps its own when the line goes, and never
 takes a placeholder (`to be defined`, `pending`) over a value (spec 135 section
 14.4). An `attr_type` outside its four values, or a field over 20000

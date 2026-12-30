@@ -23,7 +23,9 @@
 #   N2 a resend of the same msg id writes one line.
 # The follow-ups of that review (SPL-7857), one RED each:
 #   F-N3 a card number, an IBAN (spaced or not), a phone with an area code in
-#      brackets and a hex run of 17 or more trip the scan, no fragment is left;
+#      brackets and a hex run of 17 or more trip the scan, no fragment is left
+#      (and, from its own review: 00, tel: and / phones, 6-10 and 6-6-4 cards,
+#      any run of blanks; a patch-id that opens like an IBAN stays clean);
 #   F-N1 a task id naming ci or a channel, and a brief with a Channel: line,
 #      get no line;
 #   F-N4 a * in the body never lists the files of the current directory;
@@ -108,6 +110,29 @@ for s in "$card" "$c4 $c1 $c1 $c1" "$c4-$c1-$c1-$c1" "$c4$c1 $c1$c1" "$c4$c1$c1 
   "$(tr -d ' ' <<<"${ib_de,,}")" "$ib_no" "$ib_kz" "${ib_kz// /}" "+1 (415) 555-1212" "+1 415 555 1212" "+1-(415)-555-1212" \
   "+358 (0)40 111 4567" "(415) 555-1212" "415 555 1212" "$hex39" "${hex39:0:32}" "${hex39:0:17}" "${hex39^^}"; do
   spl_lane_instr_clean "GO 02cb4db53b1f: $s"; eq "RED F-N3: ${s//$'\n'/\\n}: scan trips" 1 "$?"
+done
+# the R7 FAIL of 486fd2cbcc (W1 to W3): the shapes it let through, each one RED
+# there; the whole number is in the first line, where a piece would be written
+c6="$c4""11" c10="$c1$c1""11"
+for s in "00358 40 1234567" "0044 20 7946 0958" "00 358 40 1234567" "tel:0401234567" "tel:040 1234567" "tel.0401234567" \
+  "040 / 123 4567" "040/123456" "+49 211/123456" "+358 40 / 123 4567"; do
+  spl_lane_instr_clean "GO $s"; eq "RED W1 (r1): the phone $s: scan trips" 1 "$?"
+done
+for s in "$c6 $c10" "$c6 111111 $c1" "$c4 111111 111111" "$c4    $c1    $c1    $c1" "$c4 $c1"$'\r\n'"  $c1 $c1" "$c4"$'\t\t \t\t'"$c1 $c1 $c1"; do
+  printf -v q '%q' "$s"
+  spl_lane_instr_clean "GO $s"; eq "RED W2 (r1): the card $q: scan trips" 1 "$?"
+done
+pid16="fc0648f82aad""8805"
+for s in "$pid16" "${pid16:0:15}" "ab12c12345""67890f"; do
+  spl_lane_instr_clean "ACCEPTED 02cb4db53b1f, patch-id $s"; eq "RED W3 (r1): the patch-id $s opens like an IBAN: clean" 0 "$?"
+done
+ib_be="BE""68 5390 0754 7034"
+for s in "$ib_be" "${ib_be// /}" "$(tr -d ' ' <<<"${ib_be,,}")" "${pid16^^}"; do
+  spl_lane_instr_clean "GO $s"; eq "W3: $s, an IBAN of 16 characters (or its upper-case shape), still trips" 1 "$?"
+done
+for s in "GO 2026-12-30 04:05:06 PASS 50/50" "GO 01/02/2026 PASS" "GO 01/02/26 12:30 50/50" "HOLD until 00:05:12, 10.0.0.1 and 192.168.01.12" \
+  "GO +256 -106 50/50" "GO 157/157 2026-12-30" "GO runs 49101490528 49101490529" "GO  02cb4db53b1f    50/50   PASS"; do
+  spl_lane_instr_clean "$s"; eq "a time, a date, an IP, a diff or a run id stays clean: $s" 0 "$?"
 done
 for s in "GO 02cb4db53b1f: R7 PASS 50/50, 112/112, run 49101490528" "SEND-BACK de12cd34ef56 PASS SPL-7857 W1 N3" \
   "GO 02cb4db53b1f (msg 5749eb85-1234-4306-8643-496150152273)" "ACCEPTED 2026-12-29T21:40:20Z PR12 PASS, +256 -106" \

@@ -234,8 +234,8 @@ spl_lane_instr_line() {
 # a keyword = value, an Authorization header (Basic or Bearer), a user:pass@
 # URL, an e-mail address, a card, IBAN or phone number
 # (spl_lane_instr_number), a long mixed-case token, a hex run of 17 or more (a
-# full sha trips it too: send a sha12; a 16-hex patch-id does not, and the
-# line's allowlist drops it).
+# full sha trips it too: send a sha12; a 16-hex patch-id does not, unless 13
+# digits or more stand in a row in it, and the line's allowlist drops it).
 spl_lane_instr_secret() {
   local l="$1" t nc=0
   [[ "$l" =~ -----BEGIN|PRIVATE\ KEY|private_key ]] && return 0
@@ -255,12 +255,18 @@ spl_lane_instr_secret() {
 
 # spl_lane_instr_number TEXT: 0 when TEXT holds a card, IBAN or phone shape.
 # By shape, no checksum: a mistyped number is personal data too. Read as one
-# line, so a number broken over two lines trips; uuids are taken out first.
+# line with every run of blanks and line breaks as one blank, so a number
+# broken over two lines trips; uuids are taken out first. The shapes it does
+# not know: csi-spl-doc/doc/md/lane-issue-and-docs.md, step 6.3.
 spl_lane_instr_number() {
-  local l t s='[^0-9A-Za-z]{0,3}' p='([ .-]{0,3}[(]|[)][ .-]{0,3}| {1,3}|[.-])?'
-  l="$(tr '\r\n\t' '   ' <<<"$1" | sed -E 's/\b[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b/uuid/g')"
-  # a card: 13 digits or more in a row, or groups of 4-4-4-n, 4-6-4, 4-6-5
-  grep -qE "[0-9]{13,}|(^|[^0-9])[0-9]{4}${s}[0-9]{4}${s}[0-9]{4}${s}[0-9]|(^|[^0-9])[0-9]{4}${s}[0-9]{6}${s}[0-9]{4,5}([^0-9]|\$)" <<<"$l" && return 0
+  local l t s='[^0-9A-Za-z]{0,3}' b='[ ./-]{0,3}[(]|[)][ ./-]{0,3}| ?/ ?| [.-] |[.-] ?| '
+  l="$(tr -s '[:space:]' ' ' <<<"$1" | sed -E 's/\b[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b/uuid/g')"
+  # a card: 13 digits or more in a row, or groups of 4-4-4-n, 4-6-4, 4-6-5,
+  # 4-6-6 (10-6), 6-6-n and 6-n (6-10)
+  grep -qE "[0-9]{13,}|(^|[^0-9])([0-9]{4}${s}[0-9]{4}${s}[0-9]{4}${s}[0-9]|[0-9]{4}${s}[0-9]{6}${s}[0-9]{4,6}([^0-9]|\$)|[0-9]{6}${s}[0-9]{6}${s}[0-9]|[0-9]{6}${s}[0-9]{7})" <<<"$l" && return 0
+  # a patch-id (15 or 16 lower-case hex) that opens like an IBAN is none: the
+  # only IBAN of that length in hex letters is BE and 14 digits, a hit above
+  l="$(sed -E 's/\b[a-f]{2}[0-9]{2}[0-9a-f]{11,12}\b/hex/g' <<<"$l")"
   # an IBAN: 2 letters, 2 digits, then a bank code of up to 6 letters and 10
   # digits or more; or 11..30 letters and digits in a row; or groups of 4 with
   # 8 digits or more
@@ -268,8 +274,11 @@ spl_lane_instr_number() {
   while IFS= read -r t; do
     t="${t//[!0-9]/}"; (( ${#t} >= 10 )) && return 0
   done < <(grep -oE '\b[A-Za-z]{2}[0-9]{2}([ .-]{1,3}[0-9A-Za-z]{4}){3,7}' <<<"$l")
-  # a phone: + then 8..15 digits; a local one: 0, then 7..12 digits; 3-3-4
-  grep -qE "(^|[^0-9A-Za-z])\+[0-9](${p}[0-9]){7}|(^|[^0-9A-Za-z.:/-])0[1-9](${p}[0-9]){6,11}([^0-9A-Za-z]|\$)" <<<"$l" && return 0
+  # a phone: + then 8..15 digits; a local one: 0, then 7..12 digits; 00, then
+  # 8 digits or more; 3-3-4. A : . / or - before the 0 counts only when no
+  # digit is before it (tel:040, not 21:04), and a date with / is no phone
+  l="$(sed -E 's#\b[0-3]?[0-9]/[0-3]?[0-9]/(20)?2[0-9]\b#date#g' <<<"$l")"
+  grep -qE "(^|[^0-9A-Za-z])\+[0-9]((${b})?[0-9]){7}|(^|[^0-9A-Za-z.:/-]|(^|[^0-9])[.:/-])(0[1-9]((${b}| -)?[0-9]){6,11}|00(${b}| -)?[1-9]((${b}| -)?[0-9]){7,12})([^0-9A-Za-z]|\$)" <<<"$l" && return 0
   grep -qE '(^|[^0-9A-Za-z/.-])[(]?[0-9]{3}[)]?[ .-]{1,3}[0-9]{3}[ .-]{1,3}[0-9]{4}([^0-9]|$)' <<<"$l"
 }
 

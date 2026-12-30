@@ -1841,8 +1841,11 @@ spl_spawn_place_hold_class() {  # WHY
 # brief's `Issue:` key) and the thing (the brief's first "# " heading, without
 # "Lane brief: ", at most 160 characters), the seat's vendor (the placement's),
 # and the author lane when a line-start `Author:` names one. A brief this box
-# cannot read gives "brief not on this box", never an empty field.
-spl_spawn_place_seat_what() {  # PLACEMENT
+# cannot read gives "brief not on this box", never an empty field. With POST (the
+# text goes to #alerts, which readers from outside see) a private job
+# (spl_spawn_place_brief_private) is its issue key, "a private job" and the
+# vendor: no heading, no author (SPL-10206).
+spl_spawn_place_seat_what() {  # PLACEMENT [POST]
   local brief key head author="" out
   [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   spl_spawn_place_brief_r "${1#*:}"; brief="$REPLY"
@@ -1850,6 +1853,10 @@ spl_spawn_place_seat_what() {  # PLACEMENT
     out="reviews: brief not on this box"
   else
     key="$(grep -m1 -E '^Issue:' "$brief" | grep -oE '\b[A-Z][A-Z0-9]*-[0-9]+\b' | sed -n 1p)"
+    if [[ -n "${2:-}" ]] && spl_spawn_place_brief_private "$brief"; then
+      printf 'reviews: %s, a private job; seat: %s' "${key:-no Issue: line}" "${1%%:*}"
+      return 0
+    fi
     head="$(grep -m1 '^# ' "$brief" | sed -E 's/^# +//; s/^Lane brief: *//')"
     (( ${#head} <= 160 )) || head="${head:0:157}..."
     out="reviews: ${key:-no Issue: line}${head:+ \"$head\"}"
@@ -1858,6 +1865,32 @@ spl_spawn_place_seat_what() {  # PLACEMENT
   out+="; seat: ${1%%:*}"
   [[ -z "$author" ]] || out+="; author: $author"
   printf '%s' "$out"
+}
+
+# 2a. 0 = the heading of BRIEF may not stand in a post of t1 (SPL-10206: on
+# 2026-12-30 an alert showed the title of another workspace's job). Public is
+# only a brief whose header lines say so: a Kind: line and none of them secret,
+# no data-rule marker, t1 the one workspace it names (its Channel: and
+# Workspace: lines, spl_brief_workspaces, and the word before and the bracket
+# after every id or key), only SPL- keys on its Issue: and Epic: lines.
+# Anything else, an unreadable brief too, is private.
+spl_spawn_place_brief_private() {  # BRIEF
+  local kinds ids named id='([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|SPL-[0-9]+)'
+  [[ -n "${1:-}" && -r "$1" ]] || return 0
+  declare -F spl_brief_workspaces >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-box-limits.func.sh"
+  kinds="$(grep -iE '^[-*_ ]*Kind[*_ ]*:' "$1")" || return 0
+  ! grep -qiE ':[*_` ]*secret' <<<"$kinds" || return 0
+  [[ -z "$(spl_spawn_place_data_rule "$1" "")" ]] || return 0
+  ! grep -iE '^[*]{0,2}(Channel|Workspace)[*]{0,2}:' "$1" | grep -vE ':[*` ]*t1([^A-Za-z0-9-]|$)' >/dev/null || return 0
+  ids="$(grep -E '^[*]{0,2}(Issue|Epic)[*]{0,2}:' "$1")"
+  ! grep -oE '\b[A-Z][A-Z0-9]*-[0-9]+\b' <<<"$ids" | grep -v '^SPL-' >/dev/null || return 0
+  named="$(
+    spl_brief_workspaces "$1"
+    ids="$(grep -E '^[*]{0,2}(Topic|Discussion|Ask-Topic|Issue|Epic)[*]{0,2}:' "$1")"
+    grep -oE "[a-z0-9-]+[[:space:]]+\`?$id" <<<"$ids" | sed -E 's/[[:space:]].*//'
+    grep -oE "$id\`?[[:space:]]+\((owner[[:space:]]+[A-Za-z0-9-]+,[[:space:]]+)?((prd|dev)[[:space:]]+)?[a-z0-9][a-z0-9-]*" <<<"$ids" | sed -E 's/.*[( ]//'
+  )"
+  [[ "$(sort -u <<<"$named")" != t1 ]]
 }
 
 # 2a. The alarm times (SPL-9930, spec 157 4.2a part 1), minutes, from cnf
@@ -1958,8 +1991,9 @@ spl_spawn_place_p1_alarm() {  # HOLDER MARKED_ROWS SEEN_FILE
     spl_spawn_place_alarm_min_r "$ALARM_CLS" p1_stuck_min
     [[ -n "$REPLY" ]] && (( min >= REPLY )) || continue
     ! spl_spawn_place_cordon_over "$why" || continue
-    what="$(spl_spawn_place_seat_what "$place")"; what="${what/#reviews: /row: }"
-    lines+=$'\n'"- ask ${id:0:8} (${place:-no placement}), $min min in line, cannot start: $why; $what"
+    what="$(spl_spawn_place_seat_what "$place")"
+    lines+=$'\n'"- ask ${id:0:8} (${place:-no placement}), $min min in line, cannot start: $why; ${what/#reviews: /row: }"
+    what="$(spl_spawn_place_seat_what "$place" post)"; what="${what/#reviews: /row: }"
     plines+=$'\n'"- ask ${id:0:8}, $min min in line, cannot start: $ALARM_CLS; $what"
     fired+=("$id")
   done < <(jq -r --rawfile seen "$3" "$(spl_spawn_place_prio_jq)"' ($seen | split("\n")) as $d
@@ -2002,7 +2036,8 @@ spl_spawn_place_seat_held_r() {  # ASK_ID LIM
 # alarm (spl_spawn_place_p1_alarm). A quota hold does only when another vendor
 # can take the review (spl_spawn_place_quota_other).
 # The post is ask id8, minutes, count, the hold's class and what the seat is
-# (spl_spawn_place_seat_what: issue key, brief heading, vendor, author; SPL-6219),
+# (spl_spawn_place_seat_what POST: issue key, brief heading, vendor, author;
+# SPL-6219; of a private job no heading and no author, SPL-10206),
 # never the slug or the hold line: a hold line can hold the slug, a brief path or a
 # box (spl_spawn_place_away_hold, _pin_hold), and every human of the tenant reads
 # #alerts.
@@ -2045,6 +2080,7 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
     [[ "$cls" != *" quota" ]] || spl_spawn_place_quota_other "$place" "$why" || continue
     what="$(spl_spawn_place_seat_what "$place")"
     lines+=$'\n'"- ask ${id:0:8} ($place), $min min in line, held $held min: $why; $what"
+    what="$(spl_spawn_place_seat_what "$place" post)"
     plines+=$'\n'"- ask ${id:0:8}, $min min in line, held $held min by: $cls; $what"
     fired+=("$id")
   done < <(spl_spawn_place_seats "$2" | jq -r --rawfile seen "$f" --argjson bar "${SPAWN_PLACE_BARRIER:-5}" "$(spl_spawn_place_held_jq)"'

@@ -728,7 +728,7 @@ seat_clear() {  # no other queued row in the way, no alarm or wait state
 heldfor() { printf '%s\t%s\t%s\n' "$1" "$(( $(date +%s) - $2 * 60 ))" "$(date +%s)" >>"$Q40/.place.seat-held"; }  # ASK MIN (SPL-10058)
 seat_q() {  # ASK SLUG MIN_IN_LINE [HEADING]: queue SLUG as enqueue does, MIN minutes ago, held since
   heldfor "$1" "$3"
-  printf '# Lane brief: %s\nClass: bug\n%s\n' "${4:-R7 reviewer, review only}" "$ES" >"$T/briefs/$2.md"
+  printf '# Lane brief: %s\nClass: bug\nKind: tests\nWorkspace: t1\n%s\n' "${4:-R7 reviewer, review only}" "$ES" >"$T/briefs/$2.md"
   put "$1" c-002@box-desk "dispatch-$2" "SPAWN REQUEST $2"
   on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="claude:$2" >/dev/null 2>&1
   jq --arg i "$1" --argjson t "$(( $(date +%s) - $3 * 60 ))" 'map(if .ask_id == $i then .q = $t else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"
@@ -833,6 +833,46 @@ rm -f "$T/briefs/k1-reviewer.md"
 tick40 WINDOWS=40 >/dev/null
 [[ "$(posts)" == 1 ]] && grep -qxF -e "- ask ${K1:0:8}, N min in line, held N min by: window ceiling; reviews: brief not on this box; seat: claude" <(seatlines) &&
   pass "40m. a brief not on this box: the line says so, never an empty field" || fail "40m. no brief: $(cat "$AS" 2>/dev/null)"
+# 40n. SPL-10206: #alerts is read from outside, so the title of a private job (a
+# secret one, one of another workspace) stays out of the post; the blocker to the
+# dispatch holder keeps it. RED on origin/master 8b4b4b6a3e: both titles posted.
+seat_clear
+seat_q "$K1" k1-reviewer 61 "R7 reviewer, the made-up walrus ledger"
+sed -i 's/^Kind: .*/Kind: SECRET/' "$T/briefs/k1-reviewer.md"; printf 'Issue: SPL-6215\nAuthor: c-982@box-b (claude)\n' >>"$T/briefs/k1-reviewer.md"
+seat_q "$K2" k2-reviewer 62 "R7 reviewer, the made-up ostrich contract"
+sed -i 's/^Workspace: .*/Channel: acme #orders/' "$T/briefs/k2-reviewer.md"; printf 'Issue: SPL-6216\n' >>"$T/briefs/k2-reviewer.md"
+seat_q "$K3" k3-reviewer 63 "R7 reviewer, an ordinary title"
+printf 'Issue: SPL-6217\n' >>"$T/briefs/k3-reviewer.md"
+tick40 WINDOWS=40 >/dev/null
+[[ "$(posts)" == 1 ]] && ! grep -qE 'walrus|ostrich|acme|c-982' "$AS" &&
+  grep -qxF -e "- ask ${K1:0:8}, N min in line, held N min by: window ceiling; reviews: SPL-6215, a private job; seat: claude" <(seatlines) &&
+  grep -qxF -e "- ask ${K2:0:8}, N min in line, held N min by: window ceiling; reviews: SPL-6216, a private job; seat: claude" <(seatlines) &&
+  pass "40n. a secret job and one of another workspace: the #alerts post has the issue key, 'a private job' and the vendor, no title" || fail "40n. post: $(cat "$AS" 2>/dev/null)"
+grep -qxF -e "- ask ${K3:0:8}, N min in line, held N min by: window ceiling; reviews: SPL-6217 \"R7 reviewer, an ordinary title\"; seat: claude" <(seatlines) &&
+  pass "40n. CONTROL an ordinary t1 job in the same post still shows its title" || fail "40n. control: $(cat "$AS" 2>/dev/null)"
+grep -q 'walrus' "$T/send.log" && grep -q 'ostrich' "$T/send.log" && pass "40n. the blocker to the dispatch holder keeps both titles" || fail "40n. blocker: $(sends)"
+# ... and which header lines make a brief private: "<private|shown>|<lines>"
+U=7c0de153-0000-4000-8000-000000003170
+while IFS='|' read -r want lines; do
+  printf '# Lane brief: x\n%b\n' "$lines" >"$T/priv.md"
+  got="$(on pc 'spl_spawn_place_brief_private "'"$T/priv.md"'" && echo private || echo shown' 2>&1 | tail -1)"
+  [[ "$got" == "$want" ]] && pass "40n. $want: $lines" || fail "40n. want $want, got $got: $lines"
+done <<EOF
+shown|Kind: tests\nTopic: $U (t1; context only)\nDiscussion: $U\nIssue: SPL-1\nEpic: SPL-2
+shown|Kind: tests\nTopic: $U (owner HUM-10, t1)\nIssue: new
+private|Topic: $U (t1; context only)\nIssue: SPL-1
+private|Kind: tests\nTopic: $U\nIssue: SPL-1
+private|KIND: Secret\nTopic: $U (t1; context only)
+private|Kind: tests\nData: secret\nTopic: $U (t1; context only)
+private|Kind: tests\nTopic: $U (acme; context only)
+private|Kind: tests\nTopic: $U (t1; context only)\nDiscussion: acme $U
+private|Kind: tests\nTopic: $U (t1; context only)\nWorkspace: Acme
+private|Kind: tests\nTopic: $U (t1; context only)\nIssue: ACME-7
+private|Kind: tests\nTopic: $U (t1; context only)\nEpic: acme SPL-7
+private|Kind: tests\nTopic: $U (t1; context only) and $U (acme; the order)
+EOF
+[[ "$(on pc 'spl_spawn_place_brief_private "'"$T/none.md"'" && echo private || echo shown' 2>&1 | tail -1)" == private ]] &&
+  pass "40n. private: a brief that cannot be read" || fail "40n. an unreadable brief is shown"
 seat_clear
 
 # 41. SPL-5686 (alerts panel task 5.5, owner poll 80d656c5): 19 review-seat
@@ -910,6 +950,12 @@ tick42 >/dev/null; out="$(tick42)"; tick42 >/dev/null
 [[ "$(sends | grep -c 'priority 1 row(s) cannot start')" == 1 && "$(grep -c 'priority 1 row(s) cannot start' "$AS")" == 1 ]] &&
   grep -q "ask ${K2:0:8} (claude:hand-box-a-k2-p1-fix), 1[0-9] min in line, cannot start: box cordoned: pinned to box-a: box box-a is CORDONED" "$T/send.log" &&
   pass "42b. a priority 1 row pinned to a cordoned box, no seat behind it: one alarm in 3 ticks, it names the row and the cordon" || fail "42b. $(sends) | $(cat "$AS" "$Q40/.place.wait" 2>/dev/null) | $out"
+# 42c. SPL-10206: the same alarm for a secret priority 1 row shows no title in #alerts
+seat_clear; seat_q "$K2" hand-box-a-k2-p1-fix 16 "the made-up walrus ledger"; prio42 "$K2" 1
+sed -i 's/^Kind: .*/Kind: secret/' "$T/briefs/hand-box-a-k2-p1-fix.md"
+tick42 >/dev/null; out="$(tick42)"
+grep -q "^- ask ${K2:0:8}, 1[0-9] min in line, cannot start: box cordoned; row: no Issue: line, a private job; seat: claude$" "$AS" && ! grep -q walrus "$AS" && grep -q walrus "$T/send.log" &&
+  pass "42c. a secret priority 1 row that cannot start: no title in the #alerts post, the blocker keeps it" || fail "42c. $(cat "$AS" 2>/dev/null) | $(sends) | $out"
 seat_clear
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

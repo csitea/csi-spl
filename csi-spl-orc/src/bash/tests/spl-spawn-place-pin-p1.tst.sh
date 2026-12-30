@@ -245,7 +245,7 @@ quiet() { [[ ! -s "$T/alarm" ]] && pass "10. $1: no alarm" || fail "10. $1: $(ca
 fires() {  # NAME BLOCKER_RX POST_RX
   [[ "$(said)" == 1 ]] && grep -qE "^blocker .*$2" "$T/alarm" && grep -qE "^post .*$3" "$T/alarm" && pass "10. $1" || fail "10. $1: $(cat "$T/alarm" 2>/dev/null) / $(cat "$T/out" "$T/err")"
 }
-for s in lane-p1 weekly-disk-p1 hand-x-lane-p1 s-reviewer; do printf '# Lane brief: review of a change\nIssue: SPL-1\n' >"$T/briefs/$s.md"; done
+for s in lane-p1 weekly-disk-p1 hand-x-lane-p1 s-reviewer; do printf '# Lane brief: review of a change\nKind: tests\nWorkspace: t1\nIssue: SPL-1\n' >"$T/briefs/$s.md"; done
 printf '# Lane brief: waits\nAfter: SPL-7\n' >"$T/briefs/after-p1.md"
 TP=7c0de153-0000-4000-8000-000000009930; printf '# Lane brief: paused\nTopic: %s\n' "$TP" >"$T/briefs/paused-p1.md"
 A1=aaaaaaaa-0000-4000-8000-000000000001 B1=bbbbbbbb-0000-4000-8000-000000000001 S2=cccccccc-0000-4000-8000-000000000002

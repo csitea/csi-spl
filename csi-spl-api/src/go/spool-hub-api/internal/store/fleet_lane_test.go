@@ -162,3 +162,34 @@ func TestFleetLaneLinksRequired(t *testing.T) {
 		})
 	}
 }
+
+// Spec 199 2.4 (SPL-7152, rdb 0450): a put stores the workspace the lane
+// works for; "" keeps it while the topic is the same, another topic writes
+// over it. RED CONTROL: without the keep rule "same topic" reads "".
+func TestFleetLaneWorkTenant(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 30, 21, 0, 0, 0, time.UTC)
+	for name, st := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			tid := newTenant(t, st)
+			for i, c := range []struct{ step, topic, put, want string }{
+				{"first put, none", "t-1", "", ""},
+				{"stamped later", "t-1", "ws-a", "ws-a"},
+				{"same topic, none", "t-1", "", "ws-a"},
+				{"same topic, another", "t-1", "ws-b", "ws-b"},
+				{"another topic, none", "t-2", "", ""},
+				{"another topic, stamped", "t-3", "ws-a", "ws-a"},
+			} {
+				at := t0.Add(time.Duration(i) * time.Minute)
+				got, err := st.PutFleetLane(ctx, tid, FleetLane{Fleet: "main", AgentID: "c-100", AgentBox: "box-a", Topic: c.topic,
+					IssueKey: "SPL-1", State: "live", WorkTenant: c.put}, "box-a", at)
+				if err != nil || got.WorkTenant != c.want {
+					t.Fatalf("%s: answered %q %v, want %q", c.step, got.WorkTenant, err, c.want)
+				}
+				if ls, err := st.ListFleetLanes(ctx, tid, "main", at); err != nil || len(ls) != 1 || ls[0].WorkTenant != c.want {
+					t.Fatalf("%s: listed %+v %v, want %q", c.step, ls, err, c.want)
+				}
+			}
+		})
+	}
+}

@@ -36,9 +36,10 @@ import (
 const lanePutTries = 3
 
 // putLane stores l with the state its topic's pause asks (lanePutState),
-// verified after the write (above).
+// verified after the write (above), and the workspace it works for.
 func (s *Server) putLane(ctx context.Context, tenant string, l store.FleetLane, box string, now time.Time) (store.FleetLane, error) {
 	sent := l.State
+	l.WorkTenant = s.laneWorkTenant(ctx, tenant, l.Topic)
 	l.State, _ = s.lanePutState(ctx, tenant, l)
 	for try := 1; ; try++ {
 		if s.lanePutRace != nil {
@@ -62,6 +63,21 @@ func (s *Server) putLane(ctx context.Context, tenant string, l store.FleetLane, 
 		}
 		l.State = st
 	}
+}
+
+// laneWorkTenant is the workspace a lane put in tenant on topic works for
+// (rdb 0450, spec 199 2.4), by the token stamp's lookup (topicWorkspace):
+// "" unless tenant is the operator workspace, for its own topic, for a topic
+// no workspace holds and for a failed lookup (PutFleetLane's keep rule).
+func (s *Server) laneWorkTenant(ctx context.Context, tenant, topic string) string {
+	op, err := s.operatorTenant(ctx)
+	if err != nil || op == "" || op != tenant || !uuidRe.MatchString(topic) {
+		return ""
+	}
+	if ws := s.topicWorkspace(ctx, op, topic); store.ValidWorkTenant(ws) {
+		return ws
+	}
+	return ""
 }
 
 // lanePutState is the state a put of l stores: paused for a live put whose

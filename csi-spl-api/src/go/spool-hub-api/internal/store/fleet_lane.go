@@ -29,7 +29,12 @@ type FleetLane struct {
 	IssueKey string // the lane's own issue (rdb 0221, spec 153 3.4), never "" (rdb 0264); LaneUnknown on an old row
 	// OriginIssue is the issue the lane came from, "" for none (rdb 0253, spec 153 3.12)
 	OriginIssue string
-	State       string // live | paused | done (paused: the hub's, rdb 0354)
+	// WorkTenant is the workspace the lane works for (rdb 0450, spec 199
+	// 2.4), "" (NULL) for the operator workspace's own work. Only the hub
+	// sets it (putLane). On a put, "" keeps the stored one while the topic
+	// is the same: a failed lookup reads "" too.
+	WorkTenant string
+	State      string // live | paused | done (paused: the hub's, rdb 0354)
 	// Phase is what an open lane does (rdb 0374, spec 206 R13): LanePhaseBuild,
 	// or it waits for its review, its GO or its land turn. On a put, "" keeps
 	// the stored phase (a new row: build).
@@ -210,6 +215,9 @@ func (s *Memory) PutFleetLane(_ context.Context, tenant string, l FleetLane, box
 		if r, ok := s.lanes[k]; ok && r.Phase != "" {
 			l.Phase = r.Phase
 		}
+	}
+	if r := s.lanes[k]; l.WorkTenant == "" && r.Topic == l.Topic {
+		l.WorkTenant = r.WorkTenant
 	}
 	l.Files = append([]string{}, l.Files...)
 	l.WriterBox, l.UpdatedAt, l.Age = box, now, 0

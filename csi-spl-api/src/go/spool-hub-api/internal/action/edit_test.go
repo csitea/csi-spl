@@ -31,6 +31,7 @@ type opHub struct {
 	url    string
 	mu     sync.Mutex
 	frames []wire.Frame
+	dials  int // the sockets it accepted
 }
 
 func newOpHub(t *testing.T, reply func(wire.Frame) wire.Frame) *opHub {
@@ -42,6 +43,9 @@ func newOpHub(t *testing.T, reply func(wire.Frame) wire.Frame) *opHub {
 			return
 		}
 		defer conn.CloseNow() //nolint:errcheck
+		h.mu.Lock()
+		h.dials++
+		h.mu.Unlock()
 		ctx := r.Context()
 		if wsjson.Write(ctx, conn, wire.Frame{Type: wire.TChallenge, Nonce: "nonce-nonce-nonce"}) != nil {
 			return
@@ -70,6 +74,13 @@ func newOpHub(t *testing.T, reply func(wire.Frame) wire.Frame) *opHub {
 	t.Cleanup(srv.Close)
 	h.url = srv.URL
 	return h
+}
+
+// dialed is the number of sockets it accepted so far.
+func (h *opHub) dialed() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dials
 }
 
 // of returns the recorded frames of type typ ("" = every frame).

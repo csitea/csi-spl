@@ -68,6 +68,11 @@ func TestLaneListAllPages(t *testing.T) {
 	if fs := h.of(wire.TLane); len(fs) != 2 {
 		t.Fatalf("%d list frames, want 2", len(fs))
 	}
+	// SPL-10070: a dial per page cost 6 connections for a read of every row,
+	// past the lane map's 7 s a try on a slow link.
+	if n := h.dialed(); n != 1 {
+		t.Fatalf("%d dials for 2 pages, want 1: every page of a list rides one session", n)
+	}
 
 	one := `{"ok":true}`
 	if out, err := Lane(ctx, opCfg(t, pageHub(t, map[string]string{"": one}).url), LaneArgs{Fleet: "csi"}); err != nil || string(out) != one {

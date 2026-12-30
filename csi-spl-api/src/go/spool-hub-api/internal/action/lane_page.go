@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // laneListPages caps the pages one list reads: 4000 x 256 KiB is ~1 GB.
@@ -19,7 +20,14 @@ const laneListPages = 4000
 // last page; a hub without paging answers every row with no next, as before.
 // The answer is the first page's head with every page's rows, in the store's
 // order (open first, newest first, then agent and box), and no next.
+// Every page rides one session (SPL-10070): a dial per page made a 6-page read
+// open 6 connections, past the lane map's 7 s a try on a slow link.
 func laneListAll(ctx context.Context, hc *hubclient.Client, fleet string, req map[string]any) (json.RawMessage, error) {
+	sess, err := hc.Dial(ctx, wire.RoleCLI)
+	if err != nil {
+		return nil, err
+	}
+	defer sess.Close()
 	var head map[string]json.RawMessage
 	rows := []laneListRow{}
 	for n := 0; n < laneListPages; n++ {
@@ -27,7 +35,7 @@ func laneListAll(ctx context.Context, hc *hubclient.Client, fleet string, req ma
 		if err != nil {
 			return nil, err
 		}
-		raw, err := hc.Lane(ctx, "list", fleet, body)
+		raw, err := sess.Lane(ctx, "list", fleet, body)
 		if err != nil {
 			return nil, err
 		}

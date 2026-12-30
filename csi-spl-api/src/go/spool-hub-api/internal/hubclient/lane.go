@@ -19,8 +19,14 @@ func (c *Client) Lane(ctx context.Context, op, fleet string, row json.RawMessage
 		return nil, err
 	}
 	defer sess.Close()
+	return sess.Lane(ctx, op, fleet, row)
+}
+
+// Lane is Client.Lane over this session: a caller with several lane frames (a
+// list read page by page) pays for one connection, not one a frame (SPL-10070).
+func (s *Session) Lane(ctx context.Context, op, fleet string, row json.RawMessage) (json.RawMessage, error) {
 	id := uid.New()
-	f, err := sess.request(ctx, wire.Frame{Type: wire.TLane, MsgID: id, LaneOp: op, Fleet: fleet, Lane: row}, wire.TLane,
+	f, err := s.request(ctx, wire.Frame{Type: wire.TLane, MsgID: id, LaneOp: op, Fleet: fleet, Lane: row}, wire.TLane,
 		func(f wire.Frame) bool { return f.MsgID == id || (f.Type == wire.TError && f.MsgID == "") })
 	if err != nil {
 		return nil, err

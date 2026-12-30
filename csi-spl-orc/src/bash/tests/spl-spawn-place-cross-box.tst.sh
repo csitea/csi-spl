@@ -131,6 +131,15 @@
 #      a row apart whose acked_by is null, "" or set and whose placement is null,
 #      "" or holds spaces (RED on 709cdf1344: with acked_by "" the placement was
 #      read as the holder, so a queued row never started)
+#  20. SPL-10080: the orch holder's box over its high mark, box-b, whose own run is
+#      on, under its band. (a) a plain author row does not start on the holder's
+#      box, the wait line names both loads, box-b's own run starts it, once (RED
+#      on c9b464b3b6: started on box-a); (b) a ci, a land, a takeover and a
+#      LAND-brief row start there; (c) CONTROL box-b in its band, held by another
+#      rule or with no BOX line, no line for the holder's box, or that box under
+#      its high mark: it starts there; (d) box-b may not take the row (its brief's
+#      Box: line, a workspace box-b never runs, agy out there): it starts there;
+#      (e) box-b did not take it in 30 min: it starts there
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -924,6 +933,50 @@ for p in '""' null; do
   want19 "19f acked by this placer, placement $p, read as none: launched" "$(row19 acked '"c-001@box-a"' "$p")" "$(after '')" 0 ""
 done
 want19 '19f the row is not in the list: not launched' '' "$(after agy:vendor-row)" 10 "(closed, acked by -)"
+
+# 20. SPL-10080: the holder's box over its high mark, an own-run box under its band ---
+cat >"$T/bin/pick20" <<'STUB'
+#!/usr/bin/env bash
+echo "BOX box-a  ${A20:-load5 13.8  cpus 16  86%  full  band 70..80 (box)}"
+m=""; [[ " ${BOX_PICK_OWN_RUNS:-} " != *" box-b "* ]] || m="  OWN RUN takes its rows itself: not picked"
+echo "BOX box-b  ${B20:-load5 14.8  cpus 25  59%  under  band 70..85 (box)}$m  idle 60% mem 57 GB"
+[[ -n "$m" ]] && echo "pick=box-a reason=box-a has the most free CPU" || echo "pick=box-b reason=box-b has the most free CPU"
+STUB
+chmod +x "$T/bin/pick20"
+E20=("${E18[@]}" SPAWN_PLACE_PICK_CMD="$T/bin/pick20")
+one20() {  # SLUG [VENDOR] [CLASS] [HEADING]: one row queued on box-a, its brief on both boxes
+  cnf18 'box-b: {any_row: true}'; one18 "$1" "${2:-claude}"
+  jq --arg c "${3:-bug}" '.[0].class = $c' "$T/hub/main.json" >"$T/hub/new.json" && mv "$T/hub/new.json" "$T/hub/main.json"
+  [[ -z "${4:-}" ]] || sed -i "1s/.*/$4/" "$T/box-a/briefs/$1.md"
+}
+here20() { [[ "$(got18)" == "box-a "*" $2" ]] && pass "20$1" || fail "20$1: $out | $(got18)"; }
+one20 a-row; out="$(tick box-a "${E20[@]}" 2>&1)"
+[[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-a "own run: box box-a is at 86% of its cores, over its high mark 80%, while box-b is under its band (59% < 70%): its own run starts it there")" ]] &&
+  pass "20a the holder's box at 86 % (70..80), box-b at 59 % (70..85): no author lane on the holder's box, the wait line names both" || fail "20a: $out | $(got18)"
+out="$(tick box-b "${E20[@]}" 2>&1; tick box-a "${E20[@]}" 2>&1)"
+[[ "$(got18)" == "box-b box-b a-row" && "$(field "$G1" reason)" == "placed: a-281@box-b" ]] && pass "20a box-b's own run starts it, once" || fail "20a own: $out | $(got18)"
+for k20 in "ci-red-row|ci|" "some-fix-land-fe236be4|bug|" "some-fix-takeover-r1|bug|" "headed-row|bug|# Lane brief: LAND the fix"; do
+  IFS='|' read -r s20 c20 h20 <<<"$k20"
+  one20 "$s20" claude "$c20" "$h20"; out="$(tick box-a "${E20[@]}" 2>&1)"; here20 "b the $c20 row $s20 starts on the holder's box, as before" "$s20"
+done
+for b20 in "72%  in band  band 70..85 (box)" "59%  under  band 70..85 (box)  CORDONED (until 2026-01-15T13:00:00Z)" "59%  under  band 70..85 (box)  DEGRADED (3 beats)" \
+  "59%  under  band 70..85 (box)  lanes 9/9 (cap 9/box), AT LANE CAP: not picked" "no load sample"; do
+  one20 a-row; out="$(tick box-a "${E20[@]}" B20="$b20" 2>&1)"; here20 "c CONTROL box-b '$b20': it starts on the holder's box" a-row
+done
+for a20 in "79%  in band  band 70..80 (box)" "no load sample"; do
+  one20 a-row; out="$(tick box-a "${E20[@]}" A20="$a20" 2>&1)"; here20 "c CONTROL the holder's box '$a20': it starts there" a-row
+done
+one20 a-row claude bug "Box: box-a ONLY"; out="$(tick box-a "${E20[@]}" 2>&1)"; here20 "d its brief says Box: box-a ONLY: it starts there" a-row
+one20 a-row claude bug "Workspace: ws-one"; printf 'env: {box: {pick: {per_box: {box-b: {never_workspaces: [ws-one]}}}, intake: {per_box: {box-b: {any_row: true}}}}}\n' >"$T/cnf18.yaml"
+out="$(tick box-a "${E20[@]}" 2>&1)"; here20 "d box-b never runs its workspace: it starts on the holder's box" a-row
+sed 's/{"box":"box-b","live":true,"clis":\["claude","agy"\]}/{"box":"box-b","live":true,"clis":["claude"]}/' "$T/bin/load15" >"$T/bin/load20"; chmod +x "$T/bin/load20"
+one20 a-row agy; out="$(tick box-a "${E20[@]}" SPAWN_PLACE_LOAD_CMD="$T/bin/load20" 2>&1)"; here20 "d an agy row, no agy on box-b: it starts on the holder's box" a-row
+one20 a-row agy; out="$(tick box-a "${E20[@]}" 2>&1)"; [[ ! -s "$T/launch.log" ]] && pass "20d CONTROL an agy row, agy in on box-b: it waits for box-b" || fail "20d agy: $out | $(got18)"
+for m20 in 29 31; do
+  one20 a-row; printf '%s\t%s\n' "$G1" "$(( $(date +%s) - m20 * 60 ))" >"$T/box-a/spool/asks/.place.own"; out="$(tick box-a "${E20[@]}" 2>&1)"
+  if (( m20 > 30 )); then here20 "e box-b did not take it in 30 min: it starts on the holder's box" a-row
+  else [[ ! -s "$T/launch.log" ]] && pass "20e CONTROL after $m20 min it still waits, the clock is not set back" || fail "20e $m20: $out | $(got18)"; fi
+done
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

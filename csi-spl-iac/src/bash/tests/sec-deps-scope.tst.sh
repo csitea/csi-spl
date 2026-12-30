@@ -19,7 +19,9 @@
 #      the base is never github.event.before. Since SPL-6385 (A6) a push
 #      reaches wf 15 through 16_push-checks.yml (workflow_call), so the base is
 #      the last green run of the workflow named by input runs_of (16 on a
-#      push, wf 15 itself on a push_scope dispatch).
+#      push, wf 15 itself on a push_scope dispatch). Every gitleaks and trivy
+#      step also runs after a failed govulncheck / pnpm audit step (SPL-10072),
+#      not after a cancel or a failed scope step, and no step hides its red.
 # CONTROLS: the step as it was before this gate (diff from github.event.before)
 # reads deps=false on the same planted history, and a copy of wf 15 with its
 # scope env set back to github.event.before fails the wiring check.
@@ -168,14 +170,17 @@ check15() {  # <wf file> -> prints the first problem, nothing when it is right
   [[ "$s" == *status=success* && "$s" == *sec-deps-scope.sh* ]] || { echo "the scope step does not diff from the last green run"; return; }
   [[ "$s" == *'workflows/$RUNS_OF/runs'* && "$s" == *"inputs.runs_of || '15_sec-deps-secrets.yml'"* ]] || { echo "the base is not read from the runs_of run list"; return; }
   [[ "$(yq '.jobs."sec-scan".permissions.actions' "$f")" == read ]] || { echo "the job lacks actions: read"; return; }
+  [[ "$(yq '[.jobs."sec-scan" | .. | select(tag == "!!map" and has("continue-on-error"))] | length' "$f")" == 0 ]] || { echo "continue-on-error hides a red scan"; return; }
   local n i name ifc
+  local after_red="\${{ !cancelled() && steps.scope.outcome == 'success'"
   n=$(yq '.jobs."sec-scan".steps | length' "$f")
   for ((i = 0; i < n; i++)); do
     name=$(yq ".jobs.\"sec-scan\".steps[$i].name // \"\"" "$f")
     ifc=$(yq ".jobs.\"sec-scan\".steps[$i].if // \"\"" "$f")
     case "$name" in
-      *gitleaks*) [[ -z "$ifc" ]] || { echo "'$name' is gated ($ifc): gitleaks must always run"; return; } ;;
-      *govulncheck*|*"Go modules"*|"Set up Go"*|*pnpm*|"Set up Node"*|*trivy*)
+      *gitleaks*) [[ "$ifc" == "$after_red }}" ]] || { echo "'$name' must run on every event, also after a red audit ($ifc)"; return; } ;;
+      *trivy*) [[ "$ifc" == "$after_red && steps.scope.outputs.deps == 'true' }}" ]] || { echo "'$name' must run on the deps scope, also after a red audit ($ifc)"; return; } ;;
+      *govulncheck*|*"Go modules"*|"Set up Go"*|*pnpm*|"Set up Node"*)
         [[ "$ifc" == "steps.scope.outputs.deps == 'true'" ]] || { echo "'$name' is not gated on the scope ($ifc)"; return; } ;;
     esac
   done
@@ -187,6 +192,15 @@ yq '(.jobs."sec-scan".steps[] | select(.id == "scope") | .env.BASE) = "${{ githu
 yq '(.jobs."sec-scan".steps[] | select(.name == "gitleaks (full history)") | .if) = "steps.scope.outputs.deps == '"'true'"'"' "$W15" >"$T/c2.yml"
 [[ -n "$(check15 "$T/c2.yml")" ]] && pass "CONTROL: gitleaks gated on the deps scope is caught" \
   || fail "CONTROL: a gated gitleaks passed"
+yq 'del(.jobs."sec-scan".steps[] | select(.name == "Install gitleaks 8.30.1") | .if)' "$W15" >"$T/c4.yml"
+[[ "$(check15 "$T/c4.yml")" == "'Install gitleaks 8.30.1' must run"* ]] && pass "CONTROL: a gitleaks step skipped by a red audit is caught" \
+  || fail "CONTROL: a gitleaks step without !cancelled() passed"
+yq '(.jobs."sec-scan".steps[] | select(.name == "trivy (hub base image)") | .if) = "steps.scope.outputs.deps == '"'true'"'"' "$W15" >"$T/c5.yml"
+[[ "$(check15 "$T/c5.yml")" == "'trivy (hub base image)' must run"* ]] && pass "CONTROL: a trivy step skipped by a red audit is caught" \
+  || fail "CONTROL: a trivy step without !cancelled() passed"
+yq '(.jobs."sec-scan".steps[] | select(.name == "pnpm audit*") | .["continue-on-error"]) = true' "$W15" >"$T/c6.yml"
+[[ "$(check15 "$T/c6.yml")" == "continue-on-error"* ]] && pass "CONTROL: an audit with continue-on-error is caught" \
+  || fail "CONTROL: continue-on-error passed"
 yq '(.jobs."sec-scan".steps[] | select(.id == "scope") | .run) |= sub("\$RUNS_OF", "15_sec-deps-secrets.yml")' "$W15" >"$T/c3.yml"
 [[ -n "$(check15 "$T/c3.yml")" ]] && pass "CONTROL: a base fixed to wf 15's runs (not the caller's) is caught" \
   || fail "CONTROL: a fixed wf 15 base passed"

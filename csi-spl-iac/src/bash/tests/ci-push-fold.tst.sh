@@ -52,7 +52,7 @@ called_findings() {
   [[ "$(yq '.on.workflow_dispatch.inputs | has("push_scope")' "$f")" == true ]] || echo "dispatch: 15 lost push_scope"
   [[ "$(yq '.jobs."sec-scan".concurrency."cancel-in-progress"' "$f")" == true ]] || echo "concurrency: 15 no longer cancels a superseded scan"
   [[ "$(yq -r '.jobs."sec-scan".concurrency.group' "$f")" == 'sec-scan-${{ github.ref }}' ]] || echo "concurrency: 15's group changed"
-  [[ "$(yq '.jobs."sec-scan".steps[] | select(.name == "gitleaks (full history)") | has("if")' "$f")" == false ]] || echo "gitleaks: gated"
+  [[ "$(yq '.jobs."sec-scan".steps[] | select(.name == "gitleaks (full history)") | .if // ""' "$f")" == "\${{ !cancelled() && steps.scope.outcome == 'success' }}" ]] || echo "gitleaks: gated"
   f="$d/64_trufflehog.yml"
   [[ "$(yq '.jobs.trufflehog.concurrency."cancel-in-progress"' "$f")" == true ]] || echo "concurrency: 64 no longer cancels a superseded scan"
   [[ "$(yq -r '.jobs.trufflehog.concurrency.group' "$f")" == 'sec-trufflehog-${{ github.ref }}' ]] || echo "concurrency: 64's group changed"

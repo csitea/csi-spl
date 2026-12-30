@@ -58,7 +58,7 @@ const past = shallowRef<View[]>([])
 const state = ref<'loading' | 'ok' | 'error'>('loading')
 const bars = computed(() => costProjectBars([...past.value, props.current], props.currency))
 const partName = (part: string) => t('reporting.costs.project.part.' + part)
-const spoken = (b: Bar) => b.month + ': ' + b.segments.map((s) => partName(s.part) + ' ' + props.money(s.v)).join(', ')
+const spoken = (b: Bar) => b.month + ': ' + b.segments.map((s: Bar['segments'][number]) => partName(s.part) + ' ' + props.money(s.v)).join(', ')
 
 let seq = 0
 async function load() {

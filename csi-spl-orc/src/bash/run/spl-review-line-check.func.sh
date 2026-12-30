@@ -22,7 +22,10 @@
 # @description not a `*.inc.sh` helper, a `run-all-tests.sh` suite, `*.test.mjs`,
 # @description `*_test.go` by basename, `go test <pkg>`, `pnpm run <script>`,
 # @description a mocha `*.spec.js` by basename, `mocha <file or dir>` per
-# @description operand, also `npx mocha`; SPL-8961: csi-web's tests),
+# @description operand, also `npx mocha`; SPL-8961: csi-web's tests, a Python
+# @description unittest: `test_*.py` by basename or `python3 -m unittest <test_*>`,
+# @description one test in either form; its log command must RUN it, a cat or a
+# @description grep of the file does not count, SPL-10210),
 # @description and every action (`./run -a do_<x>`, `--actions do_<x>`) and
 # @description other `*.py` / `*.sh` script it names (SPL-6852; checked, but no
 # @description test: a ran: of actions alone still names no test; plain git, gh,
@@ -192,7 +195,7 @@ do_spl_review_line_check() {
     case $? in 0) ;; 1) e2e=3 ;; *) return 1 ;; esac
   else
     _spl_review_line_docs_only "$line" ||
-      { echo "MISSING ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run): '$ran'"; return 3; }
+      { echo "MISSING ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run, test_*.py, python3 -m unittest <test_*>): '$ran'"; return 3; }
   fi
   cmds="$(mktemp "${TMPDIR:-/tmp}/csi-spl-rlc.XXXXXX")" || return 1
   for path in "${paths[@]}"; do
@@ -603,7 +606,7 @@ _spl_review_line_syntax() {
   [[ -z "$out" ]] || echo "$out"
   if [[ -z "$(_spl_review_line_tests "$names")" ]] && ! _spl_review_line_ci_only "$1" "$ran"; then
     _spl_review_line_docs_only "$1" && return 0
-    echo "SYNTAX FAIL ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run)"; return 1
+    echo "SYNTAX FAIL ran: names no test (*.tst.sh, test-*.sh, *.test.mjs, *_test.go, go test, pnpm run, test_*.py, python3 -m unittest <test_*>)"; return 1
   fi
   out="$(_spl_review_line_e2e "$1")"
   case $? in
@@ -702,6 +705,23 @@ _spl_review_line_mocha_names() {
       } }'
 }
 
+# _spl_review_line_unittest_names <ran> - `pyunit <module>` per `test_*` module
+# a `-m unittest` call names (SPL-10210): of a dotted name the last `test_*`
+# part before its class (`tests.test_x.TestA.test_b` -> test_x). Flags and the
+# value of `-k`, `-s`, `-t` are no module; a word that names none ends the list.
+_spl_review_line_unittest_names() {
+  grep -oE -- '-m +unittest( +[^ ;|&)+,]+)*' <<<"$1" | awk '
+    { for (i = 3; i <= NF; i++) {
+        if ($i ~ /^(-k|-s|-t|--start-directory|--top-level-directory|--durations)$/) { i++; continue }
+        if ($i ~ /^-/ || $i == "discover") continue
+        gsub(/["\047]/, "", $i); sub(/[.:]+$/, "", $i); sub(/\.py$/, "", $i)
+        n = split($i, p, /[.\/]/); m = ""
+        for (j = 1; j <= n && p[j] !~ /^[A-Z]/; j++) if (p[j] ~ /^test_[A-Za-z0-9_]+$/) m = p[j]
+        if (m != "") { print "pyunit " m; seen = 1 } else if (seen) break
+      }
+      seen = 0 }'
+}
+
 # _spl_review_line_names <ran> - one `<kind> <name>` per name the ran: part
 # holds that the log must show as a command, deduplicated. Tests:
 # `file <basename>` (`*.tst.sh`, `*.test.mjs`, `*_test.go`, `test-*.sh`, a
@@ -711,7 +731,8 @@ _spl_review_line_mocha_names() {
 # _spl_review_line_e2e_bare: the log must run it as an operand of
 # run-e2e-tests.mjs, not only name its basename), `go <flags and pkgs>` (the
 # text after `go test`, matched by its -run pattern and packages, SPL-8944),
-# `pnpm <script>`. A name only inside a `( ... )` aside is no claim (SPL-8944:
+# `pnpm <script>`, `pyunit <module>` per Python unittest, named as `test_*.py`
+# or as a module (SPL-10210). A name only inside a `( ... )` aside is no claim (SPL-8944:
 # c-486 named hub-pg.tst.sh as the source of a GRANT, never as a run).
 # Commands checked
 # like a test but no test (SPL-6852: a docs-only line with an invented ran:
@@ -735,8 +756,10 @@ _spl_review_line_names() {
     grep -oE 'pnpm( +[^ ;|&]+)* +run +[A-Za-z0-9:_.-]+' <<<"$1" | awk '{print "pnpm " $NF}'
     grep -oE '(^|[^A-Za-z0-9_-])(-a|--actions)[ =]+do_[A-Za-z0-9_]+(,do_[A-Za-z0-9_]+)*' <<<"$1" |
       grep -oE 'do_[A-Za-z0-9_]+' | sed 's/^/cmd /'
-    grep -oE '[A-Za-z0-9._/-]+\.(py|sh)([^A-Za-z0-9_]|$)' <<<"$1" | sed -E 's/[^A-Za-z0-9_]$//; s#.*/##' |
-      grep -vE '(\.tst\.sh|\.inc\.sh)$|^(test-.*|run-all-tests)\.sh$' | sed 's/^/cmd /'
+    sed -E 's/\.(py|sh)\.( |$)/.\1 \2/g' <<<"$1" | grep -oE '[A-Za-z0-9._/-]+\.(py|sh)([^A-Za-z0-9_]|$)' |
+      sed -E 's#^(.*/)?(test_[A-Za-z0-9_]+)\.py[^A-Za-z0-9_.-]?$#pyunit \2#; t; s/[^A-Za-z0-9_]$//; s#.*/##; s/^/cmd /' |
+      grep -vE '(\.tst\.sh|\.inc\.sh)$|^cmd (test-.*|run-all-tests)\.sh$'
+    _spl_review_line_unittest_names "$1"
     _spl_review_line_mocha_names "$1"
   } | awk '!seen[$0]++'
 }
@@ -972,7 +995,8 @@ def no_log_reads(c):
     return " ; ".join(out)
 REVIEW_VAR = r"\bREVIEW_LINE=(?:\x27[^\x27]*\x27|\"(?:\\[\s\S]|[^\"\\])*\"|\S+)"
 REVIEW_TEXT = r"\breview:\s+\S+\s+[a-z]+\s+(?:PASS|FAIL)\s[^\n]*?\bran:(?:[^\n]*?\|\s*log:\s*[^\s\x27\"\\]+|[^\x27\"\n]*)"
-runs = [no_log_reads(re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c))) for c in cmds]
+cut = [re.sub(REVIEW_VAR, "\0", re.sub(REVIEW_TEXT, "\0", c)) for c in cmds]
+runs = [no_log_reads(c) for c in cut]
 GOVAL = {"run", "skip", "count", "p", "timeout", "tags", "bench", "benchtime", "cpu", "parallel", "o", "exec", "list",
          "shuffle", "coverprofile", "covermode", "coverpkg", "cpuprofile", "memprofile", "blockprofile", "mutexprofile",
          "trace", "outputdir", "fuzz", "fuzztime", "ldflags", "gcflags", "mod", "vet"}
@@ -1023,6 +1047,8 @@ def go_found(name):
                 return True
     return False
 def found(kind, name):
+    if kind == "pyunit":
+        return any(name in pyran(c) for c in cut)
     if kind == "mocha":
         return mocha_found(name)
     if kind == "e2eop":
@@ -1066,12 +1092,80 @@ def mocha_found(name):
                 if any(re.search(rx, w) for w in ws[i + 1:] if not w.startswith("-")):
                     return True
     return False
+def pymod(w):
+    # the test_* module an operand names: tests/test_x.py, tests.test_x.TestA.test_b
+    m = None
+    for p in re.split(r"[./]", re.sub(r"\.py$", "", w)):
+        if p[:1].isupper():
+            break
+        m = p if re.fullmatch(r"test_\w+", p) else m
+    return m
+def pyargs(ws):
+    # the test_* modules a python call with these arguments runs
+    i, mod = 0, None
+    while i < len(ws) and ws[i].startswith("-"):
+        if ws[i] == "-m":
+            mod, i = (ws[i + 1] if i + 1 < len(ws) else ""), i + 2
+            break
+        if ws[i] in ("-c", "-"):
+            return set()
+        i += 2 if ws[i] in ("-W", "-X") else 1
+    rest = ws[i:]
+    if mod is None:
+        return {pymod(w) for w in rest[:1] if w.endswith(".py")}
+    if mod == "pytest":
+        return {pymod(w.split("::")[0]) for p, w in zip([""] + rest, rest)
+                if re.search(r"\.py(::|$)", w) and w[0] != "-" and p not in ("--ignore", "--deselect", "-k")}
+    if mod != "unittest":
+        return set()
+    if rest[:1] == ["discover"]:
+        return {pymod(re.sub(r"^--pattern=", "", w)) for p, w in zip(rest, rest[1:]) if p in ("-p", "--pattern") or w.startswith("--pattern=")}
+    return {pymod(w) for p, w in zip([""] + rest, rest) if w[:1] != "-" and p not in ("-k", "--durations")}
+def pycall(ws):
+    # one simple command, its redirections cut; bash -c and $( ... ) are read too
+    redir = re.compile(r"[<>&|]*[<>][<>&|]*")
+    out, ws = set(), [w for p, w in zip([""] + ws, ws) if not redir.fullmatch(p) and not redir.fullmatch(w)]
+    for w in ws:
+        if "$(" in w:
+            out |= pyran(w.split("$(", 1)[1])
+    while ws and ws[0] in ("do", "then", "else", "if", "while", "until", "!", "{"):
+        ws = ws[1:]
+    ws = ws[head(ws):]
+    exe = os.path.basename(ws[0]) if ws else ""
+    if exe in SHELLS | {"su"}:
+        for f, w in zip(ws[1:], ws[2:]):
+            if re.fullmatch(r"-[a-z]*c", f):
+                return out | pyran(w)
+    elif re.fullmatch(r"python[0-9.]*", exe):
+        out |= pyargs(ws[1:])
+    elif exe in ("pytest", "py.test"):
+        out |= pyargs(["-m", "pytest"] + ws[1:])
+    elif re.fullmatch(r"test_\w+\.py", exe):
+        out.add(pymod(exe))
+    return out
+def pyran(c):
+    # the test_* modules this command line runs; a here-document is no command
+    c = re.sub(r"(?<!<)<<-?[ ]*[\x27\"]?(\w+)[\x27\"]?([^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\1(?=\n|$)", r"\2", c.replace("\\\n", " "))
+    try:
+        lx = shlex.shlex(c, posix=True, punctuation_chars=";&|()<>\n")
+        lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, ""
+        ws = list(lx)
+    except ValueError:
+        ws = re.sub(r"([;&|()<>\n]+)", r" \1 ", re.sub(r"[\x27\"]", "", c)).replace("\n", " ; ").split()
+    out, cmd = set(), []
+    for w in ws + [";"]:
+        if w and set(w) <= set(";&|()\n"):
+            out |= pycall(cmd)
+            cmd = []
+        else:
+            cmd.append(w)
+    return out
 label = {"go": "go test ", "pnpm": "pnpm run "}
 def goshow(n):
     run, pkgs, bare = goparse(gowords(n))
     return bare if bare is not None else " ".join((["-run", run] if run is not None else []) + pkgs)
 def show(k, n):
-    return label.get(k, "") + (os.path.basename(n) if k == "e2e" else goshow(n) if k == "go" else n)
+    return label.get(k, "") + (os.path.basename(n) if k == "e2e" else goshow(n) if k == "go" else n + ".py" if k == "pyunit" else n)
 miss = [show(k, n) for k, n in names if not found(k, n)]
 for m in miss:
     print("MISSING %s" % m)

@@ -897,6 +897,11 @@ func TestTopicLoopPromptReachesNoBrowser(t *testing.T) {
 	r.addLoop(t, loopBody(store.LoopAfterAgentReply))
 	w := dialMember(t, r.e, r.tid, "Owner", "HUM-1")
 	wsjson.Write(context.Background(), w, map[string]any{"type": "subscribe", "task_id": r.task}) //nolint:errcheck
+	// A post before the hub has seated the subscription never reaches the
+	// socket, so the marker below would never come (SPL-10226).
+	if f := readType(t, w, "subscribed"); f["type"] != "subscribed" || f["task_id"] != r.task {
+		t.Fatalf("subscribe: %v", f)
+	}
 	r.agentSay(t, r.task, "HUM-1", "a reply to the author")
 	r.barrier(t)
 	p := r.wantPrompts(t, "fired", 1)[0]

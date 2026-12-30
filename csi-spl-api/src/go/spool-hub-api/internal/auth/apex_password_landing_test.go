@@ -119,7 +119,13 @@ func apexLoginHandlerWith(t *testing.T, st landingStores, o auth.Options) http.H
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := auth.New(cfg, zerolog.Nop(), o)
+	logs := &syncBuf{}
+	t.Cleanup(func() { // a refused sign-in answers only "registrar": the hub's own lines say what failed
+		if t.Failed() {
+			t.Logf("the hub's log:\n%s", logs.String())
+		}
+	})
+	h := auth.New(cfg, zerolog.New(logs).With().Timestamp().Logger(), o)
 	nc, err := auth.LoadNativeFrom("lde", nativeBase)
 	if err != nil {
 		t.Fatal(err)

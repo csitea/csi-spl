@@ -66,6 +66,7 @@ func signedIn(t *testing.T, b *box, toBox, channel, parent string, m *msg.Messag
 type rawBox struct {
 	t     *testing.T
 	c     *websocket.Conn
+	token string                           // the upload token of this socket's own welcome
 	trace func(format string, args ...any) // nil = off
 }
 
@@ -82,7 +83,7 @@ func (e *env) rawBox(tenant string, b *box, agents, channels []string) *rawBox {
 	h.Agents, h.Channels = agents, channels
 	wsjson.Write(context.Background(), c, h) //nolint:errcheck
 	r := &rawBox{t: e.t, c: c}
-	r.next(wire.TWelcome)
+	r.token = r.next(wire.TWelcome).UploadToken
 	r.next(wire.TQueueEnd)
 	return r
 }

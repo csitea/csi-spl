@@ -257,7 +257,12 @@ func openWorkspace(t *testing.T, e *env, files blob.Store) liveWorkspace {
 	tid, _ := e.tenant()
 	b := e.box(tid, liveBox, "CLE-01")
 	e.pin(tid, b)
-	l := liveWorkspace{tid: tid, token: e.uploadToken(tid, b), box: e.rawBox(tid, b, []string{"CLE-01"}, nil), wui: dialWUI(t, e, tid, "HUM-1")}
+	l := liveWorkspace{tid: tid, box: e.rawBox(tid, b, []string{"CLE-01"}, nil), wui: dialWUI(t, e, tid, "HUM-1")}
+	// The token of this very socket: e.uploadToken dials a second (cli) one,
+	// which the hub still counts until it has read that it is gone (SPL-10226).
+	if l.token = l.box.token; l.token == "" {
+		t.Fatal("the box's welcome carried no upload token")
+	}
 	t.Cleanup(func() { l.box.c.CloseNow() }) //nolint:errcheck
 	data := []byte("file of " + tid)
 	sum := sha256.Sum256(data)

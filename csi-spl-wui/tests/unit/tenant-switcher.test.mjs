@@ -125,6 +125,15 @@ describe('tenantSwitchOptions (specs/026 §6)', () => {
     assert.deepEqual(none.options.map((o) => o.id), ['', 't1', 'csi-rel', 'umbrella', 'initech', 'globex'])
   })
 
+  it('SPL-9006: `system` comes after every other workspace, the rest in the hub order', () => {
+    const ids = ['system', 't2', 't1', 'system-x', 't3']
+    const box = tenantSwitchOptions({ active_tenant: 'system', tenants: ids.map((tenant_id) => ({ tenant_id })) })
+    assert.deepEqual(box.options.map((o) => o.id), ['t2', 't1', 'system-x', 't3', 'system'])
+    assert.equal(box.selected, 'system')
+    const none = tenantSwitchOptions({ tenants: [{ tenant_id: 'system' }, { tenant_id: 't1' }] })
+    assert.deepEqual(none.options.map((o) => o.id), ['', 't1', 'system'])
+  })
+
   it('several memberships and none active (or a stale one): a blank first row, nothing chosen for the human', () => {
     const many = { t: 'gone', tenants: [{ tenant_id: 'aa' }, { tenant_id: 'bb' }] }
     const box = tenantSwitchOptions(many, 'configured')
@@ -182,7 +191,7 @@ describe('the drop box sits in the top bar where the brand text was', () => {
     // CLE-555 red on e443566: with no session and no configured tenant (the CI
     // mock bundle) the one row had an empty label and rendered as a blank
     // option. The row text falls back to the caption, as before e443566.
-    assert.match(vue, /<li\s+v-for="\(o, i\) in shownRows"[^>]*>\{\{ o\.label \|\| t\('sidebar\.tenant'\) \}\}<\/li>/)
+    assert.match(vue, /<li\s+v-for="\(o, i\) in shownRows"[^>]*>\{\{ o\.label \|\| t\('sidebar\.tenant'\) \}\}<SystemWsBadge :tenant="o\.id" \/><\/li>/)
     assert.match(vue, /data-testid="tenant-switcher-select"/)
     assert.doesNotMatch(vue.slice(box, rail), /disabled/)
     const fn = vue.slice(vue.indexOf('async function pickTenant'))

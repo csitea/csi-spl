@@ -546,6 +546,7 @@
     "tenant_hint_one": "Ești membru doar al acestui spațiu de lucru.",
     "tenant_hint_switch": "Alege aici alt spațiu de lucru ca să treci la el.",
     "tenant_switch_failed": "Spațiul de lucru nu a putut fi schimbat. Încercați din nou.",
+    "tenant_system": "sistem",
     "channels": "Canale",
     "views": "Vizualizări",
     "channels_tabs_label": "Canale sau etichete",

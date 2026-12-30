@@ -546,6 +546,7 @@
     "tenant_hint_one": "Ste členom len tohto pracovného priestoru.",
     "tenant_hint_switch": "Tu vyberte iný pracovný priestor a prepnite sa naň.",
     "tenant_switch_failed": "Pracovný priestor sa nepodarilo zmeniť. Skúste to znova.",
+    "tenant_system": "systém",
     "channels": "Kanály",
     "views": "Zobrazenia",
     "channels_tabs_label": "Kanály alebo štítky",

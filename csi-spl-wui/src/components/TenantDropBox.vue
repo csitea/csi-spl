@@ -9,7 +9,8 @@
      letter (7px, owner topic 72773b61), then the arrow, measured in the select's own font.
      SPL-71: a drop box, not a dropdown menu - the name and the arrow sit
      in one bordered box, and pressing anywhere in it opens the list.
-     Rows come in the hub's order (tenants.sort_order, rdb 0051).
+     Rows come in the hub's order (tenants.sort_order, rdb 0051), the
+     `system` workspace last with a badge (SPL-9006).
      HUM-10 (topic 20a30816): a searchable combobox, not a native select -
      typing filters the list by a case-insensitive "contains" on the name,
      Up/Down move the highlight, Enter switches to the highlighted row (or
@@ -87,7 +88,7 @@
           @mousedown.prevent
           @mousemove="activeIndex = i"
           @click="pickTenant(o.id)"
-        >{{ o.label || t('sidebar.tenant') }}</li>
+        >{{ o.label || t('sidebar.tenant') }}<SystemWsBadge :tenant="o.id" /></li>
       </ul>
       </span>
       <span id="tenant-switcher-hint" class="sr-only" data-testid="tenant-switcher-hint">{{ tenantHintText }}</span>
@@ -410,6 +411,7 @@ async function pickTenant(id: string) {
 .tenant-switcher__option {
   display: flex;
   align-items: center;
+  gap: 8px;
   box-sizing: border-box;
   min-block-size: 26px;
   padding-block: 2px;

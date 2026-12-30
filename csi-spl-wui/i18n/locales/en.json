@@ -546,6 +546,7 @@
     "tenant_hint_one": "You are a member of this workspace only.",
     "tenant_hint_switch": "Pick another workspace here to switch to it.",
     "tenant_switch_failed": "Could not switch the workspace. Try again.",
+    "tenant_system": "system",
     "channels": "Channels",
     "views": "Views",
     "channels_tabs_label": "Channels or tags",

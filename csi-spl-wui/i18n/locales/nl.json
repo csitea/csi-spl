@@ -546,6 +546,7 @@
     "tenant_hint_one": "Je bent alleen lid van deze werkruimte.",
     "tenant_hint_switch": "Kies hier een andere werkruimte om daarnaar te wisselen.",
     "tenant_switch_failed": "Wisselen van werkruimte is mislukt. Probeer het opnieuw.",
+    "tenant_system": "systeem",
     "channels": "Kanalen",
     "views": "Weergaven",
     "channels_tabs_label": "Kanalen of labels",

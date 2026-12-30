@@ -191,6 +191,8 @@ const issueKey = computed(() => {
 })
 const titleText = computed(() => plainText(topicRootBody(pane.messages, messageRooted.value ? topic.rootMsg : null), TOPIC_TITLE_CHARS))
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
+/* SPL-10214: the browser tab names the open discussion */
+useOpenTopicName(() => (pane.taskId && !pane.door ? titleText.value : ''))
 /* SPL-7320, SPL-9331: the 2-line title shown whole after a tap or click; cut again for the next topic */
 const titleWhole = ref(false)
 const phone = usePhone()

@@ -281,7 +281,8 @@ agree:
 raises a browser alert, unless its channel is muted or you are already looking
 at it (the same feed, in the tab in front). A burst plays one chime, and each
 feed keeps one alert, the newest. The tab title leads with your unread count,
-e.g. `(3) spool-hub`. On Android, Chrome shows the alerts as they are; on an
+then the open channel, discussion, issue, person or section, e.g.
+`(3) #general · spool-hub`. On Android, Chrome shows the alerts as they are; on an
 iPhone, add Spool to the Home Screen first, as Safari tabs get no alerts.
 
 ---

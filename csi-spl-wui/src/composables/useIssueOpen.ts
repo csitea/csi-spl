@@ -24,6 +24,8 @@ export type IssueOpenOpts = {
   saveError: Ref<string>
   failKey: (e: unknown) => string
   hold: (issue: Issue) => void
+  /** the page's name while no issue is open: the picked epic, or Issues */
+  listName: () => string
 }
 
 export function currentQuery(): Record<string, string> {
@@ -83,6 +85,8 @@ function useIssueQuery(o: IssueOpenOpts) {
 
 export function useIssueOpen(o: IssueOpenOpts) {
   const { h, writeIssueQuery, pushIssueQuery } = useIssueQuery(o)
+  /* SPL-10214: the browser tab's name */
+  usePageName(() => (o.detail.value && !o.creating.value ? `${o.detail.value.key} ${o.detail.value.title}` : o.listName()))
   /* P5-06: a sheet row carries no description (the hub's list projects only
      what the sheet paints), so opening one reads the issue by number first and
      the modal paints the whole issue, never a blank description. `loaded` = the

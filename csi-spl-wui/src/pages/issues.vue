@@ -1532,7 +1532,7 @@ const modalOpen = computed(() => !phone.value && Boolean(detail.value) && !creat
 const menuOverModal = computed(() => import.meta.client && modalOpen.value && Boolean(menu.value))
 /* opening an issue and its ?issue= history entry: composables/useIssueOpen */
 const { choose, closeDetail, writeIssueQuery, cancelOpen, openIssueKey, openLinkedIssue } = useIssueOpen({
-  api, route, router, phone, modalOpen, issues, detail, creating, openKey, cursorKey, menu, saveError, failKey, hold,
+  api, route, router, phone, modalOpen, issues, detail, creating, openKey, cursorKey, menu, saveError, failKey, hold, listName: () => epicTitle.value || t('issues.title'),
 })
 stack.rightPanel(() => phone.value && Boolean(form.value), closeDetail)
 /* SPL-994: each sheet is the top level while open - Back closes it first */

@@ -86,6 +86,8 @@ type Row = ReturnType<typeof embedRow>
 type Err = { status?: number, token?: string, detail?: string }
 
 const { t } = useI18n({ useScope: 'global' })
+/* SPL-10214: the browser tab's name */
+usePageName(() => t('embed.title'))
 const session = useSessionStore()
 const access = useAccessStore()
 const api = useSpoolApi()

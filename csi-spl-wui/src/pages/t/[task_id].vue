@@ -45,6 +45,8 @@ import type { SpoolMessage } from '~/types/spool'
 const route = useRoute()
 const localePath = useLocalePath()
 const { t } = useI18n({ useScope: 'global' })
+/* SPL-10214: the tab's name until TopicPane has read the title (a refused read never names it) */
+usePageName(() => t('topic.title'))
 const { hintFor: sk } = useSubmitKey()
 const api = useSpoolApi()
 const channel = useChannelStore()

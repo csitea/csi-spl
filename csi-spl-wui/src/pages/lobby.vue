@@ -97,6 +97,8 @@ const notes = useNotificationStore()
    markRead('ch:lobby') in onMounted, so LiveFeed draws the New-messages divider. */
 const unreadBoundary = computed(() => notes.boundary['ch:lobby'] || null)
 const { t, te } = useI18n({ useScope: 'global' })
+/* SPL-10214: the browser tab's name */
+usePageName(() => '#lobby')
 /* SPL-976: the placeholder names the keys of the person's Behaviour setting */
 const { hintFor: sk } = useSubmitKey()
 const stack = useMobileStack()

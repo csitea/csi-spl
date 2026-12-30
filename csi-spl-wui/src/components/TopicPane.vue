@@ -193,6 +193,8 @@ const headCard = computed(() => {
   return rows.find((m) => m.msg_id === id) || null
 })
 const heading = computed(() => (titleText.value ? t('topic.list_title', { text: titleText.value }) : t('topic.title')))
+/* SPL-10214: the browser tab names the open discussion */
+useOpenTopicName(() => (topic.open ? titleText.value : ''))
 /* SPL-7320, SPL-9331: the 2-line title shown whole after a tap or click; cut again for the next topic */
 const titleWhole = ref(false)
 const phone = usePhone()

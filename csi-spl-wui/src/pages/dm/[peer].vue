@@ -77,6 +77,8 @@ const peerName = computed(() => {
   const [id, box] = peer.value.split('@')
   return people.label(String(id || ''), box || undefined)
 })
+/* SPL-10214: the browser tab's name */
+usePageName(() => peerName.value || peer.value)
 const online = computed(() => {
   const [id, box] = peer.value.split('@')
   return roster.isOnline(id, box)

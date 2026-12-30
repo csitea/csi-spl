@@ -105,6 +105,7 @@ import { useHumanStatusStore } from '~/stores/human-status'
 import { useAccessStore } from '~/stores/access'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useHumanNames } from '~/composables/useHumanNames'
+import { shownPerson } from '~/utils/channel-feed.mjs'
 import { canRemoveMember } from '~/utils/access.mjs'
 import { normalizeDirectory, USERS_PERMISSION, userErrorKey } from '~/utils/tenant-users.mjs'
 import { useRoleName } from '~/composables/useRoleName'
@@ -132,6 +133,8 @@ const manual = computed(() => useHumanStatusStore().statusLabel(humanId.value, t
 const isSelf = computed(() => roster.self?.id === humanId.value)
 const lastSeen = computed(() => (detail.value.last_seen ? isoDateTime(detail.value.last_seen) : t('people.never_seen')))
 const personName = computed(() => names.label(humanId.value, 'box-wui') || humanId.value)
+/* SPL-10214: the browser tab's name */
+usePageName(() => shownPerson(humanId.value, 'box-wui', names.names.value))
 
 /* CLE-77799: the "Remove from workspace" action, for tenant admins/owners only
    (members.invite), never on the reader or the last owner. The hub re-checks. */

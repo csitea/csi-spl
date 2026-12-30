@@ -176,6 +176,8 @@ const importOpen = ref(false)
 const photoSrc = ref('')
 
 const shownName = computed(() => contactName(contact.value))
+/* SPL-10214: the browser tab's name */
+usePageName(() => (isNew.value ? t('people.add_contact') : shownName.value || t('contacts.group')))
 const canMessage = computed(() => Boolean(contact.value?.member_id) && contact.value?.member_id !== roster.self?.id)
 const canInvite = computed(() => !contact.value?.member_id && Boolean(contact.value?.email) && access.can('members.invite'))
 const emailLink = computed(() => (contact.value?.email ? contactHref('mailto:' + contact.value.email, session.claims) : null))

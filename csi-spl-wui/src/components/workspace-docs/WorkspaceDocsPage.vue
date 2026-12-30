@@ -184,6 +184,8 @@ const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc')
 /* locked (SPL-9823): the head's restricted_to_human, the open document is locked to the reader */
 const openHead = ref<{ id: string, title: string, readOnly?: boolean, locked?: boolean }>({ id: '', title: '' })
 const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
+/* SPL-10214: the browser tab's name */
+usePageName(() => docTitle.value || t('ws_doctree.title'))
 const docReadOnly = computed(() => openHead.value.id === docId.value && openHead.value.readOnly === true)
 const docLockedNow = computed(() => openHead.value.id === docId.value && openHead.value.locked === true)
 /* SPL-6083: a document on screen (not the phone's list): the header is its bar alone */

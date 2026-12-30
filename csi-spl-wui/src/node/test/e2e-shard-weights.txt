@@ -60,6 +60,8 @@
 # generated mock bundle (`date` around it, n=1, 2026-12-26), until a refresh measures CI.
 # open-issue-title (spec 039, SPL-9793, SPL-9841): 85 s, its one local run on a
 # generated mock bundle (load 15, n=1, 2026-12-28), until a refresh measures CI.
+# tab-page-name (spec 079 FR-015, SPL-10214) is new: 15 s, its one local run on a
+# generated mock bundle (`date` around it, n=1, 2026-12-30), until a refresh measures CI.
 # topic-tags-editor (spec 196 row T6, SPL-7138) is new: 16 s, its one local run on
 # a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
 # omnibox-tag-values (spec 196 row T8, SPL-7387) is new: 5 s, its one local run on
@@ -765,6 +767,7 @@ tests/e2e/status-prompt-phone-bulk.test.mjs 37
 tests/e2e/submit-key-default.test.mjs 15
 tests/e2e/swipe-archive.test.mjs 19
 tests/e2e/swipe-hide.test.mjs 10
+tests/e2e/tab-page-name.test.mjs 15
 tests/e2e/tenant-channel-box-pins.test.mjs 7
 tests/e2e/tenant-combobox.test.mjs 5
 tests/e2e/tenant-cycle-phone.test.mjs 18

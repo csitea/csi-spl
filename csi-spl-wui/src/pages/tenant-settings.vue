@@ -102,6 +102,8 @@ const sections = computed(() => {
   return tenantSettingsSections(access.me, opts)
 })
 const active = computed(() => tenantSettingsSectionOf(route.path))
+/* SPL-10214: the browser tab's name */
+usePageName(() => t('tenant_settings.title'))
 const stack = useMobileStack()
 /* on a phone the open section names the page; the desktop keeps "Settings" */
 const heading = computed(() => {

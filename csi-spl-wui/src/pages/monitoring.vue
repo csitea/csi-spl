@@ -52,7 +52,7 @@
 import { useOperatorPane } from '~/stores/operator-pane'
 import { useAccessStore } from '~/stores/access'
 import { useOperatorReader } from '~/composables/useOperatorReader'
-import { monitoringLandingPath, monitoringMeWait, monitoringStaff, monitoringTabFor, visibleMonitoringTabs } from '~/utils/monitoring-tabs.mjs'
+import { MONITORING_TABS, monitoringLandingPath, monitoringMeWait, monitoringStaff, monitoringTabFor, visibleMonitoringTabs } from '~/utils/monitoring-tabs.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -67,6 +67,8 @@ const operatorReader = useOperatorReader()
 const who = computed(() => ({ operator: operator.visible, staff: monitoringStaff(access.me), operatorReader: operatorReader.value, can: meRead.value ? access.can : undefined }))
 const tabs = computed(() => visibleMonitoringTabs(who.value))
 const active = computed(() => monitoringTabFor(route.path))
+/* SPL-10214: the browser tab's name */
+usePageName(() => [active.value && t(MONITORING_TABS.find((x) => x.id === active.value)?.labelKey || ''), t('monitoring.title')])
 
 /* 3.16 (SPL-4730): on a phone the bar shares its row with the tab's
    actions and scrolls inside itself, so the open tab is scrolled into it */

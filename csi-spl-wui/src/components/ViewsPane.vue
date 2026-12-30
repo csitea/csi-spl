@@ -53,6 +53,8 @@ const view = computed(() => (props.kind === 'v' ? views.list.find((v) => v.view_
 const gone = computed(() => props.kind === 'v' && views.loaded && !view.value)
 const slugs = computed(() => (props.kind === 't' ? parseTagSlugsParam(props.target) : []))
 const title = computed(() => (view.value && viewName(view.value, t)) || slugs.value.map((s) => '#' + s).join(' + ') || t('sidebar.views'))
+/* SPL-10214: the browser tab's name */
+usePageName(() => title.value)
 const line = computed(() => (view.value ? viewLine(view.value) : tagViewQuery(slugs.value)))
 const zero = computed(() => t(view.value?.builtin ? 'views.unanswered_polls_empty' : 'views.zero_hits'))
 const sort = computed(() => view.value?.sort || '')

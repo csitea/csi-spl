@@ -24,6 +24,8 @@
 import { mobileOverlayOf } from '~/utils/mobile-stack.mjs'
 
 const { t } = useI18n({ useScope: 'global' })
+/* SPL-10214: the browser tab's name */
+usePageName(() => t('release_notes.title'))
 const route = useRoute()
 const router = useRouter()
 const localePath = useLocalePath()

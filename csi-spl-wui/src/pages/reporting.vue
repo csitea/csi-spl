@@ -35,7 +35,7 @@ import { useOperatorPane } from '~/stores/operator-pane'
 import { useAccessStore } from '~/stores/access'
 import { monitoringStaff } from '~/utils/monitoring-tabs.mjs'
 import { reportingOwner } from '~/utils/read-gates.mjs'
-import { REPORTING_DEFAULT_PATH, reportingTabFor, visibleReportingTabs } from '~/utils/reporting-tabs.mjs'
+import { REPORTING_DEFAULT_PATH, REPORTING_TABS, reportingTabFor, visibleReportingTabs } from '~/utils/reporting-tabs.mjs'
 import { productPath } from '~/utils/signed-out-redirect.mjs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 
@@ -66,6 +66,8 @@ const tabs = computed(() => visibleReportingTabs({
   netvisorReader: netvisorReader.value,
 }))
 const active = computed(() => reportingTabFor(route.path))
+/* SPL-10214: the browser tab's name */
+usePageName(() => [active.value && t(REPORTING_TABS.find((x) => x.id === active.value)?.labelKey || ''), t('reporting.title')])
 
 /* /reporting has no page of its own: it lands on the first tab. In the
    browser only, so the prerendered page is the bar, never a redirect. */

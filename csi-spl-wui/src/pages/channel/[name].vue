@@ -52,6 +52,8 @@ const feedbackCopy = computed(() => feedbackChannelCopy(name.value, {
   description: t('channels.feedback.description'),
 }, storedDescription.value))
 const titleName = computed(() => feedbackCopy.value ? feedbackCopy.value.name : name.value)
+/* SPL-10214: the browser tab's name */
+usePageName(() => '#' + titleName.value)
 
 /* CLE-77804 (topic 1e7d56b8): the read cursor this channel had when it was
    opened (frozen in the store by markRead, so no snapshot can race it), for the

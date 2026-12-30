@@ -58,6 +58,8 @@ const writer = useCostWriter()
 
 const tabs = computed(() => visibleExpensesTabs({ operator: reader.value, costs: writer.value }))
 const active = computed(() => expensesTabFor(route.path))
+/* SPL-10214: the browser tab's name */
+usePageName(() => t('sidebar.expenses'))
 const entryType = computed(() => (active.value === 'cloud' || active.value === 'hr' ? active.value : null))
 const PaidItemsCard = defineAsyncComponent(() => import('~/components/monitoring/token-burn/PaidItemsCard.vue'))
 const CostEntriesCard = defineAsyncComponent(() => import('~/components/expenses/CostEntriesCard.vue'))

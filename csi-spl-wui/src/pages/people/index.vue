@@ -14,6 +14,8 @@
 
 <script setup lang="ts">
 const { t } = useI18n({ useScope: 'global' })
+/* SPL-10214: the browser tab's name */
+usePageName(() => t('sidebar.people'))
 </script>
 
 <style scoped>

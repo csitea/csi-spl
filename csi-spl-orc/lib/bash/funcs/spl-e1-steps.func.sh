@@ -6,7 +6,8 @@ spl_e1_u1() {
   local st="$1" body inv mail ev
   body="$(jq -cn --arg i "$2" --arg e "$3" '{id: $i, display_name: "Readiness check", first_admin_email: $e, first_admin_role: "admin"}')"
   spl_e1_op_call "$st" POST /v1/operator/workspaces "$body" || { spl_e1_step "$st" U1 FAIL "no answer from the operator route"; return 1; }
-  jq -n --argjson s "$SPL_HUB_OP_STATUS" --arg b "$SPL_HUB_OP_BODY" '{status: $s, body: ($b | try fromjson catch $b | if type == "object" then del(.root_private_key) else . end)}' >"$st/create.json"
+  # on stdin, never an argument: the answer holds the workspace's root key
+  jq -Rs --argjson s "$SPL_HUB_OP_STATUS" 'rtrimstr("\n") as $b | {status: $s, body: ($b | try fromjson catch $b | if type == "object" then del(.root_private_key) else . end)}' <<<"$SPL_HUB_OP_BODY" >"$st/create.json"
   inv="$(jq -r '.body.invite.status // "none"' "$st/create.json")"
   mail="$(jq -r '.body.invite.mail // "none"' "$st/create.json")"
   ev="status $SPL_HUB_OP_STATUS, invite $inv, mail $mail, box_wui_pin $(jq -r '.body.box_wui_pin.status // "none"' "$st/create.json")"
@@ -58,7 +59,10 @@ spl_e1_u6() {
   spl_e1_wait "$st" first_answer "${E1_ANSWER_WAIT:-180}" ||
     { spl_e1_step "$st" U6 FAIL "first_answer: $(spl_e1_state "$st" first_answer); seats: $(spl_e1_state "$st" seats)"; return 1; }
   at="$(jq -r '[.steps[] | select(.step == "first_answer")][0].at // ""' "$st/ready.json")"
-  ans=$(( $(date -u -d "$at" +%s 2>/dev/null || date +%s) - posted ))
+  [[ -n "$at" ]] && at="$(date -u -d "$at" +%s 2>/dev/null)" ||
+    { spl_e1_step "$st" U6 FAIL "answered, but the readiness step names no time that reads"; return 1; }
+  ans=$(( at - posted ))
+  (( ans >= 0 )) || { spl_e1_step "$st" U6 FAIL "the answer's time is $(( -ans ))s before the post: not an answer to it"; return 1; }
   seats="$(awk -F'\t' '$1 == "seats" { print $2 }' "$st/seen.tsv")"
   r1="seats seated at +${seats:-?}s"
   [[ -n "$seats" ]] && (( seats > 300 )) && r1="$r1, OVER R1's 5 min"

@@ -101,8 +101,11 @@ def admin_login():
         "E1_ADMIN_PW_FILE",
         "E1_ADMIN_TENANT",
     )
-    with open(os.environ["E1_ADMIN_PW_FILE"]) as f:
-        pw = f.read().strip()
+    try:
+        with open(os.environ["E1_ADMIN_PW_FILE"]) as f:
+            pw = f.read().strip()
+    except OSError as e:  # its text names the path, which no output may carry
+        return out(False, why="E1_ADMIN_PW_FILE: %s" % type(e).__name__)
     body = {
         "email": os.environ["E1_ADMIN_EMAIL"],
         "password": pw,

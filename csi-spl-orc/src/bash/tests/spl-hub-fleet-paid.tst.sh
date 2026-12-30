@@ -20,7 +20,7 @@
 #   9. index when the hub breaks its contract (SPL-5084): a multi-line error
 #      stays out of the log line, a field off its format prints "?", a
 #      non-object item or a second JSON document is refused before any OK line;
-#      the body file is written 0600
+#      the answer is never a file: curl writes it to a pipe (SPL-10062)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -148,7 +148,7 @@ cat >"$T/real/stub/curl" <<'STUB'
 #!/usr/bin/env bash
 out=""; url=""
 while (( $# )); do case "$1" in -o) out="$2"; shift ;; -X) echo "curl $2" >>"$STUB_CALLS"; shift ;; http*) url="$1" ;; esac; shift; done
-echo "url $url" >>"$STUB_CALLS"; cp "$STUB_BODY_FILE" "$out"; echo "mode $(stat -c %a "$out")" >>"$STUB_CALLS"; printf '%s' "${STUB_CODE:-200}"
+echo "url $url" >>"$STUB_CALLS"; cp "$STUB_BODY_FILE" "$out"; echo "out $([[ -p "$out" ]] && echo pipe || echo file)" >>"$STUB_CALLS"; printf '%s' "${STUB_CODE:-200}"
 STUB
 chmod +x "$T/real/stub/gcloud" "$T/real/stub/curl"
 # The figures are 9-digit runs and the currency a non-word, so no log line
@@ -219,10 +219,10 @@ d="$T/real/nonobj"
 [[ $rc -ne 0 ]] && grep -q 'FATAL the paid item list is not' "$d/out" && ! grep -q 'paid items:' "$d/out" && ! grep -qF "$ID" "$d/out" \
   && pass "9. a non-object item is refused before any OK line or item" \
   || fail "9. non-object item: rc=$rc"
-( umask 022; run_real mode index "$T/real/items.json" ); rc=$?
-[[ $rc -eq 0 ]] && grep -qx 'mode 600' "$T/real/mode/calls" \
-  && pass "9. the body file is written 0600 under a caller's umask 022" \
-  || fail "9. body mode: rc=$rc $(grep '^mode' "$T/real/mode/calls")"
+run_real mode index "$T/real/items.json"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'out pipe' "$T/real/mode/calls" \
+  && pass "9. the answer goes to a pipe, not to a file" \
+  || fail "9. answer: rc=$rc $(grep '^out' "$T/real/mode/calls")"
 strid() { printf '{"items":[{"id":%s,"vendor":"agy","kind":"topup","period_start":"2020-01-01","period_end":"2020-01-02"}]}\n' "$1"; }
 strid "\"$AMT $CUR\"" >"$T/real/strfield.json"
 run_real strfield index "$T/real/strfield.json"; rc=$?

@@ -7,7 +7,7 @@
 # @description lifetime/issue, else the fleet lane map's issue_key):
 # @description `<from> -> <lane>: <WORD> <sha12> — <allowlisted tokens> (msg <id8>)`.
 # @description The line is built from an ALLOWLIST of the first line's tokens
-# @description (issue keys, row ids, shas, counts, agent ids, verdict words),
+# @description (issue keys, row ids, shas, agent ids, verdict words),
 # @description never free text. Skipped entirely (no line at all): a kind
 # @description other than task; a dispatch-ci, secret or relay-channel task; a lane whose
 # @description brief is unreadable, says Issue-Role: shared, Kind: secret or
@@ -85,7 +85,9 @@ do_spl_lane_instr_line() {
 
 # spl_lane_instr_first BODY -> its first non-blank line, CR and edge blanks dropped.
 spl_lane_instr_first() {
-  printf '%s\n' "$1" | tr -d '\r' | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}'
+  local l="${1//$'\r'/}"
+  l="${l#"${l%%[![:space:]]*}"}"; l="${l%%$'\n'*}"
+  printf '%s\n' "${l%"${l##*[![:space:]]}"}"
 }
 
 # spl_lane_instr_word BODY -> the state word its first line opens with
@@ -154,49 +156,67 @@ spl_lane_instr_clean() {
   ! spl_lane_instr_secret "$1" && spl_lane_instr_hygiene "$1"
 }
 
-# spl_lane_instr_tokens TEXT -> the allowlisted tokens of TEXT, space-joined,
-# first seen first, 12 at most: issue keys (SPL-7816), row ids (R15, W1),
-# shas (7..39 hex, cut to 12), counts (50, 50/50), agent ids (c-344, its
-# @box dropped) and verdict words. Anything else is dropped, never copied.
+# spl_lane_instr_shape WORD: REPLY = WORD as the line may hold it (no fork, it
+# runs once per word); empty and rc 1 for any other word. No kind is digits
+# only. The most digits in a row one can hold: an issue key 5 (3 letters or
+# more, as an IBAN opens with 2), an agent id 3, a row id 2, a sha 7. A sha is
+# 7..15 hex, cut to 12, with a letter after its 2nd character in what is left
+# (an IBAN opens with two letters, then digits).
+spl_lane_instr_shape() {
+  local LC_ALL=C t="$1"
+  REPLY=""
+  if [[ "$t" =~ ^[acgmoqu]-[0-9]{3}(@.*)?$ ]]; then t="${t%%@*}"
+  elif [[ "$t" =~ ^([A-Z]{3,10}-[1-9][0-9]{0,4}|[A-Z][1-9][0-9]?|PASS|FAIL|GREEN|RED|READY|OK)$ ]]; then :
+  elif [[ "$t" =~ ^[0-9a-f]{7,15}$ ]]; then
+    t="${t:0:12}"
+    [[ "$t" == ??*[a-f]* && "$t" == *[0-9]* && ! "$t" =~ [0-9]{8} ]] || return 1
+  else return 1
+  fi
+  REPLY="$t"
+}
+
+# spl_lane_instr_tokens TEXT -> the words of TEXT that have a shape of the
+# line, space-joined, first seen first, 12 at most. A word with a digit is
+# dropped when a word beside it can be the rest of a number: it has a digit
+# and no shape of its own (a round, r1 or v2, is none), or is one capital
+# letter (F R14 2004). Beside a sha a word of digits and marks
+# with no letter does not count, so "<sha> 50/50" keeps its sha.
 spl_lane_instr_tokens() {
-  local t out=() seen=" " n=0
-  for t in $1; do
+  local LC_ALL=C REPLY t s i n=0 seen=" " w=() raw=() out=() glue=()
+  IFS=$' \t\n' read -r -d '' -a raw <<<"$1"  # split only: a * is never a file list
+  for i in "${!raw[@]}"; do
+    t="${raw[i]}"
     t="${t#"${t%%[!(\[\"\'\`*_]*}"}"; t="${t%"${t##*[!)\]\"\'\`*_:,.;!?]}"}"
-    t="${t%%@*}"
-    if [[ "$t" =~ ^[A-Z][A-Z0-9]{1,9}-[0-9]{1,7}$ || "$t" =~ ^[A-Z][0-9]{1,3}$ ||
-          "$t" =~ ^[0-9]{1,6}(/[0-9]{1,6})?$ || "$t" =~ ^[a-z]-[0-9]{3,5}$ ||
-          "$t" =~ ^(PASS|FAIL|GREEN|RED|READY|OK)$ ]]; then :
-    elif [[ "$t" =~ ^[0-9a-f]{7,39}$ ]]; then t="${t:0:12}"
-    else continue
+    spl_lane_instr_shape "$t"; w[i]="$REPLY"; glue[i]=0
+    if [[ -z "${w[i]}" && "$t" == *[0-9]* && "$t" != [rv][1-9] || "$t" == [A-Z] ]]; then
+      glue[i]=1; [[ "$t" == *[!0-9A-Za-z]* && "$t" != *[A-Za-z]* ]] || glue[i]=2
     fi
-    [[ "$seen" == *" $t "* ]] && continue
+    (( i == 200 )) && break
+  done
+  for i in "${!w[@]}"; do
+    (( i == 200 )) && break  # its neighbour was not read
+    t="${w[i]}"; s=1; [[ "$t" == *-* || "$t" =~ ^[A-Z] ]] || s=2
+    [[ -n "$t" && "$seen" != *" $t "* ]] || continue
+    if [[ "$t" == *[0-9]* ]]; then
+      (( i > 0 && glue[i-1] >= s || ${glue[i+1]:-0} >= s )) && continue
+    fi
     seen+="$t "; out+=("$t"); (( ++n >= 12 )) && break
   done
   printf '%s\n' "${out[*]}"
-}
-
-# spl_lane_instr_sha LINE -> the first 10..39-hex token (not part of a uuid or
-# an id), cut to 12; nothing when there is none.
-spl_lane_instr_sha() {
-  local t
-  t="$(grep -oE '(^|[^-0-9A-Za-z])[0-9a-f]{10,39}([^-0-9A-Za-z]|$)' <<<"$1" | sed -n 1p)"
-  t="${t//[!0-9a-f]/}"
-  [[ ${#t} -ge 10 ]] && printf '%s\n' "${t:0:12}"
-  return 0
 }
 
 # spl_lane_instr_line FROM TO MSG_ID BODY -> the issue line, built from the
 # first line's allowlisted tokens only; rc 1 when it is no state-changing
 # instruction to a lane. The caller scans the whole body first (clean).
 spl_lane_instr_line() {
-  local from="${1%%@*}" to="${2%%@*}" id="${3:0:8}" first word sha why
+  local from="${1%%@*}" to="${2%%@*}" id="${3:0:8}" first word sha="" why=""
   [[ -n "$from" && -n "$id" && "$from" != "$to" ]] || return 1
   spl_lane_instr_is_lane "$to" || return 1
   word="$(spl_lane_instr_word "$4")" || return 1
   first="$(spl_lane_instr_first "$4")"
-  sha="$(spl_lane_instr_sha "$first")"
-  why="$(spl_lane_instr_tokens "${first#*[[:space:]]}")"
-  [[ "$first" == *[[:space:]]* ]] || why=""
+  [[ "$first" == *[[:space:]]* ]] && why="$(spl_lane_instr_tokens "${first#*[[:space:]]}")"
+  # the sha that goes first: the first token of 10 or more characters that is one
+  [[ " $why " =~ \ ([0-9a-f]{10,12})\  ]] && sha="${BASH_REMATCH[1]}"
   # the sha is not repeated, and the msg id8 the line ends with is not either
   why=" $why "; [[ -n "$sha" ]] && why="${why// $sha / }"; why="${why// $id / }"
   why="${why# }"; why="${why% }"
@@ -206,8 +226,10 @@ spl_lane_instr_line() {
 # spl_lane_instr_secret TEXT: 0 when TEXT holds a secret- or personal-data-
 # shaped token: a private key block, a cloud / chat / git token prefix, a JWT,
 # a keyword = value, an Authorization header (Basic or Bearer), a user:pass@
-# URL, an e-mail address, a phone number (+ or local), a long mixed-case
-# token, a hex run of 40 or more (a key can be 40 hex, as long as a full sha).
+# URL, an e-mail address, a card, IBAN or phone number
+# (spl_lane_instr_number), a long mixed-case token, a hex run of 17 or more (a
+# full sha trips it too: send a sha12; a 16-hex patch-id does not, unless 13
+# digits or more stand in a row in it, and the line's allowlist drops it).
 spl_lane_instr_secret() {
   local l="$1" t nc=0
   [[ "$l" =~ -----BEGIN|PRIVATE\ KEY|private_key ]] && return 0
@@ -218,13 +240,49 @@ spl_lane_instr_secret() {
   [[ "$l" =~ (password|passwd|secret|token|api[_-]?key|bearer)[\"\']?[[:space:]]*[:=][[:space:]]*[^[:space:]]{6,}|(bearer|basic)[[:space:]]+[A-Za-z0-9._~+/=-]{8,}|authorization[\"\']?[[:space:]]*[:=] ]]; t=$?
   (( nc )) && shopt -u nocasematch
   [[ "$t" == 0 ]] && return 0
-  # a phone: + then 8..15 digits in groups; a local one: 0, then 7..12 digits
-  grep -qE '(^|[^0-9A-Za-z])\+[0-9]([ ().-]?[0-9]){7,14}([^0-9A-Za-z]|$)' <<<"$l" && return 0
-  grep -qE '(^|[^0-9A-Za-z.:/-])0[1-9]([ ().-]?[0-9]){6,11}([^0-9A-Za-z]|$)' <<<"$l" && return 0
+  spl_lane_instr_number "$l" && return 0
   while IFS= read -r t; do
     [[ "$t" =~ [A-Z] && "$t" =~ [a-z] && "$t" =~ [0-9] ]] && return 0
   done < <(grep -oE '[A-Za-z0-9_+=-]{32,}' <<<"$l")
-  grep -qiE '[0-9a-f]{40,}' <<<"$l"
+  grep -qiE '[0-9a-f]{17,}' <<<"$l"
+}
+
+# spl_lane_instr_number TEXT: 0 when TEXT holds a card, IBAN or phone shape.
+# By shape, no checksum: a mistyped number is personal data too. Read as one
+# line with every run of blanks and line breaks as one blank, and once more
+# with a break between two digits (or a + or bracket; not before an ISO date)
+# joined, so a number broken anywhere trips; uuids are taken out first. The
+# shapes it does not know: csi-spl-doc/doc/md/lane-issue-and-docs.md, step 6.3.
+spl_lane_instr_number() {
+  local l t s='[^0-9A-Za-z]{0,3}' b='[ ./-]{0,3}[(]|[)][ ./-]{0,3}| ?/+ ?| [.-] |[.-] ?| '
+  local brk=$'[0-9+(][[:space:]]*\n[[:space:]]*[0-9()]'
+  l="$1"
+  [[ "$l" =~ $brk ]] &&
+    l+=" x $(sed -Ez 's/\n[[:space:]]*(20[0-9]{2}-[01][0-9]-[0-3][0-9]\b)/ x \1/g; :a; s/([0-9+(])[[:blank:]\r]*\n[[:space:]]*([0-9()])/\1\2/g; ta' <<<"$1")"
+  l="$(tr -s '[:space:]' ' ' <<<"$l" | sed -E 's/\b[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b/uuid/g')"
+  # a card: 13 digits or more in a row, or groups of 4-4-4-n, 4-6-4, 4-6-5,
+  # 4-6-6 (10-6), 6-6-n and 6-n (6-10)
+  grep -qE "[0-9]{13,}|(^|[^0-9])([0-9]{4}${s}[0-9]{4}${s}[0-9]{4}${s}[0-9]|[0-9]{4}${s}[0-9]{6}${s}[0-9]{4,6}([^0-9]|\$)|[0-9]{6}${s}[0-9]{6}${s}[0-9]|[0-9]{6}${s}[0-9]{7})" <<<"$l" && return 0
+  # a patch-id (15 or 16 lower-case hex) that opens like an IBAN is none: the
+  # only IBAN of that length in hex letters is BE and 14 digits, a hit above
+  l="$(sed -E 's/\b[a-f]{2}[0-9]{2}[0-9a-f]{11,12}\b/hex/g' <<<"$l")"
+  # an IBAN: 2 letters, 2 digits, then a bank code of up to 6 letters and 10
+  # digits or more; or 11..30 letters and digits in a row; or groups of 4 with
+  # 8 digits or more
+  grep -qE "(^|[^0-9A-Za-z])[A-Za-z]{2}[0-9]{2}(${s}[A-Za-z]{1,6})?(${s}[0-9]){10}|(^|[^0-9A-Za-z])[A-Za-z]{2}[0-9]{2}[0-9A-Za-z]{11,30}([^0-9A-Za-z]|\$)" <<<"$l" && return 0
+  while IFS= read -r t; do
+    t="${t//[!0-9]/}"; (( ${#t} >= 10 )) && return 0
+  done < <(grep -oE '\b[A-Za-z]{2}[0-9]{2}([ .-]{1,3}[0-9A-Za-z]{4}){3,7}' <<<"$l")
+  # a phone: + then 8..15 digits; a local one: 0, then 7..12 digits; 00, then
+  # 8 digits or more; 3-3-4. A : . / or - before the 0 counts only when no
+  # digit is before it (tel:040, not 21:04) or 3 digits or more follow in a row
+  # (2.0401234567; no part of a time or date has 3); a label (W1:) is taken out
+  # first, and a date with / is no phone
+  l="$(sed -E 's/\b[A-Za-z]+[0-9]{1,3}:/ /g' <<<"$l")"
+  l="$(sed -E 's#\b[0-3]?[0-9]/[0-3]?[0-9]/(20)?2[0-9]\b#date#g' <<<"$l")"
+  grep -qE "(^|[^0-9A-Za-z])\+[0-9]((${b})?[0-9]){7}|(^|[^0-9A-Za-z.:/-]|(^|[^0-9])[.:/-])(0[1-9]((${b}| -)?[0-9]){6,11}|00(${b}| -)?[1-9]((${b}| -)?[0-9]){7,12})([^0-9A-Za-z]|\$)" <<<"$l" && return 0
+  grep -qE "[0-9][.:/-]0[1-9][0-9]((${b}| -)?[0-9]){4,9}([^0-9A-Za-z]|\$)" <<<"$l" && return 0
+  grep -qE '(^|[^0-9A-Za-z/.-])[(]?[0-9]{3}[)]?[ .-]{1,3}[0-9]{3}[ .-]{1,3}[0-9]{4}([^0-9]|$)' <<<"$l"
 }
 
 # spl_lane_instr_hygiene LINE: 0 when the 10 ci distribution-hygiene Sweep

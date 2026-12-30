@@ -21,6 +21,9 @@
 #      190, or on a later line, trips it) and the line is built from an
 #      allowlist of tokens, never free text;
 #   N2 a resend of the same msg id writes one line.
+# SPL-7857: the LINE holds no piece of a card, IBAN or phone number by what it
+#   is built from (A, a property over every break position, the scan not asked),
+#   and the scan knows the spellings of two reviews (B).
 # Also: a role seat, a human, the sender itself and any other first word get
 # no line; SPOOL_SEND_ISSUE_LINE=0 turns it off; the key comes from
 # lifetime/issue, else the lane map; no key, no comment.
@@ -87,6 +90,62 @@ spl_lane_instr_clean "GO 02cb4db53b1f 50/50 at 2026-12-12T23:13:09Z c-344@sat: R
 home="/""home/someone/x"
 spl_lane_instr_clean "GO see $home"; eq "a hygiene hit (a personal home dir): trips" 1 "$?"
 SPL_LANE_INSTR_WORKFLOW="$T_TMP/none.yml" spl_lane_instr_clean "GO all clean"; eq "no workflow to read the sweep from: trips (fail closed)" 1 "$?"
+
+# ---- SPL-7857 A: no digit of a number is in the line, whatever the scan says ---
+# published example numbers or made-up ones, joined at run time; never a real one
+c4="41""11" c1="11""11"; card="$c4$c1$c1$c1"
+nums=("$card" "$c4 $c1 $c1 $c1" "$c4-$c1-$c1-$c1" "$c4$c1 $c1$c1" "${card:0:6} ${card:6}" "${card:0:6} ${card:6:6} $c1"
+  "37""82 822463 10005" "37""8282246310005" "+358 40 1234567" "00358 40 1234567" "0401234567" "040 123 4567" "+1 (415) 555-1212"
+  "FI""21 1234 5600 0007 85" "DE""89370400440532013000" "GB""29 NWBK 6016 1331 9268 19" "KZ""86 125K ZT50 0410 0100"
+  "FR""14 2004 1010 0505 0001 3M02 606" "IT""60 X054 2811 1010 0000 0123 456" "BE""68 5390 0754 7034")
+nums+=("${nums[14],,}" "${nums[17],,}" "$(tr -d ' ' <<<"${nums[17],,}")" "fr""1420041010050500013a02606")
+seps=($'\n' $'\r\n' ' ' '  ' $'\t' / // . : - W: tel1: x:)
+leaks() {  # SHARD: each (number, position, separator) whose line holds a digit
+  local i p q b l
+  for (( i = $1; i < ${#nums[@]}; i += 4 )); do
+    for (( p = 0; p <= ${#nums[i]}; p++ )); do for q in "${seps[@]}"; do
+      b="GO ${nums[i]:0:p}$q${nums[i]:p}"; l="$(spl_lane_instr_line c-003 c-123 "$ID" "$b")"; echo x >>"$T_TMP/n.$1"
+      l="${l#c-003 -> c-123: }"; [[ "$l" == GO*" (msg 3f2a1b4c)" ]] || printf 'no line: %q\n' "$b"
+      [[ "${l% (msg*}" != *[0-9]* ]] || printf '%q -> %s\n' "$b" "$l"
+    done; done
+  done
+}
+for k in 0 1 2 3; do leaks "$k" >"$T_TMP/leaks.$k" & lp[k]=$!; done; wait "${lp[@]}"
+n="$(cat "$T_TMP"/n.? | wc -l)"
+eq "RED A: a break, blank, / . : - or label at each position of ${#nums[@]} numbers ($n lines): none holds a digit of it" "" "$(cat "$T_TMP"/leaks.? | sed -n 1,5p)"
+check "…and the loop ran" test "$n" -gt 5000
+tok() { line c-003 c-123 "$ID" "$1" | sed 's/^c-003 -> c-123: //; s/ (msg .*//'; }
+while IFS='|' read -r b want; do eq "A: the line of '$b'" "$want" "$(tok "$b")"; done <<'EOF'
+GO|GO
+GO 50/50 112 20261230|GO
+GO de89370400 0401234567a 02cb4db53b1f|GO
+GO 02cb4db53b1f 50/50 PASS|GO 02cb4db53b1f — PASS
+GO 02cb4db r1 R7 PASS|GO — 02cb4db R7 PASS
+GO W123 4567 c-04012 b-401 SPL-0401 SPL-123456 DE-89 A1-4111|GO
+GO (SPL-7857), W1 N3 c-344@box-a **R15**|GO — SPL-7857 W1 N3 c-344 R15
+GO SPL-99999 x R99 x c-999|GO — SPL-99999 R99 c-999
+EOF
+mkdir -p "$T_TMP/glob" && : >"$T_TMP/glob/PASS"
+eq "A: a * lists no file of the current directory" "GO — SPL-1" "$(cd "$T_TMP/glob" && tok "GO * SPL-1")"
+
+# ---- SPL-7857 B: the scan, the second wall (the end post reads it) -------------
+trips() { spl_lane_instr_secret "$1"; }
+open_at=""  # a line break at each position inside a number: the scan still trips
+for s in "${nums[@]:0:20}"; do for (( p = 1; p < ${#s}; p++ )); do
+  trips "GO ${s:0:p}"$'\r\n'"${s:p}" || open_at+="${s:0:p}|${s:p} "
+done; done
+eq "RED B (W1): a line break at every position of 20 numbers: the scan trips" "" "$open_at"
+for s in "tel1:0401234567" "W1:0401234567" "2.0401234567" "R7:040 1234567" "040 // 123 4567" "tel:040 1234567" "tel.0401234567" \
+  "040 / 123 4567" "+358 40 / 123 4567" "0044 20 7946 0958" "$c4    $c1    $c1    $c1" "$c4 $c1"$'\r\n'"  $c1 $c1" "415 555 1212"; do
+  trips "GO $s"; rc=$?; eq "RED B (W2): ${s//[[:space:]]/_}: the scan trips" 0 "$rc"
+done
+pid16="fc0648f82aad""8805"
+for s in "patch-id $pid16" "patch-id ${pid16:0:15}" "2026-12-30 04:05:06 PASS 50/50" "01/02/2026 12:30" "until 00:05:12, 10.0.0.1, 192.168.01.12" \
+  "at 2026-12-29T21:04:20Z 1234 of 5678" "21:04"$'\n'"2026-12-30" "v2.0.1, 1.04.12" "run 49101490528, job 163017442120" "(msg $ID)" "+256 -106"; do
+  spl_lane_instr_secret "GO 02cb4db53b1f $s"; rc=$?; eq "B: ${s//[[:space:]]/_} stays clean" 1 "$rc"
+done
+big="GO $(printf 'word 12 R7 %.0s' {1..9300})"; t0="${EPOCHREALTIME/[.,]/}"; trips "$big"; t1="${EPOCHREALTIME/[.,]/}"
+check "a 100 KB body is scanned in $(( (t1 - t0) / 1000 )) ms (no runaway pattern: under 5 s on a loaded box)" test $(( t1 - t0 )) -lt 5000000
 
 # ---- W1: the gate (kind, task) and the lane's brief ---------------------------
 spl_lane_instr_gate c-003 c-123 "$ID" task t1 "GO 02cb4db53b1f"; eq "kind task, a state word to a lane: passes" 0 "$?"

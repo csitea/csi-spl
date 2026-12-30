@@ -18,6 +18,12 @@
 #      -> OK; REVIEW_LINE_SYNTAX=1 on box-b -> SYNTAX OK. Controls, exit 3:
 #      the same lines with no mocha call in the log, the name only in a grep
 #      or an echo of mocha, another spec file run, `x.spec.js.bak`
+#  28. Python unittests (SPL-10210): `test_x.py` or `python3 -m unittest
+#      [flags] <test_*>` in ran:, either form in the log -> OK. Red controls
+#      (old: names no test, exit 3; SYNTAX FAIL on box-b). Controls, exit 3:
+#      a claim that never ran, or was only read, echoed, compiled or written
+#      in a here-document; `-m unittest` with no module; `-k test_x`; another
+#      *.py script; the name only in an aside
 #   5. refusals: no line, no log:, a ran: naming no test (on a commit that
 #      touches code), an unreadable log
 #   6. a vibe store compacted after the line was written (journal file gone,
@@ -1047,6 +1053,38 @@ wf27="$(sed -nE 's/^    name: "(.*)"$/\1/p' "$APP_ROOT/.github/workflows/10_ci-q
 for w27 in "hub: gofmt" "hub: Postgres gate" "hub: live tests" "wui: unit tests" "wui: browser e2e" "iac: tfvars" "orc: hermetic action" "orc: feature" "orc: delivery-graph" "rust: " "cnf: "; do
   grep -qF "$w27" <<<"$(grep -E "$suites27" <<<"$wf27")" && pass "27. '$w27' is a job of wf 10 the check knows" || fail "27. '$w27' names no job of wf 10, or not a known suite"
 done
+# 28. Python unittests (SPL-10210) -------------------------------------------------
+j28() { python3 -c 'import json, sys; [print(json.dumps({"input": {"command": c}})) for c in sys.argv[1:]]' "$@" >"$T/j28.jsonl"; }
+ok28() { # <what> <ran:> <n of n> <log command>...
+  local what="$1" ran="$2" n="$3"; shift 3; j28 "$@"
+  out="$(chk REVIEW_LINE="$(cline "$ran" "$T/j28.jsonl")")"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"OK $n of $n"* ]] && pass "28. $what -> OK $n of $n" || fail "28. $what (rc $rc: $out)"
+}
+no28() { # <what> <ran:> <text in the output> <log command>...
+  local what="$1" ran="$2" want="$3"; shift 3; j28 "$@"
+  out="$(chk REVIEW_LINE="$(cline "$ran" "$T/j28.jsonl")")"; rc=$?
+  [[ $rc -eq 3 && "$out" == *"$want"* ]] && pass "28. control: $what -> $want, exit 3" || fail "28. control: $what (rc $rc: $out)"
+}
+ok28 "RED CONTROL: ran: names only test_beans.py" "python3 tests/test_beans.py" 1 "cd /x && python3 tests/test_beans.py"
+ok28 "RED CONTROL: the claim names the file, the log the module" "test_beans.py" 1 "cd /x; PYTHONPATH=lib nice -n 19 python3 -B -m unittest -v tests.test_beans 2>&1 | tail -5"
+ok28 "RED CONTROL: the claim names the module, the log the file" "python3 -m unittest -v tests.test_beans: 4 ok" 1 "sudo -u u env A=1 python3 -W error /x/tests/test_beans.py -v > /tmp/o.log 2>&1"
+ok28 "both forms are one test, a class and a method name its module" "python3 -m unittest -k test_red test_beans.TestPod.test_red; test_beans.py." 1 "python3 -m unittest test_beans.TestPod.test_red -k test_red"
+ok28 "two modules, bash -c, \$( ... ) and a line break" "python3 -m unittest test_beans test_peas green on head" 2 "bash -c 'cd x && python3 -m unittest test_beans > /tmp/o.txt'" 'out="$(python3 -m unittest \
+  -v test_peas 2>&1)"; echo "$out"'
+ok28 "discover -p <file>, pytest <file>::<class>" "test_beans.py; test_peas.py" 2 "python3 -m unittest discover -s tests -p 'test_beans.py'" "python3 -m pytest -q tests/test_peas.py::TestPod"
+no28 "a claim that never ran" "test_beans.py" "MISSING test_beans.py" "python3 -m unittest test_beans_more test_peas" "python3 -m unittest"
+no28 "the file is only read" "python3 -m unittest test_beans" "MISSING test_beans.py" "cat test_beans.py; sed -n 1,9p test_beans.py | head" \
+  "grep -n 'python3 test_beans.py' notes.txt; git show HEAD:tests/test_beans.py" "echo python3 test_beans.py" "python3 -m py_compile test_beans.py; python3 lint.py test_beans.py" \
+  "cat >brief.md <<'EOF'
+python3 test_beans.py
+EOF"
+no28 "-m unittest with no module" "python3 -m unittest -v" "names no test" "python3 -m unittest -v"
+no28 "only the value of -k" "python3 -m unittest -k test_red" "names no test" "python3 -m unittest -k test_red"
+no28 "another *.py script stays a command, no test" "python3 count_beans.py" "names no test" "python3 count_beans.py"
+no28 "the name only in an aside" "python3 count_beans.py (not test_beans.py)" "names no test" "python3 test_beans.py; python3 count_beans.py"
+no28 "a name that runs on (.bak)" "cat test_beans.py.bak" "names no test" "cat test_beans.py.bak"
+out="$(chk REVIEW_LINE_SYNTAX=1 REVIEW_LINE="$(cline "python3 -m unittest test_beans" "$T/j28.jsonl" box-b)")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"SYNTAX OK"* ]] && pass "28. RED CONTROL: box-b, REVIEW_LINE_SYNTAX=1 -> SYNTAX OK" || fail "28. syntax (rc $rc: $out)"
 # 25. go test flag spellings and ( ... ) asides (SPL-8944, c-486's line) --------
 J25="$T/j25.jsonl" H25="csi-spl-api/src/bash/tests/hub-pg.tst.sh"
 printf '%s\n' '{"input":{"command":"cd api && go test -count=1 -run '\''AuthReplica'\'' ./internal/store/ ./internal/hub/ ./internal/action/"}}' \

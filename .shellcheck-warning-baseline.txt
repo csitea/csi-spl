@@ -62,7 +62,7 @@ SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-grok-chain.sh|1
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-grok-task.sh|1
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-grok.sh|8
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-qwen.sh|8
-SC2154|csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notify.sh|2
+SC2154|csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notify.sh|1
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/trust-workdir.sh|2
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/tests/lib.inc.sh|1
 SC1090|csi-spl-orc/src/bash/features/spawn-agents/tests/test-poke-ghost.sh|1

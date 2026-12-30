@@ -93,7 +93,7 @@ do_spl_take() {
   spl_watcher_refuse do_spl_take || return 1
   declare -F spl_role_holder_gate >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-desk-lease-gate.func.sh" || return 1
   declare -F spl_asks_proven_id >/dev/null || source "$PROJ_PATH/src/bash/run/spl-asks-open.func.sh" || return 1
-  spl_role_holder_gate do_spl_take || return 1  # SPL-9992
+  spl_role_holder_gate do_spl_take "" "${DESK_TASK:-}" || return 1  # SPL-9992
   spl_lease_init || return 1
   local agent="${DESK_AGENT:-}" to="${DESK_TO:-}" task="${DESK_TASK:-}" plan="${TAKE_PLAN:-}"
   local box="${TAKE_BOX:-$(spl_desk_box_default)}" f="$LEASE_DIR/take.log"

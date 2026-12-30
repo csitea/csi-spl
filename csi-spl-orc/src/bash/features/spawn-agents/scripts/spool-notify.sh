@@ -38,6 +38,8 @@ _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_here/../lib/spool-poke-queue.inc.sh"
 # shellcheck source=../lib/spool-notify-take.inc.sh
 . "$_here/../lib/spool-notify-take.inc.sh"
+# shellcheck source=../lib/nolease-seat.inc.sh
+. "$_here/../lib/nolease-seat.inc.sh"
 # The notifier never launches a CLI, and it is the one caller on a latency
 # budget: skip resolving the CLI paths (CLE-3435).
 SPOOL_ENV_NO_BINS=1 spool_env_resolve
@@ -98,6 +100,9 @@ spool_valid_id "$TO" || exit 2
 #    back to sends one, from any box, so the holder's notifier drops a note
 #    whose post it has seen (held or typed to it) or whose topic was acked
 #    no-reply after the post. The drop is logged and archived.
+#
+#    A post from a hub that has no dispatch lease here is answered by one seat,
+#    told so in front of the post; the others are typed it as before (SPL-5029).
 rc=0
 probe=0
 quiet=0
@@ -116,10 +121,13 @@ if [ "$probe" = 0 ] && [ "$fbq" = 0 ] && spool_notify_is_fallback "$BODY"; then
   spool_notify_holder_var _h
   ! spool_notify_holder_is "$TO" "$_h" || spool_notify_fallback_seen "$MSGID" || :
 fi
-spool_notify_orch_quiet "$TO" "$FROM" "$MSGID" "$BODY" && quiet=1
-[ "$quiet" = 1 ] || ! spool_notify_seat_quiet "$TO" "$TASK" "$MSGID" "$BODY" || seatq=1
+_told=""
+[ "$probe" = 1 ] || [ "$fbq" = 1 ] || spool_nolease_told _told "$TO" "$FROM" "$TASK" "$MSGID" "$BODY" || :
+[ -n "$_told" ] || ! spool_notify_orch_quiet "$TO" "$FROM" "$MSGID" "$BODY" || quiet=1
+[ -n "$_told" ] || [ "$quiet" = 1 ] || ! spool_notify_seat_quiet "$TO" "$TASK" "$MSGID" "$BODY" || seatq=1
 if [ "$probe" = 0 ] && [ "$fbq" = 0 ] && [ "$quiet" = 0 ] && [ "$seatq" = 0 ] && [ "${SPOOL_POKE:-1}" != 0 ] && ! spool_poke_muted "$TO"; then
   spool_notify_frame _frame "$TO" "$FROM" "$TASK" "$MSGID"
+  _frame="${_told}${_frame}"
   spool_notify_render _line "$TO" "$KIND" "$FROM" "$TASK" "$MSGID" "${_frame}${BODY}"
   SPOOL_POKE_VIA=sidecar SPOOL_POKE_MSG_ID="$MSGID" spool_notify_poke "$TO" "$_line" "${_frame}${BODY}" "$FROM"
   rc=$?

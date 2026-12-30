@@ -40,7 +40,9 @@ sudo apt-get install -y git python3 && sudo git clone https://github.com/csitea/
 - The clone path is fixed: the lanes resume on the move box at the same
   path.
 - Optional: `--agent-max 4` (the most agents at once, default 4),
-  `--laptop-ask wui|dsk` (how she is asked at the end of her hours: a form
+  `--laptop-tz <zone>` (the time zone of her hours, e.g. `Europe/Helsinki`;
+  default the laptop's own at install, and it stays that one when she
+  travels), `--laptop-ask wui|dsk` (how she is asked at the end of her hours: a form
   in the web UI, the default, or a desktop pop-up), with `wui` also
   `--laptop-ask-channel`, `--laptop-ask-from` and `--laptop-ask-hum HUM-<n>`.
 

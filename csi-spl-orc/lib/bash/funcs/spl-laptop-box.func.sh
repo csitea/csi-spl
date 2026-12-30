@@ -131,14 +131,37 @@ spl_laptop_env_get() {
   sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1
 }
 
-# spl_laptop_in_hours <hours> <epoch>: true when the epoch (local time) is
-# inside the window: its weekday is one of the days and start <= HH:MM < end.
+# spl_laptop_tz_ok <zone>: a zone name this box knows ("Europe/Helsinki").
+# Checked against the zone files: date reads an unknown name as UTC, silently.
+spl_laptop_tz_ok() {
+  [[ "${1:-}" =~ ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/$1" ]]
+}
+
+# spl_laptop_tz_detect: the laptop's own zone, the one her wall clock shows:
+# what /etc/localtime links to, else (a copied file) the name in
+# /etc/timezone. Empty when neither names one; never a guessed UTC.
+spl_laptop_tz_detect() {
+  local l; l="$(readlink -f "${LAPTOP_LOCALTIME:-/etc/localtime}" 2>/dev/null)"
+  if [[ "$l" == */zoneinfo/* ]]; then printf '%s\n' "${l##*/zoneinfo/}"
+  else head -n 1 "${LAPTOP_TIMEZONE_FILE:-/etc/timezone}" 2>/dev/null; fi
+}
+
+# spl_laptop_date <zone> <epoch> <+format>: the epoch on her wall clock. No
+# zone (a laptop installed before LAPTOP_TZ, SPL-7985): the box's own, as
+# before; an empty TZ= would read as UTC.
+spl_laptop_date() {
+  if [[ -n "$1" ]]; then LC_ALL=C TZ="$1" date -d "@$2" "$3"; else LC_ALL=C date -d "@$2" "$3"; fi
+}
+
+# spl_laptop_in_hours <hours> <epoch> [<zone>]: true when the epoch, in her
+# zone (LAPTOP_TZ), is inside the window: its weekday is one of the days and
+# start <= HH:MM < end.
 spl_laptop_in_hours() {
   local w days start end dow hm part a b
   w="$(spl_laptop_hours_parse "$1")" || return 2
   read -r days start end <<<"$w"
   # W5: C locale (a Bulgarian %a never reads Mon); the weekday as 1..7
-  dow="$(LC_ALL=C date -d "@$2" +%u)"; hm="$(LC_ALL=C date -d "@$2" +%H:%M)"
+  dow="$(spl_laptop_date "${3:-}" "$2" +%u)"; hm="$(spl_laptop_date "${3:-}" "$2" +%H:%M)"
   [[ ! "${hm/:/}" < "${start/:/}" && "${hm/:/}" < "${end/:/}" ]] || return 1
   for part in ${days//,/ }; do
     a="$(spl_laptop_day_num "${part%%..*}")"; b="$(spl_laptop_day_num "${part##*..}")"

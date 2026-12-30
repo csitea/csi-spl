@@ -200,6 +200,13 @@ The markers live in `<spool root>/dispatch/laptop-box/` (group-writable by
 the spool group, which she joins), so the controls need no sudo and run a
 copy the agents' user cannot change.
 
+Her hours and the `stopped` date are read in one zone, `LAPTOP_TZ` in
+`laptop-box.env` (SPL-7985, spec 207 T08): the laptop's own at install, or
+`--laptop-tz`. The tick and her controls both use it, whatever `TZ` their
+process has. An older install has no such line and keeps the box's zone until
+the install line runs again; an unknown zone stops the tick (exit 3), since
+`date` would read it as UTC.
+
 How she is asked is one switch, `LAPTOP_ASK` in `laptop-box.env` (install
 `--laptop-ask`): `wui` (the default until the owner picks; HUM-24's answer)
 posts the question as a new topic in `LAPTOP_ASK_CHANNEL`, as the box's desk

@@ -7,6 +7,8 @@
 #      that ends before it starts, a 9:00 hour, a bad day -> exit 2
 #   2. bad values are refused before anything runs (exit 2): tag, hours,
 #      tenant, env, agent cap, move box, member user, ask way, ask person
+#   2b. LAPTOP_TZ (SPL-7985): the laptop's own zone by default (the link, else
+#      the name file), the flag wins; none found or unknown -> exit 2
 #   3. not Debian -> exit 3, nothing run
 #   4. DRY_RUN (default): the root plan (packages, the agents' user with a
 #      locked password and no sudo group, box.env, laptop-box.env with the
@@ -40,6 +42,8 @@ CO="$T/co"; mkdir -p "$CO/csi-spl-cnf/csi-spl" "$CO/csi-spl-orc"
 printf '{"env":{"dns":{"api_fqdn":"hub.example.com"},"box":{"spool_root":"%s/spool","spool_root_group":"grp-x"},"steps":{"060-gcp-vm-satellite":{"box_agent_user":"agt-u"}}}}\n' "$T" \
   >"$CO/csi-spl-cnf/csi-spl/prd.env.json"
 : >"$T/debian_version"
+# the laptop's own zone: never this box's
+ln -s /usr/share/zoneinfo/Europe/Helsinki "$T/localtime"; export LAPTOP_LOCALTIME="$T/localtime" LAPTOP_TIMEZONE_FILE="$T/timezone"
 cat >"$T/rootrun" <<'EOF'
 #!/usr/bin/env bash
 for c in "$@"; do echo "$c" >>"$ROOTLOG"; done
@@ -86,10 +90,19 @@ if [[ -n "$nl" ]] && [[ "$(LOCPATH="$lp" LC_ALL="$nl" date -d 2026-11-27 +%A)" !
 else fail "1 W5 locale case: no bg/de/fr UTF-8 locale and localedef could not build de_DE (install the locales package)"; fi
 
 # 2
-for kv in BOX_TAG=Lap_A "HOURS=Mon 18:00-08:00" TENANT_ID=T1 LAPTOP_ENV=stage AGENT_MAX=0 MOVE_BOX=Home "LAPTOP_MEMBER=a b" LAPTOP_ASK=sms LAPTOP_ASK_HUM=bob; do
+for kv in BOX_TAG=Lap_A "HOURS=Mon 18:00-08:00" TENANT_ID=T1 LAPTOP_ENV=stage AGENT_MAX=0 MOVE_BOX=Home "LAPTOP_MEMBER=a b" LAPTOP_ASK=sms LAPTOP_ASK_HUM=bob LAPTOP_TZ=Europe/Nowhere "LAPTOP_TZ=../../../etc/passwd"; do
   run_install "${OK[@]}" "$kv"; rc=$?
   [[ $rc -eq 2 && ! -s "$T/root.log" ]] && pass "2 refused: $kv" || fail "2 $kv: rc=$rc $(head -2 "$T/o")"
 done
+
+# 2b (SPL-7985)
+envtz() { grep -o "'LAPTOP_TZ=[^']*'" "$T/o"; }
+run_install "${OK[@]}" TZ=America/New_York; a="$(envtz)"
+run_install "${OK[@]}" LAPTOP_TZ=Europe/Sofia; b="$(envtz)"
+echo Asia/Tokyo >"$T/timezone"; : >"$T/lt.copy"; run_install "${OK[@]}" LAPTOP_LOCALTIME="$T/lt.copy"; c="$(envtz)"
+rm -f "$T/timezone"; run_install "${OK[@]}" LAPTOP_LOCALTIME="$T/lt.copy"; rc=$?
+[[ "$a $b $c" == "'LAPTOP_TZ=Europe/Helsinki' 'LAPTOP_TZ=Europe/Sofia' 'LAPTOP_TZ=Asia/Tokyo'" ]] && pass "2b LAPTOP_TZ recorded: the laptop's own, the flag, the name file" || fail "2b LAPTOP_TZ: $a $b $c"
+[[ $rc -eq 2 && ! -s "$T/root.log" ]] && grep -q "FATAL LAPTOP_TZ" "$T/o" && pass "2b no zone found: exit 2, never UTC" || fail "2b no zone: rc=$rc $(head -2 "$T/o")"
 
 # 3
 OSREL="$T/nope" run_install "${OK[@]}"; rc=$?

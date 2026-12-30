@@ -3,7 +3,7 @@
 # @description One check of the laptop box (SPL-6680, spec 037 "Laptop box"),
 # @description run every 5 min as the agents' user by the system timer
 # @description spl-laptop-box-tick.timer that do_spl_laptop_box_install sets.
-# @description It reads her hours and the cap (/etc/spl-laptop-box/laptop-box.env) and
+# @description It reads her hours, their time zone (LAPTOP_TZ) and the cap (/etc/spl-laptop-box/laptop-box.env) and
 # @description the markers her controls write (spl-laptop-box, the state dir
 # @description dispatch/laptop-box), then does ONE of:
 # @description   in her hours, not off, not stopped today: the box takes agents
@@ -33,19 +33,21 @@
 # @example ./run -a do_spl_laptop_box_tick
 #------------------------------------------------------------------------------
 do_spl_laptop_box_tick() {
-  local sr="${SPOOL_ROOT:-/var/spool-hub}" d envf hours max to now lanes n mark
+  local sr="${SPOOL_ROOT:-/var/spool-hub}" d envf hours max to now lanes n mark tz
   envf="${LAPTOP_ENV_FILE:-/etc/spl-laptop-box/laptop-box.env}"; d="${LAPTOP_STATE_DIR:-$sr/dispatch/laptop-box}"; mark="$sr/dispatch/box.leave"
   [[ -r "$envf" ]] || { do_log "FATAL $envf is missing: not a laptop box (run do_spl_laptop_box_install)"; return 3; }
   hours="$(spl_laptop_env_get "$envf" LAPTOP_HOURS)"; max="$(spl_laptop_env_get "$envf" LAPTOP_AGENT_MAX)"
   to="$(spl_laptop_env_get "$envf" LAPTOP_MOVE_BOX)"
   spl_laptop_hours_parse "$hours" >/dev/null || { do_log "FATAL LAPTOP_HOURS in $envf is not a window: '$hours'"; return 3; }
+  tz="$(spl_laptop_env_get "$envf" LAPTOP_TZ)"
+  [[ -z "$tz" ]] || spl_laptop_tz_ok "$tz" || { do_log "FATAL LAPTOP_TZ in $envf is not a time zone of this box: '$tz'"; return 3; }
   mkdir -p "$d" || return 1
   now="${LAPTOP_NOW:-$(date +%s)}"
   [[ "$(spl_laptop_env_get "$envf" LAPTOP_ASK)" == dsk ]] || spl_laptop_ask_wui_read "$d" "$now"
   spl_laptop_tick_answer "$d" "$now"
   lanes="$(${LAPTOP_LANES_CMD:-spl_laptop_tick_lanes})"; printf '%s' "${lanes:+$lanes$'\n'}" >"$d/lanes"
   n="$(grep -c . "$d/lanes")"
-  if spl_laptop_tick_on "$d" "$hours" "$now"; then
+  if spl_laptop_tick_on "$d" "$hours" "$now" "$tz"; then
     rm -f "$d/asked-at" "$d/ask-pending" "$d/ask-wui" "$d/continue-until" "$d/move-now"
     if (( n >= ${max:-4} )); then
       [[ -e "$mark" ]] || echo "laptop box: at its cap of ${max:-4} agents" >"$mark"
@@ -58,11 +60,11 @@ do_spl_laptop_box_tick() {
   spl_laptop_tick_out "$d" "$now" "$n" "$to" "$envf"
 }
 
-# spl_laptop_tick_on <state dir> <hours> <epoch>: the box works now.
+# spl_laptop_tick_on <state dir> <hours> <epoch> <zone>: the box works now.
 spl_laptop_tick_on() {
   [[ ! -e "$1/off" ]] || return 1
-  [[ "$(cat "$1/stopped" 2>/dev/null)" != "$(date -d "@$3" +%F)" ]] || return 1
-  spl_laptop_in_hours "$2" "$3"
+  [[ "$(cat "$1/stopped" 2>/dev/null)" != "$(spl_laptop_date "$4" "$3" +%F)" ]] || return 1
+  spl_laptop_in_hours "$2" "$3" "$4"
 }
 
 # spl_laptop_tick_answer <state dir> <epoch>: her pop-up click, once.

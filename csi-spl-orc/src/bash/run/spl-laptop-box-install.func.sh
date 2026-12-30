@@ -12,7 +12,7 @@
 # @description   3. gives that user this checkout and the spool root (cnf
 # @description      env.box.spool_root, group env.box.spool_root_group);
 # @description   4. writes box.env (box tag, agent user, fleet env + tenant)
-# @description      and /etc/spl-laptop-box/laptop-box.env (her hours, the agent cap, the
+# @description      and /etc/spl-laptop-box/laptop-box.env (her hours and their time zone, the agent cap, the
 # @description      fleet box her agents move to at the end of her hours);
 # @description   5. installs her controls, root-owned (spl-laptop-box: status,
 # @description      stop, off, start, continue, remove), the 5-min check
@@ -38,6 +38,7 @@
 # @description 4 the mesh waits for the owner's approval (run it again then).
 # @param BOX_TAG (required) - the laptop's box tag, e.g. lap-a
 # @param HOURS (required) - her working hours, "<days> <HH:MM>-<HH:MM>", e.g. "Mon-Fri 09:00-17:00"
+# @param LAPTOP_TZ (optional) - the time zone of HOURS, e.g. Europe/Helsinki; default the laptop's own (/etc/localtime)
 # @param TENANT_ID (required) - the workspace the box serves
 # @param MOVE_BOX (required) - the fleet box her agents move to at the end of her hours (its tag)
 # @param MOVE_SSH (optional) - <user>@<host> of that box, for the read-only login pull (do_spl_laptop_box_login_pull)
@@ -52,7 +53,7 @@
 # @param SPOOL_JOIN_TOKEN (optional) - the join token; asked on the terminal when unset
 # @param MESH (optional) - 1: join the fleet's mesh first (do_spl_box_mesh_join); default 0
 # @param DRY_RUN (optional) - 1 (default) or 0
-# @param LAPTOP_CHECKOUT / LAPTOP_OS_RELEASE / LAPTOP_ROOT_RUN / LAPTOP_AS_USER / LAPTOP_INSTALL_SH / LAPTOP_SERVICES_CMD / LAPTOP_MESH_CMD (tests) - the checkout root, the Debian marker file, the root runner, the run-as-user prefix, install.sh, the services step, the mesh join
+# @param LAPTOP_CHECKOUT / LAPTOP_OS_RELEASE / LAPTOP_LOCALTIME / LAPTOP_TIMEZONE_FILE / LAPTOP_ROOT_RUN / LAPTOP_AS_USER / LAPTOP_INSTALL_SH / LAPTOP_SERVICES_CMD / LAPTOP_MESH_CMD (tests) - the checkout root, the Debian marker file, the localtime link, the zone name file, the root runner, the run-as-user prefix, install.sh, the services step, the mesh join
 # @example ./run -a do_spl_laptop_box_install --box-tag lap-a --hours "Mon-Fri 09:00-17:00" --tenant-id t1 --move-box home
 # @example sudo ./run -a do_spl_laptop_box_install --box-tag lap-a --hours "Mon-Fri 09:00-17:00" --tenant-id t1 --move-box home --dry-run 0
 # @example sudo ./run -a do_spl_laptop_box_install --box-tag lap-a --hours "Mon-Fri 09:00-17:00" --tenant-id t1 --move-box home --mesh 1
@@ -64,7 +65,9 @@ do_spl_laptop_box_install() {
   spl_laptop_box_tag_ok "$to" || { do_log "FATAL MOVE_BOX must be a box tag, got '$to'"; return 2; }
   local ask; ask="$(spl_laptop_install_ask_lines)" || return 2
   [[ -z "${MOVE_SSH:-}" || "$MOVE_SSH" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { do_log "FATAL MOVE_SSH must be <user>@<host>, got '$MOVE_SSH'"; return 2; }
-  ask+=" LAPTOP_MOVE_SSH=${MOVE_SSH:-}"
+  local tz="${LAPTOP_TZ:-$(spl_laptop_tz_detect)}"
+  spl_laptop_tz_ok "$tz" || { do_log "FATAL LAPTOP_TZ must be a time zone of this box, e.g. Europe/Helsinki, got '$tz'"; return 2; }
+  ask+=" LAPTOP_MOVE_SSH=${MOVE_SSH:-} LAPTOP_TZ=$tz"
   [[ -z "$me" || "$me" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { do_log "FATAL LAPTOP_MEMBER is not a user name: '$me'"; return 2; }
   [[ "${MESH:-0}" =~ ^[01]$ ]] || { do_log "FATAL MESH must be 0 or 1, got '$MESH'"; return 2; }
   [[ -r "${LAPTOP_OS_RELEASE:-/etc/debian_version}" ]] || { do_log "FATAL not a Debian box (no /etc/debian_version): the laptop box is Debian only"; return 3; }

@@ -26,6 +26,9 @@
 #      her (CON / STP); the pop-up stays silent; a reply from someone else
 #      is ignored; her CON -> 1 more hour; her STP -> the lanes move;
 #      no channel configured -> "wui NOT posted", the lanes move after 15 min
+#  12. LAPTOP_TZ (SPL-7985): under TZ=UTC and TZ=America/New_York her hours
+#      and the stopped date are read in her zone; tick and controls agree on
+#      the date; no LAPTOP_TZ -> the box's zone; an unknown zone -> exit 3
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -178,6 +181,33 @@ if grep -q "asked her (wui)" "$T/o" && [[ "$(cat "$D/ask-wui" 2>/dev/null)" == "
   pass "11c real desk path: no yq, a stderr warning -> posted, ids kept, the cnf's hub"
 else fail "11c real desk path: $(cat "$T/o") / $(cat "$T/real-spool.log" 2>/dev/null)"; fi
 cp "$T/env.dsk" "$EW"
+
+# 12 (SPL-7985): 2026-11-27 is a Friday; Helsinki is UTC+2, New York UTC-5
+at() { date -u -d "$1" +%s; }
+echo LAPTOP_TZ=Europe/Helsinki >>"$EW"
+for z in UTC America/New_York; do
+  export TZ="$z"; w=""
+  # 08:59, 09:00, 16:59 and 17:00 in Helsinki
+  for h in 06:59 07:00 14:59 15:00; do reset; tick "$(at "2026-11-27 $h")"; w+="$(awk '/^TICK/{print $2; exit}' "$T/o") "; done
+  [[ "$w" == "out in-hours in-hours out " ]] && pass "12 hours in LAPTOP_TZ under TZ=$z" || fail "12 hours under TZ=$z: $w"
+  # 00:30 on Saturday in Helsinki, still Friday in UTC and New York
+  reset; NOW="$(at '2026-11-27 22:30')"; ctl stop >/dev/null; s="$(ctl status)"
+  [[ "$(cat "$D/stopped")" == 2026-11-28 ]] && grep -q "stopped for today" <<<"$s" && pass "12 stop: her date under TZ=$z" || fail "12 stop under TZ=$z: $(cat "$D/stopped") / $s"
+  # the tick holds a stop to her day: Friday's stop is over on her Monday
+  reset; echo 2026-11-27 >"$D/stopped"; tick "$(at '2026-11-27 07:30')"; a="$(cat "$T/o")"; tick "$(at '2026-11-30 07:30')"
+  grep -q "TICK out" <<<"$a" && grep -q "TICK in-hours" "$T/o" && pass "12 stopped for her day only under TZ=$z" || fail "12 stopped day under TZ=$z: $a / $(cat "$T/o")"
+done
+# a window past midnight UTC: 08:30 Saturday in Auckland is Friday in both box
+# zones, so the tick's stopped date must come from her zone
+sed -i -e 's|^LAPTOP_TZ=.*|LAPTOP_TZ=Pacific/Auckland|' -e 's/^LAPTOP_HOURS=.*/LAPTOP_HOURS=Sat 08:00-17:00/' "$EW"
+reset; NOW="$(at '2026-11-27 19:30')"; tick "$NOW"; a="$(cat "$T/o")"; ctl stop >/dev/null; tick "$NOW"
+grep -q "TICK in-hours" <<<"$a" && grep -q "TICK out" "$T/o" && [[ "$(cat "$D/stopped")" == 2026-11-28 ]] \
+  && pass "12 the tick reads the stopped date in her zone" || fail "12 tick stopped date: $a / $(cat "$T/o")"
+cp "$T/env.dsk" "$EW"; export TZ=America/New_York; reset; tick "$(at '2026-11-27 14:00')"; a="$(cat "$T/o")"; tick "$(at '2026-11-27 07:30')"
+grep -q "TICK in-hours" <<<"$a" && grep -q "TICK out" "$T/o" && pass "12 no LAPTOP_TZ (an older install): the box's own zone" || fail "12 no LAPTOP_TZ: $a / $(cat "$T/o")"
+echo LAPTOP_TZ=Europe/Nowhere >>"$EW"; reset; tick "$(at '2026-11-27 10:00')"; rc=$?
+[[ $rc -eq 3 ]] && grep -q "LAPTOP_TZ in .* is not a time zone" "$T/o" && pass "12 an unknown zone: exit 3, never UTC" || fail "12 unknown zone rc=$rc: $(cat "$T/o")"
+cp "$T/env.dsk" "$EW"; unset TZ NOW
 
 echo "=== spl-laptop-box-tick: $fails failure(s) ==="
 (( fails == 0 ))

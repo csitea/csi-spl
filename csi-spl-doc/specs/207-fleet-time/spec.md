@@ -79,6 +79,7 @@ On `jq-1.6` (boxes still on Debian 12 / `jq-1.6`), `fromdateiso8601` and `fromda
   Because the cron tick is box-local until T15 zones the manifest, T07 adds optional `REBOOT_CHECK_TZ` (empty/unset preserves the box zone so non-Helsinki boxes such as `Europe/Amsterdam` are never silenced); T15 then moves `rel-reboot-required` to a zoned schedule passing the matching `REBOOT_CHECK_TZ`.
 - Laptop-box window and `stopped` day marker read `date -d "@$NOW"` in ambient box TZ instead of the zone recorded at install time (`LAPTOP_TZ` in `laptop-box.env`, preserving the member's own wall-clock hours per `spl-laptop-box.func.sh:10-14`; line 85 of `spl-laptop-box-tick.func.sh` is display text under Rule 6 and stays untouched):
   `git grep -n 'date -d "@' csi-spl-orc/lib/bash/funcs/spl-laptop-box.func.sh csi-spl-orc/src/bash/features/laptop-box/laptop-box-ctl.sh csi-spl-orc/src/bash/run/spl-laptop-box-tick.func.sh | grep -v 'continues until' | wc -l` -> 4
+  T08 (SPL-7985) fixed these 4: the install records `LAPTOP_TZ` (the laptop's own zone, or `--laptop-tz`), the tick and the controls read the hours and the `stopped` date in it. The calls without `TZ=` that are left serve a laptop installed before `LAPTOP_TZ`: it keeps its box zone, as before.
 
 ### 2.6 Test runners and fixtures do not pin `TZ` (Rule 4)
 

@@ -49,6 +49,7 @@
 #     14. (SPL-8482) a feature file that fails the same assertion on both
 #        trees reads the same, with or without a FAILED: line on one of them;
 #        a new assertion in that file is still NEW (14a-14e).
+#     15. (SPL-10075) a test's own count line, `FAILED: 0`, is no suite's name.
 #   A stub part passes iff <tree>/flag contains 'good'; HEAD and the base ref
 #   carry different flags, so the same part yields different verdicts per tree.
 #------------------------------------------------------------------------------
@@ -339,6 +340,16 @@ case "$out14d" in *"NEW on your tree: fail the claim stays held)"*) pass "14d. .
 printf '%b\n' "=== $dt\nFAIL - a\n=== feature tests: file / verdict / seconds (jobs=6)\nFAIL - b\n=== spawn-agents/x.sh\n=== perf, reported, not gating: spawn-agents/perf-y.sh\n=== perf spawn-agents/perf-y.sh: PASS\nFAIL - c" >"$ROOT/f14e.log"
 eq "14e. only a FAIL inside a file's section adds that file's suite item" \
   "fail a;fail b;fail c;suite $dt" "$(_pp_sig "$ROOT/f14e.log" "$ROOT" | LC_ALL=C sort | paste -sd';' -)"
+
+# 15. (SPL-10075) a passing test's own count line `FAILED: 0` read as the item
+#     `suite 0`: "NEW on your tree: suite 0" beside the real failure. A count is
+#     no item; `FAILED: <file>` still is, also one that starts with a digit.
+#     Red control: PP_SIG_FROM=<the old _pp_sig> (15a and 15b FAIL there).
+printf '%s\n' "PASS: a" "FAILED: 0" "FAILED: 2 of 9" "FAILED: x.tst.sh" "FAILED: 2x.tst.sh (rc 1)" >"$ROOT/f15.log"
+eq "15a. FAILED: <number> -> no item; FAILED: <file> -> its suite item" \
+  "suite 2x.tst.sh;suite x.tst.sh" "$(_pp_sig "$ROOT/f15.log" "$ROOT" | LC_ALL=C sort | paste -sd';' -)"
+eq "15b. the same red file on both trees, a count line only on HEAD -> WARN" "0|WARN" \
+  "$(names 'FAILED: x.tst.sh' 'FAILED: 0\nFAILED: x.tst.sh' _perf_part | cut -d'|' -f1,2)"
 
 # 4. the per-part timeout kills a hanging suite (the tf-steps hang) instead of
 #    blocking the push forever. Point _pp_part_iac at a fake hanging suite.

@@ -171,8 +171,11 @@ want_io=idle; ionice -c 3 true 2>/dev/null || want_io=none
 [[ "$(cat "$T/hub/sample.cpu-state")" == "$DU/cpu-state.json" && "$out" == *"INFO box sample: cpu_pct 12.5 since the previous sample (5m0s), over all 8 cores"* ]] &&
   pass "sample gets SPL_BOX_CPU_STATE=\$SPL_VAR_APP_DIR/box-stats/cpu-state.json and its cpu_pct source line is logged" ||
   fail "cpu state: $(cat "$T/hub/sample.cpu-state") / $out"
-[[ "$(grep '^du-cache' "$T/hub/order")" == "du-cache nice=19 io=$want_io" && "$(grep '^sample' "$T/hub/order")" == "sample nice=0 io="* ]] &&
-  pass "du-cache runs under nice 19 and the idle IO class ($want_io here); sample at normal priority" || fail "priority: $(cat "$T/hub/order")"
+# normal priority = the one this test was started with, itself often nice 19 (SPL-10075)
+own_nice="$(nice)"; cmp="sample at nice $own_nice, as this test itself"
+[[ "$own_nice" == 19 ]] && cmp+=" (already 19: a nicer sample could not be told apart here)"
+[[ "$(grep '^du-cache' "$T/hub/order")" == "du-cache nice=19 io=$want_io" && "$(grep '^sample' "$T/hub/order")" == "sample nice=$own_nice io="* ]] &&
+  pass "du-cache runs under nice 19 and the idle IO class ($want_io here); $cmp" || fail "priority: $(cat "$T/hub/order")"
 
 # 1.2 the cache: a young top-dirs.json or a held du.lock walks nothing
 : >"$T/hub/order"

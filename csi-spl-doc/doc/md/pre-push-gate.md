@@ -558,7 +558,9 @@ runner's `FAILED: <file>`. Before it, that one line made trunk re-run the
 whole full-tier orc suite (807 files, ~3500 s on 4 jobs): on one box on
 2026-12-14, 4 of 5 failing full orc runs held their slot 7030..7338 s, the
 5th, without that line, 4016 s (n=5; test
-`check-pre-push-recheck-narrow.tst.sh`, cases 6e and 11).
+`check-pre-push-recheck-narrow.tst.sh`, cases 6e and 11). Since SPL-10075
+such a count line (`FAILED: 0` of a test that passed) is no failing item at
+all, so it never reads `NEW on your tree: suite 0`.
 See `_pp_sig` in `csi-spl-iac/src/bash/run/check-pre-push.func.sh`.
 
 <a id="ws-doc-caf371ff-0217-4092-b7c8-5f2bdc81e685"></a>
@@ -1082,7 +1084,9 @@ correctness parts. Three switches of `do_check_pre_push`:
   land. It keeps `api-pg` on a store, auth or migration change, and its
   `self-check:` line says `pg-tests=run` or `pg-tests=none` (SPL-9248). An
   older brief that names `PRE_PUSH_TIER=full` is met by that, and an older
-  self-check line with `PRE_PUSH_TIER=full` still counts.
+  self-check line with `PRE_PUSH_TIER=full` still counts. A brief that names
+  `hub-pg.tst.sh` starts no run of it beside the gate: `read:` leaves it to
+  the `api-pg` part, or says `NOT RUN` when the gate ran none (SPL-10075).
 
 Test: `csi-spl-iac/src/bash/tests/check-pre-push-auto-tier.tst.sh`.
 

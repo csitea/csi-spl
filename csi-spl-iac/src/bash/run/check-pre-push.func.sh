@@ -2393,7 +2393,8 @@ _pp_orphans_reap() {  # <tee pid>
 #                          'file.vue:L:C - error ...' -- line:col dropped,
 #                          so an edit above a trunk finding does not "move" it
 #   fail <desc>            bash 'FAIL: <desc> -- <detail>' / 'FAIL - <desc>' (detail dropped)
-#   suite <file>           'FAILED: <file>' (the iac/orc suite runners); also
+#   suite <file>           'FAILED: <file>' (the iac/orc suite runners; never
+#                          'FAILED: <number>', a test's own count, SPL-10075); also
 #                          every <feature>/<file>.sh of run-ci-tests.sh (its
 #                          '=== <feature>/<file>.sh' header) whose section holds
 #                          a failing item, so the file reads the same on both
@@ -2482,6 +2483,7 @@ _pp_sig() {  # <output-file> <tree-root>
     line ~ /^[ \t]+FAIL [^ \t]/ && index(line, ": ") { s = after(line, "FAIL "); s = substr(s, 1, index(s, ": ") - 1); emit("e2e", s); next }
     line ~ /^[ \t]+FAIL [^ \t]/ { emit("check", nojson(after(line, "FAIL "))); next }
     line ~ /^FAIL[ \t]+[^ \t]+/ { split(line, f, /[ \t]+/); emit("go-pkg", f[2]); next }
+    line ~ /^FAILED: [0-9]+([ \t]|$)/ { next }
     line ~ /^FAILED: / { s = after(line, "^FAILED: "); sub(/ .*/, "", s); emit("suite", s); next }
     line ~ /TIMED OUT .*killed: / { s = after(line, "killed: "); emit("timeout", s); next }
     line ~ /^[ \t]*not ok [0-9]+ / { s = after(line, "not ok [0-9]+ (- )?"); sub(/ # .*/, "", s); emit("test", s); next }

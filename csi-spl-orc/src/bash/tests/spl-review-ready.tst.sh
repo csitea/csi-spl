@@ -17,7 +17,10 @@
 #      runs the orc part in its one fast-tier gate call (the changed area,
 #      SPL-8239: never a second, full-tier orc call) and FAILs, rc 1
 #   4. the brief's C4 list: a named test that passes is run (ran: bash <path>);
-#      a named test that fails, or that is not in the tree, FAILs rc 1
+#      a named test that fails, or that is not in the tree, FAILs rc 1.
+#      hub-pg.tst.sh is never started here (SPL-10075): the gate's api-pg part
+#      runs it; with no api-pg in the gate read: says NOT RUN. RED on
+#      origin/master c9b464b3b6: the self-check runs the whole of it
 #   5. a brief naming PRE_PUSH_TIER=full: still one FAST gate call (SPL-9248;
 #      RED on master: tier full, parts all), api-pg among its parts, and
 #      ran: carries the gate's PRE_PUSH_PG answer as pg-tests=run
@@ -202,6 +205,16 @@ lane c4red; printf '#!/usr/bin/env bash\nexit 1\n' >"$R/csi-spl-orc/src/bash/tes
 run "$GATE" REVIEW_READY_BRIEF="$T/b-ok.md"
 [[ $rc == 1 && "$out" == *"FAIL named.tst.sh rc 1"* ]] \
   && pass "4. a brief-named test that fails FAILs, rc 1" || fail "4. red: rc=$rc out=$out"
+lane c4pg; printf '#!/usr/bin/env bash\necho started >>"%s"\n' "$T/hub-pg.started" >"$R/csi-spl-orc/src/bash/tests/hub-pg.tst.sh"; commit c4pg
+printf '# Lane brief\n\n## Do\n1. Run one group of `hub-pg.tst.sh` and `named.tst.sh`.\n' >"$T/b-pg.md"
+printf '#!/usr/bin/env bash\necho "PRE_PUSH_PG run (a store change)"\necho "PRE_PUSH_PLAN mode=fast tier=fast parts=hygiene api api-pg orc"\n' >"$T/pg.sh"
+run "bash $T/pg.sh" REVIEW_READY_BRIEF="$T/b-pg.md"
+[[ $rc == 0 && ! -e "$T/hub-pg.started" && "$out" == *"; hub-pg.tst.sh: left to the gate's api-pg part, its result is the gate's; named.tst.sh rc 0 |"* && "$out" != *"bash csi-spl-orc/src/bash/tests/hub-pg.tst.sh"* ]] \
+  && pass "4. a brief naming hub-pg.tst.sh starts no run of it: the gate's api-pg part has it" || fail "4. pg: rc=$rc started=$(ls "$T/hub-pg.started" 2>&1) out=$out"
+rm -f "$T/hub-pg.started"
+run "$STUB" REVIEW_READY_BRIEF="$T/b-pg.md"
+[[ $rc == 0 && ! -e "$T/hub-pg.started" && "$out" == *"NOT RUN hub-pg.tst.sh: the gate ran no api-pg part for this change; named.tst.sh rc 0 |"* && "$out" != *"hub-pg.tst.sh rc 0"* ]] \
+  && pass "4. ... and with no api-pg part in the gate, read: says NOT RUN" || fail "4. no pg: rc=$rc started=$(ls "$T/hub-pg.started" 2>&1) out=$out"
 
 # 5. an older brief asks for the full tier
 g checkout -q c4; printf '# Lane brief\n\n## Do\n1. Run `PRE_PUSH_TIER=full ./run -a do_check_pre_push`.\n' >"$T/b-full.md"

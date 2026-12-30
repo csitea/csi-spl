@@ -28,6 +28,8 @@
 # @description      (api-pg, SPL-9248), so a brief that still names
 # @description      PRE_PUSH_TIER=full gets that, never the full tier. ran: says
 # @description      pg-tests=run|none. A named test missing from the tree FAILs;
+# @description      hub-pg.tst.sh is never started here: it is the gate's api-pg
+# @description      part, or NOT RUN when the gate ran none (SPL-10075);
 # @description      an e2e file is NOT RUN (the gate's wui-e2e runs the
 # @description      mapped ones), said in read:
 # @description   4. one line for the ready-for-review result:
@@ -316,12 +318,15 @@ _spl_review_ready_c4_list() {
 # _spl_review_ready_c4_run <tree> <items,> <changed> <log>: runs each brief-
 # named test (the header, step 3). Adds to the caller's srr_ran / srr_read.
 _spl_review_ready_c4_run() {
-  local tree="$1" changed="$3" log="$4" item rc=0
+  local tree="$1" changed="$3" log="$4" item rc=0 pg=' parts=([^ ]*,)?api-pg(,| |$)'
   local -a items
   IFS=, read -r -a items <<<"$2"
   for item in "${items[@]}"; do
     case "$item" in
       ''|do_check_pre_push|pg-tests) ;;  # step 1 ran the gate
+      hub-pg.tst.sh)  # the gate's api-pg part runs it, inside its slot (SPL-10075)
+        if [[ "${srr_ran[*]}" =~ $pg ]]; then srr_read+=("$item: left to the gate's api-pg part, its result is the gate's")
+        else srr_read+=("NOT RUN $item: the gate ran no api-pg part for this change"); fi ;;
       shellcheck) _spl_review_ready_shellcheck "$tree" "$changed" "$log" || rc=1 ;;
       *) _spl_review_ready_test "$tree" "$item" "$log" || rc=1 ;;
     esac

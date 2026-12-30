@@ -311,6 +311,10 @@ want "22. box-a at 131 % with 78 % idle, box-b at 31 % under its band: box-b" bo
 out="$(run BOX_PICK_REVIEW_SEAT=1)"; want "22. CONTROL a review seat still goes by free CPU" box-a
 stats 42 22 60000000 20 40 60000000; out="$(run)"; want "22. CONTROL box-b in its band (62 %): free CPU decides, as before" box-a
 stats 42 22 60000000 10 95 60000000; out="$(run)"; want "22. CONTROL box-b under its band with no free CPU: box-a" box-a
+# 23. SPL-10222: BOX_PICK_HIGH=1 (an author row with no pin): only a box under its high mark
+stats 42 22 60000000 20 40 60000000; out="$(run BOX_PICK_HIGH=1)"; want "23. box-a at 131 % has the most free CPU, box-b is in its band (62 %): box-b" box-b
+stats 42 22 60000000 24 40 60000000; out="$(run BOX_PICK_HIGH=1)"; want "23. box-b exactly at its high mark (75 %): hold" hold 'each box that may take this lane is at or over its high mark \(box-a 131% >= 75%, box-b 75% >= 75%\)'
+out="$(run)"; want "23. CONTROL without it: box-a, as before" box-a
 
 echo "spl-box-pick-room: $fails failure(s)"
 [[ "$fails" -eq 0 ]]

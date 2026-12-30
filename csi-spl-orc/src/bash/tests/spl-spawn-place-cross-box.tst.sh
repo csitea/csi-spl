@@ -131,6 +131,10 @@
 #      a row apart whose acked_by is null, "" or set and whose placement is null,
 #      "" or holds spaces (RED on 709cdf1344: with acked_by "" the placement was
 #      read as the holder, so a queued row never started)
+#  22. SPL-10222: every box in or over its band, none under its low mark: a plain
+#      author row starts on no box at or over its high mark, by an own run, a home
+#      placer, the holder or the last look; ci, land and takeover rows as before; a
+#      priority 1 row waits and asks for a pause (RED on e390b6ae2f: started)
 #  20. SPL-10080: the orch holder's box over its high mark, box-b, whose own run is
 #      on, under its band. (a) a plain author row does not start on the holder's
 #      box, the wait line names both loads, box-b's own run starts it, once (RED
@@ -729,8 +733,9 @@ brief box-a over-row; out="$(tick box-a "${ENV15[@]}" 2>&1)"
 over15 hand-box-b-own-row; [[ ! -s "$T/launch.log" && -n "$(waits15 box-b "pinned to box-b: box box-b at 130% is at or over its high mark (80%)")" ]] &&
   pass "15f a row hand-pinned to that box waits there too, at its high mark (SPL-9736; it started there before)" || fail "15f pinned: $out | $(cat "$T/launch.log")"
 sed -i 's/^echo "BOX box-a  10%  band 50..75/echo "BOX box-a  ${A15:-10%}  band 50..75/' "$T/bin/pick15"
-over15 over-row A15=60%; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL no other box under its band: it starts here, as before (free CPU decides)" || fail "15f no other: $out"
-over15 over-row "A15=10%  HW THROTTLE (cpu pressure 20 > 15): not picked"; [[ "$(cat "$T/launch.log")" == "box-b box-b over-row" ]] && pass "15f CONTROL the box under its band takes no lane: it starts here" || fail "15f held other: $out"
+for a15 in 60% "10%  HW THROTTLE (cpu pressure 20 > 15): not picked"; do  # SPL-10222: it started here until then
+  over15 over-row "A15=$a15"; [[ ! -s "$T/launch.log" && -n "$(waits15 box-b "no room: box box-b is at 130% of its cores, over its high mark 80% (a home placer")" ]] && pass "15f no other box takes it (box-a $a15): it waits all the same" || fail "15f no other: $out"
+done
 
 # Only a plain author row is held: a ci, a land, a takeover and a LAND-brief row
 # start here. hold: over its mark when the tick reads the boxes (the pin hold);
@@ -952,6 +957,9 @@ one20() {  # SLUG [VENDOR] [CLASS] [HEADING]: one row queued on box-a, its brief
   [[ -z "${4:-}" ]] || sed -i "1s/.*/$4/" "$T/box-a/briefs/$1.md"
 }
 here20() { [[ "$(got18)" == "box-a "*" $2" ]] && pass "20$1" || fail "20$1: $out | $(got18)"; }
+over20() {  # SPL-10222: until then each of these started on the holder's box, at 86 %
+  [[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-a "no room: box box-a at 86% is at or over its high mark (80%), and ")" ]] && pass "20$1: it waits, never on the holder's box over its mark" || fail "20$1: $out | $(got18)"
+}
 one20 a-row; out="$(tick box-a "${E20[@]}" 2>&1)"
 [[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-a "own run: box box-a is at 86% of its cores, over its high mark 80%, while box-b is under its band (59% < 70%): its own run starts it there")" ]] &&
   pass "20a the holder's box at 86 % (70..80), box-b at 59 % (70..85): no author lane on the holder's box, the wait line names both" || fail "20a: $out | $(got18)"
@@ -963,20 +971,20 @@ for k20 in "ci-red-row|ci|" "some-fix-land-fe236be4|bug|" "some-fix-takeover-r1|
 done
 for b20 in "72%  in band  band 70..85 (box)" "59%  under  band 70..85 (box)  CORDONED (until 2026-01-15T13:00:00Z)" "59%  under  band 70..85 (box)  DEGRADED (3 beats)" \
   "59%  under  band 70..85 (box)  lanes 9/9 (cap 9/box), AT LANE CAP: not picked" "no load sample"; do
-  one20 a-row; out="$(tick box-a "${E20[@]}" B20="$b20" 2>&1)"; here20 "c CONTROL box-b '$b20': it starts on the holder's box" a-row
+  one20 a-row; out="$(tick box-a "${E20[@]}" B20="$b20" 2>&1)"; over20 "c box-b '$b20'"
 done
 for a20 in "79%  in band  band 70..80 (box)" "no load sample"; do
   one20 a-row; out="$(tick box-a "${E20[@]}" A20="$a20" 2>&1)"; here20 "c CONTROL the holder's box '$a20': it starts there" a-row
 done
-one20 a-row claude bug "Box: box-a ONLY"; out="$(tick box-a "${E20[@]}" 2>&1)"; here20 "d its brief says Box: box-a ONLY: it starts there" a-row
+one20 a-row claude bug "Box: box-a ONLY"; out="$(tick box-a "${E20[@]}" 2>&1)"; over20 "d its brief says Box: box-a ONLY"
 one20 a-row claude bug "Workspace: ws-one"; printf 'env: {box: {pick: {per_box: {box-b: {never_workspaces: [ws-one]}}}, intake: {per_box: {box-b: {any_row: true}}}}}\n' >"$T/cnf18.yaml"
-out="$(tick box-a "${E20[@]}" 2>&1)"; here20 "d box-b never runs its workspace: it starts on the holder's box" a-row
+out="$(tick box-a "${E20[@]}" 2>&1)"; over20 "d box-b never runs its workspace"
 sed 's/{"box":"box-b","live":true,"clis":\["claude","agy"\]}/{"box":"box-b","live":true,"clis":["claude"]}/' "$T/bin/load15" >"$T/bin/load20"; chmod +x "$T/bin/load20"
-one20 a-row agy; out="$(tick box-a "${E20[@]}" SPAWN_PLACE_LOAD_CMD="$T/bin/load20" 2>&1)"; here20 "d an agy row, no agy on box-b: it starts on the holder's box" a-row
+one20 a-row agy; out="$(tick box-a "${E20[@]}" SPAWN_PLACE_LOAD_CMD="$T/bin/load20" 2>&1)"; over20 "d an agy row, no agy on box-b"
 one20 a-row agy; out="$(tick box-a "${E20[@]}" 2>&1)"; [[ ! -s "$T/launch.log" ]] && pass "20d CONTROL an agy row, agy in on box-b: it waits for box-b" || fail "20d agy: $out | $(got18)"
 for m20 in 29 31; do
   one20 a-row; printf '%s\t%s\n' "$G1" "$(( $(date +%s) - m20 * 60 ))" >"$T/box-a/spool/asks/.place.own"; out="$(tick box-a "${E20[@]}" 2>&1)"
-  if (( m20 > 30 )); then here20 "e box-b did not take it in 30 min: it starts on the holder's box" a-row
+  if (( m20 > 30 )); then over20 "e box-b did not take it in 30 min"
   else [[ ! -s "$T/launch.log" ]] && pass "20e CONTROL after $m20 min it still waits, the clock is not set back" || fail "20e $m20: $out | $(got18)"; fi
 done
 
@@ -1032,6 +1040,44 @@ round21 LOAD21=24; out="$(tick box-b "${E21[@]}" LOAD21=24 SPAWN_PLACE_REASONS_M
 [[ "$(col21 ROUND 1 | grep -c .)" == 1 && "$(grep -c ROUND "$L21.1")" == 1 ]] && pass "21i over its size the log is turned over" || fail "21i: $(wc -c "$L21"*)"
 cnf18 'box-b: {any_row: true}'; four21; round21 LOAD21=24
 [[ ! -e "$L21" && ! -e "$T/box-b/spool/asks/.place.run/reasons" ]] && pass "21j switch off: nothing is written" || fail "21j: $(cat "$L21")"
+
+# 22. SPL-10222: every box busy, none under its low mark -------------------------
+cat >"$T/bin/pick22" <<'STUB'
+#!/usr/bin/env bash
+b=("box-a ${A22:-85} ${AB22:-70..80}" "box-b ${B22:-89} 70..85" "box-c ${C22:-89} ${CB22:-70..85}") pick=""
+[[ -z "${SPAWN_PLACE_PICK_FRESH:-}" || -z "${L22:-}" ]] || b[1]="box-b $L22 70..85"
+for l in "${b[@]}"; do
+  read -r n p r <<<"$l"; echo "BOX $n  load5 $p  cpus 100  $p%  x  band $r (box)  idle 40% mem 57 GB"
+  [[ "${BOX_PICK_HIGH:-}" == 1 ]] && (( p >= ${r#*..} )) || pick="${pick:-$n}"
+done
+[[ -z "${BOX_PICK_HIGH:-}" ]] || echo "high" >>"$HIGH_LOG"
+echo "pick=${pick:-hold} reason=x"
+STUB
+printf '#!/usr/bin/env bash\necho "HIGH=${BOX_PICK_HIGH:-}" >>"$HIGH_LOG.launch"\nexec "%s" "$@"\n' "$T/bin/launch15" >"$T/bin/launch22"
+chmod +x "$T/bin/pick22" "$T/bin/launch22"
+E22=("${E18[@]}" SPAWN_PLACE_PICK_CMD="$T/bin/pick22" SPAWN_PLACE_LAUNCH_CMD="$T/bin/launch22" HIGH_LOG="$T/high" SPAWN_PLACE_RUN_DIR=)
+run22() {  # BOX CNF SLUG [env...]: one row, one tick of BOX
+  local b="$1" c="$2" s="$3"; shift 3; rm -f "$T"/high*; cnf18 "$c"; one18 "$s"; out="$(tick "$b" "${E22[@]}" "$@" 2>&1)"
+}
+held22() { [[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && "$(waits15 "$2" "$3" | grep -c .)" == 1 ]] && pass "22$1" || fail "22$1: $out | $(got18) | $(waits15 "$2" "")"; }  # NAME BOX LINE
+went22() { [[ "$(got18)" == "$2" ]] && pass "22$1" || fail "22$1: $out | $(got18)"; }  # NAME LAUNCH
+N22="no room: box box-b is at 89% of its cores, over its high mark 85%"
+run22 box-b 'box-b: {any_row: true}' a-row; held22 "a own run, box-b at 89 % (70..85), no box under its band: no author lane there" box-b "$N22"
+cnf18 ''; one18 a-row; jq -c '.[0].writer_box = "box-b"' "$T/hub/main.json" >"$T/h22" && mv "$T/h22" "$T/hub/main.json"
+out="$(tick box-b "${E22[@]}" 2>&1)"; held22 "a the same for a home placer" box-b "$N22"
+run22 box-b 'box-b: {any_row: true}' a-row B22=85; held22 "b exactly at the high mark: it waits" box-b "over its high mark 85%"
+run22 box-b 'box-b: {any_row: true}' a-row B22=84; went22 "b CONTROL under it: it starts" "box-b box-b a-row"
+run22 box-b 'box-b: {any_row: true}' a-row B22=84 L22=86; held22 "b over it at the last look: it waits" box-b "over its high mark 85%"
+run22 box-a '' a-row; held22 "c the holder, every box over its mark: nothing starts" box-a "no room: box box-a at 85% is at or over its high mark (80%), and no box that takes the row is under its own"
+for s22 in some-fix-land-fe236be4 some-fix-takeover-r1; do run22 box-a '' "$s22"; went22 "c CONTROL $s22 starts, the launcher picks as before" "box-a - $s22"; done
+run22 box-a '' a-row CB22=70..90; went22 "d box-c at 89 % of 70..90: it starts, the box left to the launcher's pick" "box-a - a-row"
+[[ "$(cat "$T/high.launch")" == HIGH=1 ]] && pass "22d ... which is asked for a box under its high mark only" || fail "22d: $(cat "$T/high.launch")"
+run22 box-a '' a-row; queue15 box-a "$G2" claude some-fix-land-fe236be4; tick box-a "${E22[@]}" >/dev/null 2>&1; went22 "e a landing behind the held row starts" "box-a - some-fix-land-fe236be4"
+p22() { rm -f "$T"/high*; cnf18 "$1"; one18 a-row; queue15 box-a "$G2" claude some-reviewer; sed -i '1s/.*/# Lane brief: review the fix/' "$T/box-a/briefs/some-reviewer.md"
+  jq -c --arg i "$G1" 'map(if .ask_id == $i then .priority = 1 else .priority = 3 | .flag = "bypass" | .flag_msg = "994f2257-8ad1-4010-88c8-4f0a16230937" end)' "$T/hub/main.json" >"$T/h22" && mv "$T/h22" "$T/hub/main.json"; out="$(tick box-a "${E22[@]}" 2>&1)"; }
+p22 ''; held22 "f a priority 1 author row waits too" box-a "no room: box box-a at 85%"
+grep -q "waits on a capacity hold (pinned to box-a: box box-a at 85% is at or over its high mark (80%)): pausing" <<<"$out" && pass "22f ... and asks for the pause (SPL-9736)" || fail "22f pause: $out"
+out="$(tick box-a "${E22[@]}" 2>&1)"; went22 "f the next tick starts a review seat past it (SPL-9429)" "box-a - some-reviewer"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

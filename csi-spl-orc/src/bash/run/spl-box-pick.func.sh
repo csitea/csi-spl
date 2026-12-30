@@ -175,6 +175,7 @@
 # @param HWLOAD_SETTLE_S (optional) - s between the two good readings that end a THROTTLE, default 60
 # @param HWLOAD_CACHE (optional) - this box's reading, default <SPOOL_ROOT>/.hwload/hwload.json
 # @param BOX_PICK_OVERFLOW (optional) - the overflow mark as % of each box's high mark, default 200 (100 = hold at high); since SPL-9353 it judges only a box with no fresh CPU figure, or a review seat on a box under its idle floor
+# @param BOX_PICK_HIGH (optional) - 1: only a box under the high mark of its band, else pick=hold (the placer: an author row with no pin, SPL-10222); default: the rules above
 # @param BOX_PICK_LANES_PER_CORE (optional) - overrides cnf env.box.lanes_per_core (default 1.0; 0 disables the per-core lane cap)
 # @param BOX_PICK_ROOM (optional) - 1|0: overrides cnf env.box.pick.room.enabled (the free-capacity rule; no key = 0)
 # @param BOX_PICK_KIND (optional) - claude|grok|agy|qwen|mistral: leave out the boxes measured without its CLI or at its weekly limit
@@ -306,7 +307,7 @@ spl_box_pick_run() {  # DIR
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
   gate="$(spl_box_gate_line_from_rows "$cnf" "$rows" "$LANE_BOX_ROW_ID" "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX")" || return 1
-  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows" "$stats")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_own "$stats" "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" --argjson g "$gate" '. + {own: $o, held: $h, agents_unk: $u, gate: $g}' <<<"$lcap")" || return 1
+  lcap="$(spl_box_pick_lane_cap "$cnf" "$rows" "$stats")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_own "$stats" "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" --argjson g "$gate" --arg hi "${BOX_PICK_HIGH:-}" '. + {own: $o, held: $h, agents_unk: $u, gate: $g, high: ($hi == "1")}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_kept "$1" spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \
     "$(spl_box_pick_kept "$1" spl_box_pick_quota "$rows" "${BOX_PICK_KIND:-}")" \
@@ -563,6 +564,7 @@ spl_box_pick_lane_cap_jq() {
 # pick is the box with room with the most CPU idle; no idle reading -> as before.
 # Free CPU does not take an author lane to a box at or over its high mark while
 # another one that may take it is under its band (SPL-9730).
+# LC "high" (BOX_PICK_HIGH, SPL-10222): such a box is never taken.
 # LC "gate" (spl_box_gate_line_from_rows, SPL-9951): the boxes with a long gate
 # line are asked only when the rule above finds no box among the others.
 spl_box_pick_decide() {
@@ -602,7 +604,7 @@ spl_box_pick_decide() {
     | ([$rows[] | select(.miss | not)]) as $all | [$all[] | select(.cord | not)] as $uncord | [$uncord[] | select((.dfull | not) and .held == null)] as $open
     | ([$open[] | select(.sick | not)] | if length == 0 then [$open[] | select(.down | not)] else . end | if length == 0 then $open else . end | map(select(.capped | not))) as $seen0
     | [$seen0[] | select(.nokind | not)] as $kinded | [$kinded[] | select(.wkover | not)] as $seen | [$seen[] | select((.lcapped | not) and (.noroom | not) and (.ovr >= 100 or (.cpuover | not)))] as $pickable
-    | ($pickable | if ($lc.seat | not) and any(.[]; .pct < .band.low) then map(select(.pct < .band.high)) else . end) as $cand
+    | ($pickable | if $lc.high or (($lc.seat | not) and any(.[]; .pct < .band.low)) then map(select(.pct < .band.high)) else . end) as $cand
     | ($cand | gate_first($lc.gate; room_pick($rm) // (first(.[] | select(.pct < .band.low)) | . + {why: "low"})
        // (first(.[] | select(.pct < .band.aim)) | . + {why: (if .band.aim < .band.high then "aim" else "high" end)}) // (first(.[] | select(.pct < .band.high)) | . + {why: "high"})
        // ([.[] | select(.cpuover | not)] | min_by(.pct / .band.high) | if . == null then null else . + {why: "over"} end) // null)) as $pick
@@ -613,7 +615,7 @@ spl_box_pick_decide() {
           if $kind == "" or .nokind then "" elif $wmax == null and .wkover then "  \($kind) weekly \(.wk)% >= 100%: not picked (no weekly limit set, but 100% is its limit hit)" elif $wmax == null then "  \($kind) weekly \(if .wk == null then "unknown" else "\(.wk)%" end), no weekly limit" elif .wk == null and $ws then "  \($kind) weekly \(unk(.box)), its own mark \($wmax)%: not picked" elif .wk == null then "  \($kind) weekly \(unk(.box))" elif .wkover then "  \($kind) weekly \(.wk)% >= \($wmax)%: not picked" else "  \($kind) weekly \(.wk)%" end)\(if $pick != null and .box == $pick.box then "  <- pick" else "" end)" end),
       (if ($open | length) > 0 and all($open[]; .sick) then "WARN every box with a load sample is degraded or recovering: the pick ignores the bench" else empty end),
       (if $pick != null and $kind != "" and $wmax != null and $pick.wk == null then "INFO \($pick.box): \($kind) weekly usage unknown (never measured, its reset passed, it lapsed with no re-read, or its BOX-0 row is an hour old): placed anyway" else empty end),
-      ((if $pick == null and ($all | length) > 0 and ($uncord | length) == 0 then
+      ((if $pick == null and $lc.high and ($pickable | length) > 0 then "pick=hold reason=each box that may take this lane is at or over its high mark (\([$pickable[] | "\(.box) \(.pct | floor)% >= \(.band.high)%"] | join(", "))): queue the lane, spawn nothing" elif $pick == null and ($all | length) > 0 and ($uncord | length) == 0 then
          "pick=hold reason=every box with a sample is CORDONED (\([$all[].box] | join(" "))): queue the lane, spawn nothing"
        elif $pick == null and ($open | length) == 0 and any($uncord[]; .held != null) then
          "pick=hold reason=every box with a sample is held by its disk or its own per-box limits (\([$uncord[] | "\(.box) \(.held // "DISK \(.disk.mount) \(.disk.pct)% >= \($dmax)%")"] | join(", "))): queue the lane, spawn nothing"

@@ -320,7 +320,7 @@ rm -f "$T/hwload.json"; o="$(HW_LINES="$(stall SCALE_UP 40 3.1)" look)"; rm -rf 
 launch() {  # the real launch, its launcher a stub -> "rc N, launched|not launched"
   rm -f "$T/launched" "$T/hwload.json"; printf '#!/usr/bin/env bash\necho x >"%s"\nexit 10\n' "$T/launched" >"$T/bin/launch"; chmod +x "$T/bin/launch"
   SPAWN_PLACE_LAUNCH_CMD="$T/bin/launch" placer 'spool_asks_dir() { echo "$SPAWN_PLACE_BRIEF_DIR"; }; spl_spawn_q_op() { :; }; spl_spawn_place_asker() { :; }; spl_spawn_place_ask_topic() { :; }; spl_spawn_place_review_next() { return 1; }
-    spl_spawn_place_launch c-001@box-a "{\"ask_id\":\"lane\"}" claude hand-box-a-fix-x "$SPAWN_PLACE_BRIEF_DIR/r7-reviewer.md" box-a >/dev/null; echo "rc $?"'
+    spl_spawn_place_launch c-001@box-a "{\"ask_id\":\"lane\",\"placement\":\"claude:hand-box-a-fix-x\"}" claude hand-box-a-fix-x "$SPAWN_PLACE_BRIEF_DIR/r7-reviewer.md" box-a >/dev/null; echo "rc $?"'
   [[ -e "$T/launched" ]] && echo launched || echo "not launched"
 }
 l1="$(HW_LINES="$(stall THROTTLE 86 51.2)" launch | paste -sd,)"; l2="$(HW_LINES="$(stall SCALE_UP 40 3.1)" launch | paste -sd,)"

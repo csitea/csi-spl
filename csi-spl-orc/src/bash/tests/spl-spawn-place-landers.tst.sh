@@ -229,6 +229,8 @@ tick8 "$(q "$p1after" "$l2")"; ex8 "a GUARD the priority 1 author row waits for 
 tick8 "$(q "$p1after" "$l3")"; ex8 "a GUARD ... the priority 3 landing starts" 3a3a
 HELD8=$P2 tick8 "$(q "$p1after" "$p2" "$l3")"; ex8 "a ... also past a priority 2 author row another hold keeps out" 3a3a
 grep -q "INFO priority barrier: LAND row 3a3a0000 (priority 3) passes" "$T/err" && pass "8 a the barrier's INFO line names the landing" || fail "8 a barrier line: $(cat "$T/err")"
+tick8 "$(q "$p1after" "$p2" "$l3")"; ex8 "a ... also past a priority 2 author row the high mark holds (SPL-10222)" 3a3a
+boxes "$(box boxa 6)"
 tick8 "$(q "$p1after" "$p2" "$l3")"; ex8 "a GUARD a priority 2 author row in line starts before the priority 3 landing" 2222
 
 # 8b. a priority 1 row that can start: room for both, or the landing waits

@@ -10,7 +10,10 @@
 #   - the dry run removes nothing; DRY_RUN=0 removes the planned one only
 #   - red controls: with each keep check cut from a copy of the script, the
 #     dir it guarded is planned (the age check: the fresh dir is planned)
+# TZ is pinned for the whole test: `date` writes the fixture time as local text
+# and `touch -t` reads it back, so both need one zone with no clock change.
 set -uo pipefail
+export TZ=UTC
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../scripts/playwright-artifacts-sweep.sh"
 T="$(mktemp -d)"

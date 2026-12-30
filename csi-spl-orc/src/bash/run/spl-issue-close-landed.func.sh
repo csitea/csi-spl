@@ -16,8 +16,13 @@
 # @description     a queued spawn ask's brief on this box names that epic
 # @description     reopens the epic: that lane files its issue under it (SPL-2508);
 # @description     a brief on another box: that box's placer reopens it (SPL-2558)
+# @description   - a landed commit whose body says "This reverts commit <sha>" of
+# @description     a commit that closed an issue by the rule sets that issue back
+# @description     to wip with one comment naming both shas, only while it is
+# @description     done (not archived, no epic or feature), once per revert; a
+# @description     revert of that revert closes it again (SPL-7896)
 # @description   - every (issue, sha) pair acted on goes to a ledger (closed.tsv:
-# @description     key, sha, moved | noop) and never
+# @description     key, sha, moved | noop | dod-wait | reopen | reverted) and never
 # @description     acts again: an issue the owner reopens is not closed again by
 # @description     the same sha (a newer commit naming it may close it)
 # @description   - a channel move renumbers its issues in <DST> (spec 169 W4,
@@ -55,7 +60,8 @@
 # @description (default 50; all of a shorter trunk): a lane may have cited a
 # @description workspace key before the map row existed (SPL-3528).
 # @description Prints one TSV row per named key (key, moved | would-move |
-# @description noop | skip | failed, sha(s), detail) and a summary line. Reads
+# @description noop | skip | failed | reopened | would-reopen, sha(s), detail)
+# @description and a summary line. Reads
 # @description the issue list and git even with DRY_RUN=1; writes the hub, the
 # @description ledger and the cursor only with DRY_RUN=0.
 # @param ENV (optional) - dev or prd, the hub of the issues; needed unless ISSUE_CLOSE_WORKSPACE is set
@@ -409,7 +415,7 @@ spl_icl_wui_url() {
 # spl_icl_apply PLAN DRY DIR WUI: act on each row, print the report. A failed
 # move is reported, the others still run, and the return is 1.
 spl_icl_apply() {
-  local plan="$1" dry="$2" dir="$3" wui="$4" key verdict shas detail tenant moved=0 noop=0 skip=0 failed=0 s
+  local plan="$1" dry="$2" dir="$3" wui="$4" key verdict shas detail tenant moved=0 noop=0 skip=0 failed=0 reopened=0 s ans
   while IFS=$'\t' read -r key verdict shas detail tenant; do
     [[ -n "$key" ]] || continue
     case "$verdict" in
@@ -430,6 +436,15 @@ spl_icl_apply() {
         fi ;;
       retry)
         printf '%s\tfailed\t%s\t%s\n' "$key" "$shas" "$detail"; failed=$((failed + 1)) ;;
+      reopen|reverted)
+        if [[ "$verdict" == reverted ]]; then
+          ans="noop ${detail%% *} landed and was reverted in the same range: it closes nothing"
+        else
+          ans="$(TENANT_ID="${tenant:-$TENANT_ID}" spl_icl_reopen "$key" "$shas" "$detail" "$dry")" || ans=failed
+        fi
+        printf '%s\t%s\t%s\t%s\n' "$key" "${ans%% *}" "$shas" "$([[ "$ans" == *' '* ]] && echo "${ans#* }" || echo "$detail")"
+        case "${ans%% *}" in failed) failed=$((failed + 1)) ;; noop) noop=$((noop + 1)) ;; *) reopened=$((reopened + 1)) ;; esac
+        spl_icl_reopen_ledger "$dry" "$dir" "$key" "$verdict" "${ans%% *}" "$shas" "${detail%% *}" ;;
       noop)
         (( dry )) || for s in ${shas//,/ }; do printf '%s\t%s\tnoop\n' "$key" "$s" >>"$dir/closed.tsv"; done
         printf '%s\tnoop\t%s\t%s\n' "$key" "$shas" "$detail"; noop=$((noop + 1)) ;;
@@ -437,8 +452,56 @@ spl_icl_apply() {
         printf '%s\tskip\t%s\t%s\n' "$key" "$shas" "$detail"; skip=$((skip + 1)) ;;
     esac
   done <"$plan"
-  do_log "OK issue close landed: $moved $( ((dry)) && echo would-move || echo moved), $noop no-op, $skip skipped, $failed failed"
+  do_log "OK issue close landed: $moved $( ((dry)) && echo would-move || echo moved), $noop no-op, $skip skipped, $failed failed, $reopened $( ((dry)) && echo would-reopen || echo reopened)"
   (( failed == 0 ))
+}
+
+# spl_icl_reopen_ledger DRY DIR KEY VERDICT RESULT REVERT REVERTED: the rows of
+# a revert acted on. "reopen" on the revert is what lets a revert of it close
+# the issue again; "reverted" on the closing commit keeps every reader of the
+# ledger (do_spl_issue_lane_orphans) from closing the issue by it once more.
+spl_icl_reopen_ledger() {
+  local dry="$1" f="$2/closed.tsv" key="$3" verdict="$4" ans="$5" r="$6" x="$7"
+  (( dry )) || [[ "$ans" == failed ]] && return 0
+  if [[ "$verdict" == reopen && "$ans" == noop ]]; then
+    printf '%s\t%s\tnoop\n' "$key" "$r" >>"$f"
+  else
+    printf '%s\t%s\treopen\n%s\t%s\treverted\n' "$key" "$r" "$key" "$x" >>"$f"
+  fi
+}
+
+# spl_icl_reopen KEY REVERT "REVERTED SUBJECT" DRY: REVERT took back REVERTED,
+# a commit that closes KEY by the rule (SPL-7896). The status alone decides: a
+# done issue (not archived, no epic or feature) goes to wip, then one comment
+# names both shas; open, diss or archived stays as somebody left it. The hub
+# reads only the number of a ref (UTF-8 is issue 8), so the key it answers must
+# be KEY. Prints reopened | would-reopen | "noop <why>"; 1 = not read or moved.
+spl_icl_reopen() {
+  local key="$1" r="${2:0:12}" x="${3:0:12}" subject="${3#* }" dry="$4" err out rc=0 st
+  err="$(mktemp)"
+  out="$(spl_desk_issue_run get --ref "$key" 2>"$err")" || rc=1
+  if (( rc )) && grep -q 'not_found' "$err"; then
+    rm -f "$err"; echo "noop no such issue"; return 0
+  fi
+  cat "$err" >&2; rm -f "$err"
+  (( rc == 0 )) || return 1
+  st="$(tail -n 1 <<<"$out" | jq -r '.result.issue | select(.status) | "\(.key) \(.status) \(if .archived or ((.archived_at // "") != "") then "archived" else "live" end) \(.kind // "issue")"' 2>/dev/null)"
+  [[ -n "$st" ]] || { do_log "WARN $key: no status in the hub's answer" >&2; return 1; }
+  case "$st" in
+    "$key done live epic"|"$key done live feature") echo "noop an epic or a feature is not reopened by a revert"; return 0 ;;
+    "$key done live "*) ;;
+    *) echo "noop the issue is '$st': the revert of $x reopens only a done one"; return 0 ;;
+  esac
+  (( dry )) && { echo would-reopen; return 0; }
+  spl_desk_issue_run update --ref "$key" --status wip >/dev/null || return 1
+  spl_desk_issue_run comment --ref "$key" --body "Back to wip, by do_spl_issue_close_landed (SPL-7896): $r landed and reverts $x, a commit that closed this issue.
+
+- reverted: $x
+- revert: $r: $subject
+
+A new commit that cites the key closes it, or a revert of $r. Set it done by hand if it is done: the same revert never reopens it again." >/dev/null ||
+    do_log "WARN $key went back to wip (the revert $r of $x), but its comment was not written" >&2
+  echo reopened
 }
 
 # spl_icl_move KEY SHAS SUBJECT WUI: the trace of a gated issue, the audit

@@ -46,7 +46,19 @@ Prints one TSV row per key the range names, its commits newest first:
                         a review a human asked for (spec 135 Q7) closes it,
                         and these shas never act on it again
   <key>\\tskip\\t<shas>\\t<why>
+  <key>\\treopen\\t<revert sha>\\t<reverted sha> <subject of the revert>
+  <key>\\treverted\\t<revert sha>\\t<reverted sha> <subject of the revert>
 A close or noop row's shas all go to the ledger once acted on.
+
+Reverts (SPL-7896): a commit, whatever its subject, with a body line "This
+reverts commit <sha>" (short or full, on the trunk read) takes <sha> back:
+  - <sha> closed keys by the rule in an earlier run: a reopen row per key that
+    is not open here; the caller reads the issue and reopens only a done one
+  - <sha> is new in the same range: it closes nothing, a reverted row says so
+  - a revert that is itself reverted in the range does nothing
+  - a revert of a revert the ledger shows as "reopen" (it put the issue back)
+    is a landing of the work again: it closes the key by the rules above
+  - a commit at or after the revert that closes the key wins: no reopen
 
 Moved issue keys (spec 169 W4, row T7g; owner Q2 = A, msg 333aea7b: 30 days of
 redirect and old issue key map, then nothing):
@@ -76,6 +88,7 @@ from datetime import datetime
 TYPES = ("fix", "feat", "perf", "refactor")
 SUBJECT = re.compile(r"^(?P<type>[a-z]+)\((?P<scope>[^)]*)\)!?:")
 REVERT = re.compile(r"^(Revert\b|revert(\([^)]*\))?!?:)")
+REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{7,40})\b", re.MULTILINE)
 KEY = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-[1-9][0-9]*)\b")
 SEP = "\x1f"
 END = "\x1e"
@@ -121,13 +134,14 @@ def open_issues(path):
     return {i["key"]: i for i in rows if isinstance(i, dict) and i.get("key")}
 
 
-def ledger_pairs(path):
+def ledger_pairs(path, verb=None):
+    """{(key, sha)} of the ledger's rows, or only of its rows with that verb."""
     pairs = set()
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
                 p = line.rstrip("\n").split("\t")
-                if len(p) >= 2 and p[0] and p[1]:
+                if len(p) >= 2 and p[0] and p[1] and verb in (None, *p[2:3]):
                     pairs.add((p[0], p[1]))
     except FileNotFoundError:
         pass
@@ -149,7 +163,8 @@ def commit_keys(subject, closes):
 
 
 def commits(gdir, rng):
-    """(sha, unix time, subject, [Closes values]) newest first, no merges."""
+    """(sha, unix time, subject, [Closes values], [shas its body says it
+    reverts]) newest first, no merges."""
     fmt = (
         SEP.join(
             ["%H", "%ct", "%s", "%(trailers:key=Closes,valueonly,separator=%x2C)", "%b"]
@@ -167,7 +182,13 @@ def commits(gdir, rng):
         if not rec:
             continue
         sha, ct, subject, closes, body = (rec.split(SEP) + [""] * 5)[:5]
-        yield sha, int(ct or 0), subject, closes_of(closes, body)
+        yield (
+            sha,
+            int(ct or 0),
+            subject,
+            closes_of(closes, body),
+            REVERTS.findall(body),
+        )
 
 
 def iso_epoch(s):
@@ -220,6 +241,21 @@ def verdict(k, cs, issue, done, moved=False):
     return (k, "close", ",".join(c[0] for c in fresh), fresh[0][2])
 
 
+def landed_sha(gdir, short, tip):
+    """The full sha of a commit that is an ancestor of tip, else None."""
+    git = ["git", "-C", gdir]
+    r = subprocess.run(
+        git + ["rev-parse", "-q", "--verify", short + "^{commit}"],
+        capture_output=True,
+        text=True,
+    )
+    sha = r.stdout.strip()
+    if r.returncode != 0:
+        return None
+    on_trunk = subprocess.run(git + ["merge-base", "--is-ancestor", sha, tip])
+    return sha if on_trunk.returncode == 0 else None
+
+
 def cited(gdir, tip, path):
     """key -> [(sha, -1, "cited: <why>")] from the evidence file; ct -1 marks a
     citation. A sha that is not an ancestor of tip makes a skip row instead."""
@@ -236,28 +272,8 @@ def cited(gdir, tip, path):
                 (p[2].strip() if len(p) > 2 else "") or "cited by a review",
             )
             for short in [x.strip() for x in p[1].split(",") if x.strip()]:
-                r = subprocess.run(
-                    [
-                        "git",
-                        "-C",
-                        gdir,
-                        "rev-parse",
-                        "-q",
-                        "--verify",
-                        short + "^{commit}",
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
-                sha = r.stdout.strip()
-                anc = (
-                    r.returncode == 0
-                    and subprocess.run(
-                        ["git", "-C", gdir, "merge-base", "--is-ancestor", sha, tip]
-                    ).returncode
-                    == 0
-                )
-                if not anc:
+                sha = landed_sha(gdir, short, tip)
+                if not sha:
                     bad.append(
                         (key, "skip", short, "the cited sha is not on the trunk read")
                     )
@@ -347,11 +363,84 @@ def moved_verdict(k, cs, moves, dsts, done):
     return row[:3] + ("%s (moved from %s)" % (row[3], k), dst)
 
 
-def plan(issues, done, rows, extra=None, moves=None, dsts=None, mapped=False):
+def in_effect(gdir, tip, rows):
+    """The rows no revert in the range takes back, and [(revert row, reverted
+    sha)] of the reverts among them. Newest first, so a revert that a newer
+    commit reverts is dropped before it is read."""
+    undone, live, pairs = set(), [], []
+    for row in rows:
+        if row[0] in undone:
+            continue
+        live.append(row)
+        for sha in filter(None, (landed_sha(gdir, s, tip) for s in row[4])):
+            undone.add(sha)
+            pairs.append((row, sha))
+    return live, pairs
+
+
+def revert_effect(gdir, tip, sha):
+    """key -> (True: its work is gone | False: it is back, the closing commit)
+    of reverting sha, down the chain when sha is a revert itself."""
+    out, todo = {}, [(sha, True)]
+    while todo:
+        c, gone = todo.pop()
+        subject, closes, body = message(gdir, c)
+        for k in commit_keys(subject, closes):
+            out[k] = (gone, c)
+        older = (landed_sha(gdir, s, tip) for s in REVERTS.findall(body))
+        todo += [(o, not gone) for o in older if o]
+    return out
+
+
+def reopen_row(k, r, x, issues, done, moves, mapped):
+    """The row of a key whose closing commit x the landed revert r took back."""
+    sha, _, subject = r[:3]
+    m = (moves or {}).get(k) if mapped else None
+    if (k, sha) in done or (m and (m["new_key"], sha) in done):
+        return (k, "skip", sha, "the revert of %s acted once already" % x[:12])
+    if k in issues:
+        return (k, "noop", sha, "open already: the revert of %s" % x[:12])
+    if mapped and moves is None:
+        return (k, "retry", sha, "the moved issue key map was not read")
+    if m and m.get("live") is not True:
+        return (k, "noop", sha, "moved to %s; its redirect expired" % m["new_key"])
+    detail = "%s %s" % (x, subject)
+    if m:
+        return (m["new_key"], "reopen", sha, detail, m["dst"])
+    return (k, "reopen", sha, detail)
+
+
+def revert_rows(gdir, tip, pairs, order, named, ledger, issues, moves, mapped):
+    """The rows of the reverts in effect; a restored key goes into named."""
+    done, reopened = ledger
+    out = []
+    for r, target in pairs:
+        for k, (gone, x) in revert_effect(gdir, tip, target).items():
+            new = ((moves or {}).get(k) or {}).get("new_key")
+            unread = target in order and (k, target) not in done
+            if not gone:
+                if (k, target) in reopened or (new, target) in reopened:
+                    named.setdefault(k, []).append(r[:3])
+                    named[k].sort(key=lambda c: order[c[0]])
+            elif any(order[c[0]] <= order[r[0]] for c in named.get(k, [])):
+                continue  # a commit at or after the revert closes it
+            elif not unread:
+                out.append(reopen_row(k, r, x, issues, done, moves, mapped))
+            elif x == target and k in issues and k not in named:
+                out.append((k, "reverted", r[0], "%s %s" % (x, r[2])))
+    return out
+
+
+def plan(gdir, rng, issues, ledger, extra=None, moves=None, dsts=None, mapped=False):
+    done, tip = ledger[0], rng.split("..")[-1]
+    rows = list(commits(gdir, rng))
+    order = {row[0]: i for i, row in enumerate(rows)}
+    live, pairs = in_effect(gdir, tip, rows)
     named = {}
-    for sha, ct, subject, closes in rows:
+    for sha, ct, subject, closes, _ in live:
         for k in commit_keys(subject, closes):
             named.setdefault(k, []).append((sha, ct, subject))
+    back = revert_rows(gdir, tip, pairs, order, named, ledger, issues, moves, mapped)
     for k, cs in (extra or {}).items():
         have = {c[0] for c in named.get(k, [])}
         named.setdefault(k, []).extend(c for c in cs if c[0] not in have)
@@ -361,7 +450,7 @@ def plan(issues, done, rows, extra=None, moves=None, dsts=None, mapped=False):
         if mapped and k not in issues:
             row = moved_verdict(k, cs, moves, dsts or {}, done)
         out.append(row or verdict(k, cs, issues.get(k), done))
-    return out
+    return out + back
 
 
 def options(argv):
@@ -383,21 +472,25 @@ def options(argv):
     return rest, moves, dsts
 
 
+def message(gdir, sha):
+    """(subject, [Closes values], body) of one commit."""
+    fmt = SEP.join(["%s", "%(trailers:key=Closes,valueonly,separator=%x2C)", "%b"])
+    out = subprocess.run(
+        ["git", "-C", gdir, "log", "-1", "--format=" + fmt, sha],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip("\n")
+    subject, closes, body = (out.split(SEP) + ["", ""])[:3]
+    return subject, closes_of(closes, body), body
+
+
 def keys_of(gdir, shas):
     """The keys the given commits close by the rule, in order, no repeats."""
     keys = []
     for sha in shas:
-        fmt = SEP.join(["%s", "%(trailers:key=Closes,valueonly,separator=%x2C)", "%b"])
-        out = subprocess.run(
-            ["git", "-C", gdir, "log", "-1", "--format=" + fmt, sha],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip("\n")
-        subject, closes, body = (out.split(SEP) + ["", ""])[:3]
-        keys += [
-            k for k in commit_keys(subject, closes_of(closes, body)) if k not in keys
-        ]
+        subject, closes, _ = message(gdir, sha)
+        keys += [k for k in commit_keys(subject, closes) if k not in keys]
     return keys
 
 
@@ -407,7 +500,7 @@ def main(argv):
             print(k)
         return 0
     if len(argv) == 4 and argv[1] == "--closes":
-        for sha, _, subject, closes in commits(argv[2], argv[3]):
+        for sha, _, subject, closes, _ in commits(argv[2], argv[3]):
             for k in commit_keys(subject, closes):
                 print(f"{k}\t{sha}")
         return 0
@@ -416,14 +509,12 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     issues = open_issues(argv[1])
-    done = ledger_pairs(argv[4])
+    ledger = ledger_pairs(argv[4]), ledger_pairs(argv[4], "reopen")
     tip = argv[3].split("..")[-1]
     extra, bad = cited(argv[2], tip, argv[5] if len(argv) == 6 else "")
     moves = moved_keys(mpath) if mpath is not None else None
     dsts = {t: open_issues(p) for t, p in dpaths.items()}
-    rows = plan(
-        issues, done, commits(argv[2], argv[3]), extra, moves, dsts, mpath is not None
-    )
+    rows = plan(argv[2], argv[3], issues, ledger, extra, moves, dsts, mpath is not None)
     for row in rows + bad:
         print("\t".join(x.replace("\t", " ") for x in row))
     return 0

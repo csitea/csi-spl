@@ -751,4 +751,116 @@ run27 "SPL-46 SPL-44"; rc=$?
   pass "27. a get that fails closes nothing: no comment, no update, retried by the next run" ||
   fail "27. failed get (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"
 
+# 28. SPL-7896: a landed "This reverts commit <sha>" of a commit that closed
+# issues puts each done one back to wip, once, with one comment naming both
+# shas. The hub stub keeps each issue in $H/<key> ("<status> <archived>
+# <kind>"), so a later run sees what an earlier one did. RED before: 50 and 51
+# stay done, 53 closes though its fix was reverted in the same range.
+R28="$T/repo28"; ST28="$T/state28"; H="$T/hub28"
+git init -q -b master "$R28"; mkdir -p "$ST28" "$H"
+c28() { n=$((n + 1)); echo "$n" >>"$R28/f"; git -C "$R28" add f && git -C "$R28" -c user.name=t -c user.email=t@example.com commit -q -m "$1" && git -C "$R28" rev-parse HEAD; }
+rv28() { c28 "$1
+
+This reverts commit $2."; }
+hub28() { local k; for k in "${@:2}"; do echo "$1" >"$H/$k"; done; }
+st28() { local k; for k in "$@"; do printf '%s=%s ' "${k#SPL-}" "$(cut -d' ' -f1 "$H/$k")"; done; }
+STUBS28='spl_issue_list_fetch() {
+  local f s a k sep=""; printf "{\"result\":{\"issues\":["
+  for f in "$H"/*; do read -r s a k <"$f"; [[ "$s" == done || "$s" == diss || "$a" == true ]] && continue
+    printf "%s{\"key\":\"%s\",\"status\":\"%s\",\"kind\":\"%s\"}" "$sep" "${f##*/}" "$s" "$k"; sep=,; done
+  printf "]}}\n"
+}
+spl_desk_issue_run() {
+  local s a k key="${3:-}"
+  [[ "$1" == moved ]] && { cat "$MOVED"; return 0; }
+  echo "hub $TENANT_ID $1 $key ${5:-}" | tr "\n" " " >>"$STUB_LOG"; echo >>"$STUB_LOG"
+  [[ "$1 $key" == "${HUB_FAIL:-none}" ]] && { echo "FATAL hub unreachable" >&2; return 1; }
+  [[ "$key" == UTF-8 ]] && key=SPL-8
+  [[ -e "$H/$key" ]] || { echo "FATAL spool issue $1: spool: hub refused: not_found (no such issue)" >&2; return 1; }
+  read -r s a k <"$H/$key"
+  [[ "$1 ${4:-}" == "update --status" ]] && echo "$5 $a $k" >"$H/$key"
+  [[ "$1" == get ]] && { [[ "$a" == true ]] && a=",\"archived\":true" || a=""; echo "{\"result\":{\"issue\":{\"key\":\"$key\",\"status\":\"$s\",\"kind\":\"$k\"$a}}}"; }
+  return 0
+}
+'
+echo '{"result":{"moved":[]}}' >"$T/moved28.json"
+run28() {
+  : >"$T/calls.log"
+  SNIPPET="${STUBS28}do_spl_issue_close_landed" in_orc APP_PATH="$R28" H="$H" MOVED="$T/moved28.json" TENANT_ID=t1 DESK_AGENT=c-684 \
+    ISSUE_CLOSE_REF=master ISSUE_CLOSE_FETCH=0 ISSUE_CLOSE_STATE_DIR="$ST28" ISSUE_CLOSE_WUI_URL=https://wui.example.com "$@" >"$T/o" 2>&1
+}
+bad28() { fail "28. $1 (rc $rc): $(cat "$T/o") // $(cat "$T/calls.log")"; }
+writes28() { grep -cE '^hub [^ ]+ (update|comment) ' "$T/calls.log"; }
+c28 "chore: base" >/dev/null
+hub28 "wip false issue" SPL-50 SPL-51 SPL-52 SPL-54 SPL-55 SPL-56 SPL-58 SPL-8
+X50=$(c28 "fix(orc, SPL-50, SPL-51): closes two keys")
+D52=$(c28 "docs(doc, SPL-52): docs never close")
+X54=$(c28 "fix(orc, SPL-54): dissed later")
+X55=$(c28 "fix(orc, SPL-55): reopened by hand later")
+X56=$(c28 "fix(orc, SPL-56): archived later")
+X58=$(c28 "feat(orc, SPL-58): replaced later")
+X8=$(c28 "fix(orc, UTF-8, SPL-404): scope words that are no issue here")
+run28 ISSUE_CLOSE_SINCE=all DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(st28 SPL-50 SPL-51 SPL-52 SPL-58)" = "50=done 51=done 52=wip 58=done " ] || bad28 "setup"
+hub28 "diss false issue" SPL-54; hub28 "todo false issue" SPL-55; hub28 "done true issue" SPL-56
+hub28 "done false issue" SPL-8 SPL-57; hub28 "done false epic" SPL-59; hub28 "wip false issue" SPL-53
+R50=$(rv28 "test(orc): take the fix out, no revert subject" "${X50:0:9}")
+rv28 'Revert "docs(doc, SPL-52): docs never close"' "$D52" >/dev/null
+c28 "revert(orc, SPL-57): names no sha" >/dev/null
+X53=$(c28 "fix(orc, SPL-53): landed and reverted in one range")
+R53=$(rv28 "revert(orc, SPL-53): undo it" "$X53")
+for x in "$X54" "$X55" "$X56" "$X58" "$X8"; do rv28 "Revert \"$x\"" "$x" >/dev/null; done
+c28 "fix(orc, SPL-58): the new way, after the revert" >/dev/null
+want28="50=done 51=done 53=wip 54=diss 55=todo 56=done 57=done 58=done 8=done "
+all28=(SPL-50 SPL-51 SPL-53 SPL-54 SPL-55 SPL-56 SPL-57 SPL-58 SPL-8)
+cp "$ST28/closed.tsv" "$T/closed28"
+run28; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-50)$(row SPL-51)" = would-reopenwould-reopen ] && [ "$(writes28)" = 0 ] && cmp -s "$ST28/closed.tsv" "$T/closed28" &&
+  [ "$(st28 "${all28[@]}")" = "$want28" ] && pass "28. dry run: both keys of the reverted fix are would-reopen; no write, no ledger row" || bad28 "dry run"
+run28 DRY_RUN=0 HUB_FAIL="update SPL-51"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(row SPL-50) $(row SPL-51)" = "reopened failed" ] && ! grep -q "^SPL-51	$R50" "$ST28/closed.tsv" &&
+  [ "$(cat "$ST28/cursor")" = "$X8" ] && ! grep -q 'comment SPL-51' "$T/calls.log" &&
+  grep -q "comment SPL-50 Back to wip.*${R50:0:12} landed and reverts ${X50:0:12}" "$T/calls.log" && [ "$(grep -c 'comment SPL-50' "$T/calls.log")" = 1 ] &&
+  pass "28. a short sha under a subject that is no revert: reopened, one comment names both shas; a key whose update failed is retried" || bad28 "reopen"
+run28 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(row SPL-50) $(row SPL-51)" = "skip reopened" ] && [ "$(writes28)" = 2 ] &&
+  [ "$(st28 "${all28[@]}")" = "50=wip 51=wip 53=wip 54=diss 55=todo 56=done 57=done 58=done 8=done " ] && [ "$(st28 SPL-52)" = "52=wip " ] &&
+  grep -qx "SPL-50	$R50	reopen" "$ST28/closed.tsv" && grep -qx "SPL-53	$X53	reverted" "$ST28/closed.tsv" &&
+  pass "28. the retry acts on the failed key only; a docs revert, one with no sha, a fix reverted in the same range, a diss, a hand-reopened, an archived and a re-fixed issue, and a scope word that is no key here change nothing" || bad28 "retry"
+hub28 "done false issue" SPL-50; run28 DRY_RUN=0 ISSUE_CLOSE_SINCE=all; rc=$?
+[ "$rc" = 0 ] && [ "$(writes28)" = 0 ] && [ "$(st28 SPL-50 SPL-51 SPL-53)" = "50=done 51=wip 53=wip " ] &&
+  pass "28. set done by hand after the reopen: the same revert, read again, never reopens it, and no reverted fix closes the others" || bad28 "once"
+
+# 29. a revert of a revert: the work is back. After a reopen (SPL-51) or a
+# same-range revert (SPL-53) it closes the issue; one a hand had open before
+# the revert (SPL-55) stays; revert and re-revert in one range do nothing; the
+# next revert up the chain reopens again. SPL-57 was edited but left done.
+B50=$(rv28 'Reapply "closes two keys"' "$R50"); rv28 "Revert again" "$R53" >/dev/null
+R55=$(git -C "$R28" log --format=%H --grep="This reverts commit $X55" -1); rv28 "Revert again" "$R55" >/dev/null
+X57=$(c28 "fix(orc, SPL-57, SPL-59): one issue and one epic")
+run28 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(st28 SPL-50 SPL-51 SPL-53 SPL-55 SPL-57)" = "50=done 51=done 53=done 55=todo 57=done " ] &&
+  pass "29. a landed revert of the revert closes what that revert had put back, not an issue a hand had open" || bad28 "reapply"
+R57=$(rv28 "Revert it" "$X57"); rv28 "Revert the revert" "$R57" >/dev/null
+run28 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(writes28)" = 0 ] && [ "$(st28 SPL-57)" = "57=done " ] &&
+  pass "29. a revert reverted in the same range: no reopen" || bad28 "revert of a revert in one range"
+rv28 "Take it out for good" "$B50" >/dev/null; rv28 "Revert it" "$X57" >/dev/null
+run28 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(st28 SPL-50 SPL-51 SPL-57 SPL-59)" = "50=wip 51=wip 57=wip 59=done " ] && [ "$(row SPL-59)" = noop ] &&
+  pass "29. a revert of the reapply reopens again; the epic the same fix names is left alone" || bad28 "third revert"
+
+# 30. a key a channel move renumbered is reopened in its new workspace; a map
+# that was not read is a retry, never a guess.
+X60=$(c28 "fix(orc, SPL-60): moved later"); hub28 "wip false issue" SPL-60
+run28 DRY_RUN=0; rm "$H/SPL-60"; hub28 "done false issue" ACM-7
+rv28 "Revert it" "$X60" >/dev/null
+MV28='{"old_key":"SPL-60","dst":"acme","new_key":"ACM-7","live":true}'
+echo 'not read' >"$T/moved28.json"; run28 DRY_RUN=0; rc=$?
+[ "$rc" -ne 0 ] && [ "$(row SPL-60)" = failed ] && [ "$(writes28)" = 0 ] &&
+  pass "30. the moved key map was not read: a retry" || bad28 "unread map"
+echo "{\"result\":{\"moved\":[$MV28]}}" >"$T/moved28.json"; run28 DRY_RUN=0; rc=$?
+[ "$rc" = 0 ] && [ "$(st28 ACM-7)" = "ACM-7=wip " ] && grep -q '^hub acme update ACM-7 wip' "$T/calls.log" &&
+  pass "30. a moved key is reopened under its new key in its new workspace" || bad28 "moved key"
+
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

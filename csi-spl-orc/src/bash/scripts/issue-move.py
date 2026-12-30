@@ -13,6 +13,9 @@ shell stays thin glue (csi-spl-doc/doc/md/bash-thin-glue-analysis.md).
   comment COMMENTS I KEY          comment I as posted on the new issue
   newkey             stdin: a create answer -> its key; rc 1: none
   children EPIC      stdin: a list answer -> its open children other than EPIC, comma list
+  agents COMMENTS    how many of the posts an agent sent (the hub's agent_count rule)
+  copy FROM KEY      stdin: a list answer -> the key of the issue a move of FROM's KEY created; rc 1: none
+  target-epic KEY    stdin: a get answer of TO_EPIC -> rc 0 an open epic or feature; rc 1 prints why not
 """
 
 import datetime
@@ -22,6 +25,7 @@ import sys
 
 KEY_RE = r"[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*"
 COMMENT_ROOM = 19500  # under the hub's issueCommentMax (20000)
+DOD = ("dod_ac", "dod_review", "dod_go", "dod_checks", "dod_trace", "dod_deploy")
 
 
 def last_json(text):
@@ -132,6 +136,9 @@ def cmd_create_args(path):
     t = (i.get("attr_type") or "").strip()
     if t in ("Feature", "Bug", "Chore"):
         out += ["--type", t]
+    for name in DOD:  # on the create, so before the status: done needs them (the hub's dodGate)
+        if (i.get(name) or "").strip():
+            out += ["--" + name.replace("_", "-"), i[name]]
     sys.stdout.write("".join(x + "\0" for x in out))
     return 0
 
@@ -170,6 +177,40 @@ def cmd_children(epic):
     return 0
 
 
+def cmd_agents(path):
+    # isAgent and no responder (hub dispatch.go, agentid.IsResponder): what
+    # `spool hub-tail --agent-count` counts, from any box.
+    def agent(f):
+        return f and f not in ("ALL-0", "c-684") and not f.startswith(("HUM-", "GST-", "RSP-"))
+
+    print(sum(1 for m in json.load(open(path)) if agent(m.get("from") or "")))
+    return 0
+
+
+def cmd_copy(src, key):
+    head = "Moved from workspace %s as %s on " % (src, key)
+    for i in result(sys.stdin.read()).get("issues") or []:
+        if (i.get("description") or "").startswith(head) and i.get("key"):
+            print(i["key"])
+            return 0
+    return 1
+
+
+def cmd_target_epic(key):
+    i = result(sys.stdin.read()).get("issue") or {}
+    why = ""
+    if i.get("key") != key:
+        why = "no such issue"
+    elif i.get("kind") not in ("epic", "feature"):
+        why = "a %s, not an epic or a feature" % (i.get("kind") or "issue")
+    elif i.get("status") in ("done", "diss") or i.get("archived"):
+        why = "closed (%s%s)" % (i.get("status"), ", archived" if i.get("archived") else "")
+    if why:
+        print(why)
+        return 1
+    return 0
+
+
 CMDS = {
     "issue": cmd_issue,
     "comments": cmd_comments,
@@ -181,6 +222,9 @@ CMDS = {
     "comment": cmd_comment,
     "newkey": cmd_newkey,
     "children": cmd_children,
+    "agents": cmd_agents,
+    "copy": cmd_copy,
+    "target-epic": cmd_target_epic,
 }
 
 if __name__ == "__main__":

@@ -18,10 +18,20 @@
 # @description with the comment and one WARN names its children.
 # @description One line per key: `<old key> -> <new key>`.
 # @description Run twice = no second copy: a journal (ISSUE_MOVE_JOURNAL, one
-# @description TSV row per step) resumes a move where it stopped, and an old
-# @description issue whose comments say "Moved to workspace <to> as <key>" is
-# @description moved already. A child whose epic is not moved yet is refused
-# @description (move the epic first). TO_TENANT needs a row in the box map
+# @description TSV row per step, a `creating` row before each create) resumes a
+# @description move where it stopped, a create whose answer was lost is found in
+# @description TO_TENANT by its description's first line, and an old issue whose
+# @description comments say "Moved to workspace <to> as <key>" is moved already.
+# @description Two runs at once: a DRY_RUN=0 run holds <journal>.lock for its
+# @description whole run; a second one is refused in one line, nothing read.
+# @description The Definition of Done (the six dod_* fields) goes with the create,
+# @description before the status. A key whose comments the FROM desk's box does
+# @description not all hold (hub-tail reads a box's posts only; --agent-count
+# @description counts every box's) is refused before any write of it. The issue
+# @description text in a temp dir is removed on every exit, a TERM included. A child whose epic is not moved yet is refused
+# @description (move the epic first). TO_EPIC is read in TO_TENANT first: no such
+# @description issue, not an epic or feature, or closed: refused, nothing
+# @description written. TO_TENANT needs a row in the box map
 # @description (workspace-repo.inc.sh): its desk files. The hub down: refused
 # @description before any write, or, mid-move, one FATAL line that says what
 # @description was done; the next run resumes. The issues it links: TO_DISCUSSION,
@@ -56,18 +66,20 @@ do_spl_issue_move() {
   SIM_JOURNAL="${ISSUE_MOVE_JOURNAL:-$SIM_ROOT/dispatch/issue-moves.tsv}"
   sim_sides && sim_to_epic_ok || return 1
   SIM_TMP="$(mktemp -d)" || return 1
+  sim_traps_set
+  sim_lock && sim_to_epic_check || { sim_end; return 1; }
   IFS=, read -r -a keys <<<"${ISSUE_KEY//[[:space:]]/}"
   for k in "${keys[@]}"; do
     if [[ ! "$k" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*$ ]]; then
       do_log "FATAL ISSUE_KEY must be issue keys like SPL-12, comma separated, got: '$k'"; failed=1; break
     fi
-    sim_get "$k" || sim_get "$k" || { do_log "FATAL refused, nothing moved from here on: $k could not be read in $SIM_FROM_TENANT (the hub did not answer, or no such issue)"; failed=1; break; }
+    sim_read "$k" || { failed=1; break; }
     if [[ "$(sim_field "$k" kind)" == epic ]]; then epics+=("$k"); else rest+=("$k"); fi
   done
   SIM_SET=" ${keys[*]} "
   if (( ! failed )); then for k in "${epics[@]}" "${rest[@]}"; do sim_move_one "$k" || { failed=1; break; }; done; fi
   if (( ! failed )); then for k in "${epics[@]}"; do sim_finish_epic "$k" || { failed=1; break; }; done; fi
-  rm -rf "$SIM_TMP"
+  sim_end
   return "$failed"
 }
 
@@ -108,12 +120,22 @@ sim_hub() {
     spl_desk_issue_run "$@" )
 }
 
-# sim_tail SIDE TASK: the posts of TASK as SIDE's desk, NDJSON (hub-tail).
+# sim_tail SIDE TASK [FLAG]: the posts of TASK as SIDE's desk, NDJSON
+# (hub-tail --json), or FLAG's answer.
 sim_tail() {
   local e="SIM_${1}_ENV" t="SIM_${1}_TENANT" b="SIM_${1}_BOX"
   ( ENV="${!e}"; export ENV; do_spl_desk_cnf >/dev/null 2>&1 && spl_host_spool >/dev/null 2>&1 || exit 2
     local d; d="$(spl_desk_dir "${!t}" "${!b}" "${!e}")" || exit 2
-    spl_desk_spool "$d" "${!b}" "${!t}" "$SPL_HUB_URL" -- hub-tail --task "$2" --json )
+    spl_desk_spool "$d" "${!b}" "${!t}" "$SPL_HUB_URL" -- hub-tail --task "$2" "${3:---json}" )
+}
+
+# sim_agent_count SIDE TASK -> how many posts of TASK an agent sent, from
+# any box (hub-tail --agent-count, SPL-4444).
+sim_agent_count() {
+  local out
+  out="$(sim_tail "$1" "$2" --agent-count 2>/dev/null)" || return 1
+  out="$(sed -n 's/.*"agents": *\([0-9][0-9]*\).*/\1/p' <<<"$out" | tail -1)"
+  [[ -n "$out" ]] && printf '%s\n' "$out"
 }
 
 # sim_py ARGS: the JSON helper (issue-move.py).
@@ -131,7 +153,31 @@ sim_get() {
   task="$(sim_field "$1" task_id)"
   [[ -n "$task" ]] || { printf '[]' >"$SIM_TMP/$1.comments"; return 0; }
   sim_tail FROM "$task" >"$SIM_TMP/$1.tail" 2>/dev/null || return 1
-  sim_py comments "$SIM_TMP/$1.tail" "$SIM_TMP/$1.comments"
+  sim_py comments "$SIM_TMP/$1.tail" "$SIM_TMP/$1.comments" || return 1
+  sim_complete "$1" "$task"
+}
+
+# sim_read KEY: sim_get, once more when the read failed; rc 1 + one FATAL
+# line, rc 2: refused, sim_complete said why.
+sim_read() {
+  local rc=0
+  sim_get "$1" || rc=$?
+  if (( rc == 1 )); then rc=0; sim_get "$1" || rc=$?; fi
+  (( rc != 1 )) || do_log "FATAL refused, nothing moved from here on: $1 could not be read in $SIM_FROM_TENANT (the hub did not answer, or no such issue)"
+  return "$rc"
+}
+
+# sim_complete KEY TASK: the read holds every agent post the hub holds of
+# TASK. hub-tail answers only what the FROM desk's box sent, got or carries;
+# the agent count is of every box. Fewer: rc 2, one FATAL line, nothing of
+# KEY written. (A human's post is not counted: not checked.)
+sim_complete() {
+  local hub have
+  hub="$(sim_agent_count FROM "$2")" || { do_log "FATAL refused, nothing of $1 written: the count of its comments could not be read in $SIM_FROM_TENANT"; return 2; }
+  have="$(sim_py agents "$SIM_TMP/$1.comments")"
+  (( have >= hub )) && return 0
+  do_log "FATAL refused, nothing of $1 written: the hub holds $hub agent comment(s) of its discussion $2, the $SIM_FROM_TENANT desk of box $SIM_FROM_BOX reads $have (a box reads only the posts it sent, got or carries): run it with DESK_BOX of a box that holds them all"
+  return 2
 }
 
 # sim_journal_get KEY -> "<new key>\t<step>\t<comments copied>" of KEY's last
@@ -157,6 +203,7 @@ sim_marker() { sim_py marker "$SIM_TMP/$1.comments" "$SIM_TO_TENANT"; }
 sim_move_one() {
   local k="$1" j="" new="" step="" n=0 ep rc=0
   if j="$(sim_journal_get "$k")"; then IFS=$'\t' read -r new step n <<<"$j"; fi
+  [[ "$new" != - ]] || new=""
   if [[ -z "$new" ]] && new="$(sim_marker "$k")"; then step=closed; fi
   if [[ "$step" == closed ]]; then printf '%s -> %s (moved already)\n' "$k" "$new"; return 0; fi
   ep="$(sim_epic_of "$k")" || rc=$?
@@ -166,7 +213,7 @@ sim_move_one() {
     return 1
   fi
   if (( SIM_DRY )); then sim_plan "$k" "$ep" "$new" "$step" "$n"; return 0; fi
-  if [[ -z "$new" ]]; then new="$(sim_create "$k" "$ep")" || return 1; step=created n=0; sim_journal_put "$k" "$new" created 0 || return 1; fi
+  if [[ -z "$new" ]]; then new="$(sim_create_once "$k" "$ep" "$step")" || return 1; step=created n=0; fi
   if [[ "$step" == created ]]; then sim_copy_comments "$k" "$new" "$n" || return 1; step=comments; fi
   [[ "$(sim_field "$k" kind)" == epic ]] && { printf '%s -> %s (epic: status and close after its children)\n' "$k" "$new"; return 0; }
   if [[ "$step" == comments ]]; then sim_status "$k" "$new" || return 1; fi

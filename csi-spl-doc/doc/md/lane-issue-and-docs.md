@@ -483,7 +483,10 @@ cd csi-spl-orc && ISSUE_KEY=<KEY>,<KEY> TO_TENANT=<tenant> DRY_RUN=1 ./run -a do
   comment count, its epic and its title.
 - `DRY_RUN=0`, epics first whatever the list order: each issue is created in
   `TO_TENANT` by its map desk with its title, priority, labels, kind,
-  deadline, the five attributes and its epic (the epic's new key; a child
+  deadline, the five attributes, the six Definition of Done fields
+  (`dod_ac`, `dod_review`, `dod_go`, `dod_checks`, `dod_trace`, `dod_deploy`;
+  on the create, so before the status: a gated issue moves to `done` only
+  with them) and its epic (the epic's new key; a child
   whose epic is not moved yet is refused; with `TO_EPIC=<target key>` every
   moved non-epic hangs under that epic instead, and the description names its
   old one), its description headed by where it
@@ -495,18 +498,34 @@ cd csi-spl-orc && ISSUE_KEY=<KEY>,<KEY> TO_TENANT=<tenant> DRY_RUN=1 ./run -a do
   note and stays open (one WARN names them); run it again once they moved.
   One line per key: `<old key> -> <new key>`.
 - A second run makes no copy: the journal `$SPOOL_ROOT/dispatch/issue-moves.tsv`
-  (one row per step) resumes a move where it stopped, and an old issue whose
+  (one row per step, a `creating` row before each create) resumes a move
+  where it stopped; a run that stopped between a create and its row is
+  followed by a look-up in `TO_TENANT` (the issues of its topic, by the
+  description's first line) before any create; and an old issue whose
   comments say "Moved to workspace <tenant> as <key>" is moved already.
+- Two runs at once: a `DRY_RUN=0` run holds `<journal>.lock` (flock) for its
+  whole run; a second one is refused in one line before it reads.
 - Refused before any write: `TO_TENANT` with no box-map row, a key the source
-  hub does not answer for. A refusal mid-move is one FATAL line that says what
+  hub does not answer for, a `TO_EPIC` that `TO_TENANT` does not hold, that is
+  no epic or feature (a feature counts: the hub's `--epic` takes both) or that
+  is closed (`done`, `diss` or archived). A key whose comments the source
+  desk's box does not all hold (`hub-tail` reads only what a box sent, got or
+  carries; `hub-tail --agent-count` counts every box's agent posts) is refused
+  before any write of it: run it with `DESK_BOX` of a box that holds them.
+  A human's post is not in that count: not checked. A refusal mid-move is one FATAL line that says what
   was done; the next run resumes.
 - The new issue links `TO_DISCUSSION`, else the first topic the old issue
   names that `TO_TENANT` reads, else `TO_TENANT`'s backlog topic.
 - An assignee or labels the target refuses: created without them, and the
   description says so.
 
-Test: `csi-spl-orc/src/bash/tests/spl-issue-move.tst.sh` (a fake hub; the
-resume and the epic order each have a control).
+- The issue text it reads sits in a temp dir that goes on every exit path,
+  a TERM included.
+
+Tests: `csi-spl-orc/src/bash/tests/spl-issue-move.tst.sh` (a fake hub; the
+resume and the epic order each have a control; cases 11-16 the round 1
+findings), `spl-lane-issue-topic-ws.tst.sh` (the probe against a fake
+`spool`) and the 5.1b cases of `spl-lane-issue.tst.sh`.
 
 <a id="ws-doc-762a542f-cde2-4349-b6be-e7da90a3ce9a"></a>
 ## 6. One issue line per instruction to a lane (spec 206 F7, R15)

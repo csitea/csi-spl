@@ -8,6 +8,10 @@
 # and time, the status, the old issue's moved note, diss and archive; a second
 # run makes no copy; a stop mid-move resumes; a dry run writes nothing; a
 # target with no box-map row, an unread source and an unmoved epic refuse.
+# Round 1 findings (cases 11-16): the Definition of Done goes along, two runs
+# at once make one copy, a create whose answer was lost is not made twice,
+# TO_EPIC is read first, a box that misses posts refuses, a TERM leaves no
+# issue text behind.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +41,11 @@ if fail:
     if op == fop:
         open(cnt, "w").write(str(n))
         if n == int(fn): print("FATAL spool issue %s: hub refused: unavailable" % op); sys.exit(1)
+hold = os.environ.get("FAKE_HOLD", "")
+if hold == op and not os.path.exists(os.path.join(hub, "held")):
+    import time
+    open(os.path.join(hub, "held"), "w").write("1")
+    while not os.path.exists(os.path.join(hub, "release")): time.sleep(0.05)  # fixture: a slow hub
 if os.environ.get("FAKE_DOWN") == tenant: print("FATAL spool issue %s: dial tcp: connection refused" % op); sys.exit(1)
 def load(k):
     p = os.path.join(d, k + ".json")
@@ -56,7 +65,11 @@ elif op == "create":
          "labels": [x for x in opts.get("labels", "").split(",") if x], "description": open(opts["description-file"]).read(),
          "discussions": [{"task_id": opts.get("discussions")}], "task_id": "task-%s-%s" % (tenant, k),
          "attrs": {"Context / Why": opts.get("context", "")}, "attr_type": opts.get("type", "")}
-    save(i); out({"key": k})
+    i.update({k2.replace("-", "_"): v for k2, v in opts.items() if k2.startswith("dod-")})
+    save(i)
+    if os.environ.get("FAKE_LOSE") == "create" and not os.path.exists(os.path.join(hub, "lost")):
+        open(os.path.join(hub, "lost"), "w").write("1"); print("FATAL spool issue create: read: connection reset by peer"); sys.exit(1)
+    out({"key": k})
 elif op == "comment":
     body = opts.get("body") if "body" in opts else open(opts["body-file"]).read()
     i = load(opts["ref"])
@@ -64,13 +77,18 @@ elif op == "comment":
     with open(os.path.join(d, opts["ref"] + ".comments"), "a") as f: f.write(json.dumps({"msg_id": "m%d" % os.getpid(), "from": "desk", "ts": "2026-12-30T10:00:00Z", "body": body}) + "\n")
     out({"msg_id": "m"})
 elif op == "update":
-    i = load(opts["ref"]); i["status"] = opts.get("status", i["status"]); save(i); out({"issue": i})
+    i = load(opts["ref"])
+    dod = ["dod_ac", "dod_review", "dod_go", "dod_checks", "dod_trace", "dod_deploy"]
+    if opts.get("status") == "done" and "Definition of Done:" in i.get("description", "") and not all(i.get(x) for x in dod):
+        print("FATAL hub refused: dod_incomplete"); sys.exit(1)
+    i["status"] = opts.get("status", i["status"]); save(i); out({"issue": i})
 elif op == "archive":
     i = load(opts["ref"]); i["archived"] = True; save(i); out({"issue": i})
 elif op == "list":
     st = opts.get("status", "").split(",")
     rows = [json.load(open(p)) for p in glob.glob(os.path.join(d, "*.json"))]
-    out({"issues": [r for r in rows if r.get("epic") == opts.get("epic") and r.get("status") in st and not r.get("archived")]})
+    out({"issues": [r for r in rows if ("epic" not in opts or r.get("epic") == opts["epic"]) and r.get("status") in st and not r.get("archived")
+                    and ("discussion" not in opts or opts["discussion"] in [x.get("task_id") for x in r.get("discussions", [])])]})
 EOF_PY
 
 # seed ISSUE-JSON [COMMENT-JSON...]: one t1 issue and its comments (its discussion's posts).
@@ -91,7 +109,8 @@ reset_hub() {
 }
 STUBS='spl_desk_box_default() { echo box-a; }
 do_spl_desk_cnf() { return 0; }
-sim_hub() { local s="$1" t; shift; t="SIM_${s}_TENANT"; python3 "$FAKE_PY" "${!t}" "$@"; }
+sim_hub() { local s="$1" t; shift; t="SIM_${s}_TENANT"; if [[ -n "${FAKE_PIDF:-}" ]]; then echo "$$" >"$FAKE_PIDF"; fi; python3 "$FAKE_PY" "${!t}" "$@"; }
+sim_agent_count() { local k="${2##*-t1-}" n=0; [[ -s "$FAKE_HUB/t1/$k.comments" ]] && n="$(jq -s "[.[] | select(.from | test(\"^(HUM-|GST-|RSP-)\") | not)] | length" "$FAKE_HUB/t1/$k.comments")"; echo $((n + ${FAKE_HUB_EXTRA:-0})); }
 sim_tail() { local t="SIM_${1}_TENANT" k; k="${2##*-t1-}"; [[ "${!t}" == t1 && -f "$FAKE_HUB/t1/$k.comments" ]] && cat "$FAKE_HUB/t1/$k.comments"; return 0; }
 spl_lane_issue_topic_probe() { [[ "$4" == "${PROBE_HIT:-none}" ]]; }
 '
@@ -191,17 +210,72 @@ SNIPPET="${STUBS}do_spl_issue_move" in_orc SPOOL_ROOT="$S" FAKE_HUB="$H" FAKE_PY
 [[ "$(acme ACME-1 '.discussions[0].task_id')" == 5ea2e615-ca23-451f-9fea-e1b87c369476 ]] &&
   pass "9. it links the first topic it names that the target workspace reads" || fail "9. topic: $(cat "$T/o") / $(acme ACME-1 .discussions)"
 
+# acme_epic KEY STATUS KIND: a target epic (or not) in acme.
+acme_epic() { mkdir -p "$H/acme"; printf '{"key":"%s","title":"Target","status":"%s","kind":"%s","epic":"","description":""}\n' "$1" "$2" "$3" >"$H/acme/$1.json"; }
+writes() { grep -cE '^(t1|acme) (create|comment|update|archive) ' "$H/calls.log" 2>/dev/null || true; }
+
 # 10. TO_EPIC: the child hangs under the given target epic, its old epic stays.
-reset_hub; run ISSUE_KEY=SPL-2 TO_EPIC=ACME-77 DRY_RUN=1
+reset_hub; acme_epic ACME-77 wip epic; run ISSUE_KEY=SPL-2 TO_EPIC=ACME-77 DRY_RUN=1
 [[ $rc -eq 0 ]] && grep -qP '^SPL-2\tdone\t3 comments\tepic ACME-77\tSample child$' "$T/o" &&
   pass "10. TO_EPIC dry run: the line names the target epic" || fail "10. dry (rc=$rc): $(cat "$T/o")"
 run ISSUE_KEY=SPL-2 TO_EPIC=ACME-77 DRY_RUN=0
-[[ $rc -eq 0 && "$(acme ACME-1 .epic)" == ACME-77 && "$(creates)" == 1 && "$(t1 SPL-1 .status)" == wip ]] &&
-  grep -q 'epic there SPL-1' "$H/acme/ACME-1.json" && grep -qx 'SPL-2 -> ACME-1' "$T/o" &&
-  pass "10. TO_EPIC: moved under ACME-77, the old epic named in the text and left as it was" || fail "10. (rc=$rc): $(cat "$T/o") / $(acme ACME-1 .epic)"
+[[ $rc -eq 0 && "$(acme ACME-78 .epic)" == ACME-77 && "$(creates)" == 1 && "$(t1 SPL-1 .status)" == wip ]] &&
+  grep -q 'epic there SPL-1' "$H/acme/ACME-78.json" && grep -qx 'SPL-2 -> ACME-78' "$T/o" &&
+  pass "10. TO_EPIC: moved under ACME-77, the old epic named in the text and left as it was" || fail "10. (rc=$rc): $(cat "$T/o") / $(acme ACME-78 .epic)"
 reset_hub; run ISSUE_KEY=SPL-2 TO_EPIC='x;rm' DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$H/calls.log" ]] && grep -q 'FATAL refused, nothing moved: TO_EPIC must be an issue key' "$T/o" &&
   pass "10. a bad TO_EPIC: refused before the hub is asked" || fail "10. bad (rc=$rc): $(cat "$T/o")"
+
+# 11. A done issue with the Definition of Done ends done there with the same
+# six values (round 1 CODE W1). RED before: the create carried none, the hub
+# refused the move to done (dod_incomplete).
+reset_hub
+seed '{"key":"SPL-4","title":"Gated done","status":"done","priority":2,"kind":"issue","epic":"","assignee":"c-500","labels":[],"description":"Text.\n\nDefinition of Done:\n- AC verified: e1","dod_ac":"ac ok","dod_review":"PASS r7","dod_go":"go msg","dod_checks":"green","dod_trace":"sha x","dod_deploy":"n/a (docs only)"}'
+run ISSUE_KEY=SPL-4 DRY_RUN=0
+[[ $rc -eq 0 && "$(acme ACME-1 .status)" == done && "$(acme ACME-1 '[.dod_ac,.dod_review,.dod_go,.dod_checks,.dod_trace,.dod_deploy]|join("|")')" == "ac ok|PASS r7|go msg|green|sha x|n/a (docs only)" ]] &&
+  pass "11. a done issue with its Definition of Done: done there, the six values carried" || fail "11. (rc=$rc): $(cat "$T/o") / $(cat "$H/acme/ACME-1.json" 2>/dev/null)"
+
+# 12. Two runs at once: one create (CODE W2 / TESTS W1). RED before: no lock,
+# the second run created a second copy.
+reset_hub
+run ISSUE_KEY=SPL-3 DRY_RUN=0 FAKE_HOLD=create & apid=$!
+wait_event 30 test -e "$H/held"
+run ISSUE_KEY=SPL-3 DRY_RUN=0 FAKE_HOLD=create; rc2=$rc; cp "$T/o" "$T/o2"
+touch "$H/release"; wait "$apid"
+[[ $rc2 -ne 0 && "$(creates)" == 1 && "$(grep -c . "$T/o2")" == 1 ]] && grep -q 'FATAL refused, nothing moved: another do_spl_issue_move with DRY_RUN=0 holds' "$T/o2" &&
+  ! grep -q "t1 get" <(sed -n '2,$p' "$H/calls.log" | grep -v '^acme') &&
+  pass "12. two runs at once: exactly 1 create, the second refused in one line before it reads" || fail "12. (rc2=$rc2, creates $(creates)): $(cat "$T/o2") / $(cat "$H/calls.log")"
+
+# 13. Stopped between the create and its journal row (its answer lost): the
+# rerun finds the copy, no second create. RED before: a second create.
+reset_hub; run ISSUE_KEY=SPL-3 DRY_RUN=0 FAKE_LOSE=create
+rc1=$rc; run ISSUE_KEY=SPL-3 DRY_RUN=0
+[[ $rc1 -ne 0 && $rc -eq 0 && "$(creates)" == 1 && "$(t1 SPL-3 .status)" == diss ]] && grep -qx 'SPL-3 -> ACME-1' "$T/o" && grep -q 'ACME-1 is the copy a stopped run created' "$T/o" &&
+  pass "13. a create whose answer was lost: the rerun finds ACME-1, no second create" || fail "13. (rc1=$rc1 rc=$rc creates $(creates)): $(cat "$T/o")"
+
+# 14. TO_EPIC unknown, closed or no epic: refused before any write (CODE W3).
+for c in "none|ACME-99" "done|ACME-77" "issue|ACME-77"; do
+  reset_hub
+  case "${c%%|*}" in done) acme_epic ACME-77 done epic ;; issue) acme_epic ACME-77 wip issue ;; esac
+  run ISSUE_KEY=SPL-2 TO_EPIC="${c#*|}" DRY_RUN=0
+  [[ $rc -ne 0 && "$(writes)" == 0 ]] && grep -q "FATAL refused, nothing moved: TO_EPIC ${c#*|}" "$T/o" &&
+    pass "14. TO_EPIC ${c%%|*}: refused in one line, nothing written" || fail "14. ${c%%|*} (rc=$rc): $(cat "$T/o")"
+done
+
+# 15. The hub holds a post the FROM desk's box does not: refused before any
+# write (CODE W5). RED before: moved with 0 of its 1 comment.
+reset_hub; run ISSUE_KEY=SPL-3 DRY_RUN=0 FAKE_HUB_EXTRA=1
+[[ $rc -ne 0 && "$(writes)" == 0 ]] && grep -q 'FATAL refused, nothing of SPL-3 written: the hub holds 1 agent comment(s) of its discussion task-t1-SPL-3, the t1 desk of box box-a reads 0' "$T/o" &&
+  pass "15. a comment the desk's box does not hold: refused, nothing written" || fail "15. (rc=$rc): $(cat "$T/o")"
+
+# 16. A TERM mid-run leaves no issue text behind (CODE W7). RED before: the
+# temp dir stayed.
+reset_hub; mkdir -p "$T/tmpd"
+run ISSUE_KEY=SPL-3 TMPDIR="$T/tmpd" FAKE_HOLD=get FAKE_PIDF="$T/pid" & apid=$!
+wait_event 30 test -e "$H/held"; mpid="$(cat "$T/pid")"
+[[ -n "$(ls -A "$T/tmpd")" ]] && kill -TERM "$mpid"; touch "$H/release"
+wait_event 30 pid_gone "$mpid"; wait "$apid"
+[[ -n "$mpid" && -z "$(ls -A "$T/tmpd")" ]] && pass "16. a TERM: the temp dir with the issue text is gone" || fail "16. left: $(ls -A "$T/tmpd") (pid $mpid)"
 
 echo "spl-issue-move: $fails failure(s)"
 [[ $fails -eq 0 ]]

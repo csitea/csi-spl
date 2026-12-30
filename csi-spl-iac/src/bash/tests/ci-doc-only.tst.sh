@@ -106,12 +106,15 @@ put csi-spl-orc/src/bash/scripts/gate-fail-fast.sh a; put csi-spl-orc/src/bash/t
 put csi-spl-api/src/go/go.mod a; put csi-spl-wui/pnpm-lock.yaml a; put csi-spl-iac/run a; put Makefile a
 put csi-spl-orc/src/bash/scripts/wui-e2e-mock-serve.sh a; put csi-spl-orc/src/bash/features/f/lib/x.inc.sh a
 put csi-spl-iac/src/bash/run/check-pre-push.func.sh a
+put csi-spl-polyglot/src/a.ts a; put csi-spl-polyglot/package.json a
 base2=$(commit base2)
 one() {  # <want> <label> <path> - a push that changes only <path>
   g reset -q --hard "$base2"; echo b >>"$R/$3"; local h; h=$(commit "$2")
   expect_parts "$1" "$2" "$base2" "$h"
 }
 one "parts=iac orc wui"     "wui source only (no hub, no cnf)"          csi-spl-wui/src/a.ts
+one "parts=iac polyglot"    "only csi-spl-polyglot changed = the polyglot job runs (no wui)" csi-spl-polyglot/src/a.ts
+one "parts=iac polyglot"    "the polyglot app's own package.json"        csi-spl-polyglot/package.json
 one "parts=hub iac orc"     "api source only (no wui)"                   csi-spl-api/main.go
 one "parts=hub iac orc"     "rdb migration = the hub part"               csi-spl-rdb/src/sql/0001_a.sql
 one "parts=cnf hub iac orc" "orc action only (no wui)"                   csi-spl-orc/src/bash/run/x.func.sh
@@ -155,28 +158,28 @@ JOBS="$T/jobs.tsv"
 printf '%s\n' \
   "30	$s1	hub: suite	failure" "30	$s1	wui: unit	success" "30	$s1	wui: e2e 1/3	success" \
   "30	$s1	iac: suite	success" "30	$s1	orc: hermetic 1/2	success" "30	$s1	orc: features	success" \
-  "30	$s1	cnf: validator	success" "30	$s1	distribution-hygiene sweep	success" \
+  "30	$s1	cnf: validator	success" "30	$s1	polyglot: unit	success" "30	$s1	distribution-hygiene sweep	success" \
   "20	$s0	hub: suite	success" "20	$s0	wui: unit	success" "20	$s0	cnf: validator	skipped" \
   >"$JOBS"
 sel() { (cd "$R" && CI_WUI_EXTERNAL="" bash "$CLS" --select "$1" "$2" 2>/dev/null) | paste -sd' ' -; }
-want="run_cnf=false run_hub=true run_iac=false run_orc=false run_wui=false"
+want="run_cnf=false run_hub=true run_iac=false run_orc=false run_polyglot=false run_wui=false"
 got=$(sel "$s2" "$JOBS")
 [[ "$got" == "$want" ]] && pass "select at s2 (a doc push): red hub runs (base s0), green parts skip from their own base s1" \
   || fail "select at s2: want '$want', got '$got'"
-want="run_cnf=false run_hub=true run_iac=true run_orc=true run_wui=true"
+want="run_cnf=false run_hub=true run_iac=true run_orc=true run_polyglot=false run_wui=true"
 got=$(sel "$s3" "$JOBS")
 [[ "$got" == "$want" ]] && pass "select at s3 (a wui change): wui, iac, orc and the red hub run; cnf skips" \
   || fail "select at s3: want '$want', got '$got'"
-printf '%s\n' "40	$s3	hub: suite	success" "40	$s3	wui: e2e 2/3	success" "40	$s3	cnf: validator	success" \
+printf '%s\n' "40	$s3	hub: suite	success" "40	$s3	wui: e2e 2/3	success" "40	$s3	cnf: validator	success" "40	$s3	polyglot: unit	success" \
   "40	$s3	iac: suite	success" "40	$s3	orc: features	success" >"$T/j2.tsv"
 g reset -q --hard "$s3"; echo b >>"$R/csi-spl-wui/src/a.ts"; s4=$(commit wui-again)
-want="run_cnf=false run_hub=false run_iac=true run_orc=true run_wui=true"
+want="run_cnf=false run_hub=false run_iac=true run_orc=true run_polyglot=false run_wui=true"
 got=$(sel "$s4" "$T/j2.tsv")
 [[ "$got" == "$want" ]] && pass "select: a wui-only push skips hub and cnf" || fail "select wui-only: want '$want', got '$got'"
 printf '%s\n' "50	$s1	wui: e2e 1/3	success" "50	$s1	wui: e2e 2/3	cancelled" "50	$s1	cnf: validator	skipped" >"$T/j3.tsv"
 [[ "$(sel "$s2" "$T/j3.tsv")" == *run_cnf=true*run_wui=true* ]] && pass "select: a cancelled shard or a skipped job = no green base for its part" \
   || fail "select: a cancelled shard or a skipped job counted as green: $(sel "$s2" "$T/j3.tsv")"
-want="run_cnf=true run_hub=true run_iac=true run_orc=true run_wui=true"
+want="run_cnf=true run_hub=true run_iac=true run_orc=true run_polyglot=true run_wui=true"
 [[ "$(sel "$s3" "$T/none.tsv")" == "$want" ]] && pass "select: no job list -> every part runs" || fail "select: no list did not run all"
 printf '%s\n' "60	1234567890abcdef1234567890abcdef12345678	hub: suite	success" >"$T/j4.tsv"
 [[ "$(sel "$s3" "$T/j4.tsv")" == *run_hub=true* ]] && pass "select: an unreadable base -> the part runs" || fail "select: unreadable base skipped"
@@ -224,15 +227,15 @@ reuse() { (cd "$R" && bash "$CLS" --reuse "$1" "$2" 2>/dev/null) | paste -sd' ' 
 full() {  # <run> <sha> <conclusion of hub: suite> - one all-parts run
   printf '%s\n' "$1	$2	classify: parts	success" "$1	$2	hub: suite	$3" "$1	$2	wui: browser e2e (mock, generated) 1/8	success" \
     "$1	$2	iac: suite	success" "$1	$2	orc: hermetic action tests (stubbed gcloud/curl/docker) 1/4	success" \
-    "$1	$2	cnf: validator	success" "$1	$2	distribution-hygiene sweep	success" "$1	$2	gate health	skipped"
+    "$1	$2	cnf: validator	success" "$1	$2	polyglot: unit	success" "$1	$2	distribution-hygiene sweep	success" "$1	$2	gate health	skipped"
 }
 partial() {  # <run> <sha> - a reused or docs-only run: every part skipped
   printf '%s\n' "$1	$2	classify: parts	success" "$1	$2	hub: suite	skipped" "$1	$2	wui: e2e 1/3	skipped" \
-    "$1	$2	iac: suite	skipped" "$1	$2	orc: hermetic 1/2	skipped" "$1	$2	cnf: validator	skipped" \
+    "$1	$2	iac: suite	skipped" "$1	$2	orc: hermetic 1/2	skipped" "$1	$2	cnf: validator	skipped" "$1	$2	polyglot: unit	skipped" \
     "$1	$2	distribution-hygiene sweep	success"
 }
-NONE="run_cnf=false run_hub=false run_iac=false run_orc=false run_wui=false"
-ALL="run_cnf=true run_hub=true run_iac=true run_orc=true run_wui=true"
+NONE="run_cnf=false run_hub=false run_iac=false run_orc=false run_polyglot=false run_wui=false"
+ALL="run_cnf=true run_hub=true run_iac=true run_orc=true run_polyglot=true run_wui=true"
 { partial 72 "$s4"; full 71 "$s4" success; } >"$T/r1.tsv"
 [[ "$(reuse "$s4" "$T/r1.tsv")" == "$NONE reused=71" ]] && pass "reuse: a head with a green all-parts gate (behind a reused run) runs no part" \
   || fail "reuse: green all-parts head: want '$NONE reused=71', got '$(reuse "$s4" "$T/r1.tsv")'"
@@ -254,7 +257,7 @@ full 79 "$s4" success | sed 's/hygiene sweep	success/hygiene sweep	failure/' >"$
 printf '%s\n' "80	$s4	classify: parts	success" "80	$s4	hub: suite	success" "80	$s4	wui: unit	success" \
   "80	$s4	wui: e2e plan	success" "80	$s4	wui: mapped browser e2e (mock, generated) 1/2	success" \
   "80	$s4	wui: mapped browser e2e (mock, generated) 2/2	success" "80	$s4	iac: suite	success" \
-  "80	$s4	orc: hermetic 1/2	success" "80	$s4	cnf: validator	success" "80	$s4	distribution-hygiene sweep	success" >"$T/r7.tsv"
+  "80	$s4	orc: hermetic 1/2	success" "80	$s4	cnf: validator	success" "80	$s4	polyglot: unit	success" "80	$s4	distribution-hygiene sweep	success" >"$T/r7.tsv"
 [[ "$(reuse "$s4" "$T/r7.tsv")" == "$ALL" ]] && pass "reuse: a mapped push run (no full browser e2e) is no full gate: every part runs" \
   || fail "reuse: a mapped run counted as full: want '$ALL', got '$(reuse "$s4" "$T/r7.tsv")'"
 # A3 (SPL-6385): a mapped orc push run (its hermetic jobs named "orc: hermetic
@@ -291,11 +294,11 @@ run_jobs_of "$(sed '/run conclusion/d' <<<"$jobs_fn")" "91	$s4	success"$'\n'"90	
 
 # --- 3. the wiring in wf 10 ---------------------------------------------------
 declare -A JOB_PART=([hub-suite]=hub [wui-suite]=wui [wui-generate]=wui [wui-e2e]=wui [iac-suite]=iac
-  [orc-suite]=orc [orc-features]=orc [cnf-suite]=cnf)
+  [orc-suite]=orc [orc-features]=orc [cnf-suite]=cnf [polyglot-suite]=polyglot)
 KEEP_JOBS=(distribution-hygiene no-ysg-box-ref pr-sec-scan)
 check10() {  # <wf 10 file> - prints the first violation, or nothing
   local f="$1" j p ifc needs run
-  for p in cnf hub iac orc wui; do
+  for p in cnf hub iac orc polyglot wui; do
     [[ "$(yq ".jobs.classify.outputs.run_$p" "$f")" == *"steps.cls.outputs.run_$p"* ]] \
       || { echo "classify job has no run_$p output"; return; }
   done
@@ -316,6 +319,7 @@ check10() {  # <wf 10 file> - prints the first violation, or nothing
     [[ "$needs" == *classify* ]] || { echo "$j does not need classify"; return; }
     [[ "$ifc" == *"!cancelled()"* && "$ifc" == *"needs.classify.outputs.run_$p != 'false'"* ]] \
       || { echo "$j if '$ifc' does not skip ONLY on run_$p == 'false' (fail safe: a failed classify must run it)"; return; }
+    [[ "$(yq '.jobs."gate-health".needs | .[]' "$f")" == *"$j"* ]] || { echo "gate-health does not count $j"; return; }
   done
   for j in "${KEEP_JOBS[@]}"; do
     [[ "$(yq ".jobs.\"$j\"" "$f")" != null ]] || { echo "$j is gone"; return; }
@@ -354,6 +358,9 @@ yq 'del(.jobs."hub-suite".if)' "$W10" >"$T/c1.yml"
 yq '.jobs."wui-e2e".if |= sub("run_wui", "run_hub")' "$W10" >"$T/c4.yml"
 [[ -n "$(check10 "$T/c4.yml")" ]] && pass "CONTROL: wui-e2e keyed on the hub part is caught" \
   || fail "CONTROL: wui-e2e keyed on run_hub passed"
+yq '.jobs."gate-health".needs -= ["polyglot-suite"]' "$W10" >"$T/c8.yml"
+[[ "$(check10 "$T/c8.yml")" == "gate-health does not count polyglot-suite" ]] && pass "CONTROL: a gate-health that does not count polyglot-suite is caught" \
+  || fail "CONTROL: gate-health without polyglot-suite passed"
 yq '(.jobs.classify.steps[] | select(.id == "cls") | .env.BASE) = "${{ github.event.before }}"' "$W10" >"$T/c3.yml"
 [[ -n "$(check10 "$T/c3.yml")" ]] && pass "CONTROL: a base of github.event.before (a superseded push) is caught" \
   || fail "CONTROL: a github.event.before base passed"

@@ -4,7 +4,7 @@
 #
 #   ci-doc-only.sh <base-sha> <head-sha>
 #     Prints ONE line, `parts=<list>`: the parts whose jobs the changes in
-#     <base>..<head> need, from {cnf hub iac orc wui}, sorted, space-separated;
+#     <base>..<head> need, from {cnf hub iac orc polyglot wui}, sorted, space-separated;
 #     `parts=all` for the full gate; `parts=` (empty) for a docs-only push (the
 #     express docs lane: owner, t1 a477c187, msgs 50a349f4 + 31e00aee).
 #
@@ -65,6 +65,7 @@
 #     delivery-graph fails a hand edit of it (spec 211 section 2, SPL-8661);
 #   - csi-spl-api, csi-spl-rdb -> hub orc iac  (orc builds the spool binary)
 #   - csi-spl-wui              -> wui iac orc
+#   - csi-spl-polyglot         -> polyglot iac  (the iac tests sweep the whole tree)
 #   - csi-spl-iac              -> iac orc cnf
 #   - csi-spl-orc              -> orc iac cnf hub  (hub runs the gate scripts)
 #   - csi-spl-doc (not .md)    -> iac orc
@@ -102,7 +103,7 @@
 #------------------------------------------------------------------------------
 set -uo pipefail
 
-PARTS=(cnf hub iac orc wui)
+PARTS=(cnf hub iac orc polyglot wui)
 # The one job that may be skipped on purpose inside a part (SPL-9525), and the
 # script that proves the skip was right; the name is HPG_JOB of that script.
 HPG_JOB="hub: Postgres gate, pg coverage floor"
@@ -178,6 +179,7 @@ part_of() {  # <path> <wui entry>...
   listed "$f" "$@" && echo wui
   case "$f" in
     csi-spl-wui/*)                 echo wui iac orc ;;
+    csi-spl-polyglot/*)            echo polyglot iac ;;
     csi-spl-doc/doc/md/AGENTS_WORKFLOW.md) echo orc ;;
     *.md)                          ;;
     csi-spl-api/* | csi-spl-rdb/*) echo hub orc iac ;;

@@ -1119,7 +1119,9 @@ spool_notify_type_line() {  # TO PANE LINE
 spool_notify_mark_typed() {  # TO TEXT
   local d="${SPOOL_ROOT:-}/${1:-}/.mirror/typed"
   [ -n "${SPOOL_ROOT:-}" ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 0
-  mkdir -p "$d" 2>/dev/null && printf '%s' "$2" >"$d/$(date +%s%N)-$$" 2>/dev/null
+  # Only inside a seat folder that exists, never `mkdir -p` (SPL-10229).
+  [ -d "$d" ] || mkdir "${d%/*}" "$d" 2>/dev/null
+  [ -d "$d" ] && printf '%s' "$2" >"$d/$(date +%s%N)-$$" 2>/dev/null
   return 0
 }
 
@@ -1178,7 +1180,9 @@ spool_notify_mark_trigger() {  # TO FROM TASK MSGID LINE
   declare -F desk_quiesce_live >/dev/null || source "${BASH_SOURCE[0]%/*}/desk-quiesce.inc.sh"
   desk_quiesce_live "$SPOOL_ROOT" && return 0
   d="$SPOOL_ROOT/$to/.mirror/trigger"
-  mkdir -p "$d" 2>/dev/null && printf '{%s}\n' "$j" >"$d/$(date +%s%N)-$$" 2>/dev/null
+  # Only inside a seat folder that exists, never `mkdir -p` (SPL-10229).
+  [ -d "$d" ] || mkdir "${d%/*}" "$d" 2>/dev/null
+  [ -d "$d" ] && printf '{%s}\n' "$j" >"$d/$(date +%s%N)-$$" 2>/dev/null
   return 0
 }
 

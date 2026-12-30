@@ -23,12 +23,20 @@
 #   SPOOL_POKE_RETRY_EVERY  seconds between sweeps             default 2
 #   SPOOL_POKE_RETRY_CMD    the retry script (default: this feature's)
 
-# The queue dir of an agent, created on demand. A role seat letter with no
+# The queue dir of an agent, created on demand (spool_poke_dir_make). A role seat letter with no
 # entry of its own is its live sibling's (spool_poke_seat_id_var).
 spool_poke_queue_dir() {  # ID
   local __pq_id
   spool_poke_seat_id_var __pq_id "$1"
   printf '%s/%s/.pokes' "$SPOOL_ROOT" "$__pq_id"
+}
+
+# Make a seat's .pokes DIR, only inside a seat folder that exists. `mkdir`, never
+# `mkdir -p`: a notice shown while a workspace is deleted brought the removed
+# seat folder back and stopped the deletion (SPL-10229). One system call, so a
+# folder removed a moment before it is not made again either.
+spool_poke_dir_make() {  # DIR
+  [ -d "$1" ] || mkdir "$1" 2>/dev/null || [ -d "$1" ]
 }
 
 # Put into VAR the id whose spool dir holds role seat ID's notices (SPL-8643).
@@ -65,7 +73,7 @@ spool_poke_queue_add() {  # ID LINE [MSGID]
   local id="$1" line="$2" mid="${3:-}" dir f
   mid="${mid//[^A-Za-z0-9-]/}"
   dir="$(spool_poke_queue_dir "$id")"
-  mkdir -p "$dir" 2>/dev/null || return 1
+  spool_poke_dir_make "$dir" || return 1
   # The name sorts oldest-first and stays unique per process and nanosecond.
   # ONE clock read: seconds and nanoseconds from two `date` calls straddle a
   # second boundary and sort a later poke first (wf 10 run 38219467553).
@@ -110,7 +118,7 @@ spool_poke_retry_ensure() {  # ID
   script="${SPOOL_POKE_RETRY_CMD:-$SPOOL_FEATURE_DIR/scripts/spool-poke-retry.sh}"
   [ -x "$script" ] || return 1
   dir="$(spool_poke_queue_dir "$id")"
-  mkdir -p "$dir" 2>/dev/null || return 1
+  spool_poke_dir_make "$dir" || return 1
   log="$dir/retry.log"
   setsid bash -c '
     log="$1"; shift
@@ -377,8 +385,7 @@ spool_show_notice_pane() {  # ID AGENT_PANE
   spool_tmux_argv
   log="$(spool_poke_queue_dir "$id")/notices.log"
   seat_dir="${log%/.pokes/notices.log}"
-  mkdir -p "$(dirname "$log")" 2>/dev/null || return 1
-  : >>"$log" || return 1
+  spool_poke_dir_make "${log%/*}" && { : >>"$log"; } 2>/dev/null || return 1
   lset="$log"
   while IFS=$'\t' read -r p mark ver rver marked start; do
     # Every option field is printed behind a "=" (below): a TAB is IFS
@@ -533,7 +540,7 @@ spool_notice_record() {  # ID HEAD BODY
   [ -n "$id" ] && [ -n "$head" ] || return 1
   spool_tmux_argv
   log="$(spool_poke_queue_dir "$id")/notices.log"
-  mkdir -p "$(dirname "$log")" 2>/dev/null || return 1
+  spool_poke_dir_make "${log%/*}" || return 1
   pane="$(spool_pane_of "$id")"
   if [ -n "$pane" ] && spool_strip_wanted "$pane" "$id"; then
     spool_show_notice_pane "$id" "$pane" >/dev/null 2>&1

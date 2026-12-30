@@ -48,6 +48,7 @@ marks() { ai_tmux show-options -p -t "$1" | grep -c spool_notices; }
 has_pane() { ai_tmux list-panes -a -F '#{pane_id}' | grep -xF -- "$1" >/dev/null; }
 resume_cmd() { printf "env PIDS='%s' SPOOL_ROOT='%s' bash '%s' %s" "$PIDS" "$SPOOL_ROOT" "$T_TMP/relay.sh" "$1"; }
 seat_in_strip() {  # ID -> STRIP: its own pane gone, only the strip left
+  mkdir -p "$SPOOL_ROOT/$1"  # a seat has its folder first
   local own; own="$(t_window "$1" 'sleep 600')"
   STRIP="$(spool_show_notice_pane "$1" "$own")"
   ai_tmux kill-pane -t "$own"

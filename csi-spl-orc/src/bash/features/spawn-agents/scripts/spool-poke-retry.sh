@@ -68,7 +68,7 @@ spool_valid_id "$TO" || exit 2
 
 desk_quiesce_wait "$SPOOL_ROOT" || exit 75
 DIR="$(spool_poke_queue_dir "$TO")"
-mkdir -p "$DIR" 2>/dev/null || { echo "spool-poke-retry: cannot create $DIR" >&2; exit 73; }
+spool_poke_dir_make "$DIR" || { echo "spool-poke-retry: cannot create $DIR" >&2; exit 73; }
 
 if [ "${SPOOL_POKE:-1}" = 0 ]; then
   rm -f "$DIR"/*.poke

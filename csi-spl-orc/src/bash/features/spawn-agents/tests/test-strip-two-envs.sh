@@ -104,6 +104,7 @@ hasnt "CONTROL a single-log strip carries no tag" "[dev]" "$one"
 has   "CONTROL …and still paints the records"     "dev third newest" "$one"
 
 # ── adoption: the SECOND env's first delivery switches the SAME strip ───────
+mkdir -p "$T_TMP"/cloud/{dev,prd}/spool/CLE-9{1,2}
 t_window CLE-91 'sleep 600' >/dev/null
 export SPOOL_ROOT="$T_TMP/cloud/dev/spool"
 SPOOL_SHOW_PANE=1 SPOOL_POKE=0 spool_poke_show CLE-91 note HUM-1 T-1 M-1 'hello from dev' >/dev/null
@@ -156,5 +157,24 @@ eq "…its set keeps the dev log from its start command, plus prd" \
 v7="$(tmux -S "$SPOOL_TMUX_SOCKET" capture-pane -p -t "$old")"
 has "…and paints the old dev record" "old dev record"   "$v7"
 has "…beside the new prd one"        "first prd for 92" "$v7"
+
+# ── a strip started with the log of a DELETED workspace (SPL-10229) ─────────
+# It leaves that log out and paints the other; with none left it ends. The
+# removed folder stays removed.
+gone="$T_TMP/cloud/dev/spool/CLE-93"
+P93="$(t_window gone-one "NO_COLOR=1 exec $T_SCRIPTS/spool-notice-pane.sh --log $gone/.pokes/notices.log --log $plog")"
+wait_until "the strip painted the log that is left" painted "$P93" "prd live one"
+check "SPL-10229 the strip does not bring the removed folder back" test ! -e "$gone"
+hasnt "SPL-10229 one log left paints untagged" "[prd]" \
+  "$(tmux -S "$SPOOL_TMUX_SOCKET" capture-pane -p -t "$P93")"
+timeout 60 bash "$T_SCRIPTS/spool-notice-pane.sh" --log "$gone/.pokes/notices.log" >"$T_TMP/none.out" 2>&1
+eq "SPL-10229 with no log left the strip ends, exit 0" 0 "$?"
+eq "SPL-10229 …quietly" "" "$(cat "$T_TMP/none.out")"
+check "SPL-10229 …and the folder is still gone" test ! -e "$gone"
+# CONTROL: a new seat (its folder, no .pokes yet) gets its log.
+mkdir -p "$T_TMP/new seat/CLE-94"
+t_window new-seat "exec $T_SCRIPTS/spool-notice-pane.sh --log '$T_TMP/new seat/CLE-94/.pokes/notices.log'" >/dev/null
+wait_until "CONTROL a living seat's strip made its first log" test -f "$T_TMP/new seat/CLE-94/.pokes/notices.log"
+ok "SPL-10229 CONTROL a living seat's strip makes its first log"
 
 t_done

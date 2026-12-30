@@ -25,6 +25,10 @@ eq "a format is neutralised"      '##{pane_tty}'  "$(spool_show_escape '#{pane_t
 eq "a shell format is too"        '##(whoami)'    "$(spool_show_escape '#(whoami)')"
 eq "plain text is untouched"      'hello world'   "$(spool_show_escape 'hello world')"
 
+# A seat has its folder before its first notice: the spawn, the desk start and
+# the spool binary each make it (SPL-10229: a notice never does).
+mkdir -p "$SPOOL_ROOT"/CLE-{90..99}
+
 # ---- the queue ------------------------------------------------------------
 q="$(spool_poke_queue_dir CLE-91)"
 eq "the queue lives under the recipient" "$SPOOL_ROOT/CLE-91/.pokes" "$q"
@@ -489,5 +493,42 @@ SPOOL_SHOW_PANE=1 SPOOL_SHOW_PANE_COLS=40 SPOOL_POKE=0 \
 sleep 0.5
 np99_pid2="$(tmux -S "$SPOOL_TMUX_SOCKET" display-message -p -t "$np99" '#{pane_pid}')"
 eq "respawned strip process /proc cwd moves to seat spool dir" "$SPOOL_ROOT/CLE-99" "$(readlink -f "/proc/$np99_pid2/cwd")"
+
+# ---- a removed seat folder stays removed (SPL-10229) ------------------------
+# The deletion of a workspace removes its desk folder; a notice shown a moment
+# later made the seat's folder again and stopped the deletion.
+back() { [ -e "$SPOOL_ROOT/$1" ]; }
+t_window CLE-97 'sleep 600' >/dev/null
+out="$(SPOOL_SHOW_PANE=1 SPOOL_POKE=0 spool_poke_show CLE-97 note HUM-9 T-1 M-1 'living seat')"
+has "SPL-10229 CONTROL a living seat's first notice is shown" "notice pane" "$out"
+check "SPL-10229 CONTROL …and recorded" grep -q 'living seat' "$SPOOL_ROOT/CLE-97/.pokes/notices.log"
+rm -rf "$SPOOL_ROOT/CLE-97"
+out="$(SPOOL_SHOW_PANE=1 SPOOL_POKE=0 spool_poke_show CLE-97 note HUM-9 T-1 M-2 'late notice')"
+eq "SPL-10229 a notice for a removed seat folder keeps its result" 0 "$?"
+hasnt "SPL-10229 …with no notice pane" "notice pane" "$out"
+nok_if_back() { if back "$1"; then nok "SPL-10229 $2"; rm -rf "${SPOOL_ROOT:?}/$1"; else ok "SPL-10229 $2"; fi; }
+nok_if_back CLE-97 "the notice does not bring the folder back"
+SPOOL_SHOW_PANE=1 spool_notice_record CLE-97 'SPOOL -> CLE-1: note' 'late record'
+nok_if_back CLE-97 "a send's record does not"
+spool_poke_queue_add CLE-97 'late line' >/dev/null
+nok_if_back CLE-97 "a queued poke does not"
+SPOOL_POKE_RETRY_CMD=/bin/true spool_poke_retry_ensure CLE-97
+nok_if_back CLE-97 "the start of the retry daemon does not"
+bash "$T_SCRIPTS/spool-poke-retry.sh" --to CLE-97 --once >/dev/null 2>&1
+nok_if_back CLE-97 "the retry daemon does not"
+spool_notify_mark_typed CLE-97 'late line'
+nok_if_back CLE-97 "the mirror's typed record does not"
+spool_notify_mark_trigger CLE-97 HUM-9 T-1 M-2 'late line'
+nok_if_back CLE-97 "the mirror's trigger record does not"
+
+# A seat folder that is a symlink (<id> -> <id>@<box>), in a root with a space.
+(
+  export SPOOL_ROOT="$T_TMP/root with space"
+  mkdir -p "$SPOOL_ROOT/CLE-96@box"; ln -s CLE-96@box "$SPOOL_ROOT/CLE-96"
+  spool_poke_dir_make "$(spool_poke_queue_dir CLE-96)" && [ -d "$SPOOL_ROOT/CLE-96@box/.pokes" ] || exit 1
+  rm -rf "$SPOOL_ROOT/CLE-96@box"
+  ! spool_poke_dir_make "$(spool_poke_queue_dir CLE-96)" && [ ! -e "$SPOOL_ROOT/CLE-96@box" ]
+)
+eq "SPL-10229 a symlinked seat folder is used while it exists, and not made again" 0 "$?"
 
 t_done

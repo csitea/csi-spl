@@ -33,6 +33,7 @@ eq "enc poke is the header-only line" "$ENC_LINE" "$ENC"
 hasnt "enc poke line carries no marker body" "$MARK" "$ENC"
 
 echo "# 2. notices log"
+mkdir -p "$SPOOL_ROOT/$TO"  # a seat has its folder before its first notice
 t_tmux
 P="$(t_window "$TO" 'sleep 600')"
 printf '%s\tclaude\t%s\t/x\t20260101T000000Z\n' "$TO" "$P" >>"$SPOOL_ROOT/registry.tsv"

@@ -52,6 +52,7 @@ trap '"${TM[@]}" kill-server 2>/dev/null; rm -rf "$T"' EXIT
 # marks it) whose program records every byte typed into it.
 agent() {  # ID -> pane id
   local p
+  mkdir -p "$SPOOL_ROOT/$1"  # a seat has its folder before its first notice
   p="$("${TM[@]}" new-window -d -t t: -n "$1" -P -F '#{pane_id}' "cat >'$T/typed.$1'")"
   "${TM[@]}" set-option -p -t "$p" @spool_strip 1
   # The window exists before its shell has started the program: a notify in

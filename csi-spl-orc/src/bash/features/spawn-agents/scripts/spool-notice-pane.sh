@@ -55,10 +55,19 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#LOGS[@]}" -gt 0 ] || { echo "spool-notice-pane: --log is required" >&2; exit 2; }
 [[ "$MAX" =~ ^[0-9]+$ ]] && [ "$MAX" -gt 0 ] || MAX=50
+# A log whose seat folder is gone (its workspace was deleted) is left out, and
+# the folder is never made again: `mkdir`, not `mkdir -p` (SPL-10229). With no
+# log left the strip ends.
+KEPT=()
 for LOG in "${LOGS[@]}"; do
-  mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
-  : >>"$LOG" || { echo "spool-notice-pane: cannot write $LOG" >&2; exit 73; }
+  LOG_DIR="$(dirname "$LOG")"
+  [ -d "$LOG_DIR" ] || mkdir "$LOG_DIR" 2>/dev/null
+  if { : >>"$LOG"; } 2>/dev/null; then KEPT+=("$LOG")
+  elif [ -d "$(dirname "$LOG_DIR")" ]; then echo "spool-notice-pane: cannot write $LOG" >&2; exit 73
+  fi
 done
+[ "${#KEPT[@]}" -gt 0 ] || exit 0
+LOGS=("${KEPT[@]}")
 
 # The tag each log's records carry on screen; empty for a single log, whose
 # strip looks exactly as it always has.

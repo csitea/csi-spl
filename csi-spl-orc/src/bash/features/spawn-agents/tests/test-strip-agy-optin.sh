@@ -17,6 +17,7 @@ t_sandbox
 spool_env_resolve
 t_tmux SPAWN_DRY_RUN=1
 TM=(tmux -S "$SPOOL_TMUX_SOCKET")
+mkdir -p "$SPOOL_ROOT"/{CLE-71,CLE-72,AGY-73,AGY-74,AGY-75}  # a seat has its folder first
 strips() { "${TM[@]}" list-panes -a -F '#{@spool_notices}' | grep -cx "$1"; }
 
 # ── CONTROL: an unmarked normal-screen CLE pane is still a bare terminal ────

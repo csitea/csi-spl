@@ -293,6 +293,8 @@ sudo corepack enable && corepack prepare pnpm@9.15.4 --activate
 node -v && pnpm -v
 ```
 
+When the `node` on your `PATH` is outside that range, `pnpm dev`, `generate`, `typecheck`, `test`, `test:unit` and `test:e2e` look for a fitting one themselves (`csi-spl-wui/src/node/pick-node.sh`): first in `WUI_NODE_DIRS` (directories that hold a `node`, separated by `:`), then among the Nodes pnpm keeps and the one `do_box_toolchain_install` installs. When none fits they stop with one line that names the wanted range and the version found. `pnpm install` does not look: run it with a fitting Node, and run it again from an empty `node_modules` when a native module does not load.
+
 ### 5.4 Install Docker Engine with Compose v2
 
 `./run -a do_dev_mode_up` checks `docker info` and `docker compose version >= 2.20.0`. Pick **one** of the two options below.

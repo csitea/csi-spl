@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # Purpose: spool-install step Y14 - the agy lane's exit rule (owner
-# 2026-10-10, t1 3b755aef): an agy lane runs /exit-clean only after ACCEPTED.
+# 2026-12-18): an agy lane sends READY, then runs /exit-clean at once.
 #   1. a HOME with ~/.gemini gets ~/.gemini/config/rules/30-exit-after-accepted.md:
-#      the source text plus its sha256 marker, carrying the ACCEPTED-only rule
-#      and the exit-clean closing step (--defer --retire)
+#      the source text plus its sha256 marker, carrying the rule: READY, then
+#      /exit-clean at once, no wait for a review, a GO or ACCEPTED
 #   1b. the same run renders 40-git-no-pager.md (SPL-2432): git output is
 #      never paged, `git --no-pager` if a pager appears
 #   1c. and 50-review-vendor-precedence.md (SPL-8301): a review seat whose
@@ -16,7 +16,12 @@
 #   5. a same-named file without the marker is kept (not ours)
 #   6. no ~/.gemini, SPOOL_INSTALL_VENDOR_RULES=0 and DRY=1 write nothing
 #   7. install.sh runs the step exactly once, right after y9
-# Control: on origin/master before this step, 1 and 7 FAIL (no file, no step).
+#   8. a source with no, one or several final newlines renders with the marker
+#      on a line of its own; the second run says current, a new source lands
+#   9. a home where the marker is stuck to the last sentence (the step before
+#      SPL-7790, a source with no final newline) is repaired; an edited one is kept
+# Control: on origin/master before this step, 1 and 7 FAIL (no file, no step);
+# with the step before SPL-7790, the no-newline cases of 8 and 9 FAIL.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2016,SC2015  # the bash -c body expands in the child; pass || fail
 set -uo pipefail
@@ -32,24 +37,24 @@ trap 'rm -rf "$T"' EXIT
 fresh() { mkdir -p "$T/$1" && echo "$T/$1"; }
 y14() { local h="$1"; shift; env HOME="$h" "$@" bash -c '[ -f "$0" ] && source "$0" && spool_install_agy_exit_rule' "$STEP"; }
 sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+# The text a source renders to: itself, its last line ended.
+text() { cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; }
 
 # ── 1. fresh install ──────────────────────────────────────────────────────────
 H=$(fresh h1); mkdir -p "$H/.gemini"
 y14 "$H" 2>"$T/err1"; rc=$?
 dst="$H/.gemini/config/rules/30-exit-after-accepted.md"
-want=$(sum "$SRC")
+want=$(text "$SRC" | sha256sum | cut -d' ' -f1)
 if [ "$rc" = 0 ] && [ -f "$dst" ] && [ "$(tail -1 "$dst")" = "<!-- spool-install: sha256=$want -->" ] &&
    [ "$(head -n -1 "$dst" | sha256sum | cut -d' ' -f1)" = "$want" ]; then
   pass "1: rendered $dst with its sha256 marker"
 else
   fail "1: no rendered agy exit rule (rc=$rc: $(cat "$T/err1"))"
 fi
-grep -q 'body starts with `ACCEPTED`' "$dst" 2>/dev/null && grep -q 'NOT the end of the lane' "$dst" &&
-  grep -q 'Never ACCEPTED: your own "done"' "$dst" &&
-  pass "1: the file says exit only after ACCEPTED, never on your own done" ||
-  fail "1: the ACCEPTED-only rule is missing"
-grep -q 'tmux-close-window.sh --agent <YOUR-ID> --defer --retire' "$dst" 2>/dev/null &&
-  pass "1: the file carries the exit-clean closing step" || fail "1: the closing step is missing"
+grep -q 'send READY to the dispatch holder' "$dst" 2>/dev/null && grep -q 'then run /exit-clean at once' "$dst" &&
+  pass "1: the file says READY, then /exit-clean at once" || fail "1: the READY-then-exit rule is missing"
+grep -q 'It does not wait for a review, GO or ACCEPTED' "$dst" 2>/dev/null && ! grep -q 'NOT the end of the lane' "$dst" &&
+  pass "1: the file says no wait for a review, a GO or ACCEPTED" || fail "1: the no-wait rule is missing"
 
 # 1b. the git rule (SPL-2432) beside it: rendered with its marker, says --no-pager
 d1b="$H/.gemini/config/rules/40-git-no-pager.md"
@@ -68,7 +73,7 @@ w1c=$(sum "$FEAT/assets/agy/rules/50-review-vendor-precedence.md")
 
 # ── 2. re-run is a no-op ──────────────────────────────────────────────────────
 before=$(sum "$dst"); y14 "$H" 2>"$T/err2"
-[ "$(sum "$dst")" = "$before" ] && grep -q 'current:' "$T/err2" && pass "2: re-run says current, file unchanged" ||
+[ "$(sum "$dst")" = "$before" ] && grep -qF "current: $dst" "$T/err2" && pass "2: re-run says current, file unchanged" ||
   fail "2: re-run changed the file or did not say current ($(cat "$T/err2"))"
 
 # ── 3. hand edit kept, FORCE_SKILLS replaces ─────────────────────────────────
@@ -108,6 +113,31 @@ l9=$(grep -n 'steps/y9-vendor-lane-rule.sh" && spool_install_vendor_lane_rule' "
 l14=$(grep -n 'steps/y14-agy-exit-rule.sh" && spool_install_agy_exit_rule' "$inst" | cut -d: -f1)
 [ "$c" = 1 ] && [ -n "$l9" ] && [ "${l14:-0}" = $((l9 + 1)) ] && pass "7: install.sh runs y14 once, right after y9" ||
   fail "7: install.sh does not run y14 once after y9 (count=$c, y9=$l9, y14=${l14:-none})"
+
+# ── 8. the final newline of the source ───────────────────────────────────────
+A="$T/assets"; mkdir -p "$A"; cp -r "$FEAT/assets/agy/rules" "$A/"; s8="$A/rules/30-exit-after-accepted.md"
+for c in none: one:'\n' several:'\n\n\n'; do
+  H=$(fresh "h8-${c%%:*}"); mkdir -p "$H/.gemini"; d8="$H/.gemini/config/rules/30-exit-after-accepted.md"
+  printf "rule text\nlast sentence.${c#*:}" >"$s8"
+  y14 "$H" SPOOL_INSTALL_AGY_ASSETS="$A" 2>/dev/null; y14 "$H" SPOOL_INSTALL_AGY_ASSETS="$A" 2>"$T/err8"
+  w8=$(text "$s8" | sha256sum | cut -d' ' -f1)
+  cmp -s <(text "$s8"; echo "<!-- spool-install: sha256=$w8 -->") "$d8" && grep -qF "current: $d8" "$T/err8" &&
+    pass "8: ${c%%:*} final newline: the marker has its own line, the second run says current" ||
+    fail "8: ${c%%:*} final newline: $(tail -n 1 "$d8"); $(grep -F "$d8" "$T/err8")"
+  printf 'newer text' >"$s8"; y14 "$H" SPOOL_INSTALL_AGY_ASSETS="$A" 2>/dev/null
+  [ "$(head -n 1 "$d8")" = "newer text" ] && pass "8: ${c%%:*} final newline: a newer source lands" ||
+    fail "8: ${c%%:*} final newline: a newer source did not land"
+done
+
+# ── 9. a marker stuck to the last sentence ───────────────────────────────────
+H=$(fresh h9); mkdir -p "$H/.gemini/config/rules"; d9="$H/.gemini/config/rules/30-exit-after-accepted.md"
+stuck() { printf '%s<!-- spool-install: sha256=%s -->\n' "$1" "$(printf 'old text.' | sha256sum | cut -d' ' -f1)" >"$d9"; }
+stuck 'old text.'; y14 "$H" 2>/dev/null
+[ "$(tail -n 1 "$d9")" = "<!-- spool-install: sha256=$want -->" ] && pass "9: an untouched file with a stuck marker is repaired" ||
+  fail "9: an untouched file with a stuck marker was kept"
+stuck 'my own text.'; edited=$(sum "$d9"); y14 "$H" 2>"$T/err9"
+[ "$(sum "$d9")" = "$edited" ] && grep -qF "kept $d9" "$T/err9" && pass "9: an edited file with a stuck marker is kept" ||
+  fail "9: an edited file with a stuck marker was overwritten"
 
 echo "== y14 agy exit rule: $((n - fails))/$n passed"
 [ "$fails" = 0 ]

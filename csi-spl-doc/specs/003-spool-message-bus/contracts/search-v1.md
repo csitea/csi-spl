@@ -41,7 +41,7 @@ Postgres), `TestSearchAPI`, `TestSearchDoorAndRate` (`internal/hub`). Code: gram
 ## 1. Endpoints
 
 ```
-GET  /v1/view/search?q=<raw query>&limit=&sort=&cursor=     FR-029
+GET  /v1/view/search?q=<raw query>&limit=&sort=&cursor=&locale=     FR-029
 GET  /v1/view/search/operators                              FR-031 (machine-readable grammar)
 ```
 
@@ -53,6 +53,7 @@ GET  /v1/view/search/operators                              FR-031 (machine-read
 | `limit` | per section. Grouped (no `type:`, no `cursor`): default **5**, max **20**. One type (`type:` with one value, or `cursor`, i.e. Load more): default **30** (owner HUM-10, t1 659e3927: "the first 30 ... the next 30"; was 50 until SPL-1832), max **200**. Above max → clamped, like view-v1. |
 | `sort` | `newest` (default) or `relevance`. `relevance` ranks **messages** by Postgres `ts_rank_cd` over the positive text terms, newest first on ties; every other type always sorts by its own order (§4). Anything else → `400 bad_query`. |
 | `cursor` | a section's `next` from an earlier answer **for the same `q` and `sort`**. With a cursor the hub answers **that one section only**. A cursor it cannot decode, or one minted for another `q` / `sort` → `400 bad_cursor`. |
+| `locale` | the reading language of the `doc` hits (§4.10; spec 202 section 8), one of the hub's language codes; `fi-FI` reads as `fi`. Absent → the source document's language comes first. Any other code → `400 bad_locale`, whatever the search asks for. No other section reads it; an agent's search (§1.1) has no `doc` section and ignores it. |
 
 ### 1.1 Who may call: a person, or an agent's box
 
@@ -410,7 +411,7 @@ source and route.
 ### 4.10 `doc`
 
 The workspace's own Qto documents (spec 100 section 14), one row per
-section, last edited first: `{ "doc_id", "item_id", "top", "doc_title":
+section, last edited first: `{ "doc_id", "item_id", "top", "lang", "doc_title":
 {text, highlights}, "title": {text, highlights}, "snippet": {text,
 highlights}, "updated_at" }`. `top` marks the document's root section, which
 stands for the document: its `title` is the document's title. Free text
@@ -420,6 +421,14 @@ document's title (its root only); `before:` / `after:` / `on:` the section's
 last edit. Only for a signed-in member whose role grants `docs.read` (the
 rule that opens the document); anyone else gets `[]`. Never another
 workspace's documents, never the repository docs (the system tenant).
+
+`lang` is on every hit: the language of the text that matched, the source's
+own when the document has no translation. A match in a translation (spec 202
+section 8) is a hit on its source: `doc_id` and `item_id` are the source's,
+the title and the snippet are the translation's. A document that matches in
+several languages is found in one: `?locale=`, else its source's, else the
+first by code. A translation in a language that is turned off is not
+searched, and a draft is found only by those who may edit the document.
 
 ### 4.11 `file_line`
 
@@ -480,6 +489,7 @@ The WUI row opens `/calendar?d=<start day, UTC>&event=<id>`.
 |---|---|---|
 | 400 | `bad_query` | empty `q`, too long, too many terms, nesting > 8, unbalanced `(` / `)`, unterminated `"`, `OR` with nothing on one side, a lone `-`, an operator with an empty value, a value the operator does not accept (`is:urgent`, `before:yesterday`, `thread:xyz`, `larger:big`), a misplaced or unknown `type:`, operators that apply to no common type, an unknown `sort` |
 | 400 | `bad_cursor` | a cursor this API did not mint, or one minted for another `q` / `sort` |
+| 400 | `bad_locale` | a `locale` that is not one of the hub's language codes |
 | 401 | `view_door` | the view door (view-v1 §2) |
 | 404 | `unknown_tenant` | no tenant for the Host |
 | 405 | `method_not_allowed` | anything but `GET` / `OPTIONS` |
@@ -548,4 +558,4 @@ Saved searches, search inside file **contents**, per-language stemming,
 fuzzy (typo-tolerant) matching, total counts, cross-tenant
 search (never).
 
-<!-- version: 1.0.4 · updated: 2026-12-28 · last-edit: 2026-12-28T02:44:04Z -->
+<!-- version: 1.0.5 · updated: 2026-12-30 · last-edit: 2026-12-30T21:50:37Z -->

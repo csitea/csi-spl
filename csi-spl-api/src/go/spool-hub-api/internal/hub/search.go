@@ -127,8 +127,16 @@ func (s *Server) searchReader(r *http.Request, tenant, box string) (string, bool
 	return s.readerID(r, tenant)
 }
 
+// handleSearch is a person's search. ?locale= is the reading language of its
+// document hits, read and refused as on the document reads (docLocaleQuery,
+// spec 202 section 8). An agent's search has no document section and reads
+// no ?locale=.
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, t store.Tenant) {
-	s.runSearch(w, r, t, "")
+	lang, ok := docLocaleQuery(w, r)
+	if !ok {
+		return
+	}
+	s.runSearch(w, r.WithContext(store.WithDocSearchLang(r.Context(), lang)), t, "")
 }
 
 // runSearch answers one search for the request's person, or, with box set,
@@ -463,7 +471,8 @@ func fileSection(ctx context.Context, se store.Searcher, tenant string, q *searc
 // id). A hit is only for a reader who may open it: a signed-in member whose
 // role grants docs.read, the doctree routes' own rule (docTreeWho). No
 // reader (the door off) or no grant: the section is empty, never the
-// tenant's documents. The row links to the document and its section.
+// tenant's documents. The row links to the document and its section; lang is
+// the language of the text that matched, a translation's or the source's own.
 func (s *Server) docSection(ctx context.Context, tenant string, q *search.Query, sq store.SearchQuery, c searchCursor, limit int) (section, error) {
 	out := section{Results: []any{}}
 	ds, ok := s.o.Store.(store.DocSearcher)
@@ -490,7 +499,7 @@ func (s *Server) docSection(ctx context.Context, tenant string, q *search.Query,
 		}
 		text, hs := q.Snippet(d.Body)
 		out.Results = append(out.Results, map[string]any{
-			"doc_id": d.DocID, "item_id": d.ItemID, "top": d.Top,
+			"doc_id": d.DocID, "item_id": d.ItemID, "top": d.Top, "lang": d.Lang,
 			"doc_title": hl{d.DocTitle, q.HighlightWords(d.DocTitle)},
 			"title":     hl{title, q.HighlightWords(title)},
 			"snippet":   hl{text, hs}, "updated_at": rfc(d.UpdatedAt)})

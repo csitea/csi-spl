@@ -9,7 +9,8 @@ import (
 // TestDocTreeHelpListsTheDispatchTable catches a sixteenth that the help page
 // would miss.
 var dtHelpVerbs = []string{"list", "nodes", "folder", "folder-delete", "move-node", "create", "head", "read",
-	"add", "edit", "move", "delete", "rename", "export", "asset-put", "asset-get", "media-put", "tags", "tag-add", "tag-remove"}
+	"add", "edit", "move", "delete", "rename", "export", "asset-put", "asset-get", "media-put", "tags", "tag-add", "tag-remove",
+	"translations", "translation-add", "translation-set"}
 
 // dtHelpPageOK checks one help page: every verb with its usage line, and the
 // four-line example (create, add heading, add para, export).
@@ -28,6 +29,7 @@ func dtHelpPageOK(t *testing.T, name, page string) {
 		"spool doctree add <doc> --kind heading --title",
 		"spool doctree add <doc> --kind para --text",
 		"spool doctree export <doc>",
+		"SPOOL_DOCTREE_LOCALE",
 	} {
 		if !strings.Contains(page, ex) {
 			t.Errorf("%s: the example lacks %q", name, ex)

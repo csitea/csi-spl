@@ -61,6 +61,12 @@ var docTreeVerbs = []dtVerb{
 		"usage: spool doctree tag-add <doc> <tag>"},
 	{"tag-remove", dtTagRemove, "remove a tag from a document",
 		"usage: spool doctree tag-remove <doc> <slug>"},
+	{"translations", dtTranslations, "list a document's translations: language, state, who made it, confirmed, stale",
+		dtTranslationsUsage},
+	{"translation-add", dtTranslationAdd, "start a translation: a draft with the source's structure and empty text",
+		dtTranslationAddUsage},
+	{"translation-set", dtTranslationSet, "publish or unpublish a translation, record its language check, or confirm it (people only)",
+		dtTranslationSetUsage},
 }
 
 func dtVerbByName(name string) (dtVerb, bool) {
@@ -93,6 +99,7 @@ func docTreeHelp() string {
 	b.WriteString("  spool doctree add <doc> --kind heading --title \"Overview\"\n")
 	b.WriteString("  spool doctree add <doc> --kind para --text \"What changed and why.\"\n")
 	b.WriteString("  spool doctree export <doc> --out release-notes.md\n")
+	b.WriteString("\n$SPOOL_DOCTREE_LOCALE is the language the read verbs ask for, e.g. fi (unset = the source text).\n")
 	b.WriteString("\nOne verb's flags: spool doctree <verb> -h\n")
 	b.WriteString("Check a command without running it: spool doctree --check <verb> [args]\n")
 	return b.String()

@@ -47,6 +47,7 @@ import (
 //	doctree tags <doc>                           the doc's tags (doctree_tags.go)
 //	doctree tag-add <doc> <tag>                  tag it; a tag it has changes nothing
 //	doctree tag-remove <doc> <slug>              untag it
+//	doctree translations|translation-add|translation-set ...  a document's languages (doctree_translation.go)
 //
 // The item kinds of add (the WUI's model: an item is a heading; its body is
 // the paragraph text; its attrs carry one code block and one image):
@@ -74,12 +75,14 @@ import (
 // 137 T022): workspace (unset, the default) or repo, the repository docs.
 // The hub lets only the operator workspace's agents and admins write repo
 // (the import, do_spl_doctree_import_md); everyone else reads it.
+// $SPOOL_DOCTREE_LOCALE is the language the read verbs ask for (the hub's
+// ?locale=, spec 202 section 4.3); a write verb never sends it.
 
 const (
 	docTreeAPI      = "/v1/workspace/doctree"
 	docTreeRespMax  = 64 << 20 // a whole document of up to 20,000 items
 	docTreeImageMax = 5 << 20  // hub DocTreeImageMax
-	docTreeUsage    = "usage: spool doctree list|nodes|folder|folder-delete|create|head|read|add|edit|move|delete|rename|export|asset-put|asset-get|media-put|tags|tag-add|tag-remove ..."
+	docTreeUsage    = "usage: spool doctree list|nodes|folder|folder-delete|create|head|read|add|edit|move|delete|rename|export|asset-put|asset-get|media-put|tags|tag-add|tag-remove|translations|translation-add|translation-set ..."
 )
 
 // dtItem is one item as the hub sends it.
@@ -107,6 +110,7 @@ type dtClient struct {
 	http  *http.Client
 	token string
 	fs    string
+	lang  string // dtLocale
 }
 
 // dtFS is $SPOOL_DOCTREE_FS checked: "", workspace or repo.
@@ -131,6 +135,10 @@ func dtDial(ctx context.Context, cfg *config.Config) (*dtClient, func(), error) 
 	if err != nil {
 		return nil, nil, err
 	}
+	lang, err := dtLocale(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	if dtChecking(ctx) {
 		return nil, nil, errDTChecked
 	}
@@ -144,7 +152,7 @@ func dtDial(ctx context.Context, cfg *config.Config) (*dtClient, func(), error) 
 		sess.Close()
 		return nil, nil, err
 	}
-	return &dtClient{cfg: cfg, http: c.HTTPClient(), token: tok, fs: fs}, func() { sess.Close() }, nil
+	return &dtClient{cfg: cfg, http: c.HTTPClient(), token: tok, fs: fs, lang: lang}, func() { sess.Close() }, nil
 }
 
 // do sends one request; body is JSON unless ctype says otherwise. out, when
@@ -154,12 +162,15 @@ func (c *dtClient) do(ctx context.Context, method, path, ctype string, body []by
 	if body != nil {
 		rdr = bytes.NewReader(body)
 	}
-	if c.fs != "" {
+	for _, q := range [][2]string{{"fs", c.fs}, {"locale", c.lang}} {
+		if q[1] == "" {
+			continue
+		}
 		sep := "?"
 		if strings.Contains(path, "?") {
 			sep = "&"
 		}
-		path += sep + "fs=" + url.QueryEscape(c.fs)
+		path += sep + q[0] + "=" + url.QueryEscape(q[1])
 	}
 	req, err := http.NewRequestWithContext(ctx, method, docEndpoint(c.cfg.HubURL, path), rdr)
 	if err != nil {
@@ -216,7 +227,8 @@ func dtStatusError(status int, body []byte) error {
 	}
 	_ = json.Unmarshal(body, &eb) //nolint:errcheck // non-JSON falls through to docStatusError
 	switch eb.Error {
-	case "bad_tag", "too_many_tags", "repo_docs_untaggable": // the tag routes' own codes
+	case "bad_tag", "too_many_tags", "repo_docs_untaggable", // the tag routes' own codes
+		"bad_locale", "locale_not_on", "confirm_needs_human": // the translation routes'
 		return fmt.Errorf("%d: %s (%s)", status, eb.Error, eb.Detail)
 	}
 	switch status {
@@ -350,6 +362,9 @@ func cmdDocTree(cfg *config.Config, args []string) int {
 	defer stop()
 	if check {
 		ctx = context.WithValue(ctx, dtCheckKey{}, true)
+	}
+	if dtReadVerbs[v.name] {
+		ctx = context.WithValue(ctx, dtReadKey{}, true)
 	}
 	if err := v.run(ctx, cfg, args[1:]); err != nil {
 		if errors.Is(err, errDocFlags) {

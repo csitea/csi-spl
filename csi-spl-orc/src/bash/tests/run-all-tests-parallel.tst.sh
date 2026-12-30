@@ -21,6 +21,7 @@
 #   behind kept the pre-push part's tee pipe open and hung the hook (SPL-3907).
 #   ORC_TEST_ONLY (SPL-6385 A3) runs only the named files, packed by the
 #   shard, not inherited by a test; an unknown name is refused (rc 2).
+#   Every test runs under TZ=UTC, whatever the caller's zone (SPL-7989).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -141,6 +142,15 @@ ORC_TEST_ONLY="a-env.tst.sh" bash "$O/run-all-tests.sh" >"$O/out" 2>&1; rco=$?
 ORC_TEST_ONLY="a-env.tst.sh gone.tst.sh" bash "$O/run-all-tests.sh" >"$O/outbad" 2>&1; rco=$?
 [ "$rco" -eq 2 ] && grep -q "ORC_TEST_ONLY: 'gone.tst.sh' is not a test file here" "$O/outbad" && ! grep -q '^=== a-env' "$O/outbad" \
   && pass "an ORC_TEST_ONLY name that is no test file is refused (rc 2) before any file runs" || fail "a bad ORC_TEST_ONLY name" "rc=$rco $(cat "$O/outbad")"
+Z=$T/tz; mkdir -p "$Z"
+printf '#!/usr/bin/env bash\necho "tz=${TZ:-unset} $(date -d @0 +%%H:%%M)"\n' >"$Z/a-tz.tst.sh"
+for z in America/New_York Europe/Helsinki; do
+  cp "$RUNNER" "$Z/run-all-tests.sh"; TZ=$z bash "$Z/run-all-tests.sh" >"$Z/out" 2>&1
+  grep -qx 'tz=UTC 00:00' "$Z/out" && pass "a test runs under TZ=UTC when the caller has $z" || fail "TZ under $z" "$(cat "$Z/out")"
+done
+sed '/^export TZ=UTC$/d' "$RUNNER" >"$Z/run-all-tests.sh"; TZ=Europe/Helsinki bash "$Z/run-all-tests.sh" >"$Z/outc" 2>&1
+grep -qx 'tz=Europe/Helsinki 02:00' "$Z/outc" && pass "CONTROL: a runner without the pin hands the caller's zone on (caught above)" \
+  || fail "CONTROL: the TZ control did not bite" "$(cat "$Z/outc")"
 sed '/^only="\${ORC_TEST_ONLY:-}"$/s/.*/only=""/' "$RUNNER" >"$O/run-all-tests.sh"
 ORC_TEST_ONLY="a-env.tst.sh" bash "$O/run-all-tests.sh" >"$O/outc" 2>&1
 grep -q '^=== b-other' "$O/outc" && pass "CONTROL: a runner that ignores ORC_TEST_ONLY runs the unnamed file (caught above)" \

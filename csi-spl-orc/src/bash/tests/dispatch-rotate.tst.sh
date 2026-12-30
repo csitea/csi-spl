@@ -1091,7 +1091,7 @@ act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR=grok ROTATE_GROK_LIMIT_FRESH=-1 >"$
   grep -q -- '-master STANDBY SKIP g-002 (grok) is out (S2 kind=limit .*), but its successor would be grok too (ROTATE_ROLE_VENDOR=grok: grok): no replacement' "$D/rotate.log" &&
   pass "19. control: the guard picks grok again -> no replacement, the reason in rotate.log" || fail "19. same vendor rc=$rc: $(cat "$T/o")"
 # control: a verdict older than the seat's process (pid 102 is 2 h old)
-sb; touch -d '3 hours ago' "$D/wd/ctx.1/g-002/out.s2"
+sb; TZ=UTC touch -d '3 hours ago' "$D/wd/ctx.1/g-002/out.s2"
 act DRY_RUN=0 "${V18[@]}" ROTATE_ROLE_VENDOR= ROTATE_DISPATCH_MIN_AGE=99999 >"$T/o" 2>&1
 grep -q ' GATE SKIP standby (dispatch lease: g-002@sat)' "$T/o" && [[ ! -e "$T/spawn.log" ]] && grep -qx 'LEASE_MASTER=g-002' "$D/lease.conf" &&
   pass "19. control: a verdict older than the seat's process -> GATE SKIP standby" || fail "19. stale: $(cat "$T/o")"
@@ -1307,7 +1307,7 @@ rm -f "$D/wd.c-903"
 # go: the real lib, sourced in a subshell, on its own watchdog dir
 go() { ( export SPOOL_ROOT="$S" LANE_MIX_WD_DIR="$T/wd22"; source "$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh"; spl_rotate_grok_out ); }
 v22() {  # ID AGE VERDICT: one out.s2 written AGE ago
-  mkdir -p "$T/wd22/ctx.1/$1"; printf '%s\n' "$3" >"$T/wd22/ctx.1/$1/out.s2"; touch -d "$2" "$T/wd22/ctx.1/$1/out.s2"
+  mkdir -p "$T/wd22/ctx.1/$1"; printf '%s\n' "$3" >"$T/wd22/ctx.1/$1/out.s2"; TZ=UTC touch -d "$2" "$T/wd22/ctx.1/$1/out.s2"
 }
 rm -rf "$T/wd22"; v22 g-178 '3 days ago' 'HIT S2 kind=limit pane: You hit your weekly limit'; v22 g-002 '1 hour ago' ''
 o="$(go)"; [[ -z "$o" ]] && pass "22. g-178 limit 3 days ago, g-002 clean 1 h ago: grok is not out" || fail "22. stale seat: '$o'"

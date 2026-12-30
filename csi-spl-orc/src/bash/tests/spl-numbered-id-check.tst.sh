@@ -135,7 +135,7 @@ out="$(chk)"; rc=$?
 # 7. a stale ref is skipped unless the age limit is off
 new_box 7
 other review/stale; ins "$X" '| C1 | first |' '| C2 | stale |'
-GIT_COMMITTER_DATE="$(date -d '-30 days' -R)" push_other review/stale stale
+GIT_COMMITTER_DATE="$(date -u -d '-30 days' -R)" push_other review/stale stale
 ins "$W" '| C1 | first |' '| C2 | mine |'; lane mine
 out="$(chk)"; rc=$?
 [[ "$rc" == 0 && "$out" != *COLLISION* ]] && pass "7. a ref older than 14 days is skipped" || fail "7. rc $rc: $out"

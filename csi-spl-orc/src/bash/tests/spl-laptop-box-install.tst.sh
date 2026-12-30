@@ -76,7 +76,7 @@ src() { bash -c 'do_log(){ :; }; source "$1"; shift; spl_laptop_hours_parse "$1"
 bad=0; for h in 'Mon-Fri 17:00-09:00' 'Mon 09:00-09:00' 'Mon-Fri 9:00-17:00' 'Xyz 09:00-10:00' ''; do src "$h" >/dev/null; [[ $? -eq 2 ]] || bad=1; done
 (( bad == 0 )) && pass "1 bad windows exit 2" || fail "1 a bad window was taken"
 # W5: a wrap-around range, a list after it, and the weekday in the C locale
-inh() { bash -c 'do_log(){ :; }; source "$1"; spl_laptop_in_hours "$2" "$3"' _ "$PROJ_ROOT/lib/bash/funcs/spl-laptop-box.func.sh" "$1" "$(date -d "$2" +%s)"; echo $?; }
+inh() { TZ=UTC bash -c 'do_log(){ :; }; source "$1"; spl_laptop_in_hours "$2" "$3"' _ "$PROJ_ROOT/lib/bash/funcs/spl-laptop-box.func.sh" "$1" "$(TZ=UTC date -d "$2" +%s)"; echo $?; }
 w5="$(inh 'Fri-Mon 09:00-17:00' '2026-11-28 10:00')$(inh 'Fri-Mon 09:00-17:00' '2026-11-30 10:00')$(inh 'Fri-Mon 09:00-17:00' '2026-11-25 10:00')"
 w5+="$(inh 'Fri-Mon,Wed 09:00-17:00' '2026-12-01 10:00')$(inh 'Fri-Mon,Wed 09:00-17:00' '2026-11-25 10:00')$(inh 'Mon-Fri 09:00-17:00' '2026-11-27 18:00')"
 [[ "$w5" == "001101" ]] && pass "1 W5 hours: Fri-Mon takes Sat and Mon, not Wed; ,Wed after it not Tue" || fail "1 W5 hours: $w5 (want 001101)"

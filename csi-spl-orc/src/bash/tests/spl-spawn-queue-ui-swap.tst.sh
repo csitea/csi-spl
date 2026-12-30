@@ -387,7 +387,7 @@ done
 # Kind: secret brief writes no code: it stays mistral, never claude for a
 # claude author. CONTROL: a mistral coding row on a secret brief still swaps,
 # to claude, never agy. A review seat's swap onto its author's vendor is
-# refused: handed back to the holder, nothing launched; an Author: line names
+# refused at the placement: handed back to the holder, nothing launched; an Author: line names
 # the author, else every lane id the brief names (role seats 001-003 aside).
 # SPL-3954 (owner HUM-10, t1 1be0e370, msg 594d77e1: "Mistral may review
 # them, read-only"): the UI rule never swaps a review seat either, so a
@@ -439,8 +439,15 @@ for r in "$R1 sec-x-reviewer m-511 mistral" "$R2 sec-code c-512 claude" "$R4 sec
     pass "SPL-3776/SPL-3954: mistral:$rslug launches $rto, never agy or qwen" ||
     fail "SPL-3776 $rslug: want $rto: $out | $(cat "$T/launch.log")"
 done
+# SPL-10219: the enqueue gives such a seat to the next vendor of the precedence
+# (secret work: grok; else agy). as_mistral puts the row back as one queued
+# before that rule: the placer's own refusal still holds.
+as_mistral() { jq --arg i "$1" --arg p "mistral:$2" 'map(if .ask_id == $i then .placement = $p else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"; }
 put "$R3" c-002@box-desk dispatch-spl3776-sec-ui-reviewer "SPAWN REQUEST sec-ui-reviewer"
 on pc do_spl_spawn_enqueue ASK_ID="$R3" SPAWN_CLASS=bug SPAWN_KIND=specs_and_docs SPAWN_PLACE=mistral:sec-ui-reviewer SPAWN_PLACE_CNF="$T/review-on.yaml" >/dev/null 2>&1
+[[ "$(jq -r .placement <<<"$(hubrow "$R3")")" == grok:sec-ui-reviewer ]] &&
+  pass "SPL-10219: sec-ui-reviewer on a mistral author queues as grok" || fail "SPL-10219 sec-ui-reviewer: $(hubrow "$R3")"
+as_mistral "$R3" sec-ui-reviewer
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"
 out="$(on pc do_spl_spawn_place LAUNCH_ID=c-513 SPAWN_PLACE_CNF="$T/review-on.yaml" 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$R3")")" == acked && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&
@@ -451,6 +458,9 @@ out="$(on pc do_spl_spawn_place LAUNCH_ID=c-513 SPAWN_PLACE_CNF="$T/review-on.ya
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$R3" --by c-001@box-desk --reason "placed: g-513@box-desk" >/dev/null
 put "$R7" c-002@box-desk dispatch-spl6028-r98-plan-panel-seat "SPAWN REQUEST r98-plan-panel-seat"
 on pc do_spl_spawn_enqueue ASK_ID="$R7" SPAWN_CLASS=bug SPAWN_KIND=specs_and_docs SPAWN_PLACE=mistral:r98-plan-panel-seat SPAWN_PLACE_CNF="$T/review-on.yaml" >/dev/null 2>&1
+[[ "$(jq -r .placement <<<"$(hubrow "$R7")")" == agy:r98-plan-panel-seat ]] &&
+  pass "SPL-10219: r98-plan-panel-seat on a mistral author queues as agy" || fail "SPL-10219 r98-plan-panel-seat: $(hubrow "$R7")"
+as_mistral "$R7" r98-plan-panel-seat
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"; : >"$T/send.log"
 out="$(on pc do_spl_spawn_place LAUNCH_ID=m-519 SPAWN_PLACE_CNF="$T/review-on.yaml" 2>&1)"
 [[ "$(jq -r .state <<<"$(hubrow "$R7")")" == acked && ! -s "$T/launch.log" && ! -e "$T/pc/spool/asks/.place.last" ]] &&

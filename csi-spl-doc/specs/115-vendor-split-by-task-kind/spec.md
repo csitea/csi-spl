@@ -770,11 +770,13 @@ one of those authors go on to the other checks; every other same-vendor pair
 A row counts only when its time is not older than the seat's start (the
 spawned-utc of the id's last row in that box's `registry.tsv`, else its
 `registry.retired.tsv`; `_spl_review_go_seat_start`), since ids are reused
-and the file is never pruned; an unknown start, a seat of another box
-included, holds rc 2. The row is only as trusted as `$SPOOL_ROOT/dispatch`,
+and the file is never pruned; an unknown start holds rc 2. The row is only as trusted as `$SPOOL_ROOT/dispatch`,
 which the group `spool-agents` can write.
-The row is on the placer's box: a lease handed to another box reads none
-there, and the pair holds rc 2.
+A lease holder on another box gets the row as a note, a seat of another box is
+matched by its slug, and a seat queued as its author's own vendor goes to the
+next one before it starts:
+[spec 157, the reviewer's vendor](../157-dispatch-automation/reviewer-vendor-before.md)
+(SPL-10219).
 
 **A box refuses the brief too, not only the lane** (SPL-9386): on a box with a
 `never_workspaces` list the placer fetches no queued row's brief of a listed

@@ -3615,8 +3615,11 @@ spl_spawn_place_review_any() {  # BRIEF
 # to agy skipped the box check (R7 c-293, W1, W2). Every vendor out: the row
 # stays as it is and holds as before. A mistral row is judged as its heir
 # (spl_spawn_place_swap). Each (vendor, pin, seat mark) is judged once a tick.
+# A row placed as its author's own vendor starts at the first step of the order
+# (SPL-10219: a claude row of a claude author launched with agy in, and the GO
+# held its PASS rc 2); no line of the brief keeps it on its author's vendor.
 spl_spawn_place_review_vendor() {  # MARKED ROWS
-  local id vendor slug brief now v new why pin seat key st="" seats to='{}'
+  local id vendor slug brief now v new why pin seat key steps st="" seats to='{}'
   local -A outs=()
   seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
   while IFS=$'\t' read -r id vendor slug; do
@@ -3627,15 +3630,17 @@ spl_spawn_place_review_vendor() {  # MARKED ROWS
     [[ "$now" != refuse && "$now" != mistral ]] || continue
     spl_spawn_place_pin_r "$slug"; pin="$REPLY"
     ! spl_spawn_place_pin_seat "$seats" "$id" "$slug" || seat=1
-    for v in "$now" $(spl_spawn_place_review_order "$brief"); do
-      [[ "$v" != "$now" || -z "$why" ]] || continue
+    steps="$(spl_spawn_place_review_order "$brief")"
+    if spl_spawn_place_review_same "$brief" "$now"; then why="$now wrote the change"
+    else steps="$now $(grep -vx "$now" <<<"$steps")"; fi
+    for v in $steps; do
       [[ "$v" != agy || -n "$st" ]] || st="$(spl_spawn_place_agy_state)"
       key="$v:$pin:$seat"
       [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_vendor_out "$v" "$pin" "$st")"
       [[ -n "${outs[$key]}" ]] || { new="$v"; break; }
       [[ -n "$why" ]] || why="${outs[$key]}"
     done
-    [[ -n "$new" && -n "$why" ]] || continue
+    [[ -n "$new" && -n "$why" && "$new" != "$now" ]] || continue
     do_log "INFO ask ${id:0:8}: review seat placed as $vendor, goes on as $new: $why; the next vendor of the review precedence $(spl_spawn_place_review_precedence | sed 's/ / -> /g') takes the seat, nobody is asked (SPL-8301)" >&2
     to="$(jq -c --arg i "$id" --arg v "$new" '.[$i] = $v' <<<"$to")"
   done < <(jq -r '.[] | select(.state == "queued" and ._l and ((.placement // "") | test(":")))
@@ -3677,6 +3682,21 @@ spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
   printf '%s\t%s\n' "$v" "$box"
 }
 
+# Is VENDOR an author's vendor of review BRIEF (SPL-10219)? Read at the enqueue
+# and on each placer tick.
+spl_spawn_place_review_same() {  # BRIEF VENDOR
+  [[ $'\n'"$(spl_spawn_place_authors "$1" | cut -f1)"$'\n' == *$'\n'"$2"$'\n'* ]]
+}
+
+# VENDOR at its weekly mark on every box of the pick (an unpinned seat's
+# weekly, which spl_spawn_place_vendor_out leaves to the launcher), else nothing.
+spl_spawn_place_review_weekly() {  # VENDOR
+  local out
+  out="$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT=1 spl_spawn_place_pick_out | grep '^BOX ')" || return 0
+  ! grep -qvE "  $1 weekly [^:]+: not picked" <<<"$out" || return 0
+  printf '%s out: at its weekly mark on every box' "$1"
+}
+
 # 4b. After a launch (SPL-8960): a review seat of BRIEF that launched as
 # VENDOR claude, the last step of the review precedence, on a claude author
 # (spl_spawn_place_authors), when every earlier step of its order
@@ -3685,9 +3705,12 @@ spl_spawn_place_review_next() {  # BRIEF VENDOR RC OUT TRIED ROW BOX
 # Appends "<ts>\t<AGENT>\t<SLUG>\t<claude authors, comma>\t<why>" to
 # REVIEW_FALLTHROUGH_TSV ($SPOOL_ROOT/dispatch/review-fallthrough.tsv), the
 # record review-go reads before it holds a same-vendor pair rc 2
-# (_spl_review_go_fallthrough). Anything else writes nothing; never fails.
+# (_spl_review_go_fallthrough); the owner's yes to such a review is HUM-10,
+# msg e4e58645. SPL-10219: a dispatch lease holder on another box, whose box
+# runs review-go, gets the row as a note "review-fallthrough: <row>".
+# Anything else writes nothing; never fails.
 spl_spawn_place_review_fallthrough() {  # BRIEF VENDOR TRIED AGENT SLUG [PIN]
-  local v o au why="" last tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}"
+  local v o au why="" last row to tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}"
   last="$(spl_spawn_place_review_precedence)"; last="${last##* }"
   [[ "$2" == "$last" && -r "$1" ]] && spl_spawn_place_review_any "$1" || return 0
   au="$(spl_spawn_place_authors "$1" | awk -F'\t' -v v="$2" '$1 == v { printf "%s%s", (n++ ? "," : ""), $2 }')"
@@ -3696,12 +3719,16 @@ spl_spawn_place_review_fallthrough() {  # BRIEF VENDOR TRIED AGENT SLUG [PIN]
     [[ -n "$v" && "$v" != "$2" ]] || continue
     if [[ " $3 " == *" $v "* ]]; then o="$v out: the launcher's answer"
     else o="$(spl_spawn_place_vendor_out "$v" "${6:-}" | tr '\t\n' '  ')"; fi
+    [[ -n "${o// /}" || -n "${6:-}" ]] || o="$(spl_spawn_place_review_weekly "$v")"
     [[ -n "${o// /}" ]] || return 0
     why+="${why:+; }${o% }"
   done < <(spl_spawn_place_review_order "$1")
   [[ "$(spl_spawn_place_review_order "$1")" == *agy* ]] || why="agy is no step on secret-class work${why:+; }$why"
-  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$4" "$5" "$au" "$why" 2>/dev/null >>"$tsv" || return 0
+  row="$(printf '%s\t%s\t%s\t%s\t%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$4" "$5" "$au" "$why; allowed by HUM-10 e4e58645")"
+  printf '%s\n' "$row" 2>/dev/null >>"$tsv" || return 0
   do_log "INFO review seat $4 ($5) launched as $2 on its $2 author $au: every earlier step of the review precedence was out ($why); recorded for review-go (SPL-8960)" >&2
+  to="$(spl_spawn_place_dispatch)"
+  [[ -z "$to" || "${to##*@}" == "$ASKS_BOX" ]] || spl_spawn_q_send "$(spl_role_seat 1)" "$to" note review-fallthrough "review-fallthrough: $row" >&2 || :
 }
 
 # A review seat (SPL-3776): its brief's file name, the placement slug, ends in

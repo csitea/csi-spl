@@ -3584,6 +3584,22 @@ for b72 in boxa:0 boxb:1; do
   LEASE_MACHINE=boxa RUN_PRE="_spl_review_go_fallthrough c-333@${b72%:*} c-222; echo FT=\$?; exit 0" run
   grep -qx "FT=${b72#*:}" "$T/out" && pass "72. a fall-through row of a seat on ${b72%:*}, read on boxa: ${b72#*:}" || fail "72. ${b72%:*} on boxa: $(tail -3 "$T/out")"
 done
+# SPL-10219: the row of another box's placer, sent to a dispatch seat as a
+# note, and a seat of another box: the row counts when its slug is the one the
+# seat was last placed for (its `placed:` ask). RED on origin/master
+# 7e6173a549: every case 1. RED CONTROLS -> 1: a note from no role seat 1, a
+# row of another slug (a reused id), a note that names another author.
+ft72() {  # CASE WANT FROM ROW_SLUG ROW_AUTHOR
+  reset; mkdir -p "$S/c-002/inbox" "$S/asks"
+  jq -n --arg f "$3" --arg b "review-fallthrough: 2026-10-28T11:00:00Z"$'\t'"c-333@boxb"$'\t'"$4"$'\t'"$5"$'\t'"grok out" '{v: 1, from: $f, kind: "note", body: $b}' >"$S/c-002/inbox/ft.json"
+  jq -n '{ask_id: "72000000-0000-4000-8000-000000000001", state: "done", reason: "placed: c-333@boxb", placement: "claude:hand-boxb-c003-x-reviewer", updated_at: "2026-10-28T10:59:00Z", summary: "claude:hand-boxb-c003-x-reviewer"}' >"$S/asks/72.json"
+  LEASE_MACHINE=boxa RUN_PRE="LH=c-002; _spl_review_go_fallthrough c-333@boxb c-222; echo FT=\$?; exit 0" run
+  grep -qx "FT=$2" "$T/out" && pass "72. $1: $2" || fail "72. $1: want $2: $(tail -3 "$T/out")"
+}
+ft72 "GREEN a seat of another box, its row sent by that box's placer" 0 c-001@boxb hand-boxb-c003-x-reviewer c-222
+ft72 "RED CONTROL the note is from a lane, not role seat 1" 1 c-444@boxb hand-boxb-c003-x-reviewer c-222
+ft72 "RED CONTROL the row is for another slug" 1 c-001@boxb c003-y-reviewer c-222
+ft72 "RED CONTROL the row names another author" 1 c-001@boxb hand-boxb-c003-x-reviewer c-999
 
 rg_unlisted
 echo "spl-review-go: ${fails} failure(s)"

@@ -474,15 +474,35 @@ _spl_review_go_seat_start() {
 # lists the author and is not older than the seat's start: agent ids are
 # reused and the file is never pruned, so an older row is an earlier seat's.
 # Any other same-vendor pair, no row, or an unknown start: 1 (SPL-8960).
+# SPL-10219: the placer of another box sends its row as a note
+# (_spl_review_go_ft_notes). A seat of another box has no start here: its
+# newest row counts when it names the slug that seat was last placed for.
 _spl_review_go_fallthrough() {
-  local tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}" ts au start
-  [[ "${1%%-*}" == c && -s "$tsv" ]] || return 1
-  IFS=$'\t' read -r ts au < <(awk -F'\t' -v s="$1" '$2 == s { t = $1; a = $4 } END { print t "\t" a }' "$tsv")
+  local tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}" ts au start slug
+  [[ "${1%%-*}" == c ]] || return 1
+  IFS=$'\t' read -r ts slug au < <({ cat "$tsv" 2>/dev/null; _spl_review_go_ft_notes "$1"; } |
+    awk -F'\t' -v s="$1" '$2 == s && $1 >= t { t = $1; l = $3; a = $4 } END { print t "\t" l "\t" a }')
   [[ -n "$au" && ",$au," == *",${2%@*},"* ]] || return 1
   [[ "$ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+  if [[ "${1#*@}" != "$(_spl_review_go_here)" ]]; then
+    start="$(_spl_review_go_remote_slug "${1%@*}" "${1#*@}")"
+    [[ -n "$start" && "$(_spl_review_go_bare "$start")" == "$(_spl_review_go_bare "$slug")" ]]; return
+  fi
   start="$(_spl_review_go_seat_start "$1")" || return 1
   ts="${ts//[-:]/}"
   [[ ! "$ts" < "$start" ]]
+}
+
+# _spl_review_go_ft_notes <reviewer>@<box>: the fall-through rows of that seat
+# another box's placer sent here (spl_spawn_place_review_fallthrough): notes
+# "review-fallthrough: <row>" in a dispatch seat's inbox or archive, only from
+# a role seat 1 of another box (the relay binds a sender to its box).
+_spl_review_go_ft_notes() {
+  local d
+  while IFS= read -r d; do
+    find "$SPOOL_ROOT/$d/inbox" "$SPOOL_ROOT/$d/archive" -type f -name '*.json' -exec grep -lF "review-fallthrough: " {} + 2>/dev/null
+  done < <(_spl_review_go_vseats "${LH%@*}") | xargs -r grep -lF -- "$1" 2>/dev/null |
+    xargs -r jq -r 'select((.from // "") | test("^[acgmq]-001@")) | (.body // "") | select(startswith("review-fallthrough: ")) | ltrimstr("review-fallthrough: ") | split("\n")[0]' 2>/dev/null
 }
 
 # _spl_review_go_seen_pass <author> <sha> <log>: 0 when automation.log already

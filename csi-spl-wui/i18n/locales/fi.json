@@ -546,6 +546,7 @@
     "tenant_hint_one": "Olet vain tämän työtilan jäsen.",
     "tenant_hint_switch": "Valitse tästä toinen työtila vaihtaaksesi siihen.",
     "tenant_switch_failed": "Työtilan vaihto epäonnistui. Yritä uudelleen.",
+    "tenant_system": "järjestelmä",
     "channels": "Kanavat",
     "views": "Näkymät",
     "channels_tabs_label": "Kanavat tai tunnisteet",

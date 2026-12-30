@@ -546,6 +546,7 @@
     "tenant_hint_one": "Yalnızca bu çalışma alanının üyesisiniz.",
     "tenant_hint_switch": "Buradan başka bir çalışma alanı seçerek ona geçin.",
     "tenant_switch_failed": "Çalışma alanı değiştirilemedi. Tekrar deneyin.",
+    "tenant_system": "sistem",
     "channels": "Kanallar",
     "views": "Görünümler",
     "channels_tabs_label": "Kanallar veya etiketler",

@@ -4,11 +4,16 @@ import { fixedTenantOption } from './tenant-fixed.mjs'
    does not carry this whole module (SPL-2149, 027 ci_initial_gzip_kb) */
 export { fixedTenantOption }
 
+/** The workspace of the repository docs and shared prompts; only admins hold
+ *  it (rdb 0398). The switcher lists it last, with a badge (SystemWsBadge). */
+export const SYSTEM_TENANT_ID = 'system'
+
 /**
  * The drop box rows (specs/026 §6, the workspace switcher). A session with
  * two or more memberships lists every one of them (label as above, else the
  * id), selected = the active tenant; with none active a blank first row keeps
- * the box honest until the human picks one. Anything else is the single
+ * the box honest until the human picks one. The rows keep the hub's order,
+ * the `system` workspace after all others (SPL-9006). Anything else is the single
  * fixedTenantOption row, and `canSwitch` is false: choosing it does nothing.
  *
  * @param {unknown} claims session claims, or null
@@ -30,6 +35,7 @@ export function tenantSwitchOptions(claims, configured = '') {
     const one = fixedTenantOption(claims, configured)
     return { selected: one.id, canSwitch: false, options: [one] }
   }
+  rows.sort((a, b) => Number(a.id === SYSTEM_TENANT_ID) - Number(b.id === SYSTEM_TENANT_ID))
   const active = str(c.active_tenant) || str(c.t)
   const selected = seen.has(active) ? active : ''
   return { selected, canSwitch: true, options: selected ? rows : [{ id: '', label: '' }, ...rows] }

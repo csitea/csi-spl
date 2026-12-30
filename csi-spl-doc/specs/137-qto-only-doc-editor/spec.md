@@ -543,7 +543,7 @@ The complete consensus rationale, weighing of Mistral's P-Q3 vote, and 5 verifie
 
 **Summary of Adopted Decisions**:
 1. **P-Q1**: Choice **A** — `attrs.numbered = false` stored in existing JSONB `attrs` (no migration); outline derivation and exporters omit outline prefix when false.
-2. **P-Q2**: Choice **A** — Single reserved `system` tenant with permissive `FOR SELECT` RLS policies and operator-only writes.
+2. **P-Q2**: Choice **A** — Single reserved `system` tenant with permissive `FOR SELECT` RLS policies and operator-only writes. In the workspace switcher (owner, t1 `c9b7c495`, msg `faf6634f`, poll `33255a08`): "B — Keep it, with a "system" badge and listed last" (SPL-9006).
 3. **P-Q3**: Choice **A** — Paragraph toolbar button (`ws-doc-insert-table`) inserting Markdown pipe-table template into textarea; interactive grid modal can follow as client-side enhancement.
 4. **P-Q4**: Choice **A** — Standard Markdown blockquotes (`> passage`) and trailing attribution lines (`> — [Source](url)`) in body; styled via CSS in `MarkdownBlock.vue`.
 5. **P-Q5**: Choice **A** — Hard pre-push and CI quality gate scoped strictly to files registered in `qto-docs.tsv`, phasing in as import progresses.

@@ -546,6 +546,7 @@
     "tenant_hint_one": "Olete ainult selle tööruumi liige.",
     "tenant_hint_switch": "Valige siin teine tööruum, et sellele üle minna.",
     "tenant_switch_failed": "Tööruumi ei õnnestunud vahetada. Proovige uuesti.",
+    "tenant_system": "süsteem",
     "channels": "Kanalid",
     "views": "Vaated",
     "channels_tabs_label": "Kanalid või sildid",

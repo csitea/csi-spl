@@ -546,6 +546,7 @@
     "tenant_hint_one": "Du är bara medlem i den här arbetsytan.",
     "tenant_hint_switch": "Välj en annan arbetsyta här för att byta till den.",
     "tenant_switch_failed": "Det gick inte att byta arbetsyta. Försök igen.",
+    "tenant_system": "system",
     "channels": "Kanaler",
     "views": "Vyer",
     "channels_tabs_label": "Kanaler eller taggar",

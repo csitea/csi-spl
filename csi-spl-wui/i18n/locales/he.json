@@ -546,6 +546,7 @@
     "tenant_hint_one": "אתה חבר רק בסביבת עבודה זו.",
     "tenant_hint_switch": "בחר כאן סביבת עבודה אחרת כדי לעבור אליה.",
     "tenant_switch_failed": "לא ניתן היה להחליף סביבת עבודה. נסו שוב.",
+    "tenant_system": "מערכת",
     "channels": "ערוצים",
     "views": "תצוגות",
     "channels_tabs_label": "ערוצים או תגיות",

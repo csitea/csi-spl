@@ -546,6 +546,7 @@
     "tenant_hint_one": "Solo eres miembro de este espacio de trabajo.",
     "tenant_hint_switch": "Elige otro espacio de trabajo aquí para cambiar a él.",
     "tenant_switch_failed": "No se pudo cambiar de espacio de trabajo. Inténtelo de nuevo.",
+    "tenant_system": "sistema",
     "channels": "Canales",
     "views": "Vistas",
     "channels_tabs_label": "Canales o etiquetas",

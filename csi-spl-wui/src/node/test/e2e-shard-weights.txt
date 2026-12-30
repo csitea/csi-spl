@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # discussion-back-to-list (spec 087 3.5, SPL-9872) is new: 73 s, its one local run on a generated
 # mock bundle (n=1, 2026-12-28, 3 cells at a time, on a loaded box), until a refresh measures CI.
+# tenant-system-badge (SPL-9006) is new: 24 s, the median of its three runner lines (24, 26, 24 s)
+# on a generated mock bundle (n=3, 2026-12-30, local), until a refresh measures CI.
 # topic-loops-file (spec 182 section 13, SPL-9876) is new: 5 s, its one local green run on a generated
 # mock bundle (n=1, 2026-12-30), until a refresh measures CI.
 # on-demand-words-wait (SPL-7577) is new: 14 s, its one runner line on a
@@ -767,6 +769,7 @@ tests/e2e/tenant-list-inset.test.mjs 8
 tests/e2e/tenant-measure-no-forced-layout.test.mjs 6
 tests/e2e/tenant-settings.test.mjs 54
 tests/e2e/tenant-switcher.test.mjs 2
+tests/e2e/tenant-system-badge.test.mjs 24
 tests/e2e/tenant-text-measure.test.mjs 2
 tests/e2e/thread-arrow-autoscroll.test.mjs 20
 tests/e2e/thread-dock-target.test.mjs 21

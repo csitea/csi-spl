@@ -546,6 +546,7 @@
     "tenant_hint_one": "Jesteś członkiem tylko tego obszaru roboczego.",
     "tenant_hint_switch": "Wybierz tutaj inny obszar roboczy, aby się na niego przełączyć.",
     "tenant_switch_failed": "Nie udało się zmienić obszaru roboczego. Spróbuj ponownie.",
+    "tenant_system": "system",
     "channels": "Kanały",
     "views": "Widoki",
     "channels_tabs_label": "Kanały lub tagi",

@@ -546,6 +546,7 @@
     "tenant_hint_one": "Jūs esat tikai šīs darbvietas dalībnieks.",
     "tenant_hint_switch": "Izvēlieties šeit citu darbvietu, lai pārslēgtos uz to.",
     "tenant_switch_failed": "Neizdevās nomainīt darbvietu. Mēģiniet vēlreiz.",
+    "tenant_system": "sistēma",
     "channels": "Kanāli",
     "views": "Skati",
     "channels_tabs_label": "Kanāli vai birkas",

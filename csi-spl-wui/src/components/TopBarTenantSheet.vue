@@ -57,6 +57,7 @@
           @click="emit('pick', o.id)"
         >
           <span class="tb-tenant__row-name">{{ o.label || o.id }}</span>
+          <SystemWsBadge :tenant="o.id" class="tb-tenant__row-badge" />
           <UiIcon v-if="o.id === ts.box.value.selected" name="check" :size="18" />
         </button>
       </li>
@@ -209,6 +210,8 @@ function onRowKey(ev: KeyboardEvent) {
 .tb-tenant__row[aria-selected=true] { font-weight: 700; color: var(--color-accent); }
 .tb-tenant__row:hover, .tb-tenant__row:focus-visible, .tb-tenant__row.is-active { background: var(--color-surface-hover); }
 .tb-tenant__row-name { min-width: 0; overflow-wrap: anywhere; }
+/* next to the name, the check stays at the row's end */
+.tb-tenant__row-badge { margin-inline-end: auto; }
 .tb-tenant__error {
   margin: 6px 14px 0;
   font-size: 0.8125rem;

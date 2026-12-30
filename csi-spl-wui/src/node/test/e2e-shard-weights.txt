@@ -17,6 +17,8 @@
 # from 44274958796 (n=1; the held-out run also took 8 s).
 # discussion-back-to-list (spec 087 3.5, SPL-9872) is new: 73 s, its one local run on a generated
 # mock bundle (n=1, 2026-12-28, 3 cells at a time, on a loaded box), until a refresh measures CI.
+# topic-loops-file (spec 182 section 13, SPL-9876) is new: 5 s, its one local green run on a generated
+# mock bundle (n=1, 2026-12-30), until a refresh measures CI.
 # on-demand-words-wait (SPL-7577) is new: 14 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
 # scheduled-tasks (spec 187 S9, SPL-7603) is new: 8 s, its one runner line on a
@@ -788,6 +790,7 @@ tests/e2e/topic-list-priority-whole.test.mjs 20
 tests/e2e/topic-list-sort-unread.test.mjs 31
 tests/e2e/topic-list-time-or-prio.test.mjs 6
 tests/e2e/topic-loops-dialog.test.mjs 10
+tests/e2e/topic-loops-file.test.mjs 5
 tests/e2e/topic-loops-phone.test.mjs 12
 tests/e2e/topic-issue-row-archived.test.mjs 87
 tests/e2e/topic-issue-row-close-x.test.mjs 24

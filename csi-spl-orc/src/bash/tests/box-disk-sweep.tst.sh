@@ -63,7 +63,9 @@
 #      off by default; once per user, as that user, in a clean environment: no
 #      variable of the caller arrives; root (name or uid 0) and a user with no
 #      home are skipped; one failing user stops no other; once a day; a dry run
-#      stays dry and does not use up the live day
+#      stays dry and does not use up the live day; a system account or an unknown
+#      name in the spool group is left out of both home steps and named once, a
+#      home of "/" is never swept (SPL-10233)
 #   4. do_box_disk_sweep_install_cron: the dry run prints the 15-min gated line
 #      and changes nothing; DRY_RUN=0 adds ONE tagged line, every other kept;
 #      a second install is a no-op; remove restores the crontab byte for byte
@@ -543,6 +545,45 @@ bad" ] && pass "3h. a day later it is due; root, uid 0 under another name, an un
   && pass "3h. ...each with one log line" || fail "3h. skip lines ($out)"
 [ "$rc" = 1 ] && grep -q 'user=nosudo rc=1 no DONE line' <<<"$out" && grep -q 'user=bad rc=2 refused: the lane worktree roots are unknown: nothing removed kept_why=-$' <<<"$out" && grep -q "user=$me rc=0 removed=1" <<<"$out" \
   && grep -q 'FAIL step homescratch rc=1' <<<"$out" && grep -q journal-sweep "$L" && pass "3h. a refused sudo and a refusing user (its reason on the line, no done count) stop neither the next user nor the next step" || fail "3h. failing (rc $rc: $out)"
+# SPL-10233: who of the spool group is swept (sat's polkitd: uid 987, home "/")
+cat >"$T/grp-getent" <<EOF
+#!/bin/sh
+case "\$1 \$2" in
+  group*) [ -z "\$MEMBERS" ] || echo "spool-agents:x:9:\$MEMBERS" ;;
+  *" gone") exit 2 ;;
+  *" broken") exit 3 ;;
+  *" polkitd") echo "polkitd:x:987:987::/:/usr/sbin/nologin" ;;
+  *" slash") echo "slash:x:1500:1500:://.:/bin/sh" ;;
+  *" low") echo "low:x:999:999::$T/home:/bin/sh" ;;
+  *" first") echo "first:x:1000:1000::$T/home:/usr/sbin/nologin" ;;
+  *) echo "\$2:x:4000:4000::$T/home:/bin/sh" ;;
+esac
+EOF
+chmod +x "$T/grp-getent"; (cd "$T/home" && mkdir -p var/log); printf '# UID_MIN 7\nUID_MIN\t\t  1000\nSYS_UID_MIN 100\n' >"$T/login.defs"
+grp() { local m="$1"; shift; hs MEMBERS="$m" SPOOL_TEST=0 SPOOL_AGENT_USER= SPOOL_BOX_ENV="$T/no-box.env" BOX_SWEEP_GETENT="$T/grp-getent" BOX_SWEEP_LOGIN_DEFS="$T/login.defs" \
+  BOX_SWEEP_STEPS='runlogs homescratch' BOX_SWEEP_GATE=0 "$@"; }
+ran() { [ "$(cut -d' ' -f1 "$HL" | tr '\n' ' ')" = "$1 " ]; }
+out="$(grp first,polkitd,gone)"; rc=$?
+[ "$rc" = 0 ] && ran "$me first" && grep -q 'STEP-OK runlogs' <<<"$out" && grep -q 'STEP-OK homescratch' <<<"$out" && ! grep -q polkitd "$HL.sudo" \
+  && pass "3h. a system account and an unknown name in the group start nothing, both steps read OK; uid 1000 with a nologin shell stays" || fail "3h. system account (rc $rc: $out / $(cat "$HL.sudo"))"
+[ "$(grep -c 'polkitd' <<<"$out")" = 1 ] && grep -q 'SKIP users of group spool-agents: polkitd (system account, uid 987 under 1000), gone (no passwd entry)$' <<<"$out" \
+  && pass "3h. ...one line per run names each and why" || fail "3h. left-out line ($out)"
+out="$(grp slash,first)"; rc=$?
+[ "$rc" = 0 ] && ran "$me first" && ! grep -q slash "$HL.sudo" && [ "$(grep -c 'SKIP \(runlogs\|homescratch\) user=slash: its home is /' <<<"$out")" = 2 ] \
+  && pass "3h. a home of / is swept by neither step, whatever the uid" || fail "3h. home / (rc $rc: $out / $(cat "$HL.sudo"))"
+out="$(grp first BOX_SWEEP_STEPS=runlogs HOME=/)"; rc=$?
+[ "$rc" = 0 ] && grep -q "SKIP runlogs user=$me: its home is /" <<<"$out" && pass "3h. ...nor the running user's own" || fail "3h. own home / (rc $rc: $out)"
+grp low SPOOL_AGENT_USER=low >/dev/null; ran "$me low" && r1=ok || r1="agent: $(cat "$HL")"
+grp '' BOX_SWEEP_RUNLOG_USERS=low >/dev/null; ran low && r2=ok || r2="explicit: $(cat "$HL")"
+[ "$r1$r2" = okok ] && pass "3h. SPOOL_AGENT_USER and an explicit list stay, whatever the uid" || fail "3h. kept ($r1 / $r2)"
+out="$(grp low,first BOX_SWEEP_LOGIN_DEFS="$T/no-defs")"; ran "$me first" && grep -q 'low (system account, uid 999 under 1000)' <<<"$out" && r1=ok || r1="no defs: $out"
+echo 'UID_MIN 500' >"$T/login500"; grp low BOX_SWEEP_LOGIN_DEFS="$T/login500" >/dev/null; ran "$me low" && r2=ok || r2="500: $(cat "$HL")"
+[ "$r1$r2" = okok ] && pass "3h. UID_MIN comes from login.defs, 1000 when it cannot be read" || fail "3h. UID_MIN ($r1 / $r2)"
+out="$(grp '')"; rc=$?
+[ "$rc" = 0 ] && ran "$me" && ! grep -q 'SKIP users' <<<"$out" && pass "3h. an empty group: the running user alone, no left-out line" || fail "3h. empty group (rc $rc: $out)"
+out="$(grp nosudo,broken,first)"; rc=$?
+[ "$rc" = 1 ] && ran "$me first" && grep -q 'FAIL step runlogs' <<<"$out" && grep -q 'FAIL step homescratch' <<<"$out" && grep -q 'WARN homescratch user=broken' <<<"$out" \
+  && pass "3h. a real user whose part fails, or whose lookup breaks, still fails the step" || fail "3h. real failure (rc $rc: $out)"
 out="$(hs BOX_SWEEP_HOME_SCRATCH=yes)"; rc=$?
 [ "$rc" = 2 ] && grep -q 'BOX_SWEEP_HOME_SCRATCH must be 0 or 1' <<<"$out" && [ ! -s "$HL" ] && pass "3h. a BOX_SWEEP_HOME_SCRATCH that is not 0 or 1 is refused" || fail "3h. bad switch (rc $rc: $out)"
 

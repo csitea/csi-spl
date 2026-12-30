@@ -177,7 +177,12 @@ The next switch on any box runs through `cd csi-spl-iac && GO_VERSION=<X.Y.Z> GO
   SPL-10161). It runs as the home's user, a dry run unless `DRY_RUN=0`: by
   hand, or once a day from the box disk sweep's `homescratch` step
   (`csi-spl-orc/src/bash/scripts/box-disk-sweep.sh`), once per agent user, never
-  as root (by name or uid 0). The step starts the action with an empty
+  as root (by name or uid 0). The agent users are the running user,
+  `SPOOL_AGENT_USER` and the members of the spool group, but not a member that is
+  a system account (uid under `UID_MIN` of `/etc/login.defs`, else 1000) or has no
+  passwd entry: one `SKIP users of group` line per run names each and why
+  (SPL-10233). An explicit `BOX_SWEEP_RUNLOG_USERS` is taken as it is. A home of
+  `/` is never swept. The `runlogs` step takes the same users. The step starts the action with an empty
   environment (`env -i`) and sets each variable itself: `PATH`, `LC_ALL`, `HOME`
   (from passwd), `USER`, `LOGNAME`, `DRY_RUN`, `HOME_SCRATCH_NOGIT=0` and
   `HOME_SCRATCH_TMP_ROOTS` (plus `/mnt/data/tmp`). So no variable of the caller

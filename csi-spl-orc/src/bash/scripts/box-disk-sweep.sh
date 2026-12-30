@@ -112,11 +112,14 @@
 #   BOX_SWEEP_RUNLOG_ROOTS default "$HOME/var/log" (run-log-sweep.sh's RUN_LOG_SWEEP_ROOTS),
 #                          the running user's roots
 #   BOX_SWEEP_RUNLOG_USERS default the running user, SPOOL_AGENT_USER (env, else the
-#                          box config) and the SPOOL_ROOT_GROUP (spool-agents) members;
+#                          box config) and the SPOOL_ROOT_GROUP (spool-agents) members
+#                          but system accounts (uid under UID_MIN) and names with no
+#                          passwd entry: one SKIP line names those (SPL-10233);
 #                          each other user's <home>/var/log is swept as that user
 #                          (sudo -n -u). Under SPOOL_TEST=1 the default is the running user only
 #   BOX_SWEEP_SUDO         the run-as prefix (tests), default "sudo -n"
 #   BOX_SWEEP_GETENT       the passwd / group lookup (tests), default getent
+#   BOX_SWEEP_LOGIN_DEFS   where UID_MIN is read (tests), default /etc/login.defs; else 1000
 #   BOX_SWEEP_RUNLOG_AGE_H default 72; BOX_SWEEP_LOW_RUNLOG_AGE_H / _CRIT_RUNLOG_AGE_H 24 / 6
 #   BOX_SWEEP_RUNLOG_APPLY default 1: the runlogs step gets DRY_RUN; 0 = it only plans (off switch)
 #   BOX_SWEEP_DOCKER_UNTIL default 72h (the session age, AGE_DAYS=3)
@@ -207,17 +210,35 @@ prev_free() {
   [[ -n "$(find "$lock.last-free" -mmin -"$drop_win" 2>/dev/null)" ]] && head -c 8 "$lock.last-free" 2>/dev/null
 }
 
-# runlog_users - the users whose ./run logs the runlogs step sweeps, one per line
-runlog_users() {
-  # shellcheck disable=SC2086 # space-separated user names
-  if [[ -n "${BOX_SWEEP_RUNLOG_USERS+x}" ]]; then printf '%s\n' $BOX_SWEEP_RUNLOG_USERS; return; fi
-  id -un
+# runlog_users_load - sets runlog_users, the users whose ./run logs and home
+# scratch are swept, and runlog_left_out, the group members that are not: a system
+# account (sat: polkitd, home "/") or a name with no passwd entry (SPL-10233).
+# A lookup that fails in another way keeps the member, so its step reports it
+runlog_users_load() {
+  runlog_users=() runlog_left_out=""
+  # shellcheck disable=SC2206 # space-separated user names
+  if [[ -n "${BOX_SWEEP_RUNLOG_USERS+x}" ]]; then runlog_users=($BOX_SWEEP_RUNLOG_USERS); return; fi
+  runlog_users=("$(id -un)")
   [[ "${SPOOL_TEST:-0}" == 1 ]] && return
-  local au="${SPOOL_AGENT_USER:-}"
+  local au="${SPOOL_AGENT_USER:-}" min m uid r
   [[ -n "$au" ]] || au="$(SPOOL_AGENT_USER=; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
-  [[ -n "$au" ]] && printf '%s\n' "$au"
-  "${getent_cmd[@]}" group "${SPOOL_ROOT_GROUP:-spool-agents}" 2>/dev/null | awk -F: 'NR==1 { gsub(",", "\n", $4); print $4 }'
+  [[ -n "$au" ]] && runlog_users+=("$au")
+  min="$(awk '$1 == "UID_MIN" { v = $2 } END { print v }' "${BOX_SWEEP_LOGIN_DEFS:-/etc/login.defs}" 2>/dev/null)"
+  [[ "$min" =~ ^[1-9][0-9]*$ ]] || min=1000
+  while read -r m; do
+    [[ -n "$m" && " ${runlog_users[*]} " != *" $m "* ]] || continue
+    uid="$("${getent_cmd[@]}" passwd "$m" 2>/dev/null </dev/null)"; r=$?
+    uid="$(awk -F: 'NR==1 { print $3 }' <<<"$uid")"
+    if [[ "$r" == 2 ]]; then runlog_left_out+=", $m (no passwd entry)"
+    elif [[ "$uid" =~ ^[0-9]+$ ]] && (( uid < min )); then runlog_left_out+=", $m (system account, uid $uid under $min)"
+    else runlog_users+=("$m"); fi
+  done < <("${getent_cmd[@]}" group "${SPOOL_ROOT_GROUP:-spool-agents}" 2>/dev/null | awk -F: 'NR==1 { gsub(",", "\n", $4); print $4 }')
+  runlog_left_out="${runlog_left_out#, }"
 }
+
+# home_is_root <home> - true for "/" in any spelling, a symlink to it, or no home:
+# its var/log is the system's /var/log, so nobody's sweep runs there
+home_is_root() { [[ "$(realpath -m -- "${1:-/}")" == / ]]; }
 
 # runlogs_step - run-log-sweep.sh over the running user's roots, then over each
 # other user's <home>/var/log AS that user: a file only its owner may remove,
@@ -229,17 +250,19 @@ runlogs_step() {
   while read -r u; do
     [[ -n "$u" ]] || continue
     if [[ "$u" == "$me" ]]; then
+      if [[ -z "${BOX_SWEEP_RUNLOG_ROOTS:-}" ]] && home_is_root "$HOME"; then say "SKIP runlogs user=$u: its home is /"; continue; fi
       say "INFO runlogs user=$u roots='$runlog_roots'"
       env "${envs[@]}" RUN_LOG_SWEEP_ROOTS="$runlog_roots" bash "$scripts/run-log-sweep.sh" || rc=1
       continue
     fi
     home="$("${getent_cmd[@]}" passwd "$u" 2>/dev/null | awk -F: 'NR==1 { print $6 }')"
     [[ -n "$home" ]] || { say "WARN runlogs user=$u: no such user, skipped"; rc=1; continue; }
+    if home_is_root "$home"; then say "SKIP runlogs user=$u: its home is /"; continue; fi
     [[ -d "$home/var/log" ]] || { say "INFO runlogs user=$u: no $home/var/log"; continue; }
     say "INFO runlogs user=$u roots='$home/var/log' (as $u)"
     "${sudo_cmd[@]}" -u "$u" -H env "${envs[@]}" RUN_LOG_SWEEP_ROOTS="$home/var/log" bash "$scripts/run-log-sweep.sh" </dev/null \
       || { r=$?; say "WARN runlogs user=$u: rc=$r (no sudo -n to $u, or a failed removal)"; rc=1; }
-  done < <(runlog_users | awk 'NF && !seen[$0]++')
+  done < <(printf '%s\n' "${runlog_users[@]}" | awk 'NF && !seen[$0]++')
   return "$rc"
 }
 
@@ -257,6 +280,7 @@ homescratch_step() {
     IFS=: read -r name _ uid _ _ home _ <<<"$("${getent_cmd[@]}" passwd "$u" 2>/dev/null)"
     if [[ "$u" == root || "$uid" == 0 ]]; then say "SKIP homescratch user=$u: never as root"; continue; fi
     [[ "$name" == "$u" && "$uid" =~ ^[0-9]+$ && -n "$home" ]] || { say "WARN homescratch user=$u: no such user or no home, skipped"; rc=1; continue; }
+    if home_is_root "$home"; then say "SKIP homescratch user=$u: its home is /"; continue; fi
     [[ -d "$home" ]] || { say "INFO homescratch user=$u: no $home"; continue; }
     as=(); [[ "$u" == "$me" ]] || as=("${sudo_cmd[@]}" -u "$u" -H)
     out="$(cd "$utl" && "${as[@]}" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
@@ -270,7 +294,7 @@ homescratch_step() {
       END { for (i = 1; i <= c; i++) s = s (i > 1 ? "," : "") k[i] ":" n[k[i]]
             print (refused ? "refused: " refused : done ? done : "no DONE line (no sudo -n to that user?)") " kept_why=" (s ? s : "-") }' <<<"$out")"
     (( r == 0 )) || rc=1
-  done < <(runlog_users | awk 'NF && !seen[$0]++')
+  done < <(printf '%s\n' "${runlog_users[@]}" | awk 'NF && !seen[$0]++')
   return "$rc"
 }
 
@@ -360,6 +384,10 @@ fi
 (( fpct >= crit_pct )) && rm -f "$noted" 2>/dev/null
 
 say "START box=$(spl_box_name) user=$(id -un) dry_run=$dry level=$level free=${fpct}% ($fmount) docker_until=$until builder_cap_pct=$cap_pct go_age_min=$go_age go_cap_gb=$go_cap vartmp_age_h=${vartmp_age:-off} runlog_age_h=$runlog_age steps='$steps' $(df_line)"
+if [[ " $steps " == *" runlogs "* || " $steps " == *" homescratch "* ]]; then
+  runlog_users_load
+  [[ -z "$runlog_left_out" ]] || say "SKIP users of group ${SPOOL_ROOT_GROUP:-spool-agents}: $runlog_left_out"
+fi
 rc=0
 for s in $steps; do
   # the root-disk steps are driven by free space, never by age alone

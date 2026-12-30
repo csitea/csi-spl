@@ -128,7 +128,7 @@ grep -q 'BOX_SWEEP_RUNLOG_APPLY=0' <<<"$env_off" && [ "$(ls "$R5" | wc -l)" = 2 
 
 # 6. every agent user, each as that user
 me="$(id -un)" SL="$T/sudo6.log"
-printf '#!/bin/sh\ncase "$1" in passwd) echo "$2:x:1:1::%s/home6-$2:/bin/sh" ;; group) echo "spool-agents:x:9:agentb,%s" ;; esac\n' "$T" "$me" >"$T/fake-getent"
+printf '#!/bin/sh\ncase "$1" in passwd) echo "$2:x:4000:4000::%s/home6-$2:/bin/sh" ;; group) echo "spool-agents:x:9:agentb,%s" ;; esac\n' "$T" "$me" >"$T/fake-getent"
 printf '#!/bin/sh\n[ "$1" = -u ] || exit 9\necho "as $2" >>%q\nshift 3\nexec "$@"\n' "$SL" >"$T/fake-sudo"
 printf '#!/bin/sh\nexit 1\n' >"$T/no-sudo"; chmod +x "$T/fake-getent" "$T/fake-sudo" "$T/no-sudo"
 plant6() {

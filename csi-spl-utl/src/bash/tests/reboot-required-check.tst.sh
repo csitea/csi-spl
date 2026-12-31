@@ -22,6 +22,8 @@
 #      reads the box zone (spec 207 T07)
 #  16. A REBOOT_CHECK_TZ that is no time zone file (a path out of the zone
 #      folder, a table in it, a folder, an unreadable file) -> WARN, box zone
+#  17. A cmp that ends before it reads the magic -> nothing on stderr, SIGPIPE
+#      ignored (as in CI) or default
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -316,9 +318,11 @@ ln -s ../ny-target "$ZONES/America/New_York"
 echo 'root:x:0:0:root:/root:/bin/bash' > "$T/etc/passwd"
 echo '# tzdb table' > "$ZONES/zone.tab"
 printf 'T\0Zif' > "$ZONES/nul-bytes"
+: > "$ZONES/empty"
+printf 'TZi' > "$ZONES/three-bytes"
 echo 'locked' > "$ZONES/locked" && chmod 000 "$ZONES/locked"
 export TZDIR="$ZONES"
-for bad in ../../../etc/passwd ../zoneinfo/America/New_York /America/New_York "$ZONES/UTC" America zone.tab nul-bytes locked; do
+for bad in ../../../etc/passwd ../zoneinfo/America/New_York /America/New_York "$ZONES/UTC" America zone.tab nul-bytes empty three-bytes locked; do
   tz_case "no zone: ${bad/#"$T"/<tmp>}" "$am" CET-1 "$bad" sent "WARN unknown time zone REBOOT_CHECK_TZ='$bad'"
 done
 tz_case "UTC is a zone" "$hel" EET-2 UTC quiet "outside the advisory window (hour 02,"
@@ -334,6 +338,25 @@ for bad in nul-bytes locked; do
     pass "16. strict shell, $bad: one WARN, box hour"
   else
     fail "16. strict shell, $bad (rc=$rc, out=$out)"
+  fi
+done
+
+# 17. A stub cmp ends at once, unread. Any printf the check starts is held until
+# the check has returned, so its write always meets a closed pipe.
+mkdir -p "$T/cmpbin"
+printf '#!/bin/bash\nexit 2\n' > "$T/cmpbin/cmp"
+chmod +x "$T/cmpbin/cmp"
+for sig in ignored default; do
+  out=$(PATH="$T/cmpbin:$PATH" timeout 20 bash -c '
+    [[ "$2" == default ]] || trap "" PIPE
+    set -euo pipefail; source "$1"
+    printf() { until [[ -e "$GO" ]]; do sleep 0.01; done; builtin printf "$@"; }
+    GO="$3"; rc=0; _rrc_is_zone UTC || rc=$?
+    : > "$GO"; echo "rc=$rc"' _ "$FUNC_SH" "$sig" "$T/go-$sig" 2>&1)
+  if [[ "$out" == "rc=2" ]]; then
+    pass "17. cmp ends unread, SIGPIPE $sig: no zone, nothing on stderr"
+  else
+    fail "17. cmp ends unread, SIGPIPE $sig (out=$out)"
   fi
 done
 

@@ -86,11 +86,12 @@ _rrc_in_window() {
 
 # _rrc_is_zone <name>: true when the name is a time zone file (magic TZif) of
 # the zone folder. date takes an absolute path or a `..` out of the folder, and
-# reads any other file as UTC without a word. cmp, as bash drops NUL bytes.
+# reads any other file as UTC without a word. cmp, as bash drops NUL bytes; a
+# here-string, as a <(printf) writes "Broken pipe" when cmp ends before reading.
 _rrc_is_zone() {
   local file="${TZDIR:-/usr/share/zoneinfo}/$1"
   [[ "$1" != /* && "$1" != *..* && -f "$file" ]] || return 1
-  cmp -s -n 4 "$file" <(printf TZif) 2>/dev/null
+  cmp -s -n 4 "$file" - <<< TZif 2>/dev/null
 }
 
 # _rrc_read_hour: set the caller's `hour` (bash dynamic scope, so the WARN stays

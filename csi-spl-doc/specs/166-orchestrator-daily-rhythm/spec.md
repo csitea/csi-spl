@@ -188,7 +188,7 @@ gh-runner, clock-sync, cron-snitch, box-beat. Also: box-restart (`--at '0
 04:30 Europe/Helsinki'`, `src/bash/scripts/box-restart-cron.sh:6`, night
 already), desk-reconcile (dev `*/3`; prd `1-59/5` box 1, `1-59/3` box 2),
 agent-identity-reconcile, spawn-remote, wd-start, box-stats, go-cache-prune,
-disk-headroom, box-disk-sweep, disk-growth (03:23 UTC, hourly tick gated on `TZ=UTC`), docker-prune (`23 4
+disk-headroom, box-disk-sweep, disk-growth (03:23 UTC, hourly tick through `cron-zone-gate.sh`), docker-prune (`23 4
 * * 0`), cost-rollup (`0 5 * * *`), box-state-backup (`41 2 * * *`, box 2),
 msg-unreadable (`17 7 * * *`), box-save-sessions, agent-login-check,
 login2-sync, uplink-probe, reverse-tunnel (box 2), token-burn,

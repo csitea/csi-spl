@@ -13,7 +13,9 @@
 #      disk-headroom line "differs";
 #      remove restores the crontab byte for byte; through the ./run harness;
 #      the disk-growth line names its zone: run as cron runs it, on a box in
-#      three zones, it starts the job once a day, in the UTC hour 03 (SPL-8009).
+#      three zones, it starts the job once a day, in the UTC hour 03, and the
+#      cron check reads it as a daily job; the older unzoned line is replaced,
+#      not doubled; no zone gate: a refused install, a loud line (SPL-8009).
 #   2. inventory: a dir row gives size, file count and oldest date; a glob row
 #      with no match is "absent"; no file name ever reaches the table;
 #      DRY_RUN=1 writes no record, DISK_INV_GROWTH=1 one line per row, once
@@ -33,7 +35,9 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
 # 1. the installer -------------------------------------------------------------
-mkdir -p "$T/bin" "$T/src/csi-spl-orc/src/bash/scripts" "$T/src-desk-cron/csi-spl-utl"
+mkdir -p "$T/bin" "$T/src/csi-spl-orc/src/bash/scripts" "$T/src-desk-cron/csi-spl-utl" "$T/src-desk-cron/csi-spl-orc/src/bash/scripts"
+GATE="$T/src-desk-cron/csi-spl-orc/src/bash/scripts/cron-zone-gate.sh"
+cp "$UTL_ROOT/../csi-spl-orc/src/bash/scripts/cron-zone-gate.sh" "$GATE"
 printf '#!/bin/sh\n' >"$T/src/csi-spl-orc/src/bash/scripts/box-disk-sweep.sh"
 printf '#!/bin/sh\n' >"$T/src-desk-cron/csi-spl-utl/run"
 chmod +x "$T/src/csi-spl-orc/src/bash/scripts/box-disk-sweep.sh" "$T/src-desk-cron/csi-spl-utl/run"
@@ -67,16 +71,13 @@ out="$(inst DRY_RUN=0)"; rc=$?
 [ "$rc" = 0 ] && cmp -s <(head -n 3 "$CT") "$T/crontab.orig" && [ -d "$T/var/box-disk-sweep" ] \
   && pass "1. DRY_RUN=0 adds ONE line per tag, every other line kept (the -other tag too)" || fail "1. install (rc $rc): $out / $(cat "$CT")"
 gl="$(grep ' # csi-spl:disk-growth$' "$CT")"
-[ "$gl" = "23 * * * * [ \"\$(TZ=UTC date +\\%H)\" = 03 ] && cd $T/src-desk-cron/csi-spl-utl && DRY_RUN=0 ./run -a do_box_disk_inventory >> $T/var/box-disk-sweep/growth.cron.out 2>&1 # csi-spl:disk-growth" ] \
+[ "$gl" = "23 * * * * cd $T/src-desk-cron/csi-spl-utl && DRY_RUN=0 $GATE UTC '23 3 * * *' ./run -a do_box_disk_inventory >> $T/var/box-disk-sweep/growth.cron.out 2>&1 # csi-spl:disk-growth" ] \
   && pass "1. the growth line names its zone (UTC) and calls the csi-spl-utl action, never a raw script" || fail "1. growth line: $gl"
-# the line as cron runs it: minute and hour matched on the box's wall clock, \%
-# read as %, /bin/sh; every minute of 2026-10-25 UTC (the EU clocks go back)
-mkdir -p "$T/clock"
-printf '#!/bin/sh\nexec %s -d "@$FAKE_NOW" "$@"\n' "$(command -v date)" >"$T/clock/date"
-printf '#!/bin/sh\necho "$FAKE_NOW" >>"$GROWTH_RAN"\n' >"$T/src-desk-cron/csi-spl-utl/run"
-chmod +x "$T/clock/date"
+# the line as cron runs it: minute and hour matched on the box's wall clock,
+# /bin/sh; every minute of 2026-10-25 UTC (the EU clocks go back)
+printf '#!/bin/sh\necho "$CRON_ZONE_GATE_NOW" >>"$GROWTH_RAN"\n' >"$T/src-desk-cron/csi-spl-utl/run"
 gmin="$(cut -d' ' -f1 <<<"$gl")"; ghour="$(cut -d' ' -f2 <<<"$gl")"
-gcmd="$(cut -d' ' -f6- <<<"$gl")"; gcmd="${gcmd//\\%/%}"
+gcmd="$(cut -d' ' -f6- <<<"$gl")"
 day0="$(date -u -d '2026-10-25 00:00' +%s)"
 for z in Europe/Helsinki America/New_York Asia/Kolkata; do
   ranf="$T/growth.ran.${z//\//-}"
@@ -84,12 +85,34 @@ for z in Europe/Helsinki America/New_York Asia/Kolkata; do
     now=$((day0 + m * 60)); TZ="$z" printf -v hm '%(%-H %-M)T' "$now"
     [ "${hm#* }" = "$gmin" ] || continue
     [ "$ghour" = '*' ] || [ "${hm% *}" = "$ghour" ] || continue
-    env TZ="$z" PATH="$T/clock:$PATH" FAKE_NOW="$now" GROWTH_RAN="$ranf" /bin/sh -c "$gcmd"
+    env TZ="$z" CRON_ZONE_GATE_NOW="$now" GROWTH_RAN="$ranf" /bin/sh -c "$gcmd"
   done
   ran="$(while read -r e; do date -u -d "@$e" +%H; done 2>/dev/null <"$ranf" | paste -sd' ')"
   [ "$ran" = 03 ] && pass "1. box zone $z: the growth job starts once a day, in the UTC hour 03" || fail "1. box zone $z: growth ran in the UTC hours '$ran', want 03"
 done
-cp "$CT" "$T/crontab.once"; inst DRY_RUN=0 >/dev/null
+# the cron check reads the installed line as a daily job: 24 h + 6 h grace
+glog="$T/var/box-disk-sweep/growth.cron.out"; printf '%s\n' "$gl" >"$T/growth.tab"
+for w in '2 LOG-OK' '29 LOG-OK' '31 LOG-STALE'; do
+  touch -d "${w% *} hours ago" "$glog"
+  out="$(env CRON_HB_CRONTAB_FILE="$T/growth.tab" CRON_HB_MANIFEST=none CRON_HB_DAEMON_CHECK=0 CRON_HB_STATE_DIR="$T/st" \
+    bash -c 'source "$1"; do_cron_heartbeat_snitch' _ "$UTL_ROOT/src/bash/run/cron-heartbeat-snitch.func.sh" 2>&1)"
+  grep -Eq "^${w#* } +disk-growth .*period=86400s" <<<"$out" && pass "1. the cron check: a growth log ${w% *} h old reads ${w#* }, period one day" || fail "1. cron check, log ${w% *} h old, want ${w#* }: $out"
+done
+# the gate gone from the box: the line fails and its log says so
+rm -f "$GATE" "$glog"; env GROWTH_RAN="$T/growth.ran.nogate" /bin/sh -c "$gcmd"; rc=$?
+[ "$rc" != 0 ] && [ ! -e "$T/growth.ran.nogate" ] && grep -q 'cron-zone-gate.sh' "$glog" \
+  && pass "1. no zone gate on the box: the line exits non-zero and its log names the gate" || fail "1. no gate, the line (rc $rc): $(cat "$glog")"
+cp "$CT" "$T/crontab.once"; sed -i '/disk-growth$/d' "$CT"; cp "$CT" "$T/crontab.nogrowth"
+out="$(inst DRY_RUN=0)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'FATAL .*cron-zone-gate.sh is missing' <<<"$out" && cmp -s "$CT" "$T/crontab.nogrowth" \
+  && pass "1. ...and an install is refused, the crontab untouched" || fail "1. no gate, the install (rc $rc): $out"
+cp "$UTL_ROOT/../csi-spl-orc/src/bash/scripts/cron-zone-gate.sh" "$GATE"
+# a box that still has the line without a zone: replaced in place, never two
+sed "s|^23 .* # csi-spl:disk-growth\$|23 3 * * * cd $T/src-desk-cron/csi-spl-utl \&\& DRY_RUN=0 ./run -a do_box_disk_inventory >> $glog 2>\&1 # csi-spl:disk-growth|" "$T/crontab.once" >"$CT"
+out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
+[ "$rc" = 1 ] && grep -q '^differs   csi-spl:disk-growth' <<<"$out" && grep -q '  have: 23 3 ' <<<"$out" && inst DRY_RUN=0 >/dev/null && cmp -s "$CT" "$T/crontab.once" \
+  && pass "1. the older growth line reads differs; an install leaves the one new line in its place" || fail "1. upgrade (rc $rc): $out / $(cat "$CT")"
+inst DRY_RUN=0 >/dev/null
 cmp -s "$CT" "$T/crontab.once" && pass "1. a second install changes no byte" || fail "1. reinstall: $(cat "$CT")"
 out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
 [ "$rc" = 0 ] && [ "$(grep -c '^installed ' <<<"$out")" = 3 ] && pass "1. --check reads 3 installed, exit 0" || fail "1. check (rc $rc): $out"

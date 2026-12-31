@@ -16,9 +16,10 @@
 # @description   disk-growth    - this module's do_box_disk_inventory once a day
 # @description                    in the UTC hour 03, whatever the box's zone:
 # @description                    cron has no zone of its own, so the line ticks
-# @description                    hourly and starts the job only when
-# @description                    `TZ=UTC date` reads 03 (spec 207 rule 5,
-# @description                    SPL-8009); it appends the growth record
+# @description                    hourly and cron-zone-gate.sh starts the job
+# @description                    at 23 3 * * * UTC only (spec 207 rule 5,
+# @description                    SPL-8009); the cron check reads the gate's
+# @description                    schedule. It appends the growth record
 # @description The box-disk-sweep line is byte for byte the one SPL-2053
 # @description hand-installed; the SPL-2053 disk-headroom line (no lock) reads
 # @description "differs" until an install replaces it.
@@ -64,7 +65,7 @@ disk_guard_lines() {
   printf '%s\n' \
     "7-59/15 * * * * $(spl_desk_cron_update_pre "$desk" "$trunk")DRY_RUN=0 $(spl_cron_no_stack_pre "$desk/$app-orc" "$var/disk-headroom/cron.lock")$desk/$app-orc/src/bash/scripts/check-disk-headroom.sh >> $var/disk-headroom/cron.out 2>&1 # $app:disk-headroom" \
     "11-59/15 * * * * DRY_RUN=0 ${jm}BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=$var/box-disk-sweep/box-disk-sweep.lock bash $src/$app-orc/src/bash/scripts/box-disk-sweep.sh >> $var/box-disk-sweep/box-disk-sweep.log 2>&1 # $app:box-disk-sweep" \
-    "23 * * * * [ \"\$(TZ=UTC date +\\%H)\" = 03 ] && cd $desk/$app-utl && DRY_RUN=0 ./run -a do_box_disk_inventory >> $var/box-disk-sweep/growth.cron.out 2>&1 # $app:disk-growth"
+    "23 * * * * cd $desk/$app-utl && DRY_RUN=0 $desk/$app-orc/src/bash/scripts/cron-zone-gate.sh UTC '23 3 * * *' ./run -a do_box_disk_inventory >> $var/box-disk-sweep/growth.cron.out 2>&1 # $app:disk-growth"
 }
 
 # disk_guard_compare <crontab> - prints installed / missing / differs per line;
@@ -152,6 +153,7 @@ do_box_disk_guard_install() {
   if [[ "$act" == install ]]; then
     [[ -x "$src/$app-orc/src/bash/scripts/box-disk-sweep.sh" ]] || { do_log "FATAL $src/$app-orc/src/bash/scripts/box-disk-sweep.sh is missing or not executable"; return 1; }
     [[ -x "$desk/$app-utl/run" ]] || { do_log "FATAL $desk/$app-utl/run is missing: is the desk checkout ($desk) there?"; return 1; }
+    l="$desk/$app-orc/src/bash/scripts/cron-zone-gate.sh"; [[ -x "$l" ]] || { do_log "FATAL $l is missing or not executable: the disk-growth line runs through it"; return 1; }
     mkdir -p "$var/disk-headroom" "$var/box-disk-sweep" 2>/dev/null || { do_log "FATAL cannot create the log dirs under $var"; return 1; }
   fi
   printf '%s' "$next" | "$cron" - || { do_log "FATAL $cron refused the new crontab"; return 1; }

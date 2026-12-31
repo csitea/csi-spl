@@ -863,7 +863,9 @@ itself an alert, and a cached model list is thrown away when it happens.
   when a seat's session log of the last 24 h holds calls of a model the cnf
   does not name. The cnf names the `agent_model` default, every `by_kind`
   cell and, for agy, the `agy_fallback` models. The calls are counted by
-  `scripts/model-audit.py`. Test: `csi-spl-orc/src/bash/tests/agent-model-audit.tst.sh`.
+  `scripts/model-audit.py`, on the seat the log's first user input names,
+  never one from a file the session read; a GC pass is `gc@<box>` (SPL-8303).
+  Test: `csi-spl-orc/src/bash/tests/agent-model-audit.tst.sh`.
   A claude login that moved between two accounts the Auth Replicator trusts
   (`_ar_trusted`, its SPL-8387 go; matched on the first 8 hex of their
   sha256) is one INFO line in the log, not an alert (SPL-8512).

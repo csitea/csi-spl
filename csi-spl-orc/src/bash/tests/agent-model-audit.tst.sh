@@ -17,6 +17,10 @@
 #      Replicator trusts (_ar_trusted, full sha256) is one INFO line and no
 #      post; a move to an untrusted account posts its line (hashes only)
 #      RED CONTROL 7: on the parent function the trusted move posts.
+#   8. the seat is the one the FIRST user input names (SPL-8303), agy and claude:
+#      a GC pass that reads a lane's file is gc@<box>, never that lane; an input
+#      over 64 KiB, two ids, a broken first line, a resumed log, no input
+#      RED CONTROL 8: on the parent model-audit.py the GC calls are a-900's.
 #   RED CONTROL: case 1 with the cnf naming Hydrogen names the Neon seat and
 #   not the Hydrogen one, so the seat line is the cnf comparison's doing.
 #------------------------------------------------------------------------------
@@ -107,6 +111,46 @@ claude_login Trusted.Two@example.com; out="$(run DRY_RUN=0 MODEL_AUDIT_VENDORS=c
 claude_login stranger@example.com; out="$(run DRY_RUN=0 MODEL_AUDIT_VENDORS=claude)"
 grep -q "box-a: the claude login changed account ($(hash8 trusted.two@example.com) -> $(hash8 stranger@example.com), sha256/8)" "$T/posts" &&
   ! grep -q '@example.com' "$T/posts" && ! grep -q '@example.com' <<<"$out" && pass "7. a trusted -> untrusted move posts its line, hashes only" || fail "7. untrusted move ($out; $(cat "$T/posts"))"
+
+# 8 (invented logs; row VENDOR input|read|call TEXT prints one log row)
+row() {
+  jq -nc --arg k "$1-$2" --arg t "$3" '"2026-12-11T20:50:32Z" as $at | {
+    "agy-input": {type: "USER_INPUT", source: "USER_EXPLICIT", created_at: $at, content: "<USER_REQUEST>\n\($t)\n</USER_REQUEST>"},
+    "agy-read": {type: "GENERIC", source: "MODEL", created_at: $at, content: $t},
+    "agy-call": {type: "PLANNER_RESPONSE", source: "MODEL", created_at: $at, model: $t},
+    "claude-input": {type: "user", timestamp: $at, message: {content: $t}},
+    "claude-read": {type: "user", timestamp: $at, message: {content: [{type: "tool_result", content: $t}]}},
+    "claude-call": {type: "assistant", timestamp: $at, message: {model: $t}}}[$k]'
+}
+seats() {  # VENDOR, the log on stdin: the audit's lines, one log in a fresh home
+  local d="$T/h8/.claude/projects/p"
+  [ "$1" = agy ] && d="$T/h8/.gemini/antigravity-cli/brain/c/.system_generated/logs"
+  rm -rf "$T/h8"; mkdir -p "$d"; cat >"$d/transcript.jsonl"
+  python3 -I "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/model-audit.py" --vendor "$1" --home "$T/h8" --since 0 --allowed none | tr '\t' ' '
+}
+is() { [ "$2" = "$3" ] && pass "8. $1" || fail "8. $1: want '$3', got '$2'"; }
+GC="You are the GC (garbage collector) agent of box box-a, pass r1, running as x. Read /x/gc-prompt.md"
+SEED="Read and follow your seed: /s/a-901/lifetime/prompt.txt"; LANE=/s/a-900/lifetime/prompt.txt
+big="$(head -c 70000 /dev/zero | tr '\0' x)"
+for v in agy claude; do
+  tail8() { row $v read "$LANE"; row $v call m-1; }
+  is "$v: a GC pass that reads a lane's file is gc@<box>" "$({ row $v input "$GC"; tail8; } | seats $v)" "gc@box-a m-1 1"
+  is "$v: a GC of an untagged box is gc@box" "$({ row $v input "${GC/box-a/this box}"; tail8; } | seats $v)" "gc@box m-1 1"
+  is "$v: a normal seat keeps its seat" "$({ row $v input "$SEED"; tail8; } | seats $v)" "a-901 m-1 1"
+  is "$v: a restore note names its seat" "$({ row $v input "Read and follow your restore note: /s/a-901/lifetime/kick.txt"; tail8; } | seats $v)" "a-901 m-1 1"
+  is "$v: a first input over 64 KiB" "$({ row $v input "$big $SEED"; tail8; } | seats $v)" "a-901 m-1 1"
+  is "$v: two ids: the seed's own counts" "$({ row $v input "After $LANE: $SEED"; tail8; } | seats $v)" "a-901 m-1 1"
+  is "$v: two ids and no seed line: left out" "$({ row $v input "$LANE /s/a-901/lifetime/x"; tail8; } | seats $v)" ""
+  is "$v: an input that names no seat is left out" "$({ row $v input "say ok"; tail8; } | seats $v)" ""
+  is "$v: a log with no user input is left out" "$({ [ $v = claude ] || row $v read "$LANE"; row $v call m-1; } | seats $v)" ""
+  is "$v: a broken line before the first input" "$({ echo "{\"x\": \"$LANE"; row $v input "$SEED"; tail8; } | seats $v)" "a-901 m-1 1"
+  is "$v: a resumed log keeps its first seat" "$({ row $v input "$SEED"; tail8; row $v input "Read and follow your seed: $LANE"; row $v call m-1; } | seats $v)" "a-901 m-1 2"
+done
+rm -rf "$B/conv-136"; mkdir -p "$B/conv-gc/.system_generated/logs"; : >"$T/posts"; cnf gemini-4-neon-high
+{ row agy input "$GC"; row agy read "$LANE"; row agy call m-1; } >"$B/conv-gc/.system_generated/logs/transcript.jsonl"
+out="$(run DRY_RUN=0)"
+grep -q '^gc@box-a (agy) ran m-1 x1; ' "$T/posts" && ! grep -q 'a-900' "$T/posts" &&
+  pass "8. the action's alert names gc@<box>, not the lane" || fail "8. action ($out; $(cat "$T/posts"))"
 
 echo "agent-model-audit: $fails failure(s)"
 [ "$fails" -eq 0 ]

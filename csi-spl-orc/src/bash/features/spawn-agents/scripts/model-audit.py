@@ -7,8 +7,10 @@ CLI's own session logs (spec 184 section 11, SPL-7759). Read-only.
 
 Prints one line per seat and model, "<seat> TAB <model> TAB <calls>", for a
 model not in --allowed (every model when --allowed is empty). A seat is the
-agent id its log's seed line names (/<id>/lifetime/); a log with none is
-skipped. Only calls at or after --since count. Exit 0 always on a readable
+agent id the log's FIRST user input names, never one from a file the session
+read (SPL-8303): the id of its "Read and follow your seed|restore note:
+.../<id>/lifetime/..." line, else the only /<id>/lifetime/ id in that input.
+A garbage collector pass is gc@<box>. Any other log is skipped. Only calls at or after --since count. Exit 0 always on a readable
 home; 2 on a bad argument.
 
 Logs (agy 1.5.29, claude 2.1.3xx, 2026-12-11): agy
@@ -28,7 +30,14 @@ import os
 import re
 import sys
 
-SEAT_RX = re.compile(rb"/([acgmoqu]-[0-9]{3})/lifetime/")
+SEAT_RX = re.compile(r"/([acgmoqu]-[0-9]{3})/lifetime/")
+SEED_RX = re.compile(
+    r"Read and follow your (?:seed|restore note): \S*/([acgmoqu]-[0-9]{3})/lifetime/"
+)
+# The prompt of gc-session.sh; a box with no tag writes "this box" there.
+GC_RX = re.compile(
+    r"\s*(?:<USER_REQUEST>\s*)?You are the GC \(garbage collector\) agent of box ([^,\n]+),"
+)
 GLOBS = {
     "agy": ".gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl",
     "claude": ".claude/projects/*/*.jsonl",
@@ -63,13 +72,44 @@ def allowed_model(vendor, model, allowed):
     return vendor == "claude" and any("-" not in a and a in model for a in allowed)
 
 
-def seat_of(path):
+def first_input(vendor, path):
+    """The text of the log's first user input, "" when it has none."""
+    with open(path, "rb") as fh:
+        for raw in fh:
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            if vendor == "agy" and row.get("type") == "USER_INPUT":
+                text = row.get("content")
+            elif vendor == "claude" and row.get("type") == "user":
+                msg = row.get("message")
+                text = msg.get("content") if isinstance(msg, dict) else ""
+            else:
+                continue
+            if isinstance(text, list):  # typed text only, never a tool's result
+                text = "\n".join(
+                    str(b.get("text") or "")
+                    for b in text
+                    if isinstance(b, dict) and b.get("type") == "text"
+                )
+            return text if isinstance(text, str) else ""
+    return ""
+
+
+def seat_of(vendor, path):
     try:
-        with open(path, "rb") as fh:
-            m = SEAT_RX.search(fh.read(65536))
+        text = first_input(vendor, path)
     except OSError:
         return None
-    return m.group(1).decode() if m else None
+    gc = GC_RX.match(text)
+    if gc:
+        return "gc@" + ("box" if gc.group(1) == "this box" else gc.group(1))
+    seed = SEED_RX.search(text)
+    ids = {seed.group(1)} if seed else set(SEAT_RX.findall(text))
+    return ids.pop() if len(ids) == 1 else None
 
 
 def count(vendor, home, since, allowed):
@@ -83,7 +123,7 @@ def count(vendor, home, since, allowed):
                 continue
         except OSError:
             continue
-        seat = seat_of(path)
+        seat = seat_of(vendor, path)
         if not seat:
             continue
         with open(path, "rb") as fh:

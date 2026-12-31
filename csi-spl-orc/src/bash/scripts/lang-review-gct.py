@@ -33,11 +33,22 @@ why, en, text, reference, back, mark) and the summary; the run id is
 <UTC yyyymmddThhmmssZ>-<8 hex>. Exit 0 with no placeholder failure, 1 with
 one (the report is still written), 2 for a bad call or an API error (no
 report; the API's own status and message are printed).
+
+Doc mode (spec 202 section 6.2, SPL-7156), one translated Qto document:
+  lang-review-gct.py --doc <json> --out-dir <dir> --project .. --endpoint ..
+<json> is {"t": the translation, "s": its source}, as the action read them, the
+hidden root item included. One row per section, translated back: "match" when
+that equals the source after the normalisation above, else "differs" ("added":
+the source has no such section). A failure: a {placeholder}, code, link target
+or anchor changed in the text or lost in its back translation (the mark names
+it), or a source section with no translation ("missing"). No fence is sent.
 """
 
 import argparse
+import collections
 import datetime
 import html
+import http.client
 import importlib.util
 import json
 import os
@@ -64,6 +75,22 @@ _CHUNK_ITEMS = 100
 _CHUNK_CHARS = 20000
 _NOTRANSLATE_RX = re.compile(r'<span translate="no">(.*?)</span>', re.S)
 _TRAILING_PUNCT = ".!?:;…。"
+
+# doc mode: the text of a section, unit by unit. The named ones a translator
+# leaves alone; a fence runs to its closing fence, else to the end
+_PIECE_CHARS = 4000
+_UNIT_RX = re.compile(
+    r"(?P<fence>^[ \t>]*(?P<f>`{3,}|~{3,})[^\n]*(?:\n.*?(?:^[ \t>]*(?P=f)[`~]*[ \t]*$|\Z)|\Z))"
+    r"|(?P<gap>\n\s*\n)"
+    r"|(?P<code>(?<!`)(?P<t>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=t)(?!`))"
+    r"|(?P<anchor><a\s+(?:id|name)=[^>]*>(?:\s*</a>)?|\{#[^{}\s]+\})"
+    r"|(?P<link>(?<=\]\()(?:<[^>\n]*>|(?:[^\s()]|\([^\s()]*\))+)"
+    r"|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*\S+|(?<=href=\")[^\"]+|(?<=src=\")[^\"]+"
+    r"|https?://[A-Za-z0-9_.~:/?#@!$&*+,;=%-]*[A-Za-z0-9_~/#=&%+*$@-])"
+    r"|(?P<placeholder>" + keys_lib._PLACEHOLDER_RX.pattern + r")|\w{1,200}|.",
+    re.S | re.M,
+)
+_KEEP = {k: k for k in ("placeholder", "code", "link", "anchor")} | {"fence": "code"}
 
 
 def normalise(text):
@@ -144,16 +171,19 @@ class Api:
                 "lang-review-gct: FATAL no 'Authorization: Bearer <token>' line on fd 3"
             )
         self.auth = value.strip()
+        self.enc, self.size = to_html, len  # of a text; doc mode has its own
 
     def translate(self, texts, src, dst):
         """texts (plain, with placeholders) -> their translations, in order"""
         out, chunk, size = [], [], 0
         for t in texts:
-            if chunk and (len(chunk) >= _CHUNK_ITEMS or size + len(t) > _CHUNK_CHARS):
+            if chunk and (
+                len(chunk) >= _CHUNK_ITEMS or size + self.size(t) > _CHUNK_CHARS
+            ):
                 out += self._call(chunk, src, dst)
                 chunk, size = [], 0
             chunk.append(t)
-            size += len(t)
+            size += self.size(t)
         if chunk:
             out += self._call(chunk, src, dst)
         return out
@@ -161,7 +191,7 @@ class Api:
     def _call(self, chunk, src, dst):
         body = json.dumps(
             {
-                "contents": [to_html(t) for t in chunk],
+                "contents": [self.enc(t) for t in chunk],
                 "sourceLanguageCode": src,
                 "targetLanguageCode": dst,
                 "mimeType": "text/html",
@@ -271,6 +301,150 @@ def check(args, api):
     return files, report_rows
 
 
+def doc_html(text):
+    def unit(m):
+        u = html.escape(m.group(0), quote=False)
+        return f'<span translate="no">{u}</span>' if m.lastgroup in _KEEP else u
+
+    return _UNIT_RX.sub(unit, text)
+
+
+def doc_tokens(text):
+    """what a translator leaves alone in text: {(kind, value): count}"""
+    return collections.Counter(
+        (_KEEP[m.lastgroup], m.group(0).strip())
+        for m in _UNIT_RX.finditer(text)
+        if m.lastgroup in _KEEP
+    )
+
+
+def doc_pieces(text):
+    """text cut into [send, piece]: a paragraph, a long one in parts of at most
+    _PIECE_CHARS of html; a fence, a gap and a piece with no word stay here"""
+    out, size = [], _PIECE_CHARS
+    for m in _UNIT_RX.finditer(text):
+        u, kind = m.group(0), m.lastgroup
+        if kind in ("fence", "gap"):
+            out.append([False, u])
+            size = _PIECE_CHARS
+            continue
+        n = len(html.escape(u)) + (29 if kind else 0)  # 29: its span
+        if size + n > _PIECE_CHARS and kind != "link":  # known by its "]("
+            out.append([False, ""])
+            size = 0
+        out[-1][0] |= kind is None and any(c.isalpha() for c in u)
+        out[-1][1] += u
+        size += n
+    return out
+
+
+def doc_text(item):
+    """a section as one markdown text, with the code and picture of its attrs"""
+    a = item.get("attrs") or {}
+    code, img = a.get("src") or "", a.get("img_http_path") or ""
+    parts = [item.get("title") or "", item.get("body") or ""]
+    parts += [f"~~~~~\n{code}\n~~~~~"] if code else []
+    parts += [f"![]({img})"] if img else []
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def doc_mark(row, src, item):
+    """the mark of a section; row gets the tokens that differ, "changed" """
+    if not src:
+        return "added"
+    for f in ("title", "body"):
+        if (src.get(f) or "").strip() and not (item.get(f) or "").strip():
+            return "missing"
+    want, got = doc_tokens(row["source"]), doc_tokens(row["text"])
+    back = " ".join(row["back"].split())
+    changed = list((want - got) + (got - want))
+    changed += [t for t, n in got.items() if back.count(" ".join(t[1].split())) < n]
+    row["changed"] = [value for _, value in changed]
+    if changed:
+        return changed[0][0]
+    return "match" if normalise(back) == normalise(row["source"]) else "differs"
+
+
+def doc_back(texts, t, s, api):
+    """the texts of translation t in the language of its source s"""
+    pieces = [doc_pieces(text) for text in texts]
+    sent = [p for ps in pieces for p in ps if p[0]]
+    got = api.translate([p[1] for p in sent], t["lang"], s["lang"])
+    for p, back in zip(sent, got):
+        if not back.strip():
+            raise ApiError(200, "an empty translation of a text")
+        lead, _, tail = p[1].partition(p[1].strip())  # the API may trim a piece
+        p[1] = lead + back.strip() + tail
+    return ["".join(p[1] for p in ps) for ps in pieces]
+
+
+def doc_rows(t, s, api):
+    """a row for the title and each section of t or, untranslated, of s"""
+    src = {i["id"]: i for i in s["items"]}
+    pairs = [
+        ({"id": "title", "title": s["title"]}, {"id": "title", "title": t["title"]})
+    ]
+    for it in t["items"]:
+        pairs.append((src.pop((it.get("attrs") or {}).get("translation_of"), {}), it))
+    pairs += [(i, {}) for i in src.values() if doc_text(i)]
+    # a picture's path names its document: the copy's own id is no change
+    texts = [doc_text(i).replace(t["doc_id"], s["doc_id"]) for _, i in pairs]
+    rows = []
+    for (a, b), text, back in zip(pairs, texts, doc_back(texts, t, s, api)):
+        row = {"section": (b or a).get("outline") or (b or a)["id"]}
+        row.update(item=b.get("id"), source_item=a.get("id"), source=doc_text(a))
+        row.update(text=text, back=back)
+        rows.append(dict(row, mark=doc_mark(row, a, b)))
+    return rows
+
+
+def doc_report(args, t, rows):
+    """write <out-dir>/<run id>.json and print the marks; the exit code"""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    run_id = f"{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
+    count = collections.Counter(r["mark"] for r in rows)
+    failed = sum(n for m, n in count.items() if m in _KEEP or m == "missing")
+    report = {"v": 1, "engine": "gct", "kind": "doc", "run_id": run_id}
+    report.update(created_at=f"{now:%Y-%m-%dT%H:%M:%SZ}", project=args.project)
+    report.update({k: t[k] for k in ("doc_id", "source_doc_id", "lang", "rev")})
+    report.update(item_rev=max(i["rev"] for i in t["items"]))
+    report.update(rows=rows, summary=dict(count, rows=len(rows), failed=failed))
+    os.makedirs(args.out_dir, exist_ok=True)
+    out = os.path.join(args.out_dir, f"{run_id}.json")
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, ensure_ascii=False, indent=1)
+    for r in rows:  # no text here: a document may be private
+        print(f"LANG_GCT {r['mark']}\tsection {r['section']}")
+    print(f"LANG_GCT run_id={run_id} rows={len(rows)} failed={failed} report={out}")
+    return 1 if failed else 0
+
+
+def doc_main(argv):
+    ap = argparse.ArgumentParser()
+    for opt in ("--doc", "--out-dir", "--project", "--endpoint"):
+        ap.add_argument(opt, required=True)
+    args = ap.parse_args(argv)
+    api = Api(args.endpoint, args.project, read_header())
+    api.enc, api.size = doc_html, lambda text: len(doc_html(text))
+    try:
+        d = work_json("", args.doc)
+        return doc_report(args, d["t"], doc_rows(d["t"], d["s"], api))
+    except ApiError as e:
+        print(api_error_line(e))
+    except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
+        print(f"lang-review-gct: FATAL {type(e).__name__}: {e}")
+    return 2
+
+
+def read_header():
+    """the Authorization line on fd 3, "" when there is none"""
+    try:
+        with os.fdopen(3, encoding="utf-8") as fd3:
+            return fd3.readline().strip()
+    except OSError:
+        return ""
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     for opt in (
@@ -285,12 +459,7 @@ def main(argv):
     ap.add_argument("files", nargs="*")
     args = ap.parse_args(argv)
     args.locales = args.locales.rstrip("/")
-    try:
-        with os.fdopen(3, encoding="utf-8") as fd3:
-            header = fd3.readline().strip()
-    except OSError:
-        header = ""
-    api = Api(args.endpoint, args.project, header)
+    api = Api(args.endpoint, args.project, read_header())
     try:
         base_sha = subprocess.run(
             [
@@ -359,4 +528,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit((doc_main if "--doc" in sys.argv else main)(sys.argv[1:]))

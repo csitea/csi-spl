@@ -458,6 +458,7 @@
 #        a valid sign-off exactly one GO
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
+#    last. SPL-10288: the file starts python3 at most 40 times (py_serve)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -466,7 +467,17 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 # shellcheck source=spl-review-go.inc.sh
 source "$TEST_DIR/spl-review-go.inc.sh"
+# shellcheck source=py-serve.inc.sh
+source "$TEST_DIR/py-serve.inc.sh"
 fails=0
+# SPL-10288: one resident python answers the 6,400 python3 calls of the cases (py-serve.inc.sh); every
+# start of the real one is a line of $T/py-starts, counted at the end
+exec </dev/null
+mkdir -p "$T/py"
+printf '#!/bin/bash\necho x >>"%s"\nexec "%s" "$@"\n' "$T/py-starts" "$(command -v python3)" >"$T/py/python3"; chmod +x "$T/py/python3"
+PATH="$T/py:$PATH"
+py_serve "$T/pyserve" || { echo "FAIL: py_serve does not start"; exit 1; }
+PATH="$T/pyserve:$PATH"
 FUNC="${REVIEW_GO_FUNC:-$PROJ_ROOT/src/bash/run/spl-review-go.func.sh}"
 
 NOW=2026-10-28T12:00:00Z
@@ -537,6 +548,8 @@ run() {
     # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
     do_require_bin() { return 0; }
+    # SPL-10288: the sources below ask for 17 dirnames a call; a plain absolute path needs no process
+    dirname() { if [[ $# == 1 && "$1" == /?*/?* && "$1" != *//* && "$1" != */ ]]; then printf "%s\n" "${1%/*}"; else command dirname "$@"; fi; }
     for f in $RG_SOURCES; do source "$PROJ_PATH/$f.func.sh" || { echo "FATAL cannot source $f"; exit 97; }; done
     command_not_found_handle() { echo "$1" >>"$RG_UNLISTED"; echo "bash: $1: command not found" >&2; return 127; }
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
@@ -3651,5 +3664,9 @@ ft72 "RED CONTROL the row is for another slug" 1 c-001@boxb c003-y-reviewer c-22
 ft72 "RED CONTROL the row names another author" 1 c-001@boxb hand-boxb-c003-x-reviewer c-999
 
 rg_unlisted
+# SPL-10288: about 45 ms a start; before py_serve this file started python 6,451 times (RED: the py_serve lines out)
+n=$(grep -c . "$T/py-starts")
+(( n <= 40 )) && pass "python3 started $n times over all cases (at most 40)" || fail "python3 started $n times over all cases, at most 40: a call goes past py_serve (py-serve.inc.sh)"
+[[ ! -s "$T/pyserve/py-serve.log" ]] || fail "py_serve logged: $(head -5 "$T/pyserve/py-serve.log")"
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -22,6 +22,11 @@
 #  12. LIVE GUARD: no call reached a spool-send.sh outside this test's temp
 #      dir, nor the spool binary (PATH shims record and refuse them), and the
 #      temp SPOOL_ROOT received nothing.
+#  13. One sender for the fleet (SPL-9635): the lease on another box -> 0 notes,
+#      no stamp, an OK line naming the holder, the host line still printed;
+#      on this box, no @box, no lease, a broken lease, @none or no tag -> 1 note
+#  14. The lease moves here between two runs -> this box sends; an OK host
+#      clears its stamp on a box that does not hold the lease
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -98,7 +103,7 @@ export PATH="$BIN:$PATH" SPOOL_ROOT="$T/spool" SPOOL_TEST=1
 export PROJ_PATH="$T/repo/csi-spl-utl" CERT_EXPIRY_STATE_DIR="$STATE"
 export CERT_EXPIRY_FETCH_CMD="$BIN/fetch" CERT_EXPIRY_SEND_CMD="$BIN/send"
 export CERT_EXPIRY_ALERT_FROM="cert-expiry-check@test"
-unset DRY_RUN CERT_EXPIRY_HOSTS CERT_EXPIRY_ENVS CERT_EXPIRY_CNF_DIR CERT_EXPIRY_THROTTLE_S SPOOL_AGENT_ID
+unset DRY_RUN CERT_EXPIRY_HOSTS CERT_EXPIRY_ENVS CERT_EXPIRY_CNF_DIR CERT_EXPIRY_THROTTLE_S SPOOL_AGENT_ID SPOOL_BOX_TAG
 
 # shellcheck source=/dev/null
 run_check() { ( source "$FUNC_SH"; do_net_cert_expiry_check ) 2>&1; }
@@ -246,6 +251,52 @@ if [[ ! -s "$LIVE_LOG" && "$spooled" -eq 0 ]]; then
   pass "12. LIVE GUARD: 0 calls reached a real spool-send.sh or the spool binary; temp SPOOL_ROOT empty"
 else
   fail "12. LIVE GUARD: a test call reached the real spool path (spooled=$spooled): $(cat "$LIVE_LOG")"
+fi
+
+# 13 ------------------------------------------------------------------------
+mkcert five.example.test 5
+# lease_run <lease text or -> <box tag or -> <host>: a real run on its own spool
+# root and state dir; sets out, n (notes sent)
+lease_run() {
+  local root="$T/lease-root"
+  rm -rf "$root"; mkdir -p "$root/dispatch"; : >"$SENT"
+  [[ "$1" == - ]] || printf '%s\n' "$1" >"$root/dispatch/lease"
+  [[ "$2" == - ]] || printf 'SPOOL_BOX_TAG=%s\n' "$2" >"$root/box.env"
+  out=$(SPOOL_ROOT="$root" CERT_EXPIRY_STATE_DIR="$T/lease-state" DRY_RUN=0 CERT_EXPIRY_HOSTS="$3" run_check)
+  n=$(sent_n)
+}
+STAMP5="$T/lease-state/five.example.test.stamp"
+lease_run "c-003@boxb 1798749773" boxa five.example.test
+if [[ $n -eq 0 && ! -e "$STAMP5" ]] && grep -q "WARN cert-expiry five.example.test CRITICAL days=" <<<"$out" \
+   && [[ $(grep -c "OK cert-expiry five.example.test CRITICAL: the dispatch holder c-003@boxb " <<<"$out") -eq 1 ]]; then
+  pass "13. the lease on another box: 0 notes, no stamp, the holder named"
+else
+  fail "13. the lease on another box (sent=$n out=$out)"
+fi
+while IFS='|' read -r what lease tag; do
+  rm -rf "$T/lease-state"
+  lease_run "$lease" "$tag" five.example.test
+  if [[ $n -eq 1 && -f "$STAMP5" ]]; then pass "13. $what: 1 note"; else fail "13. $what (sent=$n out=$out)"; fi
+done <<'EOF'
+the lease on this box|c-003@boxa 1798749773|boxa
+a holder with no @box|c-003 1798749773|boxa
+no lease file|-|boxa
+an empty lease||boxa
+a broken lease|@@ 1|boxa
+a lease held by no box|c-003@none 1798749773|boxa
+no box tag|c-003@boxb 1798749773|-
+EOF
+
+# 14 ------------------------------------------------------------------------
+rm -rf "$T/lease-state"
+lease_run "c-003@boxb 1" boxa five.example.test; n1=$n
+lease_run "c-003@boxa 2" boxa five.example.test; n2=$n
+mkcert five.example.test 63
+lease_run "c-003@boxb 3" boxa five.example.test
+if [[ $n1 -eq 0 && $n2 -eq 1 && $n -eq 0 && ! -e "$STAMP5" ]] && grep -q "five.example.test OK" <<<"$out"; then
+  pass "14. the lease moves here: 1 note; an OK host clears its stamp without the lease"
+else
+  fail "14. the lease moves (n1=$n1 n2=$n2 n=$n out=$out)"
 fi
 
 echo "=========================================="

@@ -25,7 +25,12 @@
 # @description prints the plan), throttled per host by a state stamp: a host
 # @description alerts again when its level changes or after
 # @description CERT_EXPIRY_THROTTLE_S (default 86400). An OK host clears its
-# @description stamp. Every alert goes through CERT_EXPIRY_SEND_CMD when set
+# @description stamp. ONE SENDER FOR THE FLEET (SPL-9635): only the machine of the
+# @description dispatch lease holder (<SPOOL_ROOT>/dispatch/lease) sends; any
+# @description other one prints an OK line that names the holder and writes no
+# @description stamp. No readable lease, or no box tag: it sends (a warning twice
+# @description is better than none).
+# @description Every alert goes through CERT_EXPIRY_SEND_CMD when set
 # @description (tests stub it); only the real run resolves spool-send.sh.
 # @description Exit 0 whatever the certificates say (cron-friendly); 1 only on
 # @description a usage or cnf error.
@@ -44,6 +49,8 @@
 # @param   default bash <repo>/csi-spl-orc/.../spawn-agents/scripts/spool-send.sh
 # @param CERT_EXPIRY_ALERT_TO / _FROM / _TASK (optional) - default orchestrator /
 # @param   $SPOOL_AGENT_ID or cert-expiry-check@<box> / cert-expiry
+# @param SPOOL_ROOT (optional) - holds dispatch/lease and box.env, default /var/spool-hub
+# @param SPOOL_BOX_TAG (optional) - this machine's tag, default from <SPOOL_ROOT>/box.env
 # @param DRY_RUN (optional) - 1 (default) plans the alerts; 0 sends them
 # @example ./run -a do_net_cert_expiry_check
 # @example CERT_EXPIRY_HOSTS="api.example.com" ./run -a do_net_cert_expiry_check
@@ -159,9 +166,21 @@ cert_expiry_clear() {
   return 0
 }
 
+# cert_expiry_other_holder - prints the dispatch lease holder and returns 0 when
+# it is on ANOTHER machine; returns 1 (this one sends) when it is here, has no
+# @box, or the lease or this machine's tag cannot be read
+cert_expiry_other_holder() {
+  local root="${SPOOL_ROOT:-/var/spool-hub}" holder="" box
+  { read -r holder _ <"$root/dispatch/lease"; } 2>/dev/null
+  box="${SPOOL_BOX_TAG:-$(sed -n 's/^SPOOL_BOX_TAG=//p' "$root/box.env" 2>/dev/null | tail -n 1)}"
+  [[ "$holder" =~ ^[A-Za-z][A-Za-z0-9-]*@[a-z0-9][a-z0-9-]*$ && -n "$box" ]] || return 1
+  [[ "${holder#*@}" != "$box" && "${holder#*@}" != none ]] || return 1
+  echo "$holder"
+}
+
 # cert_expiry_alert <host> <level> <days> <notAfter> <dry> - one throttled note
 cert_expiry_alert() {
-  local host="$1" level="$2" days="$3" end="$4" dry="$5" stamp prev="" at=0 now box body from
+  local host="$1" level="$2" days="$3" end="$4" dry="$5" stamp prev="" at=0 now box body from holder
   local to="${CERT_EXPIRY_ALERT_TO:-orchestrator}" task="${CERT_EXPIRY_ALERT_TASK:-cert-expiry}"
   local throttle="${CERT_EXPIRY_THROTTLE_S:-86400}"
   local -a send
@@ -173,6 +192,10 @@ cert_expiry_alert() {
   [[ "$at" =~ ^[0-9]+$ ]] || at=0
   if [[ "$prev" == "$level" ]] && (( now - at < throttle )); then
     do_log "INFO cert-expiry $host $level alert throttled by $stamp"
+    return 0
+  fi
+  if holder="$(cert_expiry_other_holder)"; then
+    do_log "OK cert-expiry $host $level: the dispatch holder $holder is on another machine; that one sends the note"
     return 0
   fi
   body="cert-expiry $level: the TLS certificate of $host expires in $days day(s) (notAfter ${end//_/ }), checked on $box. Warning at <= 21 d, critical at <= 7 d: check the certificate renewal."

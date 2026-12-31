@@ -1,0 +1,29 @@
+# Box OS baseline (csi-spl-iac/cnf/box-os, SPL-7885). Install and check it only
+# with do_box_os_apply / do_box_os_drift; a hand edit on the box is drift.
+# Why: the hub connections to every other workspace the box is pinned in, at boot
+# with nobody logged in. Install hub-ws.sh, the script it runs, with it.
+# @box-os-classes pc
+# @box-os-if-box-env BOX_OS_HUB_TENANT
+# @box-os-target /etc/systemd/system/spool-ws-hubs.service
+# @box-os-mode 0644
+# @box-os-owner root:root
+# @box-os-after systemctl daemon-reload
+# @box-os-after systemctl enable --now spool-ws-hubs.service
+[Unit]
+Description=Spool hub connections of this box to its other workspaces
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=${BOX_OS_AGENT_USER}
+WorkingDirectory=~
+Environment=LANG=C.UTF-8 SPOOL_BOX_USER=${BOX_OS_BOX_USER} SPOOL_AGENT_USER=${BOX_OS_AGENT_USER} SPOOL_POKE=1
+Environment=SPOOL_NOTIFY_CMD=${BOX_OS_REPO_DIR}/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-notify.sh
+Environment="WS_HUBS_SKIP=${BOX_OS_HUB_SKIP}"
+ExecStart=/usr/local/bin/spool-ws-hubs
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

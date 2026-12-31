@@ -41,6 +41,10 @@
 #             `-key` sysctl the kernel lacks is n/a, a plain one is missing;
 #             every sysctl file sets exactly the keys it checks
 #
+#         12. SPL-7885: the hub units: n/a on a pc that does not name
+#             BOX_OS_HUB_TENANT, silent on a satellite; named: missing, applied,
+#             ok, drift. The two scripts on a fake spool: one hub-run each
+#
 #          CONTROLS: case 7 must go red when one byte of an installed file
 #          changes, when a sysctl is reset and when a token is unset (drift
 #          caught); cases 1 and 3 go red against an apply that ignores
@@ -84,6 +88,7 @@ chmod +x "$tmp/stub/dpkg-query" "$tmp/stub/logrotate" "$tmp/stub/yq"
 export PATH="$tmp/stub:$PATH" PROJ_PATH="$IAC_DIR" SPOOL_BOX_ENV="$tmp/box.env" BOX_OS_CNF="$tmp/cnf.yaml"
 export BOX_OS_DESK_USER=desk-user-x BOX_OS_DESK_HOME=/home-x/desk-user-x
 export BOX_OS_BOX_USER=box-user-x BOX_OS_AGENT_USER=agent-user-x
+unset BOX_OS_HUB_TENANT BOX_OS_HUB_SKIP BOX_OS_REPO_DIR
 unset BOX_OS_FILES DRY_RUN BOX_OS_DIR AGENT_ID
 printf 'BOX_CLASS=pc\n' >"$SPOOL_BOX_ENV"
 
@@ -197,7 +202,7 @@ expect "7 apply of every pc file rc 0" '[[ $rc == 0 ]]'
 echo 2 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 10 >"$R/proc/sys/vm/swappiness"; hanglive
 printf 'proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=invisible,gid=977 0 0\n' >"$R/proc/mounts"
 out="$(STUB_PKGS="unattended-upgrades systemd-coredump" do_box_os_drift 2>&1)"; rc=$?
-expect "7 baseline box: rc 0, every line ok" '[[ $rc == 0 && -z "$(grep -v -E "^ok " <<<"$out")" ]]'
+expect "7 baseline box: rc 0, every line ok" '[[ $rc == 0 && -z "$(grep -v -E "^(ok |n/a file hub-)" <<<"$out")" ]]'
 expect "7 no token value printed" '[[ "$out" != *desk-user-x* && "$out" != *box-user-x* && "$out" != *agent-user-x* && "$out" == *"spl-pre-push"* ]]'
 printf '# x\n' >>"$R$HARD"
 out="$(STUB_PKGS="unattended-upgrades systemd-coredump" do_box_os_drift 2>&1)"; rc=$?
@@ -306,6 +311,41 @@ expect "11 CONTROL a plain key the kernel lacks is missing" '[[ "$out" == *"miss
 for f in "$IAC_DIR"/cnf/box-os/sysctl-*.conf; do
   expect "11 ${f##*/} sets exactly the keys it checks" '[[ "$(box_os_meta "$f" sysctl | sed "s/^-//")" == "$(grep -v "^#" "$f" | sed "s/ = /=/")" ]]'
 done
+
+# 12. SPL-7885: the hub units, only on a box that names its own workspace
+newroot 12; HUB=hub-own.sh,hub-ws.sh,hub-own.service,hub-ws.service SD=/etc/systemd/system
+drift12() { do_box_os_drift 2>&1 | grep -E 'hub-|HUB|REPO_DIR'; }
+out="$(drift12)"
+expect "12 not named on a pc: 4 n/a, no drift, no token asked" '[[ $(grep -c "^n/a file hub-.*(no BOX_OS_HUB_TENANT on this box)" <<<"$out") == 4 && $(wc -l <<<"$out") == 4 ]]'
+DRY_RUN=0 BOX_OS_FILES=$HUB do_box_os_apply >/dev/null 2>&1; rc=$?
+expect "12 not named: an apply writes nothing" '[[ $rc == 0 && $(nfiles "$R") == 0 ]]'
+printf 'BOX_CLASS=pc\nBOX_OS_HUB_TENANT=w1\nBOX_OS_HUB_SKIP="skipme x2"\n' >"$SPOOL_BOX_ENV"
+expect "12 a satellite never lists them, named or not" '[[ -z "$(BOX_CLASS=satellite drift12)" ]]'
+expect "12 CONTROL an unset token is named" '[[ "$(drift12)" == *"missing token BOX_OS_REPO_DIR (hub-ws.service)"* ]]'
+export BOX_OS_REPO_DIR=/repo-x
+expect "12 named, not installed: 4 missing" '[[ $(drift12 | grep -c "^missing file") == 4 ]]'
+out="$(DRY_RUN=0 BOX_OS_FILES=$HUB do_box_os_apply 2>&1)"; rc=$?
+expect "12 applied, then 4 ok" '[[ $rc == 0 && $(drift12 | grep -c "^ok file") == 4 && "$out" == *"systemctl enable --now spool-w1-hub.service"* ]]'
+expect "12 the units: agent user, own script, skip list" 'grep -qx "User=agent-user-x" "$R$SD/spool-w1-hub.service" && grep -qx "ExecStart=/usr/local/bin/spool-w1-hub" "$R$SD/spool-w1-hub.service" && grep -qx "Environment=\"WS_HUBS_SKIP=skipme x2\"" "$R$SD/spool-ws-hubs.service"'
+# the scripts, on a fake spool that logs its workspace and pid, then stays up
+H="$tmp/home" C="$tmp/home/.local/share/csi-spl/cloud/prd" LOG="$tmp/hubs.log"; mkdir -p "$H/.spool" "$H/bin" "$C/bin"; : >"$LOG"
+mkfifo "$tmp/hold"; exec 8<>"$tmp/hold"; printf '#!/bin/bash\necho "$SPOOL_TENANT $$ $SPOOL_ROOT" >>"%s"\nread -r _ <"%s"\n' "$LOG" "$tmp/hold" >"$H/bin/spool"
+chmod +x "$H/bin/spool"; cp "$H/bin/spool" "$C/bin/"
+printf 'export SPOOL_HUB_URL=https://hub.example SPOOL_TENANT=w1 SPOOL_BOX_ID=box1 SPOOL_ROOT=%s PATH=%s:$PATH\n' "$tmp/spool" "$H/bin" >"$H/.spool/env"
+for w in w1 w2 skipme nopin nokey; do mkdir -p "$C/desk/$w/box1/keys"; echo 1 | tee "$C/desk/$w/box1/pinned" >"$C/desk/$w/box1/keys/box-box1.key"; done
+rm "$C/desk/nopin/box1/pinned" "$C/desk/nokey/box1/keys/box-box1.key"
+hub() { HOME="$H" SPOOL_BOX_USER="$(id -un)" WS_HUBS_SKIP="skipme x2" WS_HUBS_ONCE=1 bash "$R/usr/local/bin/$1" 2>&1; }
+logged() { for _ in {1..100}; do [[ $(wc -l <"$LOG") -ge $1 ]] && return 0; read -rt 0.1 _ <> <(:); done; return 1; }
+hub spool-w1-hub >/dev/null & logged 1
+expect "12 the own hub-run is up, its pid in hub-run.pid" '[[ "$(cat "$LOG")" == "w1 $(cat "$tmp/spool/.hub/hub-run.pid") $tmp/spool" ]]'
+out="$(hub spool-w1-hub)"; rc=$?
+expect "12 no second one while it is up" '[[ $rc == 1 && "$out" == *"not starting a second one"* ]]'
+hub spool-ws-hubs >/dev/null; logged 2; hub spool-ws-hubs >/dev/null
+expect "12 only the pinned desk with a key, once" '[[ "$(sed 1d "$LOG")" == "w2 $(cat "$C/desk/w2/box1/spool/.hub/hub-run.pid") $C/desk/w2/box1/spool" ]]'
+printf '\n\n' >&8; wait; rm "$H/.spool/env"
+expect "12 both fail fast without the env file" '! hub spool-w1-hub >/dev/null && ! hub spool-ws-hubs >/dev/null'
+echo "# x" >>"$R/usr/local/bin/spool-ws-hubs"
+expect "12 CONTROL one changed byte is drift" '[[ "$(drift12)" == *"drift file /usr/local/bin/spool-ws-hubs (hub-ws.sh): content"* ]]'
 
 # 8. no class
 rm -f "$SPOOL_BOX_ENV"

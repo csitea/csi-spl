@@ -43,7 +43,8 @@ The files that name a user or a home carry `${BOX_OS_<NAME>}` tokens; set
 them in the box config (never in git). Today: `BOX_OS_DESK_USER` and
 `BOX_OS_DESK_HOME` (the desk user and its home, for `logrotate-pre-push.conf`),
 `BOX_OS_BOX_USER` and `BOX_OS_AGENT_USER` (the fleet's box user and agent
-user, for `group-spool-agents.tsv`). An unset token refuses that file, and
+user, for `group-spool-agents.tsv` and the hub units). The hub units (1.9) also
+read `BOX_OS_HUB_TENANT`, `BOX_OS_HUB_SKIP` and `BOX_OS_REPO_DIR`. An unset token refuses that file, and
 the drift check reports it. `${GID:<group>}` is not set by hand: it is the
 group's number on the box, read at apply time.
 
@@ -155,6 +156,22 @@ someone outside it: `do_gcp_vm_reset_if_benched`
 another box, and it is off (`env.box.vm_reset.enabled: false`) until the owner
 turns it on.
 
+### 1.9 The hub connections of a pc box (SPL-7885)
+
+Two system units keep a box connected to the hub, from boot, with nobody logged
+in. Only a box whose config names its own workspace has them, others read `n/a`:
+
+```bash
+BOX_OS_HUB_TENANT=<the box's own workspace>
+BOX_OS_HUB_SKIP="<workspaces never to connect to; none when there is none>"
+BOX_OS_REPO_DIR=<the main checkout>
+```
+
+Apply `hub-own.sh`, `hub-ws.sh`, `hub-own.service`, `hub-ws.service`, in that
+order. The apply starts a stopped unit and never restarts a running one: a
+changed file counts from its next start. The drift check compares files only, not
+whether a unit runs. The scripts read the agent user's `~/.spool/env`.
+
 ## 2. The files
 
 | file | classes | why | target |
@@ -172,6 +189,8 @@ turns it on.
 | `file-modes.tsv` | pc | H10: the gate-slot dir `2770`, group `spool-agents` | modes only, no file |
 | `group-spool-agents.tsv` | pc, satellite | H4: the box user, the agent user and `polkitd` in `spool-agents` | memberships in `/etc/group` (`usermod -aG`) |
 | `fstab-proc-hidepid.conf` | pc, satellite | H4: `/proc` `hidepid=invisible,gid=<spool-agents gid>` | the `/proc` line of `/etc/fstab`, then `mount -o remount` |
+| `hub-own.service`, `hub-own.sh` | pc, only with `BOX_OS_HUB_TENANT` | SPL-7885 (1.9): the hub connection to the box's own workspace | `/etc/systemd/system/spool-<workspace>-hub.service`, `/usr/local/bin/spool-<workspace>-hub` |
+| `hub-ws.service`, `hub-ws.sh` | pc, only with `BOX_OS_HUB_TENANT` | SPL-7885 (1.9): the hub connections to every other pinned workspace | `/etc/systemd/system/spool-ws-hubs.service`, `/usr/local/bin/spool-ws-hubs` |
 
 Encrypted swap (R3, H5) is its own lane; it adds its file here when it
 lands.
@@ -192,6 +211,7 @@ one per line, behind the file's own comment prefix (`#`, or `//` for apt):
 | `@box-os-requires-pkg <pkg>` | refused while the package is not installed; drift says `missing pkg` |
 | `@box-os-if-pkg <pkg>` | `n/a` while the package is not installed |
 | `@box-os-if-path <abs path>` | `n/a` while the path does not exist (a device the box lacks) |
+| `@box-os-if-box-env <NAME>` | `n/a` while neither the env nor the box config sets NAME; read before the tokens |
 | `@box-os-sysctl <key>=<value>` | the drift check also reads the live value under `/proc/sys`; `-<key>=<value>`: `n/a`, not missing, on a kernel without the key |
 | `@box-os-kind modes` | a modes table instead of a file: rows of classes, path, octal mode, `user:group` (`-` = not checked), why |
 | `@box-os-kind groups` | a membership table: rows of classes, group, member, need (`required`, or `if-user` = only where that user exists), why. It only adds members; groups kind files run first in an apply |

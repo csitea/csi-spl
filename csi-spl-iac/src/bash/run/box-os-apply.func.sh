@@ -115,7 +115,9 @@ _box_os_apply_write() {
 # prints, 0 writes, pre refuses like 0 and writes nothing (the preflight)
 _box_os_apply_file() {
   local src rnd target dest st p rc=0
-  src="$(box_os_dir)/$1"; rnd="$(mktemp)" || return 1
+  src="$(box_os_dir)/$1"
+  if p="$(box_os_off "$src")"; [[ -n "$p" ]] && box_os_targets_class "$src" "$2"; then echo "== $1: n/a (no $p on this box)"; return 0; fi
+  rnd="$(mktemp)" || return 1
   if ! box_os_render "$src" "$rnd" 2>"$rnd.err"; then
     echo "== $1: REFUSED $(cat "$rnd.err")"; rm -f "$rnd" "$rnd.err"; return 3
   fi

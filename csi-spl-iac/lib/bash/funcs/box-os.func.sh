@@ -99,6 +99,13 @@ box_os_na() {
   for v in $(box_os_meta "$1" if-path); do [[ -e "${BOX_OS_ROOT:-}$v" ]] || { echo "no $v on this box"; return 0; }; done
 }
 
+# box_os_off <src>: the @box-os-if-box-env name this box does not set (env, else box
+# config), empty when on. Read before the render: such a box needs no token of it
+box_os_off() {
+  local v
+  for v in $(box_os_meta "$1" if-box-env); do [[ -n "${!v:-}" || -n "$(box_os_box_env "$v")" ]] || { echo "$v"; return 0; }; done
+}
+
 # box_os_stat <path>: "<octal mode> <user>:<group>" of path, empty if absent
 box_os_stat() {
   [[ -e "$1" ]] || return 0

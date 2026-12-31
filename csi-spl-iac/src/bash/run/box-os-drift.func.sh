@@ -8,6 +8,7 @@
 # @description   ok|drift|missing mode <path as written> want=<mode> [have=<mode user:group>]
 # @description   missing pkg <pkg> (<baseline file>), missing token <NAME> (<baseline file>)
 # @description   n/a file <target> (<pkg> not installed | no <path> on this box)
+# @description   n/a file <baseline file> (no <NAME> on this box)
 # @description   n/a sysctl <key> want=<v> have=absent (a `-key` the kernel lacks)
 # @description   ok|missing|n/a group <group> member <user as written> (<file>)
 # @description   ok|drift group <group> forbidden=<count> (<file>)
@@ -126,7 +127,9 @@ _box_os_drift_fstab() {
 # _box_os_drift_one <name> <class>: rc 3 on drift, 2 when not for this class
 _box_os_drift_one() {
   local src rnd err rc=0
-  src="$(box_os_dir)/$1"; rnd="$(mktemp)" || return 1
+  src="$(box_os_dir)/$1"
+  if err="$(box_os_off "$src")"; [[ -n "$err" ]] && box_os_targets_class "$src" "$2"; then echo "n/a file $1 (no $err on this box)"; return 0; fi
+  rnd="$(mktemp)" || return 1
   if ! err="$(box_os_render "$src" "$rnd" 2>&1)"; then
     # a token is unset: say which, only when the file is for this class
     if box_os_targets_class "$src" "$2"; then

@@ -874,13 +874,8 @@ func (s *Server) RunSweeper(ctx context.Context, interval time.Duration) {
 				s.o.Log.Info().Int("scanned", r.Scanned).Int("deleted", r.Deleted).Msg("file retention sweep")
 			}
 		case <-t.C:
-			r, err := s.o.Store.Sweep(ctx, s.o.Now())
-			if err != nil {
-				s.o.Log.Error().Err(err).Msg("retention sweep")
+			if !s.sweepRetention(ctx) {
 				continue
-			}
-			if r.Expired+r.Purged+r.Pruned > 0 {
-				s.o.Log.Info().Int("expired", r.Expired).Int("purged", r.Purged).Int("pruned", r.Pruned).Msg("retention sweep")
 			}
 			s.sweepClones(ctx)
 			s.SweepEmbed(ctx)          // specs/121 T105: expired visitor tokens, stale embed counters
@@ -903,6 +898,21 @@ func (s *Server) RunSweeper(ctx context.Context, interval time.Duration) {
 			s.SweepScheduledTasks(ctx) // spec 187 4.4: deleted tasks and their runs, 30 days on
 		}
 	}
+}
+
+// sweepRetention applies retention once; false when the sweep failed. A
+// failure because ctx ended (the hub shuts down) is one INFO line with
+// stopped=true, not ERROR (SPL-8721).
+func (s *Server) sweepRetention(ctx context.Context) bool {
+	r, err := s.o.Store.Sweep(ctx, s.o.Now())
+	if err != nil {
+		errOrStopped(ctx, &s.o.Log).Err(err).Msg("retention sweep")
+		return false
+	}
+	if r.Expired+r.Purged+r.Pruned > 0 {
+		s.o.Log.Info().Int("expired", r.Expired).Int("purged", r.Purged).Int("pruned", r.Pruned).Msg("retention sweep")
+	}
+	return true
 }
 
 func (s *Server) mintToken(tenant, box, member string) (string, time.Time) {

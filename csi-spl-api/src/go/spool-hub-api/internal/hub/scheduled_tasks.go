@@ -74,7 +74,9 @@ func (s *Server) ScheduledTaskTickOnce(ctx context.Context) int {
 	s.taskAgentTimeouts(ctx, now) // row S5: agent runs with no answer in time end no_answer
 	due, err := ts.ClaimDueTasks(ctx, now, func(t store.ScheduledTask) time.Time { return taskNextDue(t, now) }, scheduledTaskBatch)
 	if err != nil {
-		s.o.Log.Warn().Err(err).Msg("scheduled task: claim")
+		if !stopped(ctx, &s.o.Log, "scheduled task: claim", "", "", err) { // SPL-8721
+			s.o.Log.Warn().Err(err).Msg("scheduled task: claim")
+		}
 		return 0
 	}
 	for _, t := range due {

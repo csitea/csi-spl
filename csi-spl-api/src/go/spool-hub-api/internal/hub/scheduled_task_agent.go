@@ -502,7 +502,9 @@ func (s *Server) taskAgentTimeouts(ctx context.Context, now time.Time) int {
 	}
 	runs, err := ar.RunningAgentRuns(ctx, now.Add(-s.taskAgentTimeout(ctx)), taskAgentSweepBatch)
 	if err != nil {
-		s.o.Log.Warn().Err(err).Msg("scheduled task: agent timeouts")
+		if !stopped(ctx, &s.o.Log, "scheduled task: agent timeouts", "", "", err) { // SPL-8721
+			s.o.Log.Warn().Err(err).Msg("scheduled task: agent timeouts")
+		}
 		return 0
 	}
 	for _, r := range runs {

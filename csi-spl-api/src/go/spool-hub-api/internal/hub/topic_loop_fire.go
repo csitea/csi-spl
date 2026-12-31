@@ -731,7 +731,9 @@ func (s *Server) TopicLoopTickOnce(ctx context.Context) int {
 	}
 	due, err := ls.ClaimDueTopicLoops(ctx, s.o.Now().UTC(), topicLoopTimerBatch)
 	if err != nil {
-		s.o.Log.Warn().Err(err).Msg("topic loop: timer claim")
+		if !stopped(ctx, &s.o.Log, "topic loop: timer claim", "", "", err) { // SPL-8721
+			s.o.Log.Warn().Err(err).Msg("topic loop: timer claim")
+		}
 		return 0
 	}
 	ev := loopEvent{kind: loopEventTime}

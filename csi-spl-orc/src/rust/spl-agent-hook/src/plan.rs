@@ -9,6 +9,12 @@ use std::{borrow::Cow, env, fs, io, path::Path};
 /// Err: why Python decides.
 type Known<T> = Result<T, &'static str>;
 type Obj<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
+const LOG_KEEP: usize = 200;
+const CALLS_KEEP: usize = 8;
+/// What `str.splitlines()` ends a line at, once text mode made \r\n and \r \n.
+const ENDS: [char; 9] = [
+    '\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+];
 
 /// What the hook puts in heartbeat.json about the agent itself.
 struct Who {
@@ -34,20 +40,26 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
     }
     let state = match event {
         "SessionStart" => "starting",
-        "UserPromptSubmit" => "working",
+        "UserPromptSubmit" | "PostToolUse" => "working",
         "PreToolUse" => "in-tool",
-        "Stop" => "idle",
+        "Stop" | "StopFailure" => "idle",
         _ => return Err("this event"),
     };
     let root = var("SPOOL_ROOT", || "/var/spool-hub".into())?;
-    let d = Path::new(&root).join(&id);
-    let own = fs::canonicalize(&d).ok().filter(|p| p.is_dir()).ok_or("no agent dir")?;
-    if own.file_name() != Some(id.as_ref()) || var("SPOOL_TEST", String::new)? == "1" {
-        return Err("another agent's dir, or a test");
+    if var("SPOOL_TEST", String::new)? == "1" {
+        return Err("a test");
     }
     let now = || std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs());
     let ts = iso(num("HOOK_NOW", now)?);
     num("WD_LOOP_N", || 0)?; // an odd one ends the hook, as does the next
+    let d = Path::new(&root).join(&id);
+    if !d.is_dir() {
+        return no_dir(format!("{ts} {event} OSError: no agent dir {}\n", d.display()));
+    }
+    let own = fs::canonicalize(&d).map_err(|_| "the agent dir's real path")?;
+    if own.file_name() != Some(id.as_ref()) {
+        return Err("another agent's dir");
+    }
     let pid = num("HOOK_PID", || parent_id().into())?;
     let text = io::read_to_string(io::stdin()).map_err(|_| "a payload that is not UTF-8")?;
     let comm = || fs::read_to_string(format!("/proc/{}/comm", parent_id())).unwrap_or_default();
@@ -58,7 +70,8 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
         _ => {}
     }
     // The hook reads an empty text as {}. A broken one mostly ends it (a
-    // SystemError), as does a deep one: its dumps fails from about 330 levels.
+    // SystemError), as does a deep one: its dumps fails from about 330 levels,
+    // its loads from 995 open on CPython 3.11, not yet at 5000 on 3.13.
     let blank = |t: &str| t.trim().is_empty();
     let fine = |t: &str| loads(t).is_some() && t.matches(['[', '{']).count() < 300;
     let old = read(&d.join("heartbeat.json"))?;
@@ -72,11 +85,9 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
         d.join("heartbeat.log"),
         d.join("heartbeat.json"),
     );
-    let me = fs::metadata("/proc/self").map_err(|_| "the user id")?.uid();
-    let mine = |p: &Path| fs::metadata(p).is_ok_and(|m| me == 0 || m.uid() == me && m.mode() & 0o200 != 0);
-    let theirs = |p: &Path| p.exists() && !mine(p);
-    if !mine(&d) || theirs(&log) || theirs(&hp) || read(&log)?.len() + line.len() > 200 * 40 {
-        return Err("a full heartbeat.log, or a heartbeat file this user may not write");
+    let theirs = |p: &Path| Ok::<_, &str>(p.exists() && !mine(p, 0o200)?);
+    if !mine(&d, 0o300)? || theirs(&log)? || theirs(&hp)? {
+        return Err("a heartbeat file this user may not write");
     }
     let host = || fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let host = || {
@@ -94,14 +105,46 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
     let who = Who { id, bx, kind, pid };
     let beat = heartbeat(&who, event, state, &ts, (&old, &text, &held))?;
     let put = vec!["w".into(), hp.display().to_string(), beat];
-    let add = vec!["a".into(), log.display().to_string(), line];
+    let (log, all) = (log.display().to_string(), read(&log)? + &line);
+    let add = match cut(&all) {
+        Some(t) => vec!["w".into(), log, t],
+        None => vec!["a".into(), log, line],
+    };
     Ok(vec![put, add, vec!["python".into(), "all but the heartbeat".into()]])
+}
+
+/// The hook raises at a missing agent dir; <d>/hook.err cannot open, so the line goes to $HOOK_ERR_FALLBACK.
+fn no_dir(line: String) -> Known<Vec<Vec<String>>> {
+    let fb = var("HOOK_ERR_FALLBACK", String::new)?;
+    if fb.is_empty() {
+        return Ok(vec![vec!["nothing".into()]]);
+    }
+    let p = Path::new(&fb);
+    let up = Path::new(".").join(p); // "err" is "./err"
+    let up = up.parent().ok_or("a hook.err path with no dir")?;
+    let ok = match fs::metadata(p) {
+        Ok(m) => m.is_file() && mine(p, 0o200)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => up.is_dir() && mine(up, 0o300)?,
+        Err(_) => false,
+    };
+    let add = vec![vec!["a".into(), fb.clone(), line]];
+    ok.then_some(add).ok_or("a hook.err this user may not write")
+}
+
+/// The log after the hook's cut: over 200 * 40 bytes, its last 200 lines when
+/// it has more, split as Python's text mode and `splitlines()` split.
+fn cut(all: &str) -> Option<String> {
+    (all.len() > LOG_KEEP * 40).then_some(())?;
+    let all = all.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<&str> = all.split(ENDS).collect();
+    lines.pop(); // the text ends with the event's own "\n"
+    let k = lines.len().checked_sub(LOG_KEEP).filter(|&k| k > 0)?;
+    Some(lines[k..].join("\n") + "\n")
 }
 
 /// heartbeat.json as the hook writes it, in Python's dict order: the old
 /// object when its v == 1, the defaults it lacks, then this event's fields.
 fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&str, &str, &str)) -> Known<String> {
-    let (str, null) = (|s: &str| Value::Str(s.to_string().into()), || Value::Lit("null".into()));
     let obj = |t| {
         if let Some(Value::Obj(o)) = loads(t) {
             o
@@ -110,12 +153,6 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
         }
     };
     let mut pay = obj(pay);
-    let mut take = |k| {
-        pay.iter()
-            .position(|(x, _)| x == k)
-            .map(|i| pay.swap_remove(i).1)
-            .filter(truthy)
-    };
     // A file the hook reads in text mode: \r\n and \r are \n.
     let old = old.replace("\r\n", "\n").replace('\r', "\n");
     let mut hb = obj(&old);
@@ -127,7 +164,7 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
         set(&mut hb, k, null(), true);
     }
     set(&mut hb, "calls", Value::Arr(Vec::new()), true);
-    let sid = take("session_id");
+    let sid = pop(&mut pay, "session_id").filter(truthy);
     let keep = sid.is_none();
     for (k, v) in [
         ("v", Value::Lit("1".into())),
@@ -146,29 +183,7 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
     ]) {
         set(&mut hb, k, v, keep && k == "session");
     }
-    let fields = match event {
-        "SessionStart" => vec![
-            ("tool", null()),
-            ("tool_since", null()),
-            ("calls", Value::Arr(Vec::new())),
-        ],
-        "UserPromptSubmit" => vec![("turn_since", str(ts))],
-        "PreToolUse" => {
-            // str(payload.get("tool_name") or "?")
-            let tool = match take("tool_name") {
-                None => str("?"),
-                Some(Value::Lit(l)) if l == "true" => str("True"),
-                Some(Value::Str(s) | Value::Lit(s)) => Value::Str(s),
-                _ => return Err("a tool name that is not text"),
-            };
-            let t = [("tool", tool), ("tool_since", str(ts))];
-            [("progress_ts", str(ts)), ("api_error", null())]
-                .into_iter()
-                .chain(t)
-                .collect()
-        }
-        _ => vec![("tool", null()), ("tool_since", null())],
-    };
+    let fields = fields(event, ts, &mut pay, &mut hb)?;
     for (k, v) in [("state", str(state))].into_iter().chain(fields) {
         set(&mut hb, k, v, false);
     }
@@ -177,6 +192,100 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
     let first = held.split('\n').filter_map(|l| l.split(space).find(|w| !w.is_empty()));
     set(&mut hb, "held", Value::Arr(first.map(str).collect()), false);
     Ok(dumps(&Value::Obj(hb)) + "\n")
+}
+
+/// The fields this event sets after `state`, in the hook's order.
+fn fields<'a>(event: &str, ts: &str, pay: &mut Obj<'a>, hb: &mut Obj<'a>) -> Known<Vec<(&'static str, Value<'a>)>> {
+    let moved = [("progress_ts", str(ts)), ("api_error", null())];
+    Ok(match event {
+        "SessionStart" => vec![
+            ("tool", null()),
+            ("tool_since", null()),
+            ("calls", Value::Arr(Vec::new())),
+        ],
+        "UserPromptSubmit" => vec![("turn_since", str(ts))],
+        "PreToolUse" => {
+            let tool = Value::Str(text(pop(pay, "tool_name"), "?")?);
+            let rest = [("tool", tool), ("tool_since", str(ts))];
+            moved.into_iter().chain(rest).collect()
+        }
+        "PostToolUse" => {
+            let calls = Value::Arr(calls(ts, pay, hb)?);
+            let rest = [("tool", null()), ("tool_since", null()), ("calls", calls)];
+            moved.into_iter().chain(rest).collect()
+        }
+        "StopFailure" => {
+            let msg = match pop(pay, "last_assistant_message") {
+                Some(Value::Str(m)) if !m.is_empty() => m,
+                _ => format!("api error: {}", text(pop(pay, "error"), "unknown")?).into(),
+            };
+            let msg: String = msg.chars().take(120).collect();
+            vec![("tool", null()), ("tool_since", null()), ("api_error", str(&msg))]
+        }
+        _ => vec![("tool", null()), ("tool_since", null())],
+    })
+}
+
+/// PostToolUse: `[c for c in hb.get("calls") or [] if isinstance(c, dict)]`, this call, the last 8.
+fn calls<'a>(ts: &str, pay: &mut Obj<'a>, hb: &mut Obj<'a>) -> Known<Vec<Value<'a>>> {
+    let tool = text(pop(pay, "tool_name"), "?")?;
+    let input = pop(pay, "tool_input").unwrap_or_else(null);
+    let res = pop(pay, "tool_response").or_else(|| pop(pay, "tool_output"));
+    let call = vec![
+        ("sig".into(), str(&h(vec![Value::Str(tool), input])[..6])),
+        ("res".into(), str(&h(vec![res.unwrap_or_else(null)])[..4])),
+        ("ts".into(), str(ts)),
+    ];
+    let old = hb.iter_mut().find(|(k, _)| k == "calls");
+    let mut calls = match old.map_or_else(null, |s| std::mem::replace(&mut s.1, null())) {
+        Value::Arr(a) => a.into_iter().filter(|c| matches!(c, Value::Obj(_))).collect(),
+        v if !truthy(&v) || matches!(v, Value::Str(_) | Value::Obj(_)) => Vec::new(),
+        _ => return Err("calls that are not a list"),
+    };
+    calls.push(Value::Obj(call));
+    calls.drain(..calls.len().saturating_sub(CALLS_KEEP));
+    Ok(calls)
+}
+
+/// `str(v or or)` of a payload value that is not a list or an object.
+fn text<'a>(v: Option<Value<'a>>, or: &'static str) -> Known<Cow<'a, str>> {
+    match v.filter(truthy) {
+        None => Ok(or.into()),
+        Some(Value::Lit(l)) if l == "true" => Ok("True".into()),
+        Some(Value::Str(s) | Value::Lit(s)) => Ok(s),
+        _ => Err("a list or an object where the hook prints text"),
+    }
+}
+
+/// `dict.pop(k, None)`.
+fn pop<'a>(o: &mut Obj<'a>, k: &str) -> Option<Value<'a>> {
+    o.iter().position(|(x, _)| x == k).map(|i| o.remove(i).1)
+}
+
+/// The hook's `h()`: zlib.crc32 of the parts' JSON, as 8 hex digits.
+fn h(parts: Vec<Value>) -> String {
+    let mut c = !0u32;
+    for b in dumps(&Value::Arr(parts)).bytes() {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg());
+        }
+    }
+    format!("{:08x}", !c)
+}
+
+fn str<'a>(s: &str) -> Value<'a> {
+    Value::Str(s.to_string().into())
+}
+
+fn null<'a>() -> Value<'a> {
+    Value::Lit("null".into())
+}
+
+/// This user may write p (its owner, with `bits` of its mode), or is root.
+fn mine(p: &Path, bits: u32) -> Known<bool> {
+    let me = fs::metadata("/proc/self").map_err(|_| "the user id")?.uid();
+    Ok(fs::metadata(p).is_ok_and(|m| me == 0 || m.uid() == me && m.mode() & bits == bits))
 }
 
 /// `dict[k] = v`, or `dict.setdefault(k, v)` when `keep`: a new key goes last.

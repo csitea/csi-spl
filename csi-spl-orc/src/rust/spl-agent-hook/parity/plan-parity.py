@@ -15,7 +15,7 @@ def tree(top, dirs):
     return {str(p): (text(p), p.stat().st_mtime_ns) for p in names}
 
 
-def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, **env):
+def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
     """want: the plan's last line. The files it names must end as the hook leaves them."""
     with tempfile.TemporaryDirectory() as top:
         env = {**BASE, "SPOOL_ROOT": top, "SPOOL_HARNESS": kind, **env}
@@ -27,6 +27,8 @@ def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, **env):
             open(f"{top}/{name}", "w").write(text)
             os.utime(f"{top}/{name}", (NOW, NOW))  # a fresh kick: no detached start
         os.chmod(top + "/c-900", mode)
+        for name in ro:
+            os.chmod(f"{top}/{name}", 0o444)
         before = tree(top, dirs)
         opt = {"input": pay.encode(), "env": env, "stdout": -1}
         plan = subprocess.run([BIN, "plan", event], **opt)
@@ -38,11 +40,12 @@ def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, **env):
     lines = [json.loads(x) for x in plan.stdout.splitlines()] or [["empty"]]
     for how, path, text in (x for x in lines if len(x) == 3):
         end[path] = (end.get(path, "") if how == "a" else "") + text
-    beat = [f"{top}/c-900/{n}" for n in FILES] if len(lines) > 1 else []
-    beat = after if lines == [["nothing"]] else beat
+    beat = [*(f"{top}/c-900/{n}" for n in FILES), *(x[1] for x in lines if len(x) == 3)]
+    beat = after if lines == [["nothing"]] else beat if len(lines[0]) == 3 else []
     got = {p: t for p, (t, _) in after.items()}
     diff = [(end.get(p), got.get(p)) for p in beat if end.get(p) != got.get(p)]
-    ok = lines[-1][-1] == want and plan.returncode == hook.returncode == 0
+    last = "written" if len(lines[-1]) == 3 else lines[-1][-1]
+    ok = last == want and plan.returncode == hook.returncode == 0
     why = (event, kind, pay[:60], want, lines, wrote, diff)
     return ok and not wrote and not diff, why
 
@@ -53,11 +56,13 @@ def case(*a, **k):
 
 FILES = ("heartbeat.json", "heartbeat.log", "hook.err")
 REST, ODD = "all but the heartbeat", "a broken or deep JSON"
+NOTEXT = "a list or an object where the hook prints text"
 FULL = '{"session_id": "s\\u00e9\\ud83d", "tool_name": "B\\"ash", "cwd": "/"}'
 OLD = '{"calls": [{"sig": "a"}], "v": 1, "x": 1.50, "session": "old", "state": "idle"}'
 HELD = [("peer/c-900/held", "m1 x\n\n \x1f m2\n"), ("c-900/heartbeat.log", "a\n" * 99)]
-LOG = "a full heartbeat.log, or a heartbeat file this user may not write"
-for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
+LOG = "a heartbeat file this user may not write"
+EVENTS = "SessionStart UserPromptSubmit PreToolUse PostToolUse Stop StopFailure"
+for event in EVENTS.split():
     for kind in ("claude", "vibe", "grok", "qwen", "agy", ""):
         stop = event == "Stop" and kind in ("claude", "vibe")
         want = "this harness's event" if stop or kind == "agy" else REST
@@ -69,14 +74,13 @@ for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
     for pay in ("{", "nope", '{"a":' * 2000, '{"a":' + "[" * 994 + "]" * 994 + "}"):
         case(event, ODD, pay)
     case(event, REST, '{"session_id":' + "[" * 298 + "]" * 298 + "}")
-    case(event, LOG, files=[("c-900/heartbeat.log", "a\n" * 4000)])
+    case(event, REST, files=[("c-900/heartbeat.log", "a\n" * 4000)])
     case(event, LOG if os.getuid() else REST, mode=0o555)
     case(event, "nothing", SPOOL_AGENT_ID="")
-    case(event, "no agent dir", SPOOL_ROOT="TOP/none")
+    case(event, "written", SPOOL_ROOT="TOP/none")
     for t in ("0", "951782399", "951782400", "1709251199", "4102444800"):
         case(event, REST, HOOK_NOW=t)
-for event in ("PostToolUse", "StopFailure", "Nope"):
-    case(event, "this event")
+case("Nope", "this event")
 case("UserPromptSubmit", "the transcript", '{"transcript_path": "/x"}', "claude")
 # 2b, heartbeat.json: what the old file keeps, the session, the tool name, held
 for hb in (
@@ -108,12 +112,48 @@ for sid in (
 for tool in ("7", "true", "false", "1.5", "-0.0", "1e16", '""', '"\u2028"', "Infinity"):
     case("PreToolUse", REST, '{"tool_name": %s}' % tool)
 for tool in ("[1]", '{"a": 1}'):
-    case("PreToolUse", "a tool name that is not text", '{"tool_name": %s}' % tool)
+    case("PreToolUse", NOTEXT, '{"tool_name": %s}' % tool)
 for held in ("a\rb\r\nc d\n\x1c\x1de\n\x85\xa0f\n\u2028g", " \n\t\n"):
     case("Stop", REST, files=[("peer/c-900/held", held)])
 case("Stop", REST, SPOOL_BOX_ID="", SPOOL_HARNESS=" grok\x1f")
 case("Stop", REST, HOOK_PID="00012")
 case("Stop", "a file it cannot read", files=[("c-900/heartbeat.json/x", "")])
+# 2c: PostToolUse's calls, StopFailure's api_error, a missing dir's hook.err, the log cut
+CALLS = ["[]", "[%s]" % ", ".join(['{"sig": "s"}'] * 9), '[1, {"r": 1}, null]', "{}"]
+for calls in [*CALLS, '"ab"', "0", "null", "1", "true", "2.5"]:
+    want = "calls that are not a list" if calls in ("1", "true", "2.5") else REST
+    hb = [("c-900/heartbeat.json", '{"v": 1, "calls": %s}' % calls)]
+    case("PostToolUse", want, files=hb)
+for pay in (
+    '{"tool_name": "Bash", "tool_input": {"command": "ls", "n": [1, 2.50, null]}}',
+    '{"tool_name": "Read", "tool_input": null, "tool_response": {"a": "\\u00e9\\ud83d"}}',
+    '{"tool_response": null, "tool_output": "x"}',
+    '{"tool_output": [true, false]}',
+    '{"tool_name": 1e16, "tool_input": "\\u2028", "tool_response": -0.0}',
+):
+    case("PostToolUse", REST, pay)
+case("PostToolUse", NOTEXT, '{"tool_name": [1]}')
+for pay in (
+    '{"last_assistant_message": "%s"}' % ("\\u00e9" * 130),
+    '{"last_assistant_message": "", "error": "rate_limit"}',
+    '{"last_assistant_message": 5, "error": 0}',
+    '{"error": "%s\\ud83d\\ude00"}' % ("x" * 108),
+    *('{"error": %s}' % e for e in ("true", "1.5")),
+):
+    case("StopFailure", REST, pay)
+case("StopFailure", NOTEXT, '{"error": {"type": "overloaded"}}')
+NOFB = "a hook.err this user may not write"
+for want, fb in (("nothing", ""), ("written", "TOP/err"), (NOFB, "TOP/no/err")):
+    case("Stop", want, SPOOL_ROOT="TOP/none", HOOK_ERR_FALLBACK=fb)
+case("Stop", "written", SPOOL_ROOT="TOP/c-900/lifetime/handoff.kick")
+L40 = lambda n: "".join("%039d\n" % i for i in range(n))
+CRLF = L40(200).replace("\n", "\r\n", 50).replace("\n", "\u2028", 20)
+LOGS = (L40(199), L40(200), L40(201), L40(250)[:-1], "x" * 9000, CRLF)
+for log in (*LOGS, L40(100).replace("\n", "\x0b\x0c\x1c\x1d\x1e\x85\u2029\r")):
+    case("PostToolUse", REST, files=[("c-900/heartbeat.log", log)])
+for name in FILES[:2]:
+    ro = [(f"c-900/{name}", "{}")]
+    case("StopFailure", LOG if os.getuid() else REST, files=ro, ro=[ro[0][0]])
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
     done = list(pool.map(lambda j: run(*j[0], **j[1]), jobs))
 bad = [why for ok, why in done if not ok]

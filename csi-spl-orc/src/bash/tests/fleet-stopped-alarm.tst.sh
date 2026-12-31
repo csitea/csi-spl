@@ -38,11 +38,18 @@
 #      "nothing landed", the first sight of the head counts.
 #  14. Limits missing from the cnf: a FATAL, nothing posted.
 #  15. The manifest row runs the cron script every 5 min; the real cnf channel.
+#  16. The cost, counted in processes (SPL-10288): 10 replay ticks start one yq
+#      each, and a run sources only the files it needs; no needed one is missing.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# Only the run files the alarm reaches: all of them cost 1 s per run (SPL-10288).
+# A function none of them has is written to $T/missing, and case 16 reads it.
+export IN_ORC_RUN="spl-fleet-stopped-alarm spl-asks-open spl-asks-tick spl-spawn-queue spl-spawn-place spl-spawn-after spl-lane-map spl-lane-issue" MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(spl|spool|do)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+export -f command_not_found_handle
 FIX="$TEST_DIR/fixtures/fleet-stopped-20261106/box-stats.tsv"
 HOLD_TEXT='waiting: claude weekly >= 90% on box-a, box-b'
 epoch() { date -u -d "$1" +%s; }
@@ -108,16 +115,19 @@ tick() {
   SNIPPET='do_spl_fleet_stopped_alarm' in_orc "${COMMON[@]}" FLEET_STOPPED_NOW="$at" "$@" 2>&1
 }
 # replay [VAR=VALUE ...]: every 5 min of 11-06 09:00..16:15Z in ONE shell, and
-# the clock of each post in $T/fires. REPLAY_RM_STATE=1 removes the state each tick.
+# the clock of each post in $T/fires. REPLAY_RM_STATE=1 removes the state each tick,
+# REPLAY_TICKS=N stops after N. The queue rows do not age here (the alarm only
+# counts them; the single ticks below keep the ageing on).
 replay() {
   : >"$T/fires"
   SNIPPET='
     for ((t = '"$(epoch 2026-11-06T09:00:00Z)"'; t <= '"$(epoch 2026-11-06T16:15:00Z)"'; t += 300)); do
-      echo "$t" >"$T_DIR/now"; before=$(grep -c . "$T_DIR/posts")
+      (( ${REPLAY_TICKS:-1000} > (t - '"$(epoch 2026-11-06T09:00:00Z)"') / 300 )) || break
+      echo "$t" >"$T_DIR/now"; mapfile -t before <"$T_DIR/posts"
       FLEET_STOPPED_NOW=$t do_spl_fleet_stopped_alarm >/dev/null 2>&1
-      [[ $(grep -c . "$T_DIR/posts") == "$before" ]] || date -u -d "@$t" +%H:%M >>"$T_DIR/fires"
+      mapfile -t after <"$T_DIR/posts"; [[ ${#after[@]} == "${#before[@]}" ]] || date -u -d "@$t" +%H:%M >>"$T_DIR/fires"
       [[ "${REPLAY_RM_STATE:-0}" == 1 ]] && rm -f "$T_DIR/st"
-    done' in_orc "${COMMON[@]}" "$@" 2>&1
+    done' in_orc "${COMMON[@]}" SPAWN_QUEUE_AGE_STEP_H=0 "$@" 2>&1
 }
 
 # 1. the replay, on the cnf's own limits
@@ -294,6 +304,23 @@ out="$(tick 2026-11-06T12:05:00Z OPS_ALARM_CNF="$T/empty.yaml")"; rc=$?
 grep -qE '^fleet-stopped-alarm +\| 4-59/5 \* \* \* \* +\| src/bash/scripts/fleet-stopped-alarm-cron.sh +\| fleet-stopped-alarm/cron.log +\| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/fleet-stopped-alarm-cron.sh" ] && pass "15. the manifest row runs the cron script every 5 min" || fail "15. manifest"
 [ "$(yq -r '.env.ops_alarms.channel' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" = alerts ] && pass "15. the real cnf posts in #alerts" || fail "15. channel"
+
+# 16. the cost: processes, never seconds
+[ ! -s "$MISSING" ] && pass "16. no run file is missing from IN_ORC_RUN" || fail "16. add the run file of: $(sort -u "$MISSING" | xargs)"
+mkdir -p "$T/shim"
+for c in yq dirname; do
+  printf '#!/bin/sh\necho %s >>%q\nexec %q "$@"\n' "$c" "$T/starts" "$(command -v "$c")" >"$T/shim/$c"; chmod +x "$T/shim/$c"
+done
+# cost [VAR=VALUE ...]: 10 replay ticks; YQ and DIRNAME = how many each started.
+cost() {
+  reset_case; : >"$T/starts"; replay REPLAY_TICKS=10 PATH="$T/shim:$PATH" "$@"
+  YQ=$(grep -cx yq "$T/starts") DIRNAME=$(grep -cx dirname "$T/starts")
+}
+cost
+[ "$YQ" = 10 ] && pass "16. 10 ticks: one yq each" || fail "16. 10 ticks started $YQ yq, not 10"
+[ "$DIRNAME" -le 35 ] && pass "16. 10 ticks and the sourcing: $DIRNAME dirname (<= 35)" || fail "16. $DIRNAME dirname, over 35: are all run files sourced again?"
+cost IN_ORC_RUN= SPAWN_QUEUE_AGE_STEP_H=
+[ "$YQ" -gt 10 ] && [ "$DIRNAME" -gt 35 ] && pass "16. CONTROL: ageing on, all run files -> $YQ yq, $DIRNAME dirname" || fail "16. CONTROL ($YQ yq, $DIRNAME dirname)"
 
 [ "$fails" -eq 0 ] && { echo "OK fleet-stopped-alarm"; exit 0; }
 echo "FAILED: $fails"; exit 1

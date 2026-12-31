@@ -228,7 +228,7 @@ fleet-lease-slow-tick.tst.sh 87
 fleet-lease.tst.sh 117
 fleet-lease-vendor-failover.tst.sh 167
 fleet-relay-desk-moved.tst.sh 1
-fleet-stopped-alarm.tst.sh 137
+fleet-stopped-alarm.tst.sh 86
 fleet-ws-host.tst.sh 18
 force-push-guard-hook-impl.tst.sh 5
 force-push-guard.tst.sh 6

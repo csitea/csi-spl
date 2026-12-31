@@ -84,13 +84,17 @@ spl_fsa_verdict() {  # N
   spl_fsa_fire "$why"
 }
 
-# The four limits, env over cnf; no literal default in code.
+# The four limits, env over cnf; no literal default in code. One yq for all four:
+# the cnf is large, and a yq per limit was a third of a whole tick (SPL-10288).
 spl_fsa_limits() {
-  local cnf="${OPS_ALARM_CNF:-$PROJ_PATH/../csi-spl-cnf/csi-spl/all.env.yaml}" v
-  FSA_PCT="${FLEET_STOPPED_LOAD_PCT:-$(yq -r '.env.ops_alarms.fleet_stopped.load_max_pct // ""' "$cnf" 2>/dev/null)}"
-  FSA_QUIET="${FLEET_STOPPED_QUIET_MIN:-$(yq -r '.env.ops_alarms.fleet_stopped.quiet_min // ""' "$cnf" 2>/dev/null)}"
-  FSA_QUIET_MAX="${FLEET_STOPPED_QUIET_MAX_MIN:-$(yq -r '.env.ops_alarms.fleet_stopped.quiet_max_min // ""' "$cnf" 2>/dev/null)}"
-  FSA_READ_MAX="${FLEET_STOPPED_READ_FAIL_MIN:-$(yq -r '.env.ops_alarms.fleet_stopped.read_fail_max_min // ""' "$cnf" 2>/dev/null)}"
+  local cnf="${OPS_ALARM_CNF:-$PROJ_PATH/../csi-spl-cnf/csi-spl/all.env.yaml}" v c=()
+  [[ -n "${FLEET_STOPPED_LOAD_PCT:-}" && -n "${FLEET_STOPPED_QUIET_MIN:-}" && -n "${FLEET_STOPPED_QUIET_MAX_MIN:-}" && -n "${FLEET_STOPPED_READ_FAIL_MIN:-}" ]] ||
+    mapfile -t c < <(yq -r '.env.ops_alarms.fleet_stopped | ((.load_max_pct // ""), (.quiet_min // ""), (.quiet_max_min // ""), (.read_fail_max_min // ""))' "$cnf" 2>/dev/null)
+  (( ${#c[@]} == 4 )) || c=("" "" "" "")  # a value over two lines would shift the ones after it
+  FSA_PCT="${FLEET_STOPPED_LOAD_PCT:-${c[0]}}"
+  FSA_QUIET="${FLEET_STOPPED_QUIET_MIN:-${c[1]}}"
+  FSA_QUIET_MAX="${FLEET_STOPPED_QUIET_MAX_MIN:-${c[2]}}"
+  FSA_READ_MAX="${FLEET_STOPPED_READ_FAIL_MIN:-${c[3]}}"
   for v in "$FSA_PCT" "$FSA_QUIET" "$FSA_QUIET_MAX" "$FSA_READ_MAX"; do
     [[ "$v" =~ ^[1-9][0-9]*$ ]] || { do_log "FATAL env.ops_alarms.fleet_stopped.load_max_pct, quiet_min, quiet_max_min and read_fail_max_min must be set in $cnf, got: '$FSA_PCT' '$FSA_QUIET' '$FSA_QUIET_MAX' '$FSA_READ_MAX'"; return 1; }
   done

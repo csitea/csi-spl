@@ -239,6 +239,7 @@ spl_lane_preempt_pause() {  # ASK ID ROW
   [[ ! -e "$life/paused.json" ]] || { PREEMPT_WHY="already paused ($life/paused.json)"; return 1; }
   local -A w=([id]="$id" [root]="$SPOOL_ROOT")
   spl_lane_wip_checks w && spl_lane_wip_branch w || { PREEMPT_WHY="no worktree or lane branch to save"; return 1; }
+  if g="$(spl_lane_wip_no_push_refused "${w[wt]}")"; then PREEMPT_WHY="its work cannot go to a wip ref: $g"; return 1; fi
   spl_lane_preempt_send "$id" "$task" "**PAUSED for priority-1 ask ${ask:0:8}${topic:+ (topic ${topic:0:8})}:** finish your current command, do not start new edits; pausing in ${grace}s (spec 150 3.4.1). Your work goes to refs/heads/wip/${w[branch]}, your worktree and branch stay, and you resume at the front of your priority."
   end=$(( $(date +%s) + grace ))
   while :; do

@@ -62,6 +62,7 @@ pass() { echo "PASS: $1"; passes=$((passes + 1)); }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
+export WIP_NO_PUSH_FILE=/dev/null # SPL-7844: an empty no-push repo list
 trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/spool/dispatch" "$T/briefs" "$T/asks"
 export SPOOL_TEST=1

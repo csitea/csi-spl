@@ -418,8 +418,11 @@ spl_ars_task_cap() {
   spl_ars_hold "$id" "$now" "task cap ${cap% *} reached (${cap##* })"
 }
 
+# spl_ars_wip_sha: the remote wip ref's sha (12 chars), read with ls-remote;
+# nothing for a repo that must stay local (SPL-7844: no contact with its remote).
 spl_ars_wip_sha() {
   local b
+  if spl_lane_wip_no_push_refused "$ARS_WT" "${WIP_REMOTE:-origin}" >/dev/null; then return 0; fi
   b="$(git -c safe.directory='*' -C "$ARS_WT" symbolic-ref -q --short HEAD 2>/dev/null)" || return 0
   git -c safe.directory='*' -C "$ARS_WT" ls-remote "${WIP_REMOTE:-origin}" "refs/heads/wip/$b" 2>/dev/null | awk '{print substr($1, 1, 12); exit}' || true
 }

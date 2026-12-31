@@ -340,12 +340,13 @@ spl_paused_seat_free() {
 }
 
 # spl_paused_seat_wip ROOT ID -> the wip ref after a snapshot of ID's work
-# (do_spl_lane_wip_push), rc 1 when the snapshot failed.
+# (do_spl_lane_wip_push), rc 1 when the snapshot failed or was skipped for a
+# no-push repo (SPL-7844: rc 0, but no ref holds the work).
 spl_paused_seat_wip() {
-  local wt br
+  local wt br out
   wt="$(spl_archived_seat_worktree "$1" "$2")"
   [[ -n "$wt" ]] || { printf -- '-'; return 0; }
-  spl_paused_run ID="$2" DRY_RUN=0 -- do_spl_lane_wip_push >/dev/null || return 1
+  out="$(spl_paused_run ID="$2" DRY_RUN=0 -- do_spl_lane_wip_push)" && [[ "$out" != *"nothing pushed (SPL-7844)"* ]] || return 1
   br="$(git -c safe.directory='*' -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
   printf 'refs/heads/wip/%s' "${br:-$2}"
 }

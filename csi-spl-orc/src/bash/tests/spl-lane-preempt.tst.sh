@@ -105,7 +105,7 @@ run() {
   env "$@" SPOOL_ROOT="$T/spool" ASKS_BOX=boxa PREEMPT_LANES_FILE="$T/lanes.json" PREEMPT_ASK="${ASK:-1a2b3c4d}" \
     PREEMPT_FUNC="$PREEMPT_FUNC" ROT="$PROJ_ROOT/src/bash/run/spl-rotate-lib.func.sh" T="$T" \
     WIPF="$PROJ_ROOT/src/bash/run/spl-lane-wip-push.func.sh" PREEMPT_CLOSE="$T/close.sh" PREEMPT_REMOTE="$T/remote.sh" SPAWN_PREEMPT_GRACE_SEC="${GRACE:-0}" PREEMPT_POLL_SEC=0 \
-    WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com PREEMPT_RUN="$T/run.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/repo" \
+    WIP_NO_PUSH_FILE=/dev/null WIP_GIT_NAME=t WIP_GIT_EMAIL=t@example.com PREEMPT_RUN="$T/run.sh" SPAWN_PLACE_BRIEF_DIR="$T/briefs" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/repo" \
     SPOOL_ASKS_DIR="$T/asks" SPAWN_AFTER_LANES_CMD=false SPAWN_PLACE_PAUSED_CMD="$T/paused.sh" bash -c '
     do_log() { printf "%s\n" "$*"; }
     source "$ROT"

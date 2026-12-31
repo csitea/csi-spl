@@ -19,7 +19,13 @@
 # @description patch are what the last push of this id carried (lifetime/wip.last),
 # @description so the watchdog can call it at 30 min, 1 h and 1 h 50 without churn.
 # @description The pre-push hook skips a push whose refs are all refs/heads/wip/*.
-# @description Exit 0 pushed or unchanged, 1 refused or failed.
+# @description A worktree whose repo is on the no-push list (SPL-7844: cnf
+# @description env.box.wip_push.no_push_repos plus the box-local file
+# @description no_push_repos_file; globs matched against the repo dir name and
+# @description the remote URL) is never pushed: SKIP, one log line, rc 0, no
+# @description remote contact. An unreadable list refuses every push, a missing
+# @description box-local file every repo but this one (fail closed, rc 1).
+# @description Exit 0 pushed, unchanged or a no-push repo, 1 refused or failed.
 # @param ID (required) - the lane id, e.g. c-050
 # @param WIP_WORKTREE (optional) - the lane's worktree; default its registry rundir
 # @param WIP_REF (optional) - default refs/heads/wip/<lane branch>; anything outside refs/heads/wip/ is refused
@@ -27,6 +33,8 @@
 # @param WIP_GIT_NAME, WIP_GIT_EMAIL (optional) - default the repo's user.name / user.email, else the last commit's author
 # @param WIP_UNTRACKED_MAX_BYTES (optional) - a new untracked file larger than this stays out, logged; default 1048576 (1 MB)
 # @param WIP_UNTRACKED_TREE_MAX_BYTES (optional) - a new untracked dir whose files sum over this stays out, logged once; default 5242880 (5 MB)
+# @param WIP_NO_PUSH_CNF (optional, tests) - the cnf yaml holding env.box.wip_push; default csi-spl-cnf/csi-spl/all.env.yaml of this tree
+# @param WIP_NO_PUSH_FILE (optional) - replaces the box-local no-push list file of the cnf (no_push_repos_file)
 # @param DRY_RUN (optional) - 1 prints the plan and writes nothing; default 0 (the watchdog's job)
 # @example ID=c-050 ./run -a do_spl_lane_wip_push
 # @example ID=c-050 DRY_RUN=1 ./run -a do_spl_lane_wip_push
@@ -34,7 +42,15 @@
 
 do_spl_lane_wip_push() {
   local -A w=([id]="${ID:-}" [root]="${SPOOL_ROOT:-/var/spool-hub}" [remote]="${WIP_REMOTE:-origin}")
-  spl_lane_wip_checks w && spl_lane_wip_branch w || return 1
+  spl_lane_wip_checks w || return 1
+  local np=0
+  spl_lane_wip_no_push_match "${w[wt]}" "${w[remote]}" || np=$?
+  case "$np" in
+    0) do_log "SKIP WIP ${w[id]}: $SPL_LANE_WIP_NO_PUSH_WHY: nothing pushed (SPL-7844)"; return 0 ;;
+    1) ;;
+    *) do_log "FATAL WIP ${w[id]}: $SPL_LANE_WIP_NO_PUSH_WHY: nothing pushed (SPL-7844)"; return 1 ;;
+  esac
+  spl_lane_wip_branch w || return 1
   w[ref]="${WIP_REF:-refs/heads/wip/${w[branch]}}"
   spl_lane_wip_ref_ok "${w[ref]}" || { do_log "FATAL WIP ${w[id]}: refused ref '${w[ref]}': only refs/heads/wip/<branch> is ever pushed"; return 1; }
   w[life]="${w[root]}/${w[id]}/lifetime"
@@ -48,6 +64,63 @@ do_spl_lane_wip_push() {
     return 0
   fi
   spl_lane_wip_send w
+}
+
+# spl_lane_wip_no_push_match WT [REMOTE]: rc 0 when WT's repo must never be
+# pushed from this box (SPL-7844: a restart tried to push a customer repo's
+# lane, 2026-12-13), rc 1 when it may, rc 2 when that cannot be told (the
+# caller refuses: fail closed). Sets SPL_LANE_WIP_NO_PUSH_WHY for 0 and 2.
+# Each glob is matched against the repo dir name (WT's main checkout) and the
+# fetch URL of REMOTE. Local git reads only: no contact, no config write.
+# With no box-local list, only the repo this code sits in may be pushed.
+spl_lane_wip_no_push_match() {
+  local wt="$1" remote="${2:-origin}" common name url pat out missing=0 g=(git -c safe.directory='*')
+  SPL_LANE_WIP_NO_PUSH_WHY="cannot read the no-push repo list"
+  out="$(spl_lane_wip_no_push_patterns)" || { (( $? == 3 )) && missing=1 || return 2; }
+  common="$("${g[@]}" -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 2
+  name="${common%/.git}"; name="${name##*/}"; name="${name%.git}"
+  url="$("${g[@]}" -C "$wt" remote get-url "$remote" 2>/dev/null)" || url="$remote"
+  while IFS= read -r pat; do
+    [[ -n "$pat" ]] || continue
+    # shellcheck disable=SC2053 # globs on purpose
+    if [[ "$name" == $pat || "$url" == $pat ]]; then SPL_LANE_WIP_NO_PUSH_WHY="repo '$name' matches a no-push pattern"; return 0; fi
+  done <<<"$out"
+  (( missing )) || return 1
+  [[ "$common" != "$("${g[@]}" -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]] || return 1
+  SPL_LANE_WIP_NO_PUSH_WHY="this box has no no-push repo list (cnf env.box.wip_push.no_push_repos_file; an empty file allows every repo)"
+  return 2
+}
+
+# spl_lane_wip_no_push_refused WT [REMOTE]: for the callers that need a
+# remote copy: rc 0 and the reason when WT must stay local.
+spl_lane_wip_no_push_refused() {
+  local rc=0
+  spl_lane_wip_no_push_match "$@" >/dev/null 2>&1 || rc=$?
+  (( rc != 1 )) && printf '%s (SPL-7844)' "$SPL_LANE_WIP_NO_PUSH_WHY"
+}
+
+# spl_lane_wip_no_push_patterns: print the no-push globs, one per line: cnf
+# env.box.wip_push.no_push_repos, then the box-local file (no_push_repos_file,
+# a ${SPL_VAR_APP_DIR} token; WIP_NO_PUSH_FILE wins; '#' comments and blank
+# lines skipped). rc 3: no such file. An unreadable cnf or file, a missing yq,
+# a no_push_repos that is no list or an unexpanded token: FATAL, rc 1.
+spl_lane_wip_no_push_patterns() {
+  local here cnf file
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  cnf="${WIP_NO_PUSH_CNF:-$here/../../../../csi-spl-cnf/csi-spl/all.env.yaml}"
+  [[ "$(yq -r '.env.box.wip_push.no_push_repos | tag' "$cnf" 2>/dev/null)" == '!!seq' ]] ||
+    { do_log "FATAL WIP no-push list: cannot read env.box.wip_push.no_push_repos in $cnf" >&2; return 1; }
+  yq -r '.env.box.wip_push.no_push_repos[]' "$cnf" || return 1
+  file="${WIP_NO_PUSH_FILE:-}"
+  if [[ -z "$file" ]]; then
+    file="$(yq -r '.env.box.wip_push.no_push_repos_file // ""' "$cnf")" || return 1
+    declare -F spl_cnf_path_expand >/dev/null || source "$here/../../../lib/bash/funcs/spl-run-paths.func.sh"
+    file="$(printf '%s\n' "$file" | spl_cnf_path_expand)"
+  fi
+  [[ "$file" != *'${'* ]] || { do_log "FATAL WIP no-push list: cannot expand $file" >&2; return 1; }
+  [[ -n "$file" && -e "$file" ]] || return 3
+  [[ -r "$file" ]] || { do_log "FATAL WIP no-push list: cannot read $file" >&2; return 1; }
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$file"
 }
 
 # spl_lane_wip_checks STATE: refuse a bad id, the live spool root under

@@ -3,9 +3,11 @@
 # Verify csi-spl-doc/doc/md/guides/disk-upkeep-of-a-box.md against the tree:
 #   1. Every `./run -a <action>` on the page is defined in exactly one module
 #      (csi-spl-orc or csi-spl-utl; never missing, never in two modules).
-#   2. Every cron tag on the page has exactly one installer in orc/utl whose
-#      code mentions that tag (on a tree before repair 2, box-disk-sweep and
-#      disk-headroom fail with 2 installers).
+#   2. Every cron tag on the page has exactly one installer: of all
+#      run/*.func.sh of both modules, one file writes the tag on a line that is
+#      no comment, and it defines the action the page's row names. A
+#      `box-cron:<name>` tag is written from box-crons.manifest: <name> must be
+#      one row there, and the installer is the file that writes `box-cron:$...`.
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -36,18 +38,31 @@ for a in "${actions[@]}"; do
   fi
 done
 
-mapfile -t tags < <(sed -n 's/^| `\([a-z0-9-]*\)` | `do_.*/\1/p' "$GUIDE" | sort -u)
-(( ${#tags[@]} > 0 )) || { echo "FAIL: no cron tags found in $GUIDE"; exit 1; }
+MANIFEST="$REPO_ROOT/csi-spl-orc/cnf/box-crons/box-crons.manifest"
+mapfile -t rows < <(sed -n 's/^| `\([a-z0-9:-]*\)` | `\(do_[a-z0-9_]*\)` .*/\1 \2/p' "$GUIDE" | sort -u)
+(( ${#rows[@]} > 0 )) || { echo "FAIL: no cron tags found in $GUIDE"; exit 1; }
 
-for t in "${tags[@]}"; do
-  mapfile -t hits < <(grep -El "(csi-spl:|\\\$app:|\\\$SPL_ORG_APP:)$t([^a-z0-9-]|$)" \
-    "$REPO_ROOT/csi-spl-orc/src/bash/run/"*install*.func.sh \
-    "$REPO_ROOT/csi-spl-orc/src/bash/run/"*cron*.func.sh \
-    "$REPO_ROOT/csi-spl-utl/src/bash/run/"*install*.func.sh 2>/dev/null | sort -u)
-  if (( ${#hits[@]} == 1 )); then
-    pass "cron tag $t has 1 installer ($(basename "${hits[0]}"))"
-  else
+# a row the pattern above cannot read would go unchecked
+n=$(sed -n '/^## 1/,/^## 2/p' "$GUIDE" | grep -c '^| `')
+(( n == ${#rows[@]} )) || fail "section 1 of the page has $n rows, ${#rows[@]} of them readable"
+
+for row in "${rows[@]}"; do
+  read -r t installer <<<"$row"
+  rx=":$t([^a-z0-9-]|\$)"
+  if [[ "$t" == box-cron:* ]]; then
+    n=$(grep -Ec "^${t#box-cron:} *\|" "$MANIFEST")
+    [[ "$n" == 1 ]] || { fail "cron tag $t expected 1 row in box-crons.manifest, got $n"; continue; }
+    rx=":box-cron:(\\\$|${t#box-cron:}([^a-z0-9-]|\$))"
+  fi
+  # the line number grep -n puts first is what ^[^:]*:[0-9]+: skips
+  mapfile -t hits < <(grep -nE "$rx" "$REPO_ROOT"/csi-spl-{orc,utl}/src/bash/run/*.func.sh |
+    grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | cut -d: -f1 | sort -u)
+  if (( ${#hits[@]} != 1 )); then
     fail "cron tag $t expected 1 installer, got ${#hits[@]} (${hits[*]:-none})"
+  elif ! grep -Eq "^${installer}\(\)" "${hits[0]}"; then
+    fail "cron tag $t is written by $(basename "${hits[0]}"), which does not define $installer"
+  else
+    pass "cron tag $t has 1 installer, $installer ($(basename "${hits[0]}"))"
   fi
 done
 

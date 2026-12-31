@@ -51,12 +51,12 @@ def case(*a, **k):
     jobs.append((a, k))
 
 
-FILES = ("heartbeat.log", "hook.err")
-REST, ODD = "all but heartbeat.log", "a broken or deep JSON"
+FILES = ("heartbeat.json", "heartbeat.log", "hook.err")
+REST, ODD = "all but the heartbeat", "a broken or deep JSON"
 FULL = '{"session_id": "s\\u00e9\\ud83d", "tool_name": "B\\"ash", "cwd": "/"}'
 OLD = '{"calls": [{"sig": "a"}], "v": 1, "x": 1.50, "session": "old", "state": "idle"}'
 HELD = [("peer/c-900/held", "m1 x\n\n \x1f m2\n"), ("c-900/heartbeat.log", "a\n" * 99)]
-LOG = "a full heartbeat.log, or one this user may not write"
+LOG = "a full heartbeat.log, or a heartbeat file this user may not write"
 for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
     for kind in ("claude", "vibe", "grok", "qwen", "agy", ""):
         stop = event == "Stop" and kind in ("claude", "vibe")
@@ -78,7 +78,42 @@ for event in "SessionStart UserPromptSubmit PreToolUse Stop".split():
 for event in ("PostToolUse", "StopFailure", "Nope"):
     case(event, "this event")
 case("UserPromptSubmit", "the transcript", '{"transcript_path": "/x"}', "claude")
-case("PreToolUse", REST, '{"tool_name": 7}')
+# 2b, heartbeat.json: what the old file keeps, the session, the tool name, held
+for hb in (
+    '{"v": 1.0, "v": 1, "state": "x"}',
+    '{"v": "1"}',
+    '{"v": 1, "a": "x\ry\r\nz"}',
+    "[1]",
+):
+    case("UserPromptSubmit", REST, files=[("c-900/heartbeat.json", hb)])
+for sid in (
+    '""',
+    "0",
+    "0.0",
+    "-0.0",
+    "false",
+    "null",
+    "[]",
+    "{}",
+    "[0]",
+    '{"a": 1e400}',
+    "NaN",
+):
+    case(
+        "SessionStart",
+        REST,
+        '{"session_id": %s}' % sid,
+        files=[("c-900/heartbeat.json", OLD)],
+    )
+for tool in ("7", "true", "false", "1.5", "-0.0", "1e16", '""', '"\u2028"', "Infinity"):
+    case("PreToolUse", REST, '{"tool_name": %s}' % tool)
+for tool in ("[1]", '{"a": 1}'):
+    case("PreToolUse", "a tool name that is not text", '{"tool_name": %s}' % tool)
+for held in ("a\rb\r\nc d\n\x1c\x1de\n\x85\xa0f\n\u2028g", " \n\t\n"):
+    case("Stop", REST, files=[("peer/c-900/held", held)])
+case("Stop", REST, SPOOL_BOX_ID="", SPOOL_HARNESS=" grok\x1f")
+case("Stop", REST, HOOK_PID="00012")
+case("Stop", "a file it cannot read", files=[("c-900/heartbeat.json/x", "")])
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
     done = list(pool.map(lambda j: run(*j[0], **j[1]), jobs))
 bad = [why for ok, why in done if not ok]

@@ -16,9 +16,13 @@ pub enum Value<'a> {
     Obj(Vec<(Cow<'a, str>, Value<'a>)>),
 }
 
+/// Python's `str.isspace()`: Unicode white space plus \x1c..\x1f.
+pub fn space(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
 pub fn loads(text: &str) -> Option<Value<'_>> {
-    // str.strip(): Unicode white space plus \x1c..\x1f
-    let s = text.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c));
+    let s = text.trim_matches(space);
     let mut p = Parser { s, i: 0 };
     let v = p.value(0)?;
     (p.i == s.len()).then_some(v)

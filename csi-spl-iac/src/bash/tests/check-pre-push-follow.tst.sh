@@ -23,6 +23,17 @@
 #        between the passes, are both still REFUSED
 #    10. (R7 W3) a batch with 2 s left of a 600 s budget is cut at about 2 s;
 #        _pp_budget <fn> <left> takes the smaller of the two
+#    11. _spl_push_master_followed: the followed head only when it is HEAD and
+#        no conflict, else the sha and base it was given
+#    12. (tests R7 W1, W2) a conflict between two files: _pp_follow_after
+#        records the FAIL and stops (_ppw_halt), _ppw_end writes "conflict
+#        <sha>", the worker ends "REFUSED rebase onto <sha> conflicts"
+#    13. (tests R7 W2) the gate's code moved: _ppw_finish starts the gate over
+#        exactly once (pass 2 with PRE_PUSH_FOLLOW_RESTARTED=1). CONTROL: a doc
+#        moved: one pass, the followed head pushed
+#    14. (tests R7 W2) _pp_orc_follow: a test file master adds while the loop
+#        runs, which the new base maps the change to, runs once on the new
+#        head. CONTROL: master adds a doc: no extra file
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PRE_PUSH_FOLLOW PRE_PUSH_FOLLOW_MAX PRE_PUSH_FOLLOW_RESTARTED 2>/dev/null || true
@@ -131,8 +142,11 @@ PASS='. "$RUN_DIR/check-pre-push.func.sh"; do_log() { :; }
   _PP_REF=master _PP_TOP="$R" _PP_LOG=/dev/null _PPW_BASE=origin/master _PPW_STATE="" _PPW_DONE="" _PPW_RC=0
   _PP_FAILED=0 _PP_STOP="" _PP_PASS=/dev/null tkey="" parts="" base=origin/master SPL_PUSH_MASTER_STATE="$ST"
   if [[ "${PRE_PUSH_FOLLOW_RESTARTED:-0}" == 1 && -n "${HAND_MOVE:-}" ]]; then git -C "$R" commit -q --allow-empty -m hand; fi
-  _ppw_start "$R"; r=0; _ppw_step "$R" origin/master || r=$?; (( r == 4 )) && _ppw_put restart x
+  _PP_NAMES=() _PP_STAT=() _PP_SECS=(); _ppw_start "$R"; r=0; _ppw_step "$R" origin/master >/dev/null || r=$?
+  a=0; _pp_follow_after orc "$R" origin/master || a=$?
+  echo "pass=${PRE_PUSH_FOLLOW_RESTARTED:-0} step=$r after=$a failed=$_PP_FAILED stat=${_PP_STAT[*]:-} halt=$(_ppw_halt && echo y || echo n)" >>"$ROOT/passes"
   _pp_follow_again "$R" origin/master >/dev/null; _ppw_finish "$R" >/dev/null && exit "$_PPW_RC"
+  (( _PP_FAILED == 0 )) || exit 1
   [[ "${PRE_PUSH_FOLLOW_RESTARTED:-0}" == 1 ]] && exit "${PASS2_RC:-0}"; exit 0'
 printf '%s\n' "$PASS" >"$ROOT/pass.sh"
 worker() {  # [env...] -> "<rc> <first status line>"
@@ -143,7 +157,7 @@ worker() {  # [env...] -> "<rc> <first status line>"
       rc=0; _spl_push_master_pregate master "$(git rev-parse HEAD)" >/dev/null || rc=$?
       echo "$rc $(head -n1 "$ST/status" 2>/dev/null | cut -c1-35)"' )
 }
-gate9() { fresh; land csi-spl-iac/src/bash/run/check-pre-push.func.sh gate2; rm -f "$ST/status"; }
+gate9() { fresh; land csi-spl-iac/src/bash/run/check-pre-push.func.sh gate2; rm -f "$ST/status" "$ROOT/passes"; }
 gate9; got="$(worker)"; f="$(cat "$ST/followed" 2>/dev/null)"
 eq "9. start-over, pass 2 without a rebase, passed: pushed (rc 0, no status)" "0 " "$got"
 eq "9. ... followed holds <base> <head>, head = HEAD on origin/master" "$(git -C "$R" rev-parse origin/master) $(git -C "$R" rev-parse HEAD)" "$f"
@@ -163,6 +177,51 @@ read -r b1 b2 b3 b4 rc10 el10 <<<"$got"
 eq "10. _pp_budget: left 5, 600 (equal), 900 (larger), none -> 5 600 600 600" "5 600 600 600" "$b1 $b2 $b3 $b4"
 eq "10. a batch with 2 s left of 600 s is timed out (rc 124)" 124 "$rc10"
 eq "10. ... in under 8 s (the stub sleeps 20)" yes "$([ "${el10:-99}" -lt 8 ] && echo yes || echo no)"
+
+# 11. the worker's choice of what to push
+fol() {  # <followed line or ""> -> _spl_push_master_followed s0 b0
+  if [[ -n "$1" ]]; then printf '%s\n' "$1" >"$ST/followed"; else rm -f "$ST/followed"; fi
+  ( cd "$R" && ST="$ST" RUN_DIR="$RUN_DIR" bash -c '. "$RUN_DIR/../../../../csi-spl-orc/src/bash/run/spl-push-master.func.sh"
+      PUSH_STATE="$ST"; _spl_push_master_followed s0 b0' )
+}
+fresh; hh=$(git -C "$R" rev-parse HEAD)
+eq "11. followed <b> <HEAD> -> HEAD and b" "$hh bb" "$(fol "bb $hh")"
+eq "11. CONTROL: followed names another head -> the given two" "s0 b0" "$(fol "bb 0000000000000000000000000000000000000000")"
+eq "11. CONTROL: conflict -> the given two" "s0 b0" "$(fol "conflict $hh")"
+eq "11. CONTROL: no file -> the given two" "s0 b0" "$(fol "")"
+
+# 12. a conflict met between two files, through the worker
+fresh; land csi-spl-orc/src/bash/run/lib.sh other; rm -f "$ROOT/passes"; got="$(worker)"; f="$(cat "$ST/followed" 2>/dev/null)"
+eq "12. a conflict: the worker refuses it as a conflict" "1 REFUSED rebase onto $(git -C "$B" rev-parse --short=12 master) co" "$got"
+eq "12. ... _ppw_end wrote conflict <sha>" "conflict $(git -C "$B" rev-parse master)" "$f"
+eq "12. ... _pp_follow_after: rc 0 (stop), one FAIL, halt" "pass=0 step=3 after=0 failed=1 stat=FAIL halt=y" "$(cat "$ROOT/passes")"
+
+# 13. the one-time start-over
+gate9; worker >/dev/null
+eq "13. the gate's code moved: two passes, the second RESTARTED and not rebased" "pass=0 step=4 after=0 failed=0 stat= halt=y|pass=1 step=0 after=1 failed=0 stat= halt=n" "$(paste -sd'|' "$ROOT/passes")"
+fresh; land csi-spl-doc/b.md x; rm -f "$ROOT/passes"; got="$(worker)"
+eq "13. CONTROL: a doc moved: one pass, pushed" "pass=0 step=0 after=1 failed=0 stat= halt=n|0 " "$(paste -sd'|' "$ROOT/passes")|$got"
+
+# 14. a test file the new base adds to the plan
+orc14() {  # <master path to land after t2> -> "<runs of t6>"
+  fresh
+  printf '%s\n' '[ "${1:-}" = --print-jobs ] && { echo 1; exit 0; }' \
+    'for f in $ORC_TEST_ONLY; do echo "$f $(git rev-parse --short HEAD)" >>"$RUNS"; done' \
+    'if [ "$ORC_TEST_ONLY" = t2.tst.sh ]; then git -C "$M" pull -q --rebase origin master 2>/dev/null; mkdir -p "$(dirname "$M/$MOVE")"; echo x >"$M/$MOVE"' \
+    '  git -C "$M" add -A; git -C "$M" commit -qm move; git -C "$M" push -q origin master 2>/dev/null; fi' >"$R/$T/run-all-tests.sh"
+  printf '%s\n' 'for f in csi-spl-orc/src/bash/tests/t*.tst.sh; do printf "run\t%s\n" "${f##*/}"; done' >"$R/$T/changed-tests.sh"
+  git -C "$R" add -A; git -C "$R" commit -qm stubs
+  ( cd "$R" && MOVE="$1" R="$R" M="$M" RUNS="$RUNS" ST="$ST" RUN_DIR="$RUN_DIR" bash -c '
+      . "$RUN_DIR/check-pre-push.func.sh"; do_log() { :; }
+      _PP_REF=master _PP_TOP="$R" _PP_LOG=/dev/null _PPW_BASE=origin/master _PPW_STATE="$(mktemp)" SPL_PUSH_MASTER_STATE="$ST"
+      export PRE_PUSH_PART_TIMEOUT=600 M RUNS MOVE; envv=(env); plan=""
+      for i in 1 2 3 4 5; do plan+="run	t$i.tst.sh"$'"'"'\n'"'"'; done
+      _pp_orc_follow "$R" "$R/csi-spl-orc/src/bash/tests" "$plan" >/dev/null 2>&1' )
+  awk '$1 == "t6.tst.sh" { print $2 }' "$RUNS" | paste -sd, -
+}
+got="$(orc14 "$T/t6.tst.sh")"
+eq "14. master adds t6 mid-loop, the new plan maps it: run once on the new head" "$(git -C "$R" rev-parse --short HEAD)" "$got"
+eq "14. CONTROL: master adds a doc: no extra file" "" "$(orc14 csi-spl-doc/c.md)"
 
 echo "-- check-pre-push-follow.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

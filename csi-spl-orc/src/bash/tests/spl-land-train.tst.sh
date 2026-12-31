@@ -73,6 +73,9 @@
 #      log whole again: it lands
 #  22. SPL-9450: RED a push cut off after master moved (git push fails, the
 #      patch is on master): the next pass releases the entry as landed
+#  23. SPL-10288: one read of a 40-entry queue (_spl_land_queue_rows) runs at
+#      most 2 processes (it was ~13 per entry), and its rows, bad and tag refs
+#      included, equal the entry-by-entry read (_spl_land_queue_row_slow)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -505,6 +508,30 @@ out="$(young "$(late)")"
 has "22. RED the next pass releases it as landed" "why: landed-${M22:0:12}" "$(donemsg "$e1")"
 unsent "22. nobody is sent back"
 [[ "$(master)" == "$M22" ]] && pass "22. master is not pushed again" || fail "22. master moved"
+
+# 23. SPL-10288: reading the queue costs the same few processes however long it is
+RQ="$T/rows.git"; git clone -q --bare "$B" "$RQ"; git -C "$RQ" fetch -q origin '+refs/land-queue/*:refs/land-queue/*'
+mkdir -p "$T/shims"
+for b in git awk wc sort sed cut grep; do
+  printf '#!/bin/sh\n[ -n "${FORK_SHIM_LOG:-}" ] && echo %s >>"$FORK_SHIM_LOG"\nexec %s "$@"\n' "$b" "$(command -v "$b")" >"$T/shims/$b"; chmod +x "$T/shims/$b"
+done
+rows() { SNIPPET="FORK_SHIM_LOG=$T/fk.log; export FORK_SHIM_LOG; _spl_land_queue_rows $RQ" in_orc PATH="$T/shims:$PATH"; }
+slow() { SNIPPET="for r in \$(git -C $RQ for-each-ref --format='%(refname)' refs/land-queue/ | sort); do [[ \${r##*/} =~ ^[0-9]{6}\$ ]] && _spl_land_queue_row_slow $RQ \$r; done" in_orc; }
+: >"$T/fk.log"; got="$(rows)"; n="$(grep -c . <<<"$got")"
+(( n >= 20 )) && [[ "$(grep -c . "$T/fk.log")" -le 2 ]] && pass "23. $n entries read with $(grep -c . "$T/fk.log") processes (was ~13 per entry)" ||
+  fail "23. $n entries cost $(grep -c . "$T/fk.log") processes: $(sort "$T/fk.log" | uniq -c | paste -sd' ')"
+[[ "$got" == "$(slow)" ]] && pass "23. the rows equal the entry-by-entry read" || fail "23. the rows differ: $(diff <(slow) - <<<"$got" | sed -n 1,4p | paste -sd' ')"
+E0="$(git -C "$RQ" mktree </dev/null)"; o="$(git -C "$RQ" rev-parse refs/land-queue/000001)"
+bad() { git -C "$RQ" -c user.name=x -c user.email=x@x commit-tree "$@"; }
+git -C "$RQ" update-ref refs/land-queue/900001 "$(bad "$E0" -m "land-queue 900009" -m "sha: $o")"
+git -C "$RQ" update-ref refs/land-queue/900002 "$(bad "$E0" -p "$o" -m "land-queue 900002" -m "sha: $o")"
+git -C "$RQ" update-ref refs/land-queue/900003 "$(bad "$E0" -m "land-queue 900003" -m "sha: x$o")"
+git -C "$RQ" -c user.name=x -c user.email=x@x tag -a -m "land-queue 900004" 900004 "$(bad "$E0" -m "land-queue 900004" -m "sha: $o")"
+git -C "$RQ" update-ref refs/land-queue/900004 "$(git -C "$RQ" rev-parse refs/tags/900004)"
+git -C "$RQ" update-ref refs/land-queue/900004-done "$(git -C "$RQ" rev-parse refs/tags/900004)"
+got="$(rows)"
+[[ "$(grep -c '^90000[123] .* bad$' <<<"$got")" == 3 ]] && pass "23. a wrong title, a parent, a bad sha: bad" || fail "23. the bad entries: $(grep '^9000' <<<"$got" | paste -sd';')"
+[[ "$got" == "$(slow)" ]] && pass "23. with bad and tag refs the rows equal the entry-by-entry read" || fail "23. the rows differ: $(diff <(slow) - <<<"$got" | sed -n 1,4p | paste -sd' ')"
 
 echo "spl-land-train: $fails failure(s)"
 [[ "$fails" == 0 ]]

@@ -137,18 +137,50 @@ _spl_land_queue_form() {
 
 # _spl_land_queue_rows <dir> - one line per entry, in number order:
 # `<seq> <lane> <sha> <go> <at> <queued|released|bad>`.
+# SPL-10288: ONE for-each-ref reads every entry (type, tree, parents, subject,
+# message) and bash builtins parse it, so a call costs the same few processes
+# however long the queue is; it was ~13 per entry. An entry or a done ref that
+# is not a commit is read the old way (_spl_land_queue_row_slow).
 _spl_land_queue_rows() {
-  local ref seq lane sha go at st
-  while IFS= read -r ref; do
-    seq="${ref##*/}"
+  local empty r ty tr pa su msg seq lane sha go at st i
+  local -a ref=() typ=() tree=() par=() subj=() body=()
+  local -A kind=()
+  empty="$(git -C "$1" mktree </dev/null)"
+  while IFS= read -r -d '' r && IFS= read -r -d '' ty && IFS= read -r -d '' tr && IFS= read -r -d '' pa &&
+    IFS= read -r -d '' su && IFS= read -r -d '' msg; do
+    r="${r#$'\n'}"; kind[$r]="$ty"
+    ref+=("$r") typ+=("$ty") tree+=("$tr") par+=("$pa") subj+=("$su") body+=("$msg")
+  done < <(git -C "$1" for-each-ref --format='%(refname)%00%(objecttype)%00%(tree)%00%(parent)%00%(subject)%00%(contents)%00' 'refs/land-queue/')
+  for i in "${!ref[@]}"; do
+    seq="${ref[i]##*/}"
     [[ "$seq" =~ ^[0-9]{6}$ ]] || continue
-    lane="$(_spl_land_queue_field "$1" "$ref" lane)"; sha="$(_spl_land_queue_field "$1" "$ref" sha)"
-    go="$(_spl_land_queue_field "$1" "$ref" go)"; at="$(_spl_land_queue_field "$1" "$ref" at)"
+    [[ "${typ[i]}" == commit && "${kind[${ref[i]}-done]:-commit}" == commit ]] || { _spl_land_queue_row_slow "$1" "${ref[i]}"; continue; }
+    lane="$(_spl_land_queue_msg_field "${body[i]}" lane)"; sha="$(_spl_land_queue_msg_field "${body[i]}" sha)"
+    go="$(_spl_land_queue_msg_field "${body[i]}" go)"; at="$(_spl_land_queue_msg_field "${body[i]}" at)"
     st=queued
-    _spl_land_queue_form "$1" "$ref" "land-queue $seq" && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || st=bad
-    git -C "$1" rev-parse -q --verify "$ref-done^{commit}" >/dev/null && st=released
+    [[ -n "$empty" && "${tree[i]}" == "$empty" && -z "${par[i]}" && "${subj[i]}" == "land-queue $seq" && "$sha" =~ ^[0-9a-f]{40}$ ]] || st=bad
+    [[ -n "${kind[${ref[i]}-done]:-}" ]] && st=released
     echo "$seq ${lane:--} ${sha:--} ${go:--} ${at:--} $st"
-  done < <(git -C "$1" for-each-ref --format='%(refname)' 'refs/land-queue/' | sort)
+  done
+}
+
+# _spl_land_queue_msg_field <message> <key> - _spl_land_queue_field on a message in hand, builtins only.
+_spl_land_queue_msg_field() {
+  local l
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    [[ "$l" == "$2: "* ]] && { printf '%s\n' "${l#"$2: "}"; return 0; }
+  done <<<"$1"
+}
+
+# _spl_land_queue_row_slow <dir> <ref> - one row, read entry by entry.
+_spl_land_queue_row_slow() {
+  local seq="${2##*/}" lane sha go at st
+  lane="$(_spl_land_queue_field "$1" "$2" lane)"; sha="$(_spl_land_queue_field "$1" "$2" sha)"
+  go="$(_spl_land_queue_field "$1" "$2" go)"; at="$(_spl_land_queue_field "$1" "$2" at)"
+  st=queued
+  _spl_land_queue_form "$1" "$2" "land-queue $seq" && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || st=bad
+  git -C "$1" rev-parse -q --verify "$2-done^{commit}" >/dev/null && st=released
+  echo "$seq ${lane:--} ${sha:--} ${go:--} ${at:--} $st"
 }
 
 # _spl_land_queue_queued <dir> <lane> <sha> - the number of that lane's

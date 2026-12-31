@@ -622,7 +622,7 @@ spl-land-queue.tst.sh 10
 spl-land-slot.tst.sh 24
 spl-land-train-graph.tst.sh 170
 spl-land-train-phase.tst.sh 24
-spl-land-train.tst.sh 408
+spl-land-train.tst.sh 185
 spl-lane-behind.tst.sh 1
 spl-lane-console.tst.sh 8
 spl-lane-end-post.tst.sh 148

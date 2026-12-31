@@ -103,7 +103,10 @@ function promptReadOnly(doc: string): boolean {
 
 /* a document in several languages (spec 202, hub/wsdoc_translation.go): a translation is a
    document of its own (tr), in no list, its items naming the source's in attrs.translation_of.
-   Every language is on unless a test sets sessionStorage['wsdoc-mock-locale-off'] = its code */
+   Every language is on unless a test sets sessionStorage['wsdoc-mock-locale-off'] = its code;
+   the sources are in English unless it sets 'wsdoc-mock-source-lang' */
+const SOURCE_LANGS = ['et', 'he']
+const sourceLang = () => SOURCE_LANGS.find((c) => flagged('wsdoc-mock-source-lang', c)) ?? 'en'
 const sources = () => [...docs.values()].filter((d) => !d.tr)
 /** the translation of source in lang the reader sees: a draft shows to its editors only */
 const inLang = (source: string, lang: string) => [...docs.values()].find((d) => d.tr?.source === source && d.tr.lang === lang && (d.tr.state === 'published' || !mockNotAdmin()))
@@ -120,13 +123,20 @@ function translate(d: Doc, lang: string): MockReply {
   return { status: 201, body: { doc_id: x.id, lang, state: 'draft' } }
 }
 
+/** the head's translations: all of them to an editor, the published ones in a turned-on language to a reader */
+const translationsSeen = (source: string) => [...docs.values()].flatMap((d) => {
+  if (d.tr?.source !== source) return []
+  const on = !flagged('wsdoc-mock-locale-off', d.tr.lang)
+  return mockNotAdmin() && !(on && d.tr.state === 'published') ? [] : [{ lang: d.tr.lang, state: d.tr.state, made_by: 'gct', confirmed: false, stale: false, on }]
+})
+
 /** a head in ?locale=: the translation's, else the source's with fallback */
 function headIn(d: Doc, lang: string): MockReply {
   if (lang && flagged('wsdoc-mock-locale-off', lang)) return fail(400, 'locale_not_on', 'this workspace has not turned that document language on')
   const source = d.tr?.source ?? d.id
   const x = (lang && (inLang(source, lang) ?? docs.get(source))) || d
-  const is = x.tr?.lang ?? 'en'
-  return { status: 200, body: { ...head(x), ...(promptReadOnly(source) ? { read_only: true } : {}), source_doc_id: source, lang: is, fallback: Boolean(lang) && lang !== is } }
+  const is = x.tr?.lang ?? sourceLang()
+  return { status: 200, body: { ...head(x), ...(promptReadOnly(source) ? { read_only: true } : {}), source_doc_id: source, lang: is, fallback: Boolean(lang) && lang !== is, translations: translationsSeen(source) } }
 }
 
 function head(d: Doc) {

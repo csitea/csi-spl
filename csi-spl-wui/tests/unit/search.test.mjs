@@ -32,6 +32,7 @@ import {
   moveIndex,
   normalizeOperators,
   normalizeSearchResponse,
+  hitLang,
   originalHref,
   rowAt,
   searchRowMenuItems,
@@ -851,6 +852,15 @@ describe('doc hits (spec 100 section 14, SPL-3337)', () => {
     assert.deepEqual(searchTarget(top), { path: `/workspace/docs?doc=${DOC}&view=doc` })
     assert.equal(originalHref(sec), `/workspace/docs?doc=${DOC}&view=doc#ws-doc-${ITEM}`)
     assert.deepEqual(searchRowMenuItems(sec).map((m) => m.id), ['original', 'copy'])
+  })
+  it('opens under the prefix of the language that matched (spec 202 section 8); without one, the page\'s own', () => {
+    const pathFor = (p, lang = 'sv') => (lang === 'en' ? p : `/${lang}${p}`)
+    const [sec] = res().groups[1].items
+    const to = `/workspace/docs?doc=${DOC}&view=doc#ws-doc-${ITEM}`
+    assert.equal(originalHref({ ...sec, lang: 'fi' }, { pathFor }), '/fi' + to)
+    assert.equal(originalHref({ ...sec, lang: 'en' }, { pathFor }), to)
+    for (const lang of [undefined, '', '../x']) assert.equal(originalHref({ ...sec, lang }, { pathFor }), '/sv' + to)
+    assert.equal(hitLang({ type: 'issues', lang: 'fi' }), undefined)
   })
   it('CONTROL: a doc row without a document id has no target (no link built from junk)', () => {
     for (const r of [{ type: 'docs' }, { type: 'docs', doc_id: '../x', item_id: ITEM }, { type: 'docs', doc_id: 'not-a-uuid' }]) {

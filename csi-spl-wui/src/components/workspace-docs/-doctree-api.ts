@@ -16,7 +16,9 @@ export { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaCheck, docMedia
 export type DocHead = { id: string, title: string, description?: string, rev: number, items: number, root: string, topic_id: string, updated_at: string, read_only?: boolean, restricted_to_human?: string }
   & DocHeadLang
 /** its language side (spec 202 section 4.2): the source's id, the language served, fallback = the asked one has no text for this reader; an older hub sends none */
-type DocHeadLang = { source_doc_id?: string, lang?: string, fallback?: boolean }
+type DocHeadLang = { source_doc_id?: string, lang?: string, fallback?: boolean, translations?: DocTranslation[] }
+/** a translation this reader may see; on = the workspace has its language turned on */
+export type DocTranslation = { lang: string, state: string, made_by: string, confirmed: boolean, stale: boolean, on: boolean }
 export type DocItem = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 export type DocChildren = { doc: string, rev: number, parent: string, path: number[], outline: string, items: DocItem[] }
 export type DocGrid = { doc: string, rev: number, total: number, items: DocItem[], facets?: Record<string, string[]> }
@@ -198,10 +200,15 @@ function docFolders(call: DocCall) {
 }
 
 /** the head of the document to read in lang, the /<lang>/ prefix ('' = none): the translation served (its id is the one
-    to read) or, with fallback, the source; a language the workspace has not turned on reads the source too */
-const docHead = (call: DocCall) => async (doc: string, lang = ''): Promise<DocHead> => {
+    to read) or, with fallback, the source; a language the workspace has not turned on reads the source too.
+    plain = the language of an address with no prefix: a source written in another one is read in it once translated */
+const docHead = (call: DocCall) => async (doc: string, lang = '', plain = ''): Promise<DocHead> => {
   const path = `/${encodeURIComponent(doc)}`
-  if (!lang) return call('GET', path)
+  if (!lang) {
+    const h = await call<DocHead>('GET', path)
+    const other = plain && h.source_doc_id === doc && h.lang !== plain && h.translations?.some((x) => x.on && x.lang === plain)
+    return other ? docHead(call)(doc, plain) : h
+  }
   try {
     return await call<DocHead>('GET', `${path}?locale=${encodeURIComponent(lang)}`)
   } catch (e) {

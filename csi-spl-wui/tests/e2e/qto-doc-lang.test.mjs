@@ -54,6 +54,18 @@ async function open(path, title) {
   await go(path)
   return look(title)
 }
+const MENU = '[data-test=ws-doc-langs-btn]'
+/** the language menu opened by keyboard: its button's text and entries, '*' = the one on screen; null = no menu */
+async function menu(n) {
+  if (!await p.$(MENU)) return null
+  await p.focus(MENU)
+  await p.keyboard.press('Enter')
+  await p.waitForFunction((n) => document.querySelectorAll('[data-test=ws-doc-langs-list] a').length === n, { timeout: STEP }, n).catch(() => null)
+  return p.evaluate((b) => [document.querySelector(b).textContent, ...[...document.querySelectorAll('[data-test=ws-doc-langs-list] a')]
+    .filter((a) => a.checkVisibility()).map((a) => `${a.textContent}${a.ariaCurrent ? '*' : ''} ${a.getAttribute('href')}`)], MENU)
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const flag = (k, v) => p.evaluate((k, v) => (v ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k)), k, v)
 const isFi = (x) => x.title === FI && x.first === 'Luku 1' && !x.note && x.lang === null
 const isSource = (x) => x.title === EN && x.first === 'Section 1' && x.note !== '' && x.lang === 'en' && !x.error
 
@@ -110,6 +122,44 @@ try {
   await p.click(`#qto-file-tree [data-key="d:${src}"]`)
   const back = await look(FI)
   ok('another document has its own language and note', other.title === 'Handbook' && other.note !== '' && isFi(back), { other, back })
+  ok('another document, only its source: no language menu', await p.evaluate(async (k) => {
+    [...document.querySelectorAll('#qto-file-tree [data-key^="d:"]')].find((e) => e.textContent.trim() === 'Handbook').click()
+    for (let i = 0; i < 50 && document.querySelector(k); i++) await new Promise((r) => setTimeout(r, 100))
+    return document.querySelector('[data-test=ws-doc-doc]') !== null && !document.querySelector(k)
+  }, MENU), 'menu shown')
+
+  const entry = (name, lang, on = '') => `${name}${on} ${at(lang, src, last)}`
+  await flag('wsdoc-mock-not-admin', '')
+  await open(at('', src, last), EN)
+  const editor = await menu(3)
+  await p.keyboard.press('Escape')
+  const shut = await p.evaluate((b) => document.activeElement.matches(b) && document.activeElement.ariaExpanded, MENU)
+  ok('an editor\'s menu: the source, the translation and the draft, the section kept; Escape closes it',
+    same(editor, ['en', entry('English', '', '*'), entry('Suomi', 'fi'), entry('Svenska', 'sv')]) && shut === 'false', { editor, shut })
+  await flag('wsdoc-mock-locale-off', 'sv')
+  await open(at('', src, last), EN)
+  const on = await menu(2)
+  ok('a language turned off is not listed', same(on, ['en', entry('English', '', '*'), entry('Suomi', 'fi')]), on)
+  await p.click('[data-test=ws-doc-langs-list] a[lang=fi]')
+  const chosen = await look(FI)
+  const fiMenu = await menu(2)
+  ok('a click opens the Finnish text under /fi/ at the same section, Suomi marked', isFi(chosen) && chosen.url === at('fi', src, last)
+    && same(fiMenu, ['fi', entry('English', ''), entry('Suomi', 'fi', '*')]), { chosen, fiMenu })
+  await flag('wsdoc-mock-locale-off', '')
+  await flag('wsdoc-mock-not-admin', '1')
+  await open(at('', src, last), EN)
+  const readers = await menu(2)
+  ok('a reader\'s menu has no draft', same(readers, on), readers)
+
+  await flag('wsdoc-mock-not-admin', '')
+  await flag('wsdoc-mock-source-lang', 'et')
+  await translate(src, 'en', 'E2E Translated', 'Chapter', 'published')
+  const eng = await open(at('', src, last), 'E2E Translated')
+  const etMenu = await menu(4)
+  ok('an Estonian source: no prefix opens its English translation, the source is under /et/', eng.title === 'E2E Translated' && !eng.note
+    && same(etMenu, ['en', entry('Eesti', 'et'), entry('Suomi', 'fi'), entry('Svenska', 'sv'), entry('English', '', '*')]), { eng, etMenu })
+  const et = await open(at('et', src), EN)
+  ok('/et/: the Estonian source, no note', et.title === EN && !et.note, et)
 } finally {
   await browser.close()
   await server.stop()

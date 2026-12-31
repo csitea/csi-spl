@@ -110,7 +110,7 @@ import { useOmniboxStore } from '~/stores/omnibox'
 import { useSearchStore } from '~/stores/search'
 import { searchUrlWritten } from '~/composables/useSearchUrl'
 import type { SearchRow } from '~/utils/search.mjs'
-import { isPlacedRow, originalHref, searchRowMenuItems, searchTarget, topicPageOf } from '~/utils/search-results.mjs'
+import { hitLang, isPlacedRow, originalHref, searchRowMenuItems, searchTarget, topicPageOf } from '~/utils/search-results.mjs'
 import { useSearchSideItems } from '~/composables/useSearchSideItems'
 import { useHitCycle } from '~/composables/useHitCycle'
 import { useHitTopic } from '~/composables/useHitTopic'
@@ -322,7 +322,7 @@ async function commit(row: SearchRow) {
 async function openRow(row: SearchRow, o: { replace: boolean }) {
   const to = searchTarget(row)
   if (!to) return
-  const go = (path: string) => (o.replace ? router.replace(localePath(path)) : router.push(localePath(path)))
+  const go = (path: string) => router[o.replace ? 'replace' : 'push'](localePath(path, hitLang(row)))
   /* lane A (CLE-77882): a message or file hit opens in its original place -
      its channel or DM, a reply in its thread - marked; a deleted / unknown /
      forbidden one raises the shell notice. Only a failure to resolve at all

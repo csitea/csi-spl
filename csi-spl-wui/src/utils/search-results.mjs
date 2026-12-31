@@ -307,6 +307,19 @@ export function searchTarget(row) {
 }
 
 /**
+ * Spec 202 section 8: the language a document hit's text matched in, whose
+ * prefix its page opens under: the locale for the caller's localePath.
+ * undefined = the page's own (any other row, an older hub's hit).
+ *
+ * @param {unknown} row
+ * @returns {string | undefined}
+ */
+export function hitLang(row) {
+  const r = row && typeof row === 'object' ? row : {}
+  return r.type === 'docs' && /^[a-z]{2,3}$/.test(String(r.lang || '')) ? r.lang : undefined
+}
+
+/**
  * 022 §10: a hit that was POSTED somewhere - a message, a topic,
  * a file. Its original is the DM or channel it lives in, not the row's own
  * page, and it also has a preview in the search page's right pane.
@@ -354,7 +367,7 @@ export function topicPageOf(row) {
  * Any other row: its FR-023 page. A tenant row has no address ('').
  *
  * @param {unknown} row
- * @param {{ self?: string, pathFor?: (path: string) => string }} [opts]
+ * @param {{ self?: string, pathFor?: (path: string, lang?: string) => string }} [opts]
  */
 export function originalHref(row, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
@@ -373,7 +386,7 @@ export function originalHref(row, opts = {}) {
   if (!to || 'tenant' in to) return ''
   if ('path' in to) {
     const [path, hash] = to.path.split('#')
-    return String(pathFor(path) || path) + (hash ? '#' + hash : '')
+    return String(pathFor(path, hitLang(r)) || path) + (hash ? '#' + hash : '')
   }
   if ('search' in to) return String(pathFor(searchPath(to.search)))
   return ''

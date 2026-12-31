@@ -85,7 +85,7 @@ import { useAccessStore } from '~/stores/access'
 import { useRosterStore } from '~/stores/roster'
 import { useSearchRun } from '~/stores/search'
 import type { SearchRow } from '~/utils/search.mjs'
-import { originalHref, searchTarget } from '~/utils/search-results.mjs'
+import { hitLang, originalHref, searchTarget } from '~/utils/search-results.mjs'
 import type { SideHitItem } from '~/utils/side-hit-list'
 import { viewHitIcon, viewHitMenu, viewHitPath, withTopicFrame, withTopicMessage } from '~/utils/view-hits'
 
@@ -170,7 +170,7 @@ async function commit(row: SearchRow) {
   activeKey.value = row.key
   await keepInUrl(row.key)
   const path = viewHitPath(row)
-  if (path) return void router.push(localePath(path))
+  if (path) return void router.push(localePath(path, hitLang(row)))
   if (to && 'tenant' in to) return openTenant(row, to.tenant)
 }
 async function openTenant(row: SearchRow, tenant: string) {
@@ -208,7 +208,7 @@ function onMenuKey(ev: KeyboardEvent, key: string) {
 /** the hit's own address: a posted one where it was posted, any other its section */
 function hrefOf(row: SearchRow): string {
   const path = viewHitPath(row)
-  if (path) return new URL(localePath(path), window.location.origin).href
+  if (path) return new URL(localePath(path, hitLang(row)), window.location.origin).href
   const self = String(access.me?.humanId || live.identity.value || roster.me?.id || '')
   const href = originalHref(row, { self, pathFor: localePath })
   return href && new URL(href, window.location.origin).href

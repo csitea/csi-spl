@@ -56,6 +56,8 @@
            here on every width; SPL-6083 (msg 55440858): right of it the one
            file menu, in both views, holds Outline / Grid -->
       <div class="wsdocs-head__tools" data-test="ws-docs-head-tools">
+        <!-- spec 202 section 4.1: the languages the document can be read in -->
+        <DocLangMenu v-if="docOpen && session && openHead.lang" :key="session.doc" :client="client" :source="session.source" :lang="openHead.lang" :translated="session.doc !== session.source" :translations="openHead.translations ?? []" />
         <div id="wsdocs-head-tools" class="wsdocs-head__slot" />
         <WorkspaceDocFileMenu v-if="docOpen && session" :items="fileItems" @choose="chooseFile" />
       </div>
@@ -125,6 +127,7 @@ import WorkspaceGridView from './WorkspaceGridView.vue'
 import WorkspaceDocPrint from './WorkspaceDocPrint.vue'
 import WorkspaceDocNewDialog from './WorkspaceDocNewDialog.vue'
 import WorkspaceDocFileMenu from './WorkspaceDocFileMenu.vue'
+import DocLangMenu from './DocLangMenu.vue'
 import WorkspaceDocBackgroundDialog from './WorkspaceDocBackgroundDialog.vue'
 import { DOC_BG_DEFAULT, readDocBg, writeDocBg, type DocBg } from './-doc-background'
 import type { PointMenuItem } from '~/components/UiPointMenu.vue'
@@ -135,7 +138,7 @@ import { canWriteDocs } from '~/utils/ws-docs.mjs'
 import { useAccessStore } from '~/stores/access'
 /* spec 196 section 9 (SPL-7830): the open document's tags, off the page's own chunk */
 const DocTagsBar = defineAsyncComponent(() => import('./DocTagsBar.vue'))
-import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession } from './-doctree-api'
+import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolder, type DocHead, type DocItem, type DocSession, type DocTranslation } from './-doctree-api'
 import { printImagePaths, printSettled, resolvePrintMedia, type PrintMedia } from './-doc-print-media'
 import { dotBlockCount } from '~/utils/dot-diagram'
 import { docFileItems } from './-doc-file-items'
@@ -153,6 +156,7 @@ const { t } = useI18n({ useScope: 'global' })
 const route = useRoute()
 const router = useRouter()
 const client = useDocTree()
+const defaultLocale = String(useRuntimeConfig().public.defaultLocale || '')
 
 const docs = ref<DocHead[]>([])
 const state = ref<'loading' | 'ready' | 'off' | 'failed'>('loading')
@@ -186,7 +190,7 @@ const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc')
 /* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
 /* locked (SPL-9823): the head's restricted_to_human, the open document is locked to the reader */
 /* textLang (spec 202): the source's language when it stands in for a missing translation, else '' */
-const openHead = ref<{ id: string, title: string, readOnly?: boolean, locked?: boolean, textLang?: string }>({ id: '', title: '' })
+const openHead = ref<{ id: string, title: string, readOnly?: boolean, locked?: boolean, textLang?: string, lang?: string, translations?: DocTranslation[] }>({ id: '', title: '' })
 const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
 const textLang = computed(() => (openHead.value.id === docId.value && openHead.value.textLang) || '')
 /* SPL-10214: the browser tab's name */
@@ -290,13 +294,13 @@ async function openDoc(id: string) {
   if (!id || phoneList.value) return
   const s = createDocSession(client, id)
   const lang = docLangOf(route.path)
-  const h = await s.run(() => client.head(id, lang))
+  const h = await s.run(() => client.head(id, lang, defaultLocale))
   if (!h || id !== docId.value) return
   s.doc = h.id
   s.source = h.source_doc_id || id
   if (lang && s.source !== id && !await toSource(id, s.source)) return
   s.rev.value = h.rev
-  openHead.value = { id: docId.value, title: h.title, readOnly: h.read_only === true, locked: docLocked(h), textLang: h.fallback ? h.lang : '' }
+  openHead.value = { id: docId.value, title: h.title, readOnly: h.read_only === true, locked: docLocked(h), textLang: h.fallback ? h.lang : '', lang: h.lang, translations: h.translations }
   root.value = h.root
   session.value = s
   mount.value++
@@ -603,7 +607,7 @@ defineExpose({ docs, docId, session, newOpen, pick, openAt, refreshDocs, docMove
      which hangs 9 px under the strip, over the document, its icon centred in
      the strip (the page clips above it, so none hangs there). */
   .wsdocs-head--doc { flex-wrap: nowrap; height: 36px; min-height: 36px; padding-block: 0; gap: 8px; }
-  .wsdocs-head--doc :deep(:is(.mobile-back, .wsdoc__tool, .wsdoc-filemenu__btn)) { margin-bottom: -9px; padding-bottom: 9px; }
+  .wsdocs-head--doc :deep(:is(.mobile-back, .wsdoc__tool, .wsdoc-filemenu__btn, .wsdoc-langs__btn)) { margin-bottom: -9px; padding-bottom: 9px; }
   /* the two small ones: 44 px from one's centre to the next, so no two tap
      boxes overlap; the boxes start at the strip's top as well */
   .wsdocs-head__new { margin-inline-start: 4px; }

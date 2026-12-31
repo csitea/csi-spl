@@ -1499,7 +1499,8 @@ declare module '~/utils/search-results.mjs' {
   export function isPlacedRow(row: unknown): boolean
   export function searchRowMenuItems(row: unknown): { id: 'original' | 'here' | 'copy', icon: import('~/utils/uiIcons').UiIconName, labelKey: string }[]
   export function topicPageOf(row: unknown): string
-  export function originalHref(row: unknown, opts?: { self?: string, pathFor?: (path: string) => string }): string
+  export function hitLang(row: unknown): import('vue-i18n').Locale | undefined
+  export function originalHref(row: unknown, opts?: { self?: string, pathFor?: (path: string, lang?: import('vue-i18n').Locale) => string }): string
 }
 
 declare module '~/utils/search-original.mjs' {

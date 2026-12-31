@@ -165,7 +165,7 @@ if [ "$orph" = 1 ]; then
   # renewal, at most LEASE_STALE s old) is spool_notify_holder_var's (SPL-9376:
   # read here as an expiry it dropped every holder). In a subshell: the lib
   # leaves nothing behind in this cron.
-  if ! holder="$(SPOOL_ROOT="$root" SPOOL_FLEET_ROOT=""
+  if ! holder="$(export SPOOL_ROOT="$root" SPOOL_FLEET_ROOT=""; h=""
     # shellcheck source=../features/spawn-agents/lib/spool-notify.inc.sh disable=SC1091
     . "$ORC/src/bash/features/spawn-agents/lib/spool-notify.inc.sh" && spool_notify_holder_var h && printf '%s' "$h")"; then
     say "WARN lane-orphans: the dispatch lease cannot be read (spool-notify.inc.sh), not swept"

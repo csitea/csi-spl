@@ -108,19 +108,22 @@ spl_uplink_ms() { local t="${EPOCHREALTIME/[.,]/}"; printf '%s' "$((10#$t / 1000
 # spl_uplink_hub_host - the hub API host: UPLINK_HUB_HOST, else cnf
 # env.dns.api_fqdn of ENV (default prd). Empty when the cnf cannot be read.
 spl_uplink_hub_host() {
-  local h="${UPLINK_HUB_HOST:-}"
+  local h
+  read -r h _ <<<"${UPLINK_HUB_HOST:-}"
   [[ -n "$h" ]] || read -r h _ <<<"$(spl_uplink_targets)"
   [[ "$h" == - ]] || printf '%s' "$h"
 }
 
 # spl_uplink_targets - prints "<hub API host> <ping target>", from their env
-# vars, else from ONE read of the cnf of ENV (default prd); `-` = unknown
+# vars, else from ONE read of the cnf of ENV (default prd); `-` = unknown.
+# An empty or blank value is unknown; one per line, so none takes the other's place
 spl_uplink_targets() {
-  local h="${UPLINK_HUB_HOST:-}" p="${UPLINK_PING_TARGET:-}" e="${ENV:-prd}" ch="" cp=""
+  local h p e="${ENV:-prd}" ch="" cp=""
+  read -r h _ <<<"${UPLINK_HUB_HOST:-}"; read -r p _ <<<"${UPLINK_PING_TARGET:-}"
   if [[ -z "$h" || -z "$p" ]]; then
-    read -r ch cp <<<"$(
+    { read -r ch; read -r cp || true; } <<<"$(
       ENV="$e" do_spl_cloud_cnf >/dev/null 2>&1 || exit 0
-      yq -r '[.env.dns.api_fqdn // "-", .env.box.uplink_probe.ping_target // "-"] | join(" ")' "$SPL_CNF" 2>/dev/null
+      yq -r '(.env.dns.api_fqdn // "-"), (.env.box.uplink_probe.ping_target // "-")' "$SPL_CNF" 2>/dev/null
     )"
     [[ "$ch" =~ ^[A-Za-z0-9.-]+$ ]] || ch=-
   fi

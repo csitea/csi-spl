@@ -21,7 +21,7 @@
 #      link down, refuses a worktree unless allowed
 #  10. UPLINK_PROBE_CMD=dns (the spawn gate, SPL-4253): resolves -> `ok` rc 0,
 #      no answer -> `FAIL <host>` rc 1, a hanging lookup is cut at
-#      UPLINK_DNS_TIMEOUT_S, no host -> `unknown` rc 0; no sample is written
+#      UPLINK_DNS_TIMEOUT_S, no or empty host -> `unknown` rc 0; no sample is written
 #  11. packet loss (SPL-10307): a ping that loses 2 of 10 adds the columns 20
 #      and its slowest round trip; no ping, no target, no route: `-`; the
 #      report counts and names the loss, old 7-column lines beside new ones
@@ -187,6 +187,18 @@ out="$(probe UPLINK_PROBE_DIR="$N" UPLINK_PROBE_CMD=dns UPLINK_DNS_TIMEOUT_S=1 U
 out="$(SNIPPET='do_spl_cloud_cnf() { return 1; }; do_spl_uplink_probe' in_orc UPLINK_PROBE_CMD=dns UPLINK_GETENT_CMD="$B/getent-down" 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"uplink-dns unknown"* ]] &&
   pass "10d. dns: no hub host -> unknown, rc 0 (not a network fault)" || fail "10d. (rc $rc): $out"
+# 10e/10f. an empty setting never lets the other one take its place (SPL-10307)
+printf '#!/bin/sh\n: >"%s"\n' "$T/asked" >"$B/getent-asked"; chmod +x "$B/getent-asked"
+cnf_of() { printf 'env: {dns: {api_fqdn: %s}, box: {uplink_probe: {ping_target: %s}}}\n' "$1" "$2" >"$T/cnf.yaml"; }
+CNF="do_spl_cloud_cnf() { SPL_CNF='$T/cnf.yaml'; }"
+cnf_of '""' 8.8.8.8
+out="$(SNIPPET="$CNF; do_spl_uplink_probe" in_orc UPLINK_PROBE_CMD=dns UPLINK_GETENT_CMD="$B/getent-asked" 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"uplink-dns unknown"* && ! -e "$T/asked" ]] &&
+  pass "10e. dns: an empty hub host beside a ping target -> unknown, resolver not asked" || fail "10e. (rc $rc): $out"
+while IFS='|' read -r a b want; do
+  cnf_of "$a" "$b"; out="$(SNIPPET="$CNF; spl_uplink_targets" in_orc UPLINK_HUB_HOST=' ' 2>&1)"
+  [[ "$out" == "$want" ]] && pass "10f. host $a, target $b: '$want'" || fail "10f. host $a, target $b: '$out', not '$want'"
+done <<<$'""|8.8.8.8|- 8.8.8.8\n"  "|8.8.8.8|- 8.8.8.8\nh.invalid|""|h.invalid -\n""|""|- -\nnull|null|- -'
 
 # 11. packet loss: the stub answers the gateway in full and loses 2 of 10 outside
 cat >"$B/ping-lossy" <<'EOF'

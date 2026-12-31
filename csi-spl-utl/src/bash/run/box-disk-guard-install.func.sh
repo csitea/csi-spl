@@ -15,6 +15,8 @@
 # @description Idempotent: the tagged line is replaced in place, a missing one is
 # @description appended. --check prints installed / missing / differs and exits 1
 # @description unless it is installed. Dry run unless DRY_RUN=0.
+# @description A crontab that cannot be read stops install, check, remove and the
+# @description dry run (FATAL, nothing written); a user with none yet goes on.
 # @arg --check DISK_GUARD_CHECK
 # @param DISK_GUARD_ACTION (optional) - install (default) | check | remove
 # @param DISK_GUARD_SRC (optional) - the main checkout, default spl_main_checkout (spl_run_paths)
@@ -74,6 +76,20 @@ disk_guard_next() {
   return 0
 }
 
+# disk_guard_read <crontab cmd> - one `-l`; sets the caller's cur, or its why and
+# rc 1: a failed read is not an empty crontab, only exit 1 with "no crontab for
+# <user>" is (the same rule as do_box_disk_sweep_install_cron, SPL-10245)
+disk_guard_read() {
+  local errf err rc=0
+  errf="$(mktemp)" || { why="cannot make a temp file"; return 1; }
+  cur="$("$1" -l 2>"$errf")" || rc=$?
+  err="$(<"$errf")"; rm -f "$errf"
+  [[ "$rc" == 0 ]] && return 0
+  [[ "$rc" == 1 && -z "$cur" && "$err" =~ ^(crontab:\ )?no\ crontab\ for\ [^[:space:]]+$ ]] && return 0
+  why="exit $rc: ${err//$'\n'/ }"
+  return 1
+}
+
 do_box_disk_guard_install() {
   local cron="${DISK_GUARD_CRONTAB:-crontab}" act="${DISK_GUARD_ACTION:-install}"
   [[ "${DISK_GUARD_CHECK:-}" == true ]] && act=check
@@ -88,9 +104,9 @@ do_box_disk_guard_install() {
   var="${DISK_GUARD_VAR:-}"; [[ -n "$var" ]] || { spl_run_paths && var="${SPL_VAR_APP_DIR:-}"; }
   [[ -n "$var" ]] || { do_log "FATAL cannot derive the var dir (spl_run_paths): set DISK_GUARD_VAR"; return 1; }
 
-  local cur tags=("$app:disk-growth") want gate="$desk/$app-orc/src/bash/scripts/cron-zone-gate.sh"
+  local cur why tags=("$app:disk-growth") want gate="$desk/$app-orc/src/bash/scripts/cron-zone-gate.sh"
   want=("23 * * * * cd $desk/$app-utl && DRY_RUN=0 $gate UTC '23 3 * * *' ./run -a do_box_disk_inventory >> $var/box-disk-sweep/growth.cron.out 2>&1 # ${tags[0]}")
-  cur="$("$cron" -l 2>/dev/null || true)"
+  disk_guard_read "$cron" || { do_log "FATAL cannot read the crontab ($why) - nothing changed"; return 1; }
 
   local bad
   disk_guard_compare "$cur"
@@ -119,10 +135,10 @@ do_box_disk_guard_install() {
     mkdir -p "$var/box-disk-sweep" 2>/dev/null || { do_log "FATAL cannot create the log dir under $var"; return 1; }
   fi
   printf '%s' "$next" | "$cron" - || { do_log "FATAL $cron refused the new crontab"; return 1; }
-  DISK_GUARD_ACTION=check DISK_GUARD_CHECK="" DRY_RUN=1 do_box_disk_guard_install >/dev/null
-  local rc=$?
+  disk_guard_read "$cron" || { do_log "FATAL the new crontab is written, but it cannot be read back ($why)"; return 1; }
   if [[ "$act" == install ]]; then
-    (( rc == 0 )) || { do_log "FATAL the crontab does not read back the disk-growth line"; return 1; }
+    disk_guard_compare "$cur" >/dev/null
+    (( bad == 0 )) || { do_log "FATAL the crontab does not read back the disk-growth line"; return 1; }
     do_log "OK the disk guard is installed"
   else
     do_log "OK the disk guard line is out of the crontab"

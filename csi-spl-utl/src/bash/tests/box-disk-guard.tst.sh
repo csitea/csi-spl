@@ -12,7 +12,10 @@
 #      the disk-growth line names its zone: run as cron runs it, on a box in
 #      three zones, it starts the job once a day, in the UTC hour 03, and the
 #      cron check reads it as a daily job; the older unzoned line is replaced,
-#      not doubled; no zone gate: a refused install, a loud line (SPL-8009).
+#      not doubled; no zone gate: a refused install, a loud line (SPL-8009);
+#      a crontab that cannot be read stops install, remove, check and the dry
+#      run with nothing written, and a failed read back is no OK (SPL-10252;
+#      red before: rc 0, the other job's line gone).
 #   2. inventory: a dir row gives size, file count and oldest date; a glob row
 #      with no match is "absent"; no file name ever reaches the table;
 #      DRY_RUN=1 writes no record, DISK_INV_GROWTH=1 one line per row, once
@@ -127,6 +130,52 @@ for c in "sweep line only|$SW" "headroom line only|$HR" "both lines|$SW"$'\n'"$H
     && pass "1. $n: --check judges disk-growth alone" || fail "1. $n, check (rc $rc): $out"
   inst DRY_RUN=0 DISK_GUARD_ACTION=remove >/dev/null
   cmp -s "$CT" "$T/crontab.own" && pass "1. $n: remove takes out disk-growth alone" || fail "1. $n, remove: $(cat "$CT")"
+done
+# a crontab that cannot be read is not an empty one (SPL-10252): each `-l`
+# answers with the next "<rc>|<stderr>" row of $T/reads (the last row stays; rc
+# 0 prints the crontab), a write is logged and kept
+cat >"$T/bin/crontab-seq" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" != -l ]; then echo w >>"$SEQ.writes"; cat >"$FAKE_CRONTAB"; exit 0; fi
+IFS='|' read -r rc msg <"$SEQ"
+[ "$(wc -l <"$SEQ")" -le 1 ] || sed -i 1d "$SEQ"
+[ -z "$msg" ] || echo "$msg" >&2
+[ "$rc" != 0 ] || cat "$FAKE_CRONTAB"
+exit "$rc"
+EOF
+chmod +x "$T/bin/crontab-seq"
+OTHER='0 8 * * * /x/other.sh # csi-spl:other'
+# seq_run <crontab text> <reads> [VAR=value ...]: sets out, rc and writes (how many)
+seq_run() {
+  printf '%s' "$1" >"$CT"; cp "$CT" "$T/crontab.seq"; printf '%s\n' "$2" >"$T/reads"; : >"$T/reads.writes"; shift 2
+  out="$(inst SEQ="$T/reads" DISK_GUARD_CRONTAB=crontab-seq DRY_RUN=0 "$@")"; rc=$?
+  writes="$(grep -c . "$T/reads.writes")"
+}
+stops() {
+  local n="$1" r="$2"; shift 2; seq_run "$OTHER"$'\n' "$r" "$@"
+  [ "$rc" = 1 ] && [ "$writes" = 0 ] && cmp -s "$CT" "$T/crontab.seq" && [ "$out" = "FATAL cannot read the crontab (exit ${r%%|*}: ${r#*|}) - nothing changed" ] \
+    && pass "1. $n: one FATAL line, exit 1, nothing written" || fail "1. $n (rc $rc, $writes write(s)): $out / $(cat "$CT")"
+}
+deny='crontab: permission denied'
+stops "an unreadable crontab, install" "2|$deny"
+stops "an unreadable crontab, remove" "2|$deny" DISK_GUARD_ACTION=remove
+stops "an unreadable crontab, check" "2|$deny" DISK_GUARD_CHECK=true
+stops "an unreadable crontab, the dry run" "2|$deny" DRY_RUN=1
+stops "exit 1 with another reason" "1|$deny"
+stops "'no crontab for x', but exit 2" "2|no crontab for x"
+for m in 'no crontab for x' 'crontab: no crontab for x'; do
+  seq_run '' "1|$m"$'\n''0|'
+  [ "$rc" = 0 ] && [ "$(cat "$CT")" = "$gl" ] && pass "1. a user with no crontab yet ($m) gets the one line" || fail "1. $m (rc $rc): $out"
+done
+seq_run '' '0|'
+[ "$rc" = 0 ] && [ "$(cat "$CT")" = "$gl" ] && pass "1. an empty crontab that was read gets the one line" || fail "1. empty, exit 0 (rc $rc): $out"
+seq_run "$OTHER"$'\n' '0|crontab: a warning'
+[ "$rc" = 0 ] && [ "$(cat "$CT")" = "$OTHER"$'\n'"$gl" ] && pass "1. a warning on stderr with exit 0 is a read: the line is added" || fail "1. warning (rc $rc): $out / $(cat "$CT")"
+for a in install remove; do
+  c="$OTHER"$'\n'; [ "$a" = install ] || c+="$gl"$'\n'
+  seq_run "$c" '0|'$'\n'"2|$deny" DISK_GUARD_ACTION="$a"
+  [ "$rc" = 1 ] && [ "$writes" = 1 ] && [ "$(tail -n 1 <<<"$out")" = "FATAL the new crontab is written, but it cannot be read back (exit 2: $deny)" ] \
+    && pass "1. $a: a failed read back is a FATAL line, exit 1, never OK" || fail "1. $a, read back (rc $rc, $writes write(s)): $out"
 done
 out="$(inst DISK_GUARD_ACTION=bogus)"; rc=$?
 [ "$rc" = 1 ] && grep -q 'must be install, check or remove' <<<"$out" && pass "1. a bad action is refused" || fail "1. bad action (rc $rc): $out"

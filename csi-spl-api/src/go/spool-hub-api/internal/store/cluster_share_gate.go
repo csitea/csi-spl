@@ -1,7 +1,9 @@
 package store
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
@@ -21,8 +23,8 @@ const (
 // ErrClusterShareExceeded refuses a roster replace that adds an agent of a
 // workspace the admission rule holds (spec 199 2.5, 3.2). Nothing was written.
 // Read it with errors.As and a *ErrClusterShareExceeded; the hub seats the rest
-// of the roster (hub admitUnderCaps). NOTHING returns it yet: the gate in
-// SetRoster is a later change.
+// of the roster (hub admitUnderCaps). Only judge (cluster_share_judge.go) makes
+// it, and nothing calls that yet: the gate in SetRoster is a later change.
 type ErrClusterShareExceeded struct {
 	Workspace      string
 	Reason         string // at_max or min_owed (ClusterShareVerdict)
@@ -81,7 +83,11 @@ type ClusterShareMeasure struct {
 	Board      ClusterShareBoard
 	Workspaces map[string]ClusterShareUse
 	Units      map[string]ClusterShareUse // by Board.Unit: G is one
-	Waiting    []ClusterShareWaiting      // the caller adds the one being seated
+	Waiting    []ClusterShareWaiting      // judge adds the one being seated
+	LanePct    float64                    // the estimate of one new lane, in %
+	Silent     map[string][]string        // by unit: its boxes with no fresh lane usage, why its use is Estimated
+	Boxes      map[string]bool            // the pool
+	schedules  []ClusterShareSchedule     // for the text of the window in force
 }
 
 // Load is what Board.Verdict takes. It is by unit, so G's Used is the larger
@@ -152,11 +158,11 @@ func (r *clusterShareReads) addSchedules(shares []ClusterShare) {
 // measure sums r over the pool, never per box. op is the operator workspace.
 func (r clusterShareReads) measure(op string, now time.Time) (ClusterShareMeasure, error) {
 	board, err := ClusterSharesAt(r.schedules, now)
-	m := ClusterShareMeasure{Board: board, Waiting: r.waiting,
-		Workspaces: map[string]ClusterShareUse{}, Units: map[string]ClusterShareUse{}}
+	m := ClusterShareMeasure{Board: board, Waiting: r.waiting, schedules: r.schedules, Silent: map[string][]string{},
+		Boxes: map[string]bool{}, Workspaces: map[string]ClusterShareUse{}, Units: map[string]ClusterShareUse{}}
 	pool, cpus, mem := map[string]shareBox{}, 0.0, 0.0
 	for _, b := range r.boxes {
-		pool[b.Box] = b
+		pool[b.Box], m.Boxes[b.Box] = b, true
 		cpus, mem = cpus+b.CPUs, mem+b.MemKB
 	}
 	if err != nil || cpus <= 0 || mem <= 0 {
@@ -164,9 +170,7 @@ func (r clusterShareReads) measure(op string, now time.Time) (ClusterShareMeasur
 	}
 	m.Pool = true
 	add := func(ws string, d ClusterShareUse) {
-		if ws == "" {
-			ws = op
-		}
+		ws = cmp.Or(ws, op)
 		m.Workspaces[ws] = m.Workspaces[ws].plus(d)
 		m.Units[board.Unit(ws)] = m.Units[board.Unit(ws)].plus(d)
 	}
@@ -178,16 +182,22 @@ func (r clusterShareReads) measure(op string, now time.Time) (ClusterShareMeasur
 		}
 	}
 	lanes, onBox := poolLanes(r.lanes, pool)
-	pending := 100 * max(r.estCores/cpus, r.estKB/mem)
+	m.LanePct = 100 * max(r.estCores/cpus, r.estKB/mem)
 	for _, l := range lanes {
 		b, tick := pool[l.Box], ticks[l.Box]
 		switch {
 		case tick.IsZero(): // no fresh usage: an equal part of what the box is busy with
 			n := onBox[l.Box]
 			add(l.Tenant, ClusterShareUse{CPUPct: 100 * b.BusyCores / n / cpus, RAMPct: 100 * b.UsedKB / n / mem, Estimated: true})
+			if u := board.Unit(cmp.Or(l.Tenant, op)); !slices.Contains(m.Silent[u], l.Box) {
+				m.Silent[u] = append(m.Silent[u], l.Box)
+			}
 		case !l.Paused && l.Since.After(tick) && !sampled[[2]string{l.Box, l.AgentID}]:
-			add(l.Tenant, ClusterShareUse{PendingPct: pending})
+			add(l.Tenant, ClusterShareUse{PendingPct: m.LanePct})
 		}
+	}
+	for _, boxes := range m.Silent {
+		slices.Sort(boxes)
 	}
 	return m, nil
 }

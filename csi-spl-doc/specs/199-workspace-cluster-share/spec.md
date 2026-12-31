@@ -252,7 +252,9 @@ A new lane (a placement, or a desk seat on a shared box) for workspace $W$ at in
      - Fast exit 1: no *new* non-role-seat additions beyond `had` -> `nil` (never unseats an existing agent).
      - Fast exit 2: `box` not in $\mathcal{P}$ (or `pins.box_mode = 'dedicated'`) -> `nil`.
      - Serialisation: `pg_advisory_xact_lock(hashtext('cluster_share_gate'))` on `tx`, so two shared boxes announcing concurrently for $W$ each see the other's committed seat in $\text{Pending}(W)$.
-     - Evaluates §2.5 with $\text{Pending}(W)$ including the prospective additions. On `hold` returns `store.ErrClusterShareExceeded{Workspace, Reason, MinPct, MaxPct, UsedPct, Window}`.
+     - Evaluates §2.5 for each new agent in turn, with the new agents before it in $\text{Pending}(W)$ and never the agent itself: row 2 asks about $\text{Used}(W)$ before the new lane, so $W$ gets its last seat. One held agent holds the whole call; the hub then seats them one by one.
+     - Missing data never refuses anybody: a `hold` that rests on an estimated use (§2.3, rollout fallback), $W$'s own or that of the workspace the min is owed to, admits, and the hub logs the workspace and its silent boxes.
+     - On any other `hold` returns `store.ErrClusterShareExceeded{Workspace, Reason, MinPct, MaxPct, UsedPct, Window}`.
      - `ws.go` (`onAnnounce:535`, `seatRoster:578`) handles it like `ErrVendorCapExceeded`: `admitUnderCaps` (`ws.go:618`) keeps all already-seated agents and leaves out the excess additions with a structured log line. On this error the hub never refuses the box's whole roster, on a hello or on an announce: one log line names the workspace, the reason and the agents left out.
    - **Host courtesy pre-check in `do_spl_desk_up`** (`spl-desk-up.func.sh:113`, after `spl_desk_cap_check`): `spool cluster-share check --tenant "$tenant"` on shared boxes (skipped when `<SPL_WS_BASE>/claim` exists or the agent dir already exists); exits `1` with a `FATAL` naming the verdict when it is `hold`.
 

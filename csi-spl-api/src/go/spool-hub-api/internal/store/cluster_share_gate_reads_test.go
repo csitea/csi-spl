@@ -10,9 +10,9 @@ import (
 )
 
 // Spec 199 row B1b part 2a-ii (SPL-7152): the reads behind the measure, the
-// same answer from Memory and Postgres. AC-04; red control C2.
+// same answer from Memory and Postgres. AC-04, AC-19; red controls C2 and C12.
 
-var shareKnobs = ClusterShareKnobs{SampleMaxAge: 15 * time.Minute, LaneCPUCores: 1.6, LaneRAMMB: 1}
+var shareKnobs = ClusterShareKnobs{SampleMaxAge: 15 * time.Minute, WaitingMaxAge: 3 * time.Minute, LaneCPUCores: 1.6, LaneRAMMB: 1}
 
 // readShare measures as part 2b will: inside a transaction in ws's own scope,
 // which the reads must leave as it was.
@@ -38,7 +38,18 @@ func readShare(t *testing.T, st Store, ws, op string, now time.Time) (m ClusterS
 	return m
 }
 
-// dedicate sets the mode of a pin. No store method does it alone.
+// setWaiting publishes ws at at; dedicate sets the mode of a pin. No store
+// method does either alone.
+func setWaiting(t *testing.T, st Store, w ClusterShareWaiting, at time.Time) {
+	t.Helper()
+	if s, ok := st.(*Memory); ok {
+		memShareWaiting.m[s] = []memWaiting{{w, at}}
+	} else if _, err := st.(*Postgres).asOperator2(context.Background(), `WITH d AS (DELETE FROM cluster_share_waiting WHERE tenant_id <> $1)
+		INSERT INTO cluster_share_waiting VALUES ($1, $2, $3)`, w.WorkspaceID, at, w.StalledUntil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func dedicate(t *testing.T, st Store, ws, box string) {
 	t.Helper()
 	if s, ok := st.(*Memory); ok {
@@ -51,7 +62,7 @@ func dedicate(t *testing.T, st Store, ws, box string) {
 func TestClusterShareReads(t *testing.T) {
 	ctx, now := context.Background(), gateNow
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
-	for name, st := range drivers(t) {
+	for name, st := range shareStores(t) {
 		t.Run(name, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -94,6 +105,10 @@ func TestClusterShareReads(t *testing.T) {
 			}
 			lane("c-103", b, csi, LaneDone, now)
 
+			// The median of the day: 0.32 cores and 1 GiB, 1 % of the cluster.
+			putLanes(t, us, a, ago(2*time.Hour), BoxLaneUsage{AgentID: "c-111", CPUCores: 0.32, RSSKB: gib},
+				BoxLaneUsage{AgentID: "c-112", CPUCores: 0.1, SwapKB: gib}, BoxLaneUsage{AgentID: "c-113", CPUCores: 0.1, RSSKB: gib})
+			putLanes(t, us, a, ago(25*time.Hour), BoxLaneUsage{AgentID: "c-111", CPUCores: 16}, BoxLaneUsage{AgentID: "c-112", CPUCores: 16})
 			putLanes(t, us, a, ago(10*time.Minute), BoxLaneUsage{AgentID: "c-101", WorkTenant: csi, CPUCores: 8, RSSKB: 8 * gib, SwapKB: 8 * gib})
 			putLanes(t, us, b, ago(time.Minute), BoxLaneUsage{AgentID: "c-101", CPUCores: 4}, BoxLaneUsage{AgentID: "c-001", CPUCores: 9})
 			lane("c-102", a, csi, LaneLive, ago(5*time.Minute))
@@ -105,10 +120,28 @@ func TestClusterShareReads(t *testing.T) {
 				must(st.TouchBox(ctx, ws, a, now))
 				must(st.SetRoster(ctx, ws, a, seats, ago(2*time.Minute)))
 			}
+			for ws, on := range map[string]bool{csi: true, other: false} {
+				sc := workday(ws, 75)
+				sc.Enabled = on
+				_, err := st.(ClusterShareStore).SetClusterShare(ctx, sc, shareOperator, now)
+				must(err)
+			}
+			waits := ClusterShareWaiting{WorkspaceID: other, StalledUntil: now.Add(time.Minute)}
+			setWaiting(t, st, waits, ago(3*time.Minute))
+
 			type uses = map[string]ClusterShareUse
 			m := readShare(t, st, csi, op, now)
-			if got, want := roundUse(m.Workspaces), (uses{csi: {25, 12.5, 5, false}, op: {CPUPct: 12.5}, other: {PendingPct: 5}}); !m.Pool || !reflect.DeepEqual(got, want) {
+			if got, want := roundUse(m.Workspaces), (uses{csi: {25, 12.5, 1, false}, op: {CPUPct: 12.5}, other: {PendingPct: 1}}); !m.Pool || !reflect.DeepEqual(got, want) {
 				t.Errorf("workspaces, pool %v\n got %v\nwant %v", m.Pool, got, want)
+			}
+			if got, want := roundUse(m.Units), (uses{csi: {25, 12.5, 1, false}, ClusterShareGroup: {12.5, 0, 1, false}}); !reflect.DeepEqual(got, want) {
+				t.Errorf("units\n got %v\nwant %v", got, want)
+			}
+			if !reflect.DeepEqual(m.Waiting, []ClusterShareWaiting{waits}) {
+				t.Errorf("a set exactly 180 s old: %v, want %v", m.Waiting, waits)
+			}
+			if m := readShare(t, st, csi, op, now.Add(time.Microsecond)); len(m.Waiting) != 0 {
+				t.Errorf("a set older than 180 s still counts: %v", m.Waiting)
 			}
 		})
 	}

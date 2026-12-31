@@ -4,8 +4,23 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"sync"
 	"time"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
 )
+
+// memShareWaiting is cluster_share_waiting (rdb 0450), a map beside the Memory
+// struct. Nothing in the store writes the set yet, on either driver.
+var memShareWaiting = struct {
+	sync.Mutex
+	m map[*Memory][]memWaiting
+}{m: map[*Memory][]memWaiting{}}
+
+type memWaiting struct {
+	ClusterShareWaiting
+	publishedAt time.Time
+}
 
 // clusterShareMeasureLocked is Postgres.clusterShareMeasure; s.mu is held.
 func (s *Memory) clusterShareMeasureLocked(ctx context.Context, op string, k ClusterShareKnobs, now time.Time) (ClusterShareMeasure, error) {
@@ -27,6 +42,15 @@ func (s *Memory) clusterShareMeasureLocked(ctx context.Context, op string, k Clu
 		}
 	}
 	r.lanes = append(r.lanes, s.shareSeatsLocked(op, now)...)
+	s.shareEstimate(&r, pool, now)
+	r.addSchedules(s.listSharesLocked())
+	memShareWaiting.Lock()
+	defer memShareWaiting.Unlock()
+	for _, w := range memShareWaiting.m[s] {
+		if !w.publishedAt.Before(now.Add(-k.WaitingMaxAge)) {
+			r.waiting = append(r.waiting, w.ClusterShareWaiting)
+		}
+	}
 	return r.measure(op, now)
 }
 
@@ -75,4 +99,21 @@ func (s *Memory) shareSeatsLocked(op string, now time.Time) []shareLane {
 		return cmp.Compare(a.Tenant, b.Tenant)
 	})
 	return out
+}
+
+// shareEstimate is shareEstimateSQL: it sets r's estimate when there is data.
+func (s *Memory) shareEstimate(r *clusterShareReads, pool map[string]BoxStat, now time.Time) {
+	var cores, kb []float64
+	memLaneUsage.Lock()
+	defer memLaneUsage.Unlock()
+	for _, l := range memLaneUsage.m[s] {
+		if _, ok := pool[l.Box]; ok && !l.At.Before(now.Add(-shareEstimateAge)) && !l.At.After(now) && !agentid.IsRoleSeat(l.AgentID) {
+			cores, kb = append(cores, float64(l.CPUCores)), append(kb, float64(l.RSSKB+l.SwapKB))
+		}
+	}
+	if n := len(cores); n > 0 {
+		slices.Sort(cores)
+		slices.Sort(kb)
+		r.estCores, r.estKB = (cores[(n-1)/2]+cores[n/2])/2, (kb[(n-1)/2]+kb[n/2])/2
+	}
 }

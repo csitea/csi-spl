@@ -33,6 +33,11 @@ const (
 			LEFT JOIN agent_seats a USING (tenant_id, box_id, agent_id)
 		WHERE r.box_id = ANY($1) AND b.last_hello_at >= $2 AND p.revoked_at IS NULL AND t.archived_at IS NULL
 		ORDER BY r.tenant_id = $3, r.tenant_id COLLATE "C"`
+	shareEstimateSQL = `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY cpu_cores),
+			percentile_cont(0.5) WITHIN GROUP (ORDER BY rss_kb + swap_kb)
+		FROM box_lane_usage WHERE box = ANY($1) AND at BETWEEN $2 AND $3 AND agent_id !~ '-00[123]$' HAVING count(*) > 0`
+	shareWaitingSQL = `SELECT tenant_id, stalled_until FROM cluster_share_waiting
+		WHERE published_at >= $1 ORDER BY tenant_id COLLATE "C"`
 )
 
 // clusterShareMeasure reads and measures inside the caller's transaction, each
@@ -53,6 +58,7 @@ func (s *Postgres) clusterShareMeasure(ctx context.Context, tx pgx.Tx, op string
 	}); err != nil {
 		return ClusterShareMeasure{}, err
 	}
+	var shares []ClusterShare
 	for _, q := range []struct {
 		sql  string
 		args []any
@@ -71,10 +77,23 @@ func (s *Postgres) clusterShareMeasure(ctx context.Context, tx pgx.Tx, op string
 			r.lanes = append(r.lanes, l)
 			return err
 		}},
+		{shareEstimateSQL, []any{boxes, now.Add(-shareEstimateAge), now}, func(w pgx.Rows) error { return w.Scan(&r.estCores, &r.estKB) }},
+		{clusterShareSQL, nil, scanClusterShares(&shares)},
+		{shareWaitingSQL, []any{now.Add(-k.WaitingMaxAge)}, func(w pgx.Rows) error {
+			var v ClusterShareWaiting
+			var stalled *time.Time
+			err := w.Scan(&v.WorkspaceID, &stalled)
+			if stalled != nil {
+				v.StalledUntil = stalled.UTC()
+			}
+			r.waiting = append(r.waiting, v)
+			return err
+		}},
 	} {
 		if err := s.asOperatorInTx(ctx, tx, q.sql, q.args, q.each); err != nil {
 			return ClusterShareMeasure{}, err
 		}
 	}
+	r.addSchedules(shares)
 	return r.measure(op, now)
 }

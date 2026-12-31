@@ -11,13 +11,15 @@ import (
 // workspaces wait. The stores read it in cluster_share_gate_postgres.go and
 // _memory.go. No caller yet: part 2b asks it inside SetRoster.
 
-// shareFleet is the fleet whose lanes run on the pool.
-const shareFleet = "main"
+const (
+	shareFleet       = "main"         // the fleet whose lanes run on the pool
+	shareEstimateAge = 24 * time.Hour // the samples the lane estimate is the median of
+)
 
 // ClusterShareKnobs is what the measure needs of cnf env.cluster_share.
 type ClusterShareKnobs struct {
-	SampleMaxAge            time.Duration
-	LaneCPUCores, LaneRAMMB float64 // the lane estimate before any data exists
+	SampleMaxAge, WaitingMaxAge time.Duration
+	LaneCPUCores, LaneRAMMB     float64 // the lane estimate before any data exists
 }
 
 // ClusterShareUse is one workspace's, or one unit's, part of the cluster in %.
@@ -100,6 +102,12 @@ func (r *clusterShareReads) addBox(b BoxStat) {
 func (r *clusterShareReads) addLane(l FleetLane) {
 	if LaneOpen(l.State) && !LaneIsNotLane(l) {
 		r.lanes = append(r.lanes, shareLane{l.AgentBox, l.AgentID, l.WorkTenant, l.UpdatedAt, l.State == LanePaused})
+	}
+}
+
+func (r *clusterShareReads) addSchedules(shares []ClusterShare) {
+	for _, c := range shares {
+		r.schedules = append(r.schedules, c.ClusterShareSchedule)
 	}
 }
 

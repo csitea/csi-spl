@@ -89,7 +89,9 @@
 # @description is on no remote branch (wls_unsaved), or its exit gate refuses
 # @description (kill-your-self-report.sh --gate). Kept for good, one log line: a
 # @description role, desk or standing seat. Record:
-# @description $LEASE_DIR/accepted-close/closed.log.
+# @description $LEASE_DIR/accepted-close/closed.log. The close leaves the mark
+# @description $LEASE_DIR/lane-rotate/closed.<id>, so do_spl_lane_rotate never
+# @description reports the seat as lost (SPL-7970).
 # @description The cron: row accepted-close of cnf/box-crons/box-crons.manifest.
 # @param ACCEPT_AUTHOR (optional) - judge only this lane (bare id); the exit code is its verdict
 # @param ACCEPT_TASK (optional) - with ACCEPT_AUTHOR: only this task
@@ -227,7 +229,7 @@ EOF_PY
 
 # _spl_accepted_close_seat <dry> <root> <id> <worktree> <registered>
 _spl_accepted_close_seat() {
-  local dry="$1" root="$2" id="$3" wt="$4" since="$5" sa="$PROJ_PATH/src/bash/features/spawn-agents" rc=0 acc ts newer at key why
+  local dry="$1" root="$2" id="$3" wt="$4" since="$5" sa="$PROJ_PATH/src/bash/features/spawn-agents" rc=0 acc ts newer at key why mark
   grep -rqsE '"body": *"ACCEPTED' "$root/$id/inbox" "$root/$id/archive" || return 0
   IFS=$'\037' read -r ts acc newer < <(_spl_accepted_close_mail "$root/$id" "$since")
   [[ -n "${acc:-}" ]] || return 0
@@ -242,7 +244,10 @@ _spl_accepted_close_seat() {
   if [[ -n "$why" ]]; then _spl_accepted_close_seat_end "$dry" "$key" held "$why"; return 0; fi
   if [[ "$dry" == 1 ]]; then echo "PLAN close and retire $id: ACCEPTED $acc at $ts"; return 0; fi
   [[ "${SPOOL_TEST:-}" != 1 || -n "${ACCEPT_CLOSE_CMD:-}" ]] || { do_log "FATAL SPOOL_TEST=1 and no ACCEPT_CLOSE_CMD: $id is not closed"; return 1; }
+  mark="$LEASE_DIR/lane-rotate/closed.$id"   # no such dir: no lane rotation here
+  [[ ! -d "${mark%/*}" ]] || { echo accepted-close >"$mark"; } 2>/dev/null || do_log "WARN $id: cannot write $mark"
   why="$(SPOOL_ROOT="$root" timeout 300 bash "${ACCEPT_CLOSE_CMD:-$sa/scripts/tmux-close-window.sh}" --agent "$id" --retire 2>&1 </dev/null 6>&-)" || rc=$?
+  [[ ! -e "$root/agents/$id.json" ]] || rm -f "$mark"   # still there: not closed
   # the close tool exits 0 also when only the retire failed: the row tells
   if (( rc == 0 )) && ! grep -q "^$id"$'\t'".*$since" "$root/registry.tsv"; then _spl_accepted_close_seat_end 0 "$key" closed "ACCEPTED at $ts"
   else _spl_accepted_close_seat_end 0 "$key" failed "tmux-close-window.sh --retire (rc $rc) did not retire it: ${why##*$'\n'}"; fi

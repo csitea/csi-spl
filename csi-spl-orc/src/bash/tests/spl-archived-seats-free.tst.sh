@@ -44,7 +44,8 @@
 # the brief check c-763 is freed, without the message check c-764. Case 10: a keep 24 h or more is asked about again
 # once a day per lane, not per run. RED CONTROL: without the re-ask 10c sends none.
 # SPL-7970 (case 15): a lane mid-rotation is a skip line. RED CONTROL: on
-# origin/master 15a, 15b and 15e read `free`.
+# origin/master 15a, 15b and 15e read `free`. Case 16: the close mark
+# lane-rotate/closed.<id>. RED CONTROL: on 521795aeb6 16a and 16b fail.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -529,6 +530,17 @@ v="$(verdict15)"; [[ "$v" == free ]] && pass "15d control: an unfinished ctx 2 h
 v="$(verdict15 ARCHIVED_SEATS_ROTATE_MAX_S=86400)"; [[ "$v" == skip*"in flight (phase ACK"* ]] && pass "15e ARCHIVED_SEATS_ROTATE_MAX_S widens it" || fail "15e: $v"
 rm -f "$SP/c-795/lifetime/rotate.lane.ctx"
 v="$(verdict15)"; [[ "$v" == free ]] && pass "15f control: no ctx frees it" || fail "15f: $v"
+
+# 16. SPL-7970: the close mark do_spl_lane_rotate reads, so a freed lane is never LOST
+lr16="$SP/dispatch/lane-rotate"; mkdir -p "$lr16" "$SP/agents"
+for i in 796 797 798; do brief "c-$i" $'# Lane\n\nTask: dispatch-aaaaaaaa'; echo '{}' >"$SP/agents/c-$i.json"; echo "c-$i" | tee -a "$T/windows"; done >"$T/archived.ids"
+rm -f "$SP/c-796/lifetime/issue"; echo SPL-9005 >"$SP/c-797/lifetime/issue"; printf 'blocked\tx\n' >"$SP/c-797/lifetime/issue-end"
+printf '#!/usr/bin/env bash\n[ "$2" = c-798 ] && exit 1\nrm -f "%s/agents/$2.json"\nexec bash "%s" "$@"\n' "$SP" "$T/bin/close" >"$T/bin/close16"
+out="$(run DRY_RUN=1)"; ls "$lr16"/closed.* >/dev/null 2>&1 && fail "16 a dry run wrote a mark: $out" || pass "16 a dry run writes no mark"
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close16")"
+[[ "$(closed c-796)" == 1 && -s "$lr16/closed.c-796" ]] && pass "16a a close with no lifetime/issue leaves its mark" || fail "16a: $out"
+[[ "$(closed c-797)" == 1 && -s "$lr16/closed.c-797" ]] && pass "16b a close with an issue-end from before leaves its mark" || fail "16b: $out"
+[[ ! -e "$lr16/closed.c-798" && "$out" == *"c-798: tmux-close-window.sh"*"failed"* ]] && pass "16c a failed close leaves no mark, and is told" || fail "16c: $out"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

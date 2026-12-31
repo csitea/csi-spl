@@ -824,26 +824,30 @@ Tests: `test-box-sessions.sh` 5a, `test-agent-boot-restore.sh` 7.
   so (`the old session (pid N) is gone too: ... the watchdog's restart
   (S3) owns it`), never that the old session keeps the lane.
 - **A lane lost after its rotation is told, never silent** (SPL-7970;
-  c-701 on one box, 2026-12-14: rotation `20261214T0506Z-lane-c-701`
-  reached RETIRE, then `do_spl_archived_seats_free` closed its window and
-  retired the id; no window, process or watchdog line carried it any
-  more, and nobody was told). Two changes:
+  c-701, 2026-12-14: `do_spl_archived_seats_free` retired the id while its
+  rotation was at RETIRE, and nobody was told). Two changes:
   - `do_spl_archived_seats_free` skips a lane whose rotation is in flight
     (`<id>/lifetime/rotate.lane.ctx` names a phase other than `DONE`,
     `FAIL` or `ABORT`, written under `ARCHIVED_SEATS_ROTATE_MAX_S`, 3600 s,
     ago): a later run decides.
   - `do_spl_lane_rotate` watches each rotation it starts of an id with an
     `agents/<id>.json` (`<lane-rotate dir>/watch.<id>`). When that record
-    is gone and nothing closed the id on purpose since the start (an
-    ACCEPTED message, `/exit-clean`'s `lifetime/done` or a
-    `lifetime/issue-end`, in its live or `.retired/<id>.*` spool dir), ONE
-    note goes to the orch lease holder (task `lane-rotate-lost-<id>`)
-    naming the run and the retired record; then the watch ends, so it is
-    never repeated. A close record is an INFO line; a rotation still in
-    flight waits; a box restarted since the start is an INFO line (its
-    boot restore and the reaper own the id); a record still there ends
-    the watch after `ROTATE_LANE_LOST_WATCH` (3600 s). Tests:
-    `lane-rotate.tst.sh` case 43, `spl-archived-seats-free.tst.sh` case 15.
+    is gone and nothing closed the id on purpose, ONE note goes to the orch
+    lease holder (task `lane-rotate-lost-<id>`); then the watch ends, so it
+    is never repeated. A note that could not be sent keeps the watch for the
+    next tick. A close is an INFO line; a rotation still in flight waits; a
+    box restarted since the start is an INFO line (its boot restore and the
+    reaper own the id); a record still there ends the watch after
+    `ROTATE_LANE_LOST_WATCH` (3600 s).
+  - Closed on purpose: the mark `<lane-rotate dir>/closed.<id>`, which
+    `do_spl_accepted_close` and `do_spl_archived_seats_free` write right
+    before their close (taken back when the seat is still there, dropped
+    after a day), or `/exit-clean`'s `lifetime/done`, both from 600 s before
+    the start on, as a rotation can start while a close runs; or, since the
+    start, an ACCEPTED or a `lifetime/issue-end`, live or `.retired`. An
+    older ACCEPTED alone is none: it may be an earlier task's.
+  - Tests: `lane-rotate.tst.sh` 43 and 44, `spl-archived-seats-free.tst.sh`
+    15 and 16, `spl-accepted-close.tst.sh` 16.
 - **A TERMed lane is judged after the unfence, window or not**
   (SPL-6638): the watchdog lists every lane with a `fence.restart.<id>`
   younger than `WD_FENCE_RESTART_TTL` (`spl_wd_fence_listed`), with no

@@ -63,7 +63,9 @@
 # @description SPL-7970: a lane mid-rotation (<id>/lifetime/rotate.lane.ctx names
 # @description a phase other than DONE, FAIL or ABORT, written under
 # @description ARCHIVED_SEATS_ROTATE_MAX_S ago) is a skip line: c-701's close cut
-# @description its rotation at RETIRE and the lane was lost unseen.
+# @description its rotation at RETIRE and the lane was lost unseen. A close leaves
+# @description the mark <lease dir>/lane-rotate/closed.<id>, with or without an
+# @description issue, so do_spl_lane_rotate never reports the lane as lost.
 # @description The lanes of one run are closed side by side, up to 8 at a time.
 # @description A re-run frees nothing
 # @description more: a freed lane's row is done and its window gone.
@@ -400,16 +402,22 @@ spl_archived_seat_free() {
 }
 
 # spl_archived_seat_close ROOT ID: close and retire the lane; a test must give
-# its own close command, so it never reaches a real window.
+# its own close command, so it never reaches a real window. The mark
+# lane-rotate/closed.ID says it was on purpose (SPL-7970); it goes again when
+# the lane's record is still there.
 spl_archived_seat_close() {
-  local close=("${PROJ_PATH}/src/bash/features/spawn-agents/scripts/tmux-close-window.sh")
+  local close=("${PROJ_PATH}/src/bash/features/spawn-agents/scripts/tmux-close-window.sh") rc=0
+  local mark="${LEASE_DIR:-$1/dispatch}/lane-rotate/closed.$2"
   if [[ -n "${ARCHIVED_SEATS_CLOSE_CMD:-}" ]]; then
     # shellcheck disable=SC2206 # a command line, split on purpose
     close=($ARCHIVED_SEATS_CLOSE_CMD)
   elif [[ "${SPOOL_TEST:-}" == 1 ]]; then
     do_log "FATAL SPOOL_TEST=1 and no ARCHIVED_SEATS_CLOSE_CMD: $2 is not closed"; return 1
   fi
-  SPOOL_ROOT="$1" timeout 300 bash "${close[@]}" --agent "$2" --retire </dev/null
+  [[ ! -d "${mark%/*}" ]] || { echo archived-seats-free >"$mark"; } 2>/dev/null || do_log "WARN $2: cannot write $mark"
+  SPOOL_ROOT="$1" timeout 300 bash "${close[@]}" --agent "$2" --retire </dev/null || rc=$?
+  [[ ! -e "$1/agents/$2.json" ]] || rm -f "$mark"
+  return "$rc"
 }
 
 # spl_archived_seats_blocker KEPT DRY: ONE blocker to the orchestrator naming

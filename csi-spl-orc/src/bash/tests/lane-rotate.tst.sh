@@ -152,6 +152,9 @@
 #      holder, never a second; no note for a finished lane, one closed on
 #      purpose, a rotation still running, a live record or a box restarted
 #      since. Red control (origin/master + this case): no watch, no note.
+#  44. SPL-7970 round 2: a seat a normal closer retired is never LOST, an old
+#      ACCEPTED or mark hides no lost lane, a note not sent is tried again.
+#      Red control (521795aeb6 + this case): 44a, b, c told LOST; 44f, g no alarm.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -304,12 +307,16 @@ cat >"$T/bin/send" <<'EOF'
 from="" to="" kind="" task="" body=""
 while [ $# -gt 0 ]; do case "$1" in --from) from="$2"; shift 2 ;; --to) to="$2"; shift 2 ;; --kind) kind="$2"; shift 2 ;;
   --task) task="$2"; shift 2 ;; --body) body="$2"; shift 2 ;; *) shift ;; esac; done
+# send.rc: one exit code per lost note, in order; 5, 6 and 7 are delivered (spool-send.sh)
+rc=0; if [[ "$task" == lane-rotate-lost-* && -s "$T/send.rc" ]]; then rc="$(head -1 "$T/send.rc")"; sed -i 1d "$T/send.rc"; fi
+case "$rc" in 0|5|6|7) ;; *) exit "$rc" ;; esac
 id="$(cat /proc/sys/kernel/random/uuid)"
 j="$(jq -n -c --arg i "$id" --arg f "$from" --arg t "$to" --arg k "$kind" --arg ta "$task" --arg b "$body" \
   '{v:1, msg_id:$i, ts:"2026-10-11T19:00:00Z", from:$f, to:$t, kind:$k, task_id:$ta, body:$b}')"
 mkdir -p "$SPOOL_ROOT/${to%@*}/inbox" "$SPOOL_ROOT/$from/outbox"
 echo "$j" >"$SPOOL_ROOT/${to%@*}/inbox/$id.json"; echo "$j" >"$SPOOL_ROOT/$from/outbox/$id.json"
 echo "send $from -> $to $kind $task: $body" >>"$T/send.log"
+exit "$rc"
 EOF
 cat >"$T/bin/kill" <<'EOF'
 #!/usr/bin/env bash
@@ -1204,6 +1211,34 @@ echo "$(( $(date +%s) - 3600 )) x" >"$D/lane-rotate/watch.c-437"; echo "60.00 0.
 tick
 check "43i. box restarted since the rotation: INFO, no note, the watch ended" '[ "$(lost43 c-437)" = 0 ] && grep -q "c-437 INFO gone after rotation x: the box restarted" "$T/tick.out" && [ ! -e "$D/lane-rotate/watch.c-437" ]'
 check "43. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 44. SPL-7970 round 2: no false alarm on a normal close, no alarm lost with a failed send ---
+# watch44 <id> [sec]: ID has a record and a rotation that started [sec] (60) ago
+watch44() { lane "$1" 10; rec43 "$1"; echo "$(( $(date +%s) - ${2:-60} )) rid-$1" >"$D/lane-rotate/watch.$1"; }
+# acc44 <id> <sec>: an ACCEPTED in ID's inbox, <sec> old
+acc44() { mkdir -p "$S/$1/inbox"; printf '{"v":1,"from":"c-002","kind":"note","body":"ACCEPTED SPL-1: landed"}\n' >"$S/$1/inbox/acc.json"; touch -d "-$2 sec" "$S/$1/inbox/acc.json"; }
+mark44() { echo x >"$D/lane-rotate/closed.$1"; touch -d "-$2 sec" "$D/lane-rotate/closed.$1"; }
+reset; mkdir -p "$D/lane-rotate"; for i in 1 2 3 4 5 6; do watch44 "c-44$i"; done
+acc44 c-441 120; mark44 c-441 10; retire43 c-441        # ACCEPTED, rotation start, close
+mark44 c-442 90; retire43 c-442                         # the rotation started while the close ran
+mark44 c-443 10; retire43 c-443; rm -rf "$S/.retired"/c-443.* # the retired spool dir already swept
+acc44 c-444 86400; retire43 c-444                       # an earlier task's ACCEPTED, no close
+mark44 c-445 90000; retire43 c-445                      # the mark of the id's earlier holder
+touch -d '-90 sec' "$S/c-446/lifetime/done"; retire43 c-446 # /exit-clean just before the start
+tick
+check "44a. ACCEPTED before the rotation's start, the close after it: INFO, no note" '[ "$(lost43 c-441)" = 0 ] && grep -q "c-441 INFO closed after rotation rid-c-441: dispatch/lane-rotate/closed.c-441" "$T/tick.out" && [ ! -e "$D/lane-rotate/watch.c-441" ]'
+check "44b. the rotation started while a close ran (closer, /exit-clean): INFO, no note" '[ "$(lost43 c-442)" = 0 ] && [ "$(lost43 c-446)" = 0 ] && grep -q "c-446 INFO closed .*lifetime/done" "$T/tick.out"'
+check "44c. the retired spool dir already swept: the mark still tells, no note" '[ "$(lost43 c-443)" = 0 ] && grep -q "c-443 INFO closed " "$T/tick.out"'
+check "44d. an OLD ACCEPTED of an earlier task hides no lost lane: ONE note" '[ "$(lost43 c-444)" = 1 ]'
+check "44e. a mark of the id's earlier holder hides none either, and is dropped" '[ "$(lost43 c-445)" = 1 ] && [ ! -e "$D/lane-rotate/closed.c-445" ] && [ -e "$D/lane-rotate/closed.c-441" ]'
+reset; mkdir -p "$D/lane-rotate"; watch44 c-447; retire43 c-447; printf '13\n11\n' >"$T/send.rc"
+tick; tick
+check "44f. the send fails twice: no note, the watch kept, the reason logged once" '[ "$(lost43 c-447)" = 0 ] && [ -f "$D/lane-rotate/watch.c-447" ] && [ "$(n "$D/lane-rotate/lane-rotate.log" "c-447 WARN lost after rotation rid-c-447: the note to c-900 was not sent")" = 1 ] && ! grep -q "c-447 ALERT" "$T/tick.out"'
+tick; tick
+check "44g. the sender works again: ONE note, the watch gone, not repeated" '[ "$(lost43 c-447)" = 1 ] && [ ! -e "$D/lane-rotate/watch.c-447" ]'
+watch44 c-448; retire43 c-448; echo 6 >"$T/send.rc"; tick; tick
+check "44h. delivered with no poke (exit 6): ONE note, not repeated" '[ "$(lost43 c-448)" = 1 ] && [ ! -e "$D/lane-rotate/watch.c-448" ]'
+check "44. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

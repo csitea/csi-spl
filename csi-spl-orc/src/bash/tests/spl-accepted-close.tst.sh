@@ -517,7 +517,7 @@ acc DRY_RUN=1; rc=$?
 # --- 16. the close, 180 s after the ACCEPTED (SPL-9987) -------------------------------------------
 # the stub close: one line per call, and the id's row leaves registry.tsv
 # shellcheck disable=SC2016 # expanded by the stub
-printf '#!/bin/sh\necho "$*" >>"$SEND_LOG.closed"\n[ -n "$CLOSE_FAILS" ] || sed -i "/^$2\t/d" "$SPOOL_ROOT/registry.tsv"\n' >"$T/close.sh"
+printf '#!/bin/sh\necho "$*" >>"$SEND_LOG.closed"\nls "$SPOOL_ROOT/dispatch/lane-rotate" >>"$SEND_LOG.marks" 2>/dev/null\n[ -n "$CLOSE_FAILS" ] || { sed -i "/^$2\t/d" "$SPOOL_ROOT/registry.tsv"; rm -f "$SPOOL_ROOT/agents/$2.json"; }\n' >"$T/close.sh"
 T0="$(date -ud 2026-12-01T10:00:00Z +%s)"
 # mail <seat> <from> <hh:mm:ss> <kind> <body>: one message in the seat's archive
 mail() {
@@ -562,6 +562,11 @@ seat; printf 'c-001\tclaude\t%%9\t%s\t20261028T000000Z\n' "$L" >>"$SP/registry.t
 stays "a role seat" kept 0 "role"
 seat; mail c-901 c-003@boxb 10:00:00 note "$OKM"; cl 180 CLOSE_FAILS=1; cl 240 CLOSE_FAILS=1
 [[ "$(closes)" == 1 && "$(notes)" == 1 ]] && grep -q ' failed ' "$SP/dispatch/accepted-close/closed.log" && pass "16. a close that did not retire the id -> one note, never tried twice" || fail "16. failed close: $(cat "$T/out")"
+# SPL-7970: the close leaves lane-rotate/closed.<id>, there before the close starts; a failed one takes it back
+seat; : >"$T/sends.log.marks"; mkdir -p "$SP/dispatch/lane-rotate" "$SP/agents"; echo '{}' >"$SP/agents/c-901.json"; mail c-901 c-003@boxb 10:00:00 note "$OKM"; cl 180
+[[ "$(closes)" == 1 && -s "$SP/dispatch/lane-rotate/closed.c-901" ]] && grep -qx closed.c-901 "$T/sends.log.marks" && pass "16. a close leaves its lane-rotate mark, written first" || fail "16. mark: $(cat "$T/out")"
+seat; mkdir -p "$SP/dispatch/lane-rotate" "$SP/agents"; echo '{}' >"$SP/agents/c-901.json"; mail c-901 c-003@boxb 10:00:00 note "$OKM"; cl 180 CLOSE_FAILS=1
+[[ "$(closes)" == 1 && ! -e "$SP/dispatch/lane-rotate/closed.c-901" ]] && pass "16. a failed close leaves no mark" || fail "16. mark after a failed close: $(cat "$T/out")"
 # quiet <label>: no close, no note
 quiet() { cl 180; [[ "$(closes)" == 0 && ! -s "$T/sends.log" ]] && pass "16. $1 -> no close, nothing sent" || fail "16. $1: $(cat "$T/out")"; }
 seat; mail c-901 g-901 10:00:00 note "$OKM"; quiet "the sender is no dispatch seat, its text names one"

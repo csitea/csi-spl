@@ -63,10 +63,12 @@
 # @description   a lane LOST after its rotation is told (SPL-7970): each started
 # @description     rotation of an id with an agents/<id>.json is watched
 # @description     (lane-rotate/watch.<id>) for ROTATE_LANE_LOST_WATCH; the record
-# @description     gone with no close record since the start (an ACCEPTED, a
-# @description     lifetime/done or a lifetime/issue-end, live or .retired/<id>.*)
-# @description     is ONE note to the orch lease holder, then the watch ends; a
-# @description     rotation still in flight waits, a boot since the start ends it.
+# @description     gone with no close record (a closer's lane-rotate/closed.<id>, or
+# @description     since the start an ACCEPTED, a lifetime/done or a
+# @description     lifetime/issue-end, live or .retired/<id>.*) is ONE note to the
+# @description     orch lease holder, then the watch ends; a note that could not
+# @description     be sent keeps the watch for the next tick; a rotation still in
+# @description     flight waits, a boot since the start ends it.
 # @description The worker is ROTATE_CMD=one ID=<id> (it holds the id lock of
 # @description spec 102 4.2); the new session runs ROTATE_CMD=ack. One line
 # @description per step in <spool root>/dispatch/rotate.log (run id
@@ -874,9 +876,8 @@ spl_lane_rotate_age_alert() {
 }
 
 # ---- a lane lost after its rotation (SPL-7970) --------------------------------------
-# c-701, 2026-12-14: rotation 20261214T0506Z-lane-c-701 reached RETIRE, then
-# do_spl_archived_seats_free closed its window and retired the id; no window,
-# process or watchdog line carried it any more, and nobody was told.
+# c-701, 2026-12-14: do_spl_archived_seats_free retired it while its rotation
+# was at RETIRE, and nobody was told.
 
 # spl_lane_rotate_watch_start ID: lane-rotate/watch.ID "<epoch> <rid>", when ID
 # has an identity record to lose.
@@ -888,7 +889,8 @@ spl_lane_rotate_watch_start() {
 # spl_lane_rotate_lost_check: each watch. Record there: the watch ends after
 # ROTATE_LANE_LOST_WATCH. Record gone: a boot since the start or a close record
 # is an INFO line, a rotation still in flight waits, else ONE alert. The watch
-# then ends (a dry run keeps it), so nothing is said twice.
+# then ends (a dry run or a failed send keeps it), so nothing is said twice.
+# A close mark is dropped after a day.
 spl_lane_rotate_lost_check() {
   local f id t rid why boot
   boot=$(( $(date +%s) - $(spl_rotate_uptime) ))
@@ -908,33 +910,41 @@ spl_lane_rotate_lost_check() {
     [[ -z "$why" ]] || spl_lane_rotate_say "$id" "$why"
     [[ "${DRY_RUN:-1}" == 1 ]] || rm -f "$f" 2>/dev/null || true
   done
+  [[ "${DRY_RUN:-1}" == 1 ]] || find "$ROTATE_LANE_DIR" -maxdepth 1 -name 'closed.*' -mmin +1440 -delete 2>/dev/null || true
   return 0
 }
 
-# spl_lane_rotate_close_record ID SINCE: rc 0 + what closed ID on purpose since
-# SINCE, in its live or retired spool dirs: an ACCEPTED message, /exit-clean's
-# lifetime/done, or a lifetime/issue-end (a closer that ended its issue).
+# spl_lane_rotate_close_record ID SINCE: rc 0 + what closed ID on purpose: the
+# mark do_spl_accepted_close and do_spl_archived_seats_free leave at their close
+# (lane-rotate/closed.ID) or /exit-clean's lifetime/done, both also up to 600 s
+# before SINCE (a rotation can start while a close, 300 s at most, runs); since
+# SINCE an ACCEPTED message or a lifetime/issue-end. An older ACCEPTED alone
+# closes nothing: it may be an earlier task's.
 spl_lane_rotate_close_record() {
-  local d f
-  for d in "$SPOOL_ROOT/$1" "$SPOOL_ROOT/.retired/$1".*; do
-    for f in "$d"/lifetime/done "$d"/lifetime/issue-end "$d"/inbox/*.json "$d"/archive/*.json; do
-      [[ -f "$f" ]] && (( $(stat -c %Y "$f" 2>/dev/null || echo 0) >= $2 )) || continue
-      [[ "$f" == */lifetime/* ]] || grep -qsE '"body" *: *"ACCEPTED' "$f" || continue
-      echo "${f#"$SPOOL_ROOT"/}"; return 0
-    done
-  done
+  local f m="$ROTATE_LANE_DIR/closed.$1" early="@$(( $2 - 600 ))"
+  while IFS= read -r f; do
+    [[ "$f" != *.json ]] || grep -qsE '"body" *: *"ACCEPTED' "$f" || continue
+    echo "${f#"$SPOOL_ROOT"/}"; return 0
+  done < <(find -H "$m" "$SPOOL_ROOT/$1" "$SPOOL_ROOT/.retired/$1".* -maxdepth 2 -type f \
+    \( \( -path "$m" -o -path '*/lifetime/done' \) -newermt "$early" -o \
+       \( -path '*/lifetime/issue-end' -o -path '*/inbox/*.json' -o -path '*/archive/*.json' \) -newermt "@$2" \) 2>/dev/null || true)
   return 1
 }
 
 # spl_lane_rotate_lost_alert ID RID: ONE note to the orch lease holder naming
-# the run and the retired record. rc 1 on a dry run (the watch stays).
+# the run and the retired record. rc 1 on a dry run or a note that was not
+# delivered (the watch stays, the next tick tries again). Sent here, not by
+# spl_rotate_note, which hides a failed send; spool-send.sh's 5, 6 and 7 are a
+# delivered note whose poke was not shown.
 spl_lane_rotate_lost_alert() {
-  local to rec body
+  local to rec body rc=0
   rec="$(ls -t "$SPOOL_ROOT/agents/retired/$1".*.json 2>/dev/null | sed -n 1p || true)"
   to="$(spl_lane_rotate_holder_to)"
   body="**lane-rotate@$ROTATE_BOX**: $1 LOST after rotation $2: no agents/$1.json and no close record (ACCEPTED, done or issue end) since the rotation started, so no window, process or watchdog line carries it.${rec:+ Its record: ${rec#"$SPOOL_ROOT"/}.} Decide whether its work goes on (SPL-7970)."
   if [[ "${DRY_RUN:-1}" == 1 ]]; then echo "PLAN lost alert to $to: $1 ($2)"; return 1; fi
-  spl_rotate_note "$to" "lane-rotate-lost-$1" "$body"
+  SPOOL_ROOT="$SPOOL_ROOT" bash "$ROTATE_SEND" --from "${LEASE_ORCH:-$to}" --to "$to" --kind note --task "lane-rotate-lost-$1" --no-ask --body "$body" \
+    >/dev/null 2>&1 7>&- 8>&- 9>&- || rc=$?
+  case "$rc" in 0|5|6|7) ;; *) spl_lane_rotate_say "$1" "WARN lost after rotation $2: the note to $to was not sent (exit $rc), the next tick tries again"; return 1 ;; esac
   echo "$(date -u +%FT%TZ) $1 ALERT lost after rotation $2: one note to $to" | tee -a "$ROTATE_LANE_LOG"
 }
 

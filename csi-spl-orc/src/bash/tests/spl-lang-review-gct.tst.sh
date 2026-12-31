@@ -43,6 +43,11 @@
 #          exit 0, the report with the revs read, the hidden root's included
 #      (b) RED: a kept part changed or lost, a section missing -> exit 1
 #      (c) a source's id, a refusing or partial API -> exit 2, no report
+#      (d) RED: a code block or link of each markdown form changed, or a kept
+#          part lost while its text stands elsewhere -> exit 1; the same
+#          document unchanged -> exit 0
+#      (e) an unreadable or malformed document -> exit 2, no text printed
+#      (f) a long hostile text is read in seconds
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -97,6 +102,7 @@ class H(BaseHTTPRequestHandler):
             k = body["targetLanguageCode"] + "|" + c
             if re.search("FI:|word|End", c):  # doc mode: "FI:<text>" goes back to <text>
                 c = re.sub("<span[^>]*>[^<]*</span>", "", c) if "LOSE" in c else c
+                c = re.sub("<span[^>]*>[^<]*</span>", "", c, count=1) if "DROP1" in c else c
                 out += [] if "PARTIAL" in c else [{"translatedText": c.replace("FI:", "")}]
                 continue
             out.append({"translatedText": MAP.get(k, "[" + body["targetLanguageCode"] + "] " + re.sub(r'(?<!">)\{name\}', "{nimi}", c))})
@@ -293,6 +299,7 @@ mkdir -p "$D/spool/c-900" "$D/keys" "$T/state/dev/bin" "$HUB"
 cat >"$T/state/dev/bin/spool" <<'EOF'
 #!/usr/bin/env bash
 shift
+[[ "$1 $2" != "read ${HUB_NO_READ:-}" ]] || { echo "hub answered 502" >&2; exit 1; }
 if [[ "$1" == read && "$3" != --item ]]; then jq -c 'del(.items[0])' "$HUB/$2-read"; else cat "$HUB/$2-$1"; fi
 EOF
 chmod +x "$T/state/dev/bin/spool"
@@ -343,6 +350,78 @@ doc '.items[0].body = "FI:PARTIAL"'; gdoc
 eq "14c. a partial answer -> exit 2, no report" "2 " "$? $(rep)"
 start_server FAKE_GCT_STATUS=403; doc; gdoc
 eq "14c. the API refuses -> exit 2, no report" "2 " "$? $(rep)"
+
+# 14d. one body under an empty title, given as its source; the edit changes the translation's copy
+pair() {  # <source body> <translated body> -> rc of the check
+  local f="$HUB/$DS-read" b
+  doc
+  for b in "$1" "$2"; do
+    jq -c --arg b "$b" '.items[1] |= (.title = "" | .body = $b)' "$f" >"$T/j" && mv "$T/j" "$f"; f="$HUB/$DT-read"
+  done
+  gdoc
+}
+body() {  # <what> <mark> <body> <old> <new>: old -> new in the translation
+  pair "$3" "$3"; eq "14d. $1, unchanged -> exit 0, match" "0 match" "$? $(jq -r '.rows[2].mark' "$(rep)")"
+  pair "$3" "${3/"$4"/"$5"}"; eq "14d. $1, changed -> exit 1, $2" "1 $2" "$? $(jq -r '.rows[2].mark' "$(rep)")"
+}
+lost() {  # <what> <mark> <body>: its first kept part is lost on the way back
+  body "$1" "$2" "$3" word "word DROP1"
+}
+start_server
+body "a body that starts with a URL" link 'https://example.com/a more word' com/a com/b
+body "a body that starts with a link definition" link '[x]: https://example.com/a' com/a com/b
+body "the label of a link definition" link '[x]: https://example.com/a' '[x]' '[y]'
+body "a fence in a list item, a blank line in it" code $'- ```sh\n  rm a\n\n  rm b\n  ```\n\nEnd word' "rm a" "rm X"
+body "a URL after an underscore" link 'word _https://example.com/x_ ok' com/x com/y
+body "a URL after CJK text" link 'word 見てhttps://example.com/x ok' com/x com/y
+body "a URL with parentheses" link 'word https://example.com/x_(b) ok' "(b" "(d"
+body "a link target with spaces" link 'word [a]( u1 ) ok' u1 u2
+body "a link in single quotes" link "word <a href='u1'>a</a> ok" u1 u2
+body "one line of code in a fence's marks" code $'word\n- ```x``` more word' x y
+lost "a placeholder lost, kept in a fence" placeholder $'word {name}\n\n```\necho {name}\n```'
+lost "a placeholder lost, kept in a code span" placeholder "word {name} \`echo {name}\`"
+lost "a link lost, a longer one kept" link 'word https://example.com/a https://example.com/ab'
+lost "a link target lost, its text in the prose" link 'word [the](a) a cat'
+pair 'word https://example.com/x ok' 'word 見てhttps://example.com/x ok'
+eq "14d. a URL with a space before it here, CJK text there -> no failure" "0 differs" "$? $(jq -r '.rows[2].mark' "$(rep)")"
+tildes() {  # <body> <the code in the translation>: a line of the code looks like a fence
+  local f code=$'x\n~~~~~\nrm word1'
+  doc
+  for f in "$DS" "$DT"; do
+    jq -c --arg b "$1" --arg c "$code" '.items[3] |= (.body = $b | .attrs.src = $c)' "$HUB/$f-read" >"$T/j" && mv "$T/j" "$HUB/$f-read"
+    code="$2"
+  done
+  gdoc
+}
+for b in "Say word" $'~~~\nopen word'; do
+  tildes "$b" $'x\n~~~~~\nrm word1'
+  eq "14d. code with a ~~~~~ line after '${b%%$'\n'*}', unchanged -> exit 0" "0 match" "$? $(jq -r '.rows[4].mark' "$(rep)")"
+  grep -q 'rm word1' "$T/api.log" && fail "14d. ... is not sent" || pass "14d. ... is not sent"
+  tildes "$b" $'x\n~~~~~\nrm word2'; eq "14d. ... changed -> exit 1, code" "1 code" "$? $(jq -r '.rows[4].mark' "$(rep)")"
+done
+
+# 14e. no report, and nothing of the document in the output
+private() { jq -c ".title = \"PRIVATE\" | ${1:-.}" "$HUB/$DT-head" >"$T/j" && mv "$T/j" "$HUB/$DT-head"; }
+doc; private; gdoc HUB_NO_READ="$DT"
+eq "14e. the read fails after a good head -> exit 2, no report" "2 " "$? $(rep)"
+grep -q "cannot read document $DT: .*hub answered 502" "$T/o" && pass "14e. ... names the document and the error" || fail "14e. ... the error" "$(cat "$T/o")"
+grep -q PRIVATE "$T/o" && fail "14e. ... prints no document text" "$(cat "$T/o")" || pass "14e. ... prints no document text"
+doc; private 'del(.root)'; gdoc
+eq "14e. a head with no root -> exit 2, no document text" "2 0" "$? $(grep -c PRIVATE "$T/o")"
+doc '.items[1].attrs = "PRIVATE"'; gdoc
+eq "14e. a malformed document -> exit 2, no report" "2 " "$? $(rep)"
+grep -qE 'PRIVATE|Traceback' "$T/o" && fail "14e. ... no document text, no traceback" "$(cat "$T/o")" || pass "14e. ... no document text, no traceback"
+
+# 14f. one text of 480,000 characters per input: quadratic code needs minutes
+timeout 60 python3 -I - "$PROJ_ROOT/src/bash/scripts/lang-review-gct.py" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("g", sys.argv[1])
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+for unit in ("<a id=", "](<", "`", "https://a(", "- ", "href='", "]( ", "{#a", "\n- ```a`"):
+    g.doc_tokens(unit * (480000 // len(unit)))
+EOF
+eq "14f. nine hostile texts of 480,000 characters in under 60 s" 0 "$?"
 
 echo "spl-lang-review-gct: $fails failure(s)"
 ((fails == 0))

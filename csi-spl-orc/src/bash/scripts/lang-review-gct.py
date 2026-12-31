@@ -42,6 +42,7 @@ that equals the source after the normalisation above, else "differs" ("added":
 the source has no such section). A failure: a {placeholder}, code, link target
 or anchor changed in the text or lost in its back translation (the mark names
 it), or a source section with no translation ("missing"). No fence is sent.
+Not covered: a code block marked by its indent only is read as prose.
 """
 
 import argparse
@@ -57,6 +58,7 @@ import re
 import secrets
 import subprocess
 import sys
+import traceback
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -77,17 +79,25 @@ _NOTRANSLATE_RX = re.compile(r'<span translate="no">(.*?)</span>', re.S)
 _TRAILING_PUNCT = ".!?:;…。"
 
 # doc mode: the text of a section, unit by unit. The named ones a translator
-# leaves alone; a fence runs to its closing fence, else to the end
+# leaves alone; a fence runs to its closing fence, else to the end. A link is
+# its target, whatever stands around it. Every run stops at a character that
+# can start the same unit again, so a hostile text costs no quadratic time
 _PIECE_CHARS = 4000
 _UNIT_RX = re.compile(
-    r"(?P<fence>^[ \t>]*(?P<f>`{3,}|~{3,})[^\n]*(?:\n.*?(?:^[ \t>]*(?P=f)[`~]*[ \t]*$|\Z)|\Z))"
+    r"(?P<fence>^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])[ \t])*"
+    r"(?P<f>`{3,}(?!`)(?![^\n`]*`)|~{3,})"
+    r"[^\n]*(?:\n.*?(?:^[ \t>]*(?P=f)[`~]*[ \t]*$|\Z)|\Z))"
     r"|(?P<gap>\n\s*\n)"
     r"|(?P<code>(?<!`)(?P<t>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=t)(?!`))"
-    r"|(?P<anchor><a\s+(?:id|name)=[^>]*>(?:\s*</a>)?|\{#[^{}\s]+\})"
-    r"|(?P<link>(?<=\]\()(?:<[^>\n]*>|(?:[^\s()]|\([^\s()]*\))+)"
-    r"|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*\S+|(?<=href=\")[^\"]+|(?<=src=\")[^\"]+"
-    r"|https?://[A-Za-z0-9_.~:/?#@!$&*+,;=%-]*[A-Za-z0-9_~/#=&%+*$@-])"
-    r"|(?P<placeholder>" + keys_lib._PLACEHOLDER_RX.pattern + r")|\w{1,200}|.",
+    r"|(?P<anchor><a\s+(?:id|name)=[^<>]*>(?:\s*</a>)?|\{#[^{}\s]+\})"
+    r"|(?P<link>\]\(\s*(?P<to><[^<>\n]*>|(?:[^\s()]|\([^\s()]*\))+)"
+    r"|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*\S+"
+    r"|(?:href|src)\s*=\s*(?:\"(?P<dq>[^\"<>]+)|'(?P<sq>[^'<>]+))"
+    r"|https?://(?:[A-Za-z0-9_.~:/?#@!$&*+,;=%-]|\([A-Za-z0-9_.~:/?#@!$&*+,;=%-]*\))*"
+    r"(?:[A-Za-z0-9_~/#=&%+*$@-]|\([A-Za-z0-9_.~:/?#@!$&*+,;=%-]*\)))"
+    r"|(?P<placeholder>"
+    + keys_lib._PLACEHOLDER_RX.pattern
+    + r")|(?:(?!https?://)\w){1,200}|.",
     re.S | re.M,
 )
 _KEEP = {k: k for k in ("placeholder", "code", "link", "anchor")} | {"fence": "code"}
@@ -309,12 +319,19 @@ def doc_html(text):
     return _UNIT_RX.sub(unit, text)
 
 
+def doc_token(m):
+    """(kind, value) of a unit: a fence without its list or quote mark, a link
+    as its target, so it counts the same in each form (a definition: whole)"""
+    if m.lastgroup == "fence":
+        return "code", m.string[m.start("f") : m.end()].strip()
+    value = m["to"] or m["dq"] or m["sq"] or m.group(0)
+    return _KEEP[m.lastgroup], " ".join(value.split())
+
+
 def doc_tokens(text):
     """what a translator leaves alone in text: {(kind, value): count}"""
     return collections.Counter(
-        (_KEEP[m.lastgroup], m.group(0).strip())
-        for m in _UNIT_RX.finditer(text)
-        if m.lastgroup in _KEEP
+        doc_token(m) for m in _UNIT_RX.finditer(text) if m.lastgroup in _KEEP
     )
 
 
@@ -329,7 +346,7 @@ def doc_pieces(text):
             size = _PIECE_CHARS
             continue
         n = len(html.escape(u)) + (29 if kind else 0)  # 29: its span
-        if size + n > _PIECE_CHARS and kind != "link":  # known by its "]("
+        if size + n > _PIECE_CHARS:
             out.append([False, ""])
             size = 0
         out[-1][0] |= kind is None and any(c.isalpha() for c in u)
@@ -342,8 +359,11 @@ def doc_text(item):
     """a section as one markdown text, with the code and picture of its attrs"""
     a = item.get("attrs") or {}
     code, img = a.get("src") or "", a.get("img_http_path") or ""
-    parts = [item.get("title") or "", item.get("body") or ""]
-    parts += [f"~~~~~\n{code}\n~~~~~"] if code else []
+    # the code first, its fence longer than any in it: no open fence of the
+    # body and no line of the code can end it
+    fence = "~" * (1 + max([4, *map(len, re.findall("~+", code))]))
+    parts = [f"{fence}\n{code}\n{fence}"] if code else []
+    parts += [item.get("title") or "", item.get("body") or ""]
     parts += [f"![]({img})"] if img else []
     return "\n\n".join(p for p in parts if p.strip())
 
@@ -356,13 +376,12 @@ def doc_mark(row, src, item):
         if (src.get(f) or "").strip() and not (item.get(f) or "").strip():
             return "missing"
     want, got = doc_tokens(row["source"]), doc_tokens(row["text"])
-    back = " ".join(row["back"].split())
     changed = list((want - got) + (got - want))
-    changed += [t for t, n in got.items() if back.count(" ".join(t[1].split())) < n]
+    changed += list(got - doc_tokens(row["back"]))
     row["changed"] = [value for _, value in changed]
     if changed:
         return changed[0][0]
-    return "match" if normalise(back) == normalise(row["source"]) else "differs"
+    return "match" if normalise(row["back"]) == normalise(row["source"]) else "differs"
 
 
 def doc_back(texts, t, s, api):
@@ -433,6 +452,9 @@ def doc_main(argv):
         print(api_error_line(e))
     except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
         print(f"lang-review-gct: FATAL {type(e).__name__}: {e}")
+    except Exception as e:  # 1 says a report exists; its text may be private
+        line = traceback.extract_tb(e.__traceback__)[-1].lineno
+        print(f"lang-review-gct: FATAL {type(e).__name__} at line {line}")
     return 2
 
 

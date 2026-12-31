@@ -91,15 +91,25 @@ spl_lgct_hub() {
   ENV="$env" DOCTREE_ARGS="$1" DOCTREE_IN="" SPOOL_DOCTREE_LOCALE="" do_spl_desk_doctree
 }
 
+# spl_lgct_unread <id> [<output of the failed call>...]: the FATAL line
+spl_lgct_unread() {
+  local id="$1" why="its head names no root item"; shift
+  (($# == 0)) || why="$(cat "$@" | tail -c 400)"
+  do_log "FATAL lang-review-gct: cannot read document $id: $why"
+}
+
 # spl_lgct_doc_read <file>: the translation LANG_GCT_DOC and its source into
 # <file> as {t, s}, read from the hidden root item down: a read with no --item
 # leaves out the root, its rev and the preamble.
 spl_lgct_doc_read() {
   local f="$1" p id="$LANG_GCT_DOC" root
   for p in t s; do
-    spl_lgct_hub "head $id" >"$f.$p-head" 2>"$f.err" && root="$(jq -er .root "$f.$p-head")" &&
-      spl_lgct_hub "read $id --item $root" >"$f.$p-read" 2>"$f.err" ||
-      { do_log "FATAL lang-review-gct: cannot read document $id: $(cat "$f.err" "$f.$p"-* | tail -c 400)"; return 2; }
+    # only the error is printed: an answer holds the text of the document
+    spl_lgct_hub "head $id" >"$f.$p-head" 2>"$f.err" ||
+      { spl_lgct_unread "$id" "$f.err" "$f.$p-head"; return 2; }
+    root="$(jq -er .root "$f.$p-head" 2>/dev/null)" || { spl_lgct_unread "$id"; return 2; }
+    spl_lgct_hub "read $id --item $root" >"$f.$p-read" 2>"$f.err" ||
+      { spl_lgct_unread "$id" "$f.err" "$f.$p-read"; return 2; }
     id="$(jq -r '.source_doc_id // ""' "$f.$p-head")"
     [[ "$p" == s || ( -n "$id" && "$id" != "$LANG_GCT_DOC" ) ]] ||
       { do_log "FATAL lang-review-gct: $LANG_GCT_DOC is no translation; its translations: $(jq -c '[.translations[]? | {lang, doc_id}]' "$f.t-head")"; return 2; }

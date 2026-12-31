@@ -21,5 +21,5 @@ dir="${1:-}" op="${2:-}" f="${3:-}" jq="${4:-}"
 case "$op" in fstat|fget|facct|facctget|facctmail) ;; *) refuse "op '$op' is not served (read ops only)" ;; esac
 [[ "$f" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./-]*$ && "$f" != *..* ]] || refuse "the file is not a plain relative path"
 [[ -z "$jq" || ( "$op" == fstat && "$jq" =~ ^\.[A-Za-z0-9_.]+$ ) ]] || refuse "bad jq path"
-exec env LOGIN_AGENT_USER="$(id -un)" LOGIN_SUDO="" LOGIN_AGENT_HOME="$dir" LOGIN_KIND=claude \
+exec env -u LOGIN_KIND LOGIN_AGENT_USER="$(id -un)" LOGIN_SUDO="" LOGIN_AGENT_HOME="$dir" \
   bash "$helper" "$op" "$f" ${jq:+"$jq"}

@@ -33,7 +33,7 @@
 #      sent (R7 c-208 W1, msg 81259d47); the WHOLE trusted dialog pasted: same
 #  12. an account outside the list (as started, as logged in; a part of a
 #      listed one; in another overlay section; no overlay; a malformed
-#      overlay section; no cnf), accounts that cannot be read, a
+#      overlay section), accounts that cannot be read, a
 #      wrapped option row: no keys, the seat failed, one blocker to the lease
 #      holder that names the box and the agent; no output carries an account
 #  13. a retry (AUTH_REPLICA_SINCE, cool-down 0) killed midway, as the cron's
@@ -134,8 +134,9 @@ d=1; [ "\$2" = Up ] && d=-1
 awk -v d="\$d" '{ l[NR] = \$0 } /^  ❯ /{ c = NR } END { sub(/❯/, " ", l[c]); sub(/^   /, "  ❯", l[c + d]); for (i = 1; i <= NR; i++) print l[i] }' "\$f" >"\$f.n" && mv "\$f.n" "\$f"
 EOF_KEYS
 printf '#!/bin/sh\nprintf "%%s\\n" "send $*" >>"%s/sent"\n' "$T" >"$T/bin/send"
-printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts: []\n' >"$T/cnf.yaml"
-printf 'env:\n  box:\n    auth_replicator:\n      trusted_accounts:\n        - user1@example.com\n        - user2@example.com\n' >"$T/cnf-full.yaml"
+REG='    agent_cred_sync: {claude: {main: {files: [x], replicate: true, resume: true}}}\n' # the registry (SPL-10220)
+printf "env:\n  box:\n$REG    auth_replicator:\n      trusted_accounts: []\n" >"$T/cnf.yaml"
+printf "env:\n  box:\n$REG    auth_replicator:\n      trusted_accounts:\n        - user1@example.com\n        - user2@example.com\n" >"$T/cnf-full.yaml"
 printf 'box_pick:\n  - box1\nclaude_trusted_accounts:\n  - user1@example.com\n  - "user2@example.com"\ncustomer_strings:\n  - other@example.com\n' >"$T/overlay.yaml"
 sed 's/^  - user1/ - user1/' "$T/overlay.yaml" >"$T/overlay-bad.yaml"
 # dialog <started as> <logged in as>: the live screen under a resumed history
@@ -221,7 +222,7 @@ hold() {
 free() { touch "$T/release"; wait "$hp"; rm -f "$T/locked" "$T/release"; }
 # a process waits for the lock file (the kernel's lock table, "->")
 waited() { grep -q -- "-> FLOCK .*:$(stat -c %i "$T/state/tick.lock") " /proc/locks; }
-printf 'env:\n  box:\n    auth_replicator:\n      resume_lock_wait_s: 1\n' >"$T/cnf-wait.yaml"
+printf "env:\n  box:\n$REG    auth_replicator:\n      resume_lock_wait_s: 1\n" >"$T/cnf-wait.yaml"
 reset; hold; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_CNF="$T/cnf-wait.yaml")"; rc=$?; free
 [[ $rc == 75 && ! -s "$T/calls" && "$out" == *"auth-replica-resume@box1: did NOT run, nothing restarted (exit 75): another tick holds"*"after a wait of 1 s (open in pid $hp flock"* ]] \
   && pass "4 the box lock held past the cnf's wait: exit 75, the holder named, nothing restarted" || { fail "4 lock held rc=$rc"; echo "$out"; cat "$T/calls"; }
@@ -307,7 +308,8 @@ reset; dialog user1@example.com user2@exampleXcom >"$T/after/c-702"; no "a dot o
 reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "no overlay on the box" SPL_PRIVATE_CNF="$T/none.yaml"
 [[ "$out" == *"the owner's trusted list is empty or unreadable on this box"* ]] && pass "12 an empty list is named as such" || { fail "12 empty named"; echo "$out"; }
 reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "a malformed overlay section" SPL_PRIVATE_CNF="$T/overlay-bad.yaml"
-reset; dialog user1@example.com user2@example.com >"$T/after/c-702"; no "no cnf file" AUTH_REPLICA_CNF="$T/none.yaml"
+reset; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 AUTH_REPLICA_CNF="$T/none.yaml")"; rc=$?
+[[ $rc == 2 && "$out" == *"FATAL the cnf could not be read"* && ! -s "$T/calls" ]] && pass "12 no cnf file: no kind is known, refused, no seat stopped (SPL-10220)" || { fail "12 no cnf file rc=$rc"; echo "$out"; }
 reset; dialog user1@example.com user2@example.com | grep -v 'Logged in as' >"$T/after/c-702"; no "an account that cannot be read"
 reset; dialog user1@example.com user2@example.com | sed 's/ → user2.*/ →\n  user2@example.com/' >"$T/after/c-702"; no "the option row wrapped"
 

@@ -30,6 +30,7 @@
 # @param TENANT_ID (optional) - the fleet workspace, default box.env SPOOL_FLEET_TENANT
 # @param TRUST_BY (trust, revoke) - the owner or admin whose go it is, HUM-<n> (the audit actor)
 # @param AUTH_REPLICA_BOX (revoke) - the desk id to revoke
+# @param AUTH_REPLICA_KIND (optional) - trust, revoke: the kind the audit row names (a trust is per box, for every kind), as do_spl_auth_replicator takes it; unknown or off = FATAL, exit 2
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=prd ./run -a do_spl_auth_replica_trust
 # @example ENV=prd AUTH_REPLICA_OP=trust TRUST_BY=HUM-10 ./run -a do_spl_auth_replica_trust
@@ -38,13 +39,14 @@
 #------------------------------------------------------------------------------
 do_spl_auth_replica_trust() {
   do_require_bin yq psql || return 1
-  local op="${AUTH_REPLICA_OP:-list}" tenant by="${TRUST_BY:-}" box="${AUTH_REPLICA_BOX:-}" src reps names="" dry=1 d
+  local op="${AUTH_REPLICA_OP:-list}" tenant by="${TRUST_BY:-}" box="${AUTH_REPLICA_BOX:-}" src reps names="" dry=1 d kind=""
   [[ "$op" =~ ^(list|trust|revoke)$ ]] || { do_log "FATAL AUTH_REPLICA_OP must be list, trust or revoke, got: '$op'"; return 1; }
   do_spl_cloud_cnf || return 1
   tenant="${TENANT_ID:-$(spl_box_key SPOOL_FLEET_TENANT)}"
   spl_require_tenant_slug "$tenant" || return 1
   if [[ "$op" != list ]]; then
     [[ "$by" =~ ^HUM-[0-9]+$ ]] || { do_log "FATAL TRUST_BY must be the owner's or an admin's id, HUM-<n>, got: '$by'"; return 1; }
+    kind="$(spl_auth_replica_kind)" || return 2
   fi
   case "$op" in
     trust)
@@ -73,7 +75,7 @@ do_spl_auth_replica_trust() {
   fi
   do_gcp_pin_account "$SPL_CNF" || return 1
   do_gcp_require_live_account "$GCP_ACCOUNT" || return 1
-  spl_via_proxy _spl_auth_replica_trust_run "$op" "$tenant" "$by" "${src:-}" "${reps:-}" "$box"
+  spl_via_proxy _spl_auth_replica_trust_run "$op" "$tenant" "$by" "${src:-}" "${reps:-}" "$box" "$kind"
 }
 
 # _spl_auth_replica_unhide <desk[,desk...]> -> the same list with every
@@ -110,13 +112,13 @@ _spl_auth_replica_unhide() {
   printf '%s\n' "$out"
 }
 
-# _spl_auth_replica_trust_run <op> <tenant> <by> <source> <replicas csv> <box>:
+# _spl_auth_replica_trust_run <op> <tenant> <by> <source> <replicas csv> <box> <kind>:
 # run op's SQL against SPL_PROXY_DSN; a refusal is judged by its marker.
 _spl_auth_replica_trust_run() {
   local out rc=0 mark boxes="$4${5:+,$5}"
   out="$(_spl_auth_replica_trust_sql "$1" |
     spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 \
-      -v tenant="$2" -v by="$3" -v source="$4" -v boxes="$boxes" -v box="$6" 2>&1)" || rc=$?
+      -v tenant="$2" -v by="$3" -v source="$4" -v boxes="$boxes" -v box="$6" -v kind="$7" 2>&1)" || rc=$?
   if mark="$(spl_psql_mark "$out" refuse-unpinned)"; then
     do_log "FATAL no live pin of $mark in $2: nothing trusted (join the box first)"
   elif mark="$(spl_psql_mark "$out" refuse-source-taken)"; then
@@ -175,7 +177,7 @@ WITH want AS (
   RETURNING box_id, role
 ), au AS (
   INSERT INTO auth_replica_audit (tenant_id, kind, box_id, op, actor, result)
-  SELECT :'tenant', 'claude', box_id, 'trust', :'by', role FROM up
+  SELECT :'tenant', :'kind', box_id, 'trust', :'by', role FROM up
   RETURNING box_id, result
 )
 SELECT format('trusted | %s | %s', box_id, result) FROM au ORDER BY box_id;
@@ -191,7 +193,7 @@ WITH r AS (
   RETURNING box_id
 ), au AS (
   INSERT INTO auth_replica_audit (tenant_id, kind, box_id, op, actor, result)
-  SELECT :'tenant', 'claude', box_id, 'revoke', :'by', 'ok' FROM r
+  SELECT :'tenant', :'kind', box_id, 'revoke', :'by', 'ok' FROM r
   RETURNING box_id
 )
 SELECT format('revoked | %s', box_id) FROM au;

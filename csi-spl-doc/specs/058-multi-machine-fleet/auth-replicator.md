@@ -1033,10 +1033,31 @@ cannot be read, or a `helper_ops: slot` kind with no `account`, is refused
 with exit 1 before the publish call: a login never goes out without its
 account file. The test
 `csi-spl-orc/src/bash/tests/spl-auth-replica-kind.tst.sh` proves it with a
-fake kind. Not built yet: install, resume, trust and the cron entry per
-kind (part 2), and a state directory per kind (part 3, SPL-8933). Do not
-switch a second kind on before both are on master: the kinds would share
-one state directory.
+fake kind. Part 2 is the next paragraph; a state directory per kind is
+part 3 (SPL-8933).
+
+**Built on the boxes, part 2 (SPL-10220).** Install, resume, trust and the
+cron entry take the kind the same way, with the same refusals. Three more
+keys of a kind's entry say which steps it has; only claude's entry sets
+them, so claude runs as before. `strip_refresh` lists the renewal token's
+paths, dropped before the install on a box that does not renew; a kind
+without it keeps its file as fetched, and a `helper_ops: slot` kind
+without it is refused there, nothing installed. `resume: true` starts the
+checker and the resume of section 2.7; without it no seat is looked at,
+and the resume action says so and exits 0. `trusted` names the private
+overlay's section of accounts an account switch may move between; without
+it there is no switch. A trust stays per box, for every kind; the shell
+action's trust and revoke are audited under the resolved kind. A resume
+with no readable cnf is now refused with exit 2, no seat stopped. The cron
+scripts take the kind as an optional argument; a line installed before
+this change has none and runs the one kind that is on. Not built: the
+state directory per kind (SPL-8933); seat code for a kind other than
+claude (the panes and the account dialog the resume reads are Claude's, so
+`resume: true` is claude's alone until a kind brings its own); the login
+check, which starts the cron scripts without naming a kind; a cron row
+for a second kind; and the hub's audit kind, which stays `claude`. Do not
+switch a second kind on before SPL-8933 is on master and the login check
+names its kind.
 
 **Owner.** HUM-10, 2026-12-19, msg bc87d6db-c3e6-41fa-8bf7-61e13ca26511:
 "A — Yes: one lane adds grok and agy to the hub replicator (same sealed
@@ -1171,11 +1192,11 @@ share `fetched.sha` and `login.state`.
 
 On `915d3b9b535403f95258e1050ded75ca44914df8` `grep -cF 'spl_var_app_subdir d auth-replica' csi-spl-orc/lib/bash/funcs/spl-auth-replica.func.sh` -> 1
 
-**Registry flags the code will read.** `replicate` and `helper_ops` are in
-the cnf and read (part 1 above). The keys below are not in the cnf yet.
+**Registry flags the code will read.** `replicate`, `helper_ops`,
+`strip_refresh`, `resume` and `trusted` are in the cnf and read (parts 1
+and 2 above). The keys below are not in the cnf yet.
 `renewer` is `designated` for claude and `self` for agy and grok.
-`strip_refresh` lists the two refresh paths and is set only on claude.
-`resume` is set only on claude. `state_layout` is `flat` only on claude,
+`state_layout` is `flat` only on claude,
 so the live files stay put; any other value uses a subdirectory named by
 the kind. Production code checks the flags. A kind name stays in the
 registry.
@@ -1210,9 +1231,9 @@ trust and revoke audit under (one audit row per kind the box holds, or a
 kind-neutral value that the same migration allows). Until then the audit
 names claude for every box. Built (SPL-8611 narrowed): the token
 pattern, migration 0411 and the malformed-token tests; see "Hub kind
-today". The label publisher and the first registry flags are built with
-part 1 (SPL-8932, above). Not built: the rest of the factory, the per-kind
-state directory and the third pin, which stays `claude`.
+today". The label publisher and the registry flags are built with parts 1
+and 2 (SPL-8932, SPL-10220, above). Not built: the per-kind state directory
+and the third pin, which stays `claude`.
 
 **Qto.** The operator doc `66359115-0814-4979-a1f3-1681cb22c204` (workspace
 t1) section 1 still says Claude only. That line is the doc lane's. This

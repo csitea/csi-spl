@@ -96,6 +96,7 @@ On `jq-1.6` (boxes still on Debian 12 / `jq-1.6`), `fromdateiso8601` and `fromda
   `git grep -n -E '^[a-z0-9-]+\s*[|]\s*[^*]' csi-spl-orc/cnf/box-crons/box-crons.manifest | grep -v '@reboot' | grep -v -E '[|] [0-9,*/-]+ \* \* \* \*' | wc -l` -> 13
 - Fixed-hour crons installed outside `box-crons.manifest` with no zone (`install-weekly-full-scan-cron.func.sh:53` in T16, `spl-box-update-install-cron.func.sh:17` in T15, `box-disk-guard-install.func.sh:63` in T17):
   `git grep -n -E '["'"'"'][0-9]{1,2} [0-9]{1,2}(,[0-9]+)? \* \* [*0-9]' -- csi-spl-orc csi-spl-iac csi-spl-utl ':!*.tst.sh' ':!*/tests/*' ':!*.manifest' ':!*.md' | wc -l` -> 3
+  - T16 (SPL-7993) fixed the weekly full scan: the line ticks hourly and acts only when `TZ=Europe/Helsinki date` says Friday 21, so the scan keeps its hour on any box zone.
 - Cost rollup and cost-labels translate cron installers convert UTC to box-local hour at install time (explicitly drifting on DST):
   `git grep -n 'date -d "\$(date -u +%F) \$utc UTC"' csi-spl-orc/src/bash/run | wc -l` -> 2
 - `setup-box-sysstat.func.sh` pins `OnCalendar=*:00/10` without `UTC`:

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
 # @description Install (or remove) the box cron line of the weekly full scan:
-# @description Friday 21:00 BOX LOCAL time (cron follows the box timezone, so
-# @description EEST/EET: 20:00 CET/CEST, the start of the night of spec 166
-# @description row B7; owner 2026-10-01 had Friday 17:00, by day), running weekly-full-scan-cron.sh from the
+# @description Friday 21:00 Europe/Helsinki on any box, whatever its own zone
+# @description (20:00 CET/CEST, the start of the night of spec 166 row B7; owner
+# @description 2026-10-01 had Friday 17:00, by day). Debian cron has no CRON_TZ, so
+# @description the line ticks hourly and goes on only in that hour (spec 207 rule 5).
+# @description It runs weekly-full-scan-cron.sh from the
 # @description self-updating <shared checkout>-desk-cron checkout (each run first
 # @description moves it to origin/<trunk>), log in WEEKLY_SCAN_LOG_DIR.
 # @description ONE line, tagged `# <app>:weekly-full-scan` and matched EXACTLY at
@@ -41,7 +43,9 @@ do_install_weekly_full_scan_cron() {
   case "$act" in install|remove) ;; *) do_log "FATAL WEEKLY_SCAN_CRON_ACTION must be install or remove, got '$act'"; return 1 ;; esac
   [[ -n "${WEEKLY_SCAN_CRONTAB:-}" ]] || command -v crontab >/dev/null 2>&1 || { do_log "FATAL crontab not found"; return 1; }
 
-  local common repo app src logdir tag line
+  local zone=Europe/Helsinki common repo app src logdir tag line
+  # date reads a zone it does not know as UTC without a word
+  [[ "$act" == remove || -f "${TZDIR:-/usr/share/zoneinfo}/$zone" ]] || { do_log "FATAL no time zone data for $zone on this box (package tzdata)"; return 1; }
   common="$(git -C "$APP_PATH" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
     || { do_log "FATAL $APP_PATH is not in a git checkout"; return 1; }
   repo="$(dirname "$common")"; app="$(basename "$repo")"
@@ -50,7 +54,8 @@ do_install_weekly_full_scan_cron() {
   logdir="${WEEKLY_SCAN_LOG_DIR:-}"
   [[ -n "$logdir" ]] || spl_var_app_subdir logdir weekly-scan || { do_log "FATAL cannot derive the log dir: set WEEKLY_SCAN_LOG_DIR"; return 1; }
   tag="# $app:weekly-full-scan"
-  line="0 21 * * 5 $(spl_desk_cron_update_pre "$src" "$trunk")DRY_RUN=0 $src/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh >> $logdir/cron.out 2>&1 $tag"
+  # \% is cron's escape for %; 521 = Friday (5), hour 21
+  line="0 * * * * [ \"\$(TZ=$zone date +\\%u\\%H)\" = 521 ] || exit 0; $(spl_desk_cron_update_pre "$src" "$trunk")DRY_RUN=0 $src/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh >> $logdir/cron.out 2>&1 $tag"
 
   local old new
   old="$(mktemp)"; new="$(mktemp)"

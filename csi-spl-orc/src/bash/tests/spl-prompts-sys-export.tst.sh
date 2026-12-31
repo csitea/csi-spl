@@ -74,7 +74,7 @@ echo "scan \$* ref=\${PRE_PUSH_REF:-} base=\${PRE_PUSH_BASE:-} env=\$(compgen -e
 ! git grep -q PLANTED-MARKER HEAD -- ':(top)' ':(top,exclude)csi-spl-iac/run' || { echo "FATAL pre-push: 1 part(s) FAILED"; exit 1; }
 E
 chmod +x "$S/csi-spl-iac/run"
-printf 'aaaa0001\t%s\tt1\nbbbb0002\t%s\tt1\ncccc0003\tcsi-spl-doc/doc/md/guide.md\tt1\ndddd0004\t%s\tcsitea\n' \
+printf 'aaaa0001\t%s\tt1\tfi\nbbbb0002\t%s\tt1\ncccc0003\tcsi-spl-doc/doc/md/guide.md\tt1\ndddd0004\t%s\tcsitea\n' \
   "$CMD" "$RULE" "$CMD" >"$S/csi-spl-doc/doc/md/qto-docs.tsv"
 git -C "$S" init -q -b master && git -C "$S" add -A && git -C "$S" -c user.name=t -c user.email=t@example.com commit -qm seed
 git clone -q --bare "$S" "$T/origin.git"

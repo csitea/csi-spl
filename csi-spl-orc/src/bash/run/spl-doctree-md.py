@@ -2,7 +2,7 @@
 """The Markdown side of the qto doc <-> md file round trip.
 
 Helper of do_spl_doctree_import_md and do_spl_doctree_export_md; run by them,
-never by hand. Six verbs:
+never by hand. Eight verbs:
 
   split <md> <out dir>
       An md page (an optional YAML front matter, one '# ' title, a preamble,
@@ -39,9 +39,10 @@ never by hand. Six verbs:
       heading of a top-level section ('#' when the page has '# ' sections,
       else '##'; the root gets attrs.no_title, and attrs.h1_sections for
       '#') and the export writes no title line. Refused (exit 1): a heading
-      that skips a level.
+      that skips a level, and a file named <stem>.<lang>.md: it is a
+      translation's export, never a source (spec 202 section 7.1).
 
-  compose <head.json> <root read.json> <export.md> <doc id> <workspace>
+  compose <head.json> <root read.json> <export.md> <doc id> <workspace> [<source id> <lang>]
       The md file the export writes: the front matter (the hidden root's
       attrs.front_matter), the title, the "generated from" line (it names
       the doc and its workspace, `system` for the repo tree, SPL-3541), then
@@ -65,7 +66,19 @@ never by hand. Six verbs:
       the md did (SPL-1900): the last section's trailing blank lines, or
       no final newline (attrs.tight_end), come from the read, since the
       export reaches compose with its trailing newlines cut; one newline
-      otherwise. Byte-stable.
+      otherwise. Byte-stable. With a source id and a language the doc is
+      that source's translation (spec 202 row X1): the generated-from line
+      says so, and each anchor is the source item's (attrs.translation_of),
+      so a section link lands in every language.
+
+  langs <languages>
+      The map's fourth column, comma-separated, as one language code per
+      line, each once. Refused (exit 1): a code not in LANGS.
+
+  translations <languages>
+      Of the hub's translations answer on stdin (empty = none readable), one
+      TSV line per language: the code, the published translation's doc id or
+      '-', and why it is left out.
 
   prompt <export.md>
       The text of a .txt map row (spec 200 section 6.3, SPL-8819): the lines
@@ -103,6 +116,9 @@ import os
 import re
 import sys
 
+# the hub's languages (cnf env.i18n.locales, internal/i18n Supported)
+LANGS = "bg fi ru en sv he tr mk el lt et lv sr ro uk sk pl es nl".split()
+TRANSLATION = re.compile(r"\.(%s)\.md$" % "|".join(LANGS))
 HEAD = re.compile(r"^(#{1,6}) (.*)$")
 # a kept wiki macro's storage XHTML (SPL-7774): one ac:structured-macro, one line
 MACRO = re.compile(r"^<ac:structured-macro\b[^\n]*?(?:/>|</ac:structured-macro>)$")
@@ -232,7 +248,35 @@ def pictures(md_path, lines):
     return found
 
 
+def langs(column):
+    """The codes of the map's fourth column, each once, in its order."""
+    out = [c.strip() for c in column.split(",") if c.strip()]
+    for code in out:
+        if code not in LANGS:
+            raise ValueError(f"{code!r} is not a language code, one of {LANGS}")
+    return list(dict.fromkeys(out))
+
+
+def translations(column):
+    raw = sys.stdin.read().strip()
+    rows = json.loads(raw)["translations"] if raw else []
+    have = {t["lang"]: t for t in rows}
+    for lang in langs(column):
+        t, why = have.get(lang), ""
+        if not raw:
+            why = "this caller may not read the document's translations"
+        elif not t:
+            why = f"there is no {lang} translation this caller may see"
+        elif t["state"] != "published":
+            why = f"the {lang} translation is a {t['state']}, not published"
+        elif not t["on"]:
+            why = f"{lang} is turned off for this workspace's documents"
+        print(lang, "-" if why else t["doc_id"], why, sep="\t")
+
+
 def split(md_path, out):
+    if TRANSLATION.search(md_path):
+        sys.exit(f"FATAL {md_path} is a translation (its name says so), not a source")
     fm, lines = front_matter(open(md_path, encoding="utf-8").read().split("\n"))
     levels = heading_levels(lines)
     # a title line: the page opens on '# '; else its sections start at its
@@ -361,12 +405,14 @@ def anchored(lines, items):
     """The export's section lines with '<a id="ws-doc-<item id>"></a>' before
     each heading (spec 138 G4): the headings outside fences are the items
     after the root, in order; one whose text is not the next item's gets
-    none."""
+    none. A translation's item has the id of the source item it renders."""
     out, fences, todo = [], Fences(), list(items[1:])
     for line in lines:
         m = None if fences.inside(line) else HEAD.match(line)
         if m and todo and todo[0].get("id") and m.group(2) == heading_text(todo[0]):
-            out.append(f'<a id="ws-doc-{todo.pop(0)["id"]}"></a>')
+            it = todo.pop(0)
+            anchor = (it.get("attrs") or {}).get("translation_of") or it["id"]
+            out.append(f'<a id="ws-doc-{anchor}"></a>')
         out.append(line)
     return out
 
@@ -425,7 +471,7 @@ def with_macros(lines, macros, have):
     return out
 
 
-def compose(head_path, root_path, export_path, doc, workspace):
+def compose(head_path, root_path, export_path, doc, workspace, source="", lang=""):
     head = json.load(open(head_path, encoding="utf-8"))
     items = json.load(open(root_path, encoding="utf-8")).get("items") or []
     root = items[0] if items and not items[0].get("parent") else {}
@@ -463,9 +509,10 @@ def compose(head_path, root_path, export_path, doc, workspace):
         parts.append("---\n" + fm + "\n---" if fm else "---\n---")
     if (root.get("attrs") or {}).get("no_title") is not True:
         parts.append("# " + (head.get("title") or "Untitled"))
+    of = f"It is the `{lang}` translation of qto doc `{source}`. " if lang else ""
     parts += [
         f"> Generated from qto doc `{doc}`; edit it there. Workspace `{workspace}`. "
-        "This file is its export: "
+        f"{of}This file is its export: "
         "`cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.",
     ]
     for text in (pre, "\n".join(out).strip()):
@@ -573,10 +620,17 @@ def asset_write(got_path, dest):
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "split":
         split(sys.argv[2], sys.argv[3])
-    elif len(sys.argv) == 7 and sys.argv[1] == "compose" and sys.argv[6]:
+    elif len(sys.argv) in (7, 9) and sys.argv[1] == "compose" and sys.argv[6]:
         compose(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "sections":
         sections(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == "langs":
+        try:
+            print("\n".join(langs(sys.argv[2])))
+        except ValueError as e:
+            sys.exit(str(e))
+    elif len(sys.argv) == 3 and sys.argv[1] == "translations":
+        translations(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "prompt":
         prompt(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "assets":

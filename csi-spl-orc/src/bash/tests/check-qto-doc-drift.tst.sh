@@ -260,5 +260,16 @@ expect "10f CONTROL a missing .txt file is red" 1 "FAIL $TXT: mapped to qto doc 
 mk_export_tree; printf '%s\tsub/x.txt\tt1\n' "$C" >>"$E/$MAPREL"
 expect "10g CONTROL a .txt path elsewhere is red" 1 "FAIL sub/x.txt: qto-docs.tsv:3: a row is <uuid> TAB <repo-relative .md>" -- QTO_DRIFT_TREE="$E"
 
+# 11. a row's languages (spec 202 row X1)
+fi_tree() { mk_tree "$F"; printf '%s\ta.md\trepo%s\n' "$A" "$1" >"$F/$MAPREL"; rm "$F/sub/b.md"; stamp "$C" "Doc A" | sed "s/\`system\`\./& It is the \`fi\` translation of qto doc \`$2\`./" >"$F/a.fi.md"; }
+fi_tree $'\tfi, sv' "$A"
+expect "11a a 4-column row: its fi file passes, the missing sv file too" 0 "OK qto doc map: 1 rows, 2 exported md files" -- QTO_DRIFT_TREE="$F"
+fi_tree "" "$A"
+expect "11b CONTROL the same fi file, its row with no language, is red" 1 "FAIL a.fi.md: says generated from qto doc $C, but no map row names it" -- QTO_DRIFT_TREE="$F"
+fi_tree $'\tfi' "$B"
+expect "11c CONTROL a fi file of another source is red" 1 "FAIL a.fi.md: it must say once that it is the fi translation of qto doc $A" -- QTO_DRIFT_TREE="$F"
+fi_tree $'\tfi,xx' "$A"
+expect "11d CONTROL an unknown language is red" 1 "FAIL a.md: qto-docs.tsv:1: a row is <uuid> TAB" -- QTO_DRIFT_TREE="$F"
+
 echo "check-qto-doc-drift: $passes passed, $fails failed"
 (( fails == 0 ))

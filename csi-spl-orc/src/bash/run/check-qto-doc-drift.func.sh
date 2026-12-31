@@ -7,7 +7,10 @@
 #   map (default, no hub, well under a second; the cheap pre-push part and
 #   CI run it):
 #     1 each map row is <uuid> TAB <repo-relative .md> TAB <repo|workspace id>
-#       ("repo" = the system tenant's repository docs; SPL-3541)
+#       ("repo" = the system tenant's repository docs; SPL-3541), then
+#       optionally TAB <languages> (spec 202 section 7.1): a <stem>.<lang>.md
+#       of one must say it is that translation of the row's doc; not there
+#       = not published yet, no finding
 #     2 no doc id and no path is mapped twice
 #     3 each mapped file exists and carries exactly one generated-from line
 #       ("> Generated from qto doc `<id>`; edit it there. Workspace `<ws>`."),

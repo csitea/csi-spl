@@ -207,7 +207,8 @@ _spl_pse_worktree() {
 # /prompts/sys sub-folders), as do_spl_doctree_export_md reads them.
 _spl_pse_map() {
   local doc rel ws
-  while IFS=$'\t' read -r doc rel ws; do
+  # a row's languages (a fourth column) are dropped: a prompt is exported as written
+  while IFS=$'\t' read -r doc rel ws _; do
     [[ "$ws" == "${PROMPTS_SYS_TENANT:-t1}" ]] || continue
     case "$rel" in
       csi-spl-orc/src/bash/features/spool-install/assets/claude/claude-md/*.md | \

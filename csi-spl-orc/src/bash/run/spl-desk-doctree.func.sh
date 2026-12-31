@@ -33,7 +33,7 @@
 # @description Post this link; never hand-build one.
 # @description The writing verbs (create add edit move delete rename folder folder-delete move-node
 # @description asset-put media-put tag-add tag-remove) are a dry run unless DRY_RUN=0; the reads
-# @description (list nodes head read export asset-get tags) run as they are. A dry run still
+# @description (list nodes head read export asset-get tags translations) run as they are. A dry run still
 # @description has the installed spool parse the verb's flags and arguments
 # @description (`spool doctree --check`, no hub call) and fails on what it
 # @description refuses, so a dry run passes only a command that can run (SPL-2545).
@@ -80,8 +80,8 @@ do_spl_desk_doctree() {
   local verb="${args[0]}" fs="${DOCTREE_FS:-}"
   [[ "$fs" == "" || "$fs" == workspace || "$fs" == repo ]] ||
     { do_log "FATAL DOCTREE_FS is workspace or repo, not '$fs'"; return 1; }
-  [[ " list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put tags tag-add tag-remove " == *" $verb "* ]] ||
-    { do_log "FATAL '$verb' is not a doctree verb (list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put tags tag-add tag-remove)"; return 1; }
+  [[ " list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put tags tag-add tag-remove translations " == *" $verb "* ]] ||
+    { do_log "FATAL '$verb' is not a doctree verb (list nodes folder folder-delete move-node create head read add edit move delete rename export asset-put asset-get media-put tags tag-add tag-remove translations)"; return 1; }
   local in=""
   _spl_desk_doctree_in in || return 1
   _spl_desk_doctree_file_flags args "$in" || return 1

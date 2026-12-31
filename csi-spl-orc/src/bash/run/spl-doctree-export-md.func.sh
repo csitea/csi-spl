@@ -11,6 +11,13 @@
 # @description SPL-3541; an old row with "workspace" or no third column is the
 # @description TENANT_ID's); do_spl_doctree_import_md adds a row. A workspace
 # @description row of another tenant than TENANT_ID is skipped (its own run).
+# @description An optional fourth column names languages, comma-separated (spec
+# @description 202 section 7.1, SPL-7156): each one's PUBLISHED translation is
+# @description written to <stem>.<lang>.md next to the md, its generated-from
+# @description line naming the translation, the source doc and the language. One
+# @description that is missing, a draft, turned off or not the caller's to read
+# @description is named in the output as left out, and the run goes on; an
+# @description unknown code is refused before any hub call. No column, none.
 # @description Per doc it reads, through do_spl_desk_doctree (so no key or desk
 # @description path reaches the caller), the head (title, hidden root), the
 # @description root read (its attrs.front_matter) and the Markdown of
@@ -64,14 +71,16 @@
 #------------------------------------------------------------------------------
 do_spl_doctree_export_md() {
   do_require_bin python3 || return 1
-  local QTO_ROOT QTO_PRIVATE_REPO map want="${QTO_DOC:-}" doc rel ws fs n=0 drift=0 rc
+  local QTO_ROOT QTO_PRIVATE_REPO map want="${QTO_DOC:-}" doc rel ws langs fs n=0 drift=0 rc
   _spl_doctree_target do_spl_doctree_export_md || return 1
   map="${QTO_MAP:-$QTO_ROOT/csi-spl-doc/doc/md/qto-docs.tsv}"
   [[ -z "$QTO_PRIVATE_REPO" ]] || map="$QTO_ROOT/qto-docs.tsv"
   [[ "${QTO_MAP_SEED:-0}" != 1 ]] || _spl_doctree_map_seed "$map" || return 1
   [[ -r "$map" ]] || { do_log "FATAL no qto doc map: $map"; return 1; }
   [[ "${QTO_CHECK:-0}" == 1 ]] || spl_refuse_desk_cron_tree do_spl_doctree_export_md || return 1
-  while IFS=$'\t' read -r doc rel ws; do
+  _spl_doctree_map_langs_ok "$map" || return 1
+  # \x1f, not tab: read folds a run of tabs, so an empty column would shift the next one
+  while IFS=$'\037' read -r doc rel ws langs; do
     [[ -n "$doc" && "$doc" != \#* ]] || continue
     [[ -z "$want" || "$doc" == "$want" ]] || continue
     _spl_doctree_row_ws "$ws" || return 1
@@ -86,7 +95,8 @@ do_spl_doctree_export_md() {
     (( rc == 0 || rc == 3 )) || return 1
     (( rc == 3 )) && drift=$((drift + 1))
     n=$((n + 1))
-  done <"$map"
+    [[ -z "$langs" ]] || QTO_FS="$fs" QTO_WS="$ws" _spl_doctree_export_langs "$doc" "$rel" "$langs" || return 1
+  done < <(tr '\t' '\037' <"$map")
   (( n > 0 )) || { do_log "FATAL no row${want:+ for qto doc $want} in $map"; return 1; }
   if [[ "${QTO_CHECK:-0}" == 1 ]]; then
     (( drift == 0 )) || { do_log "FAIL $drift of $n md file(s) differ from their qto doc (above)"; return 1; }
@@ -96,9 +106,54 @@ do_spl_doctree_export_md() {
   do_log "OK $n qto doc(s) exported"
 }
 
-# _spl_doctree_export_one <doc id> <md path>: one doc to its md file; the file
-# is replaced only when its bytes differ. QTO_CHECK=1: nothing is written, and
-# a file that differs returns 3.
+# _spl_doctree_map_langs_ok <map>: 0 when every fourth column names only known
+# languages, and none is on a .txt row (a seed text has no translation).
+_spl_doctree_map_langs_ok() {
+  local doc rel langs out
+  while IFS=$'\037' read -r doc rel _ langs; do
+    [[ -n "$langs" && "$doc" != \#* ]] || continue
+    out="$(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" langs "$langs" 2>&1)" ||
+      { do_log "FATAL the qto map row of $rel: $out"; return 1; }
+    [[ -z "$out" || "$rel" == *.md ]] || { do_log "FATAL the qto map row of $rel names languages: only an .md row may"; return 1; }
+  done < <(tr '\t' '\037' <"$1")
+}
+
+# _spl_doctree_export_langs <doc id> <md path> <languages>: the published
+# translations of one row to <stem>.<lang>.md, the others logged as left out.
+# Counts into the caller's n and drift. 1 when the hub's list cannot be read
+# (its 404 "no doc" is an answer: the caller may not read them), or a file in
+# the way is not that translation's export.
+_spl_doctree_export_langs() {
+  local doc="$1" rel="$2" out list lang id why dest rc
+  if ! out="$(_spl_doctree_call "translations $doc")"; then
+    [[ "$out" == *"404: no doc"* ]] || { do_log "FATAL the translations of qto doc $doc were not read: $out"; return 1; }
+    out=""
+  fi
+  list="$(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" translations "$3" <<<"$out")" ||
+    { do_log "FATAL the translations of qto doc $doc were not read: $out"; return 1; }
+  while IFS=$'\t' read -r lang id why; do
+    [[ -n "$lang" ]] || continue
+    dest="${rel%.md}.$lang.md"
+    if [[ "$id" == - ]]; then
+      [[ ! -e "$QTO_ROOT/$dest" ]] || why+=" (the file of an earlier export is still there)"
+      do_log "INFO $dest left out: $why"
+      continue
+    fi
+    if [[ "${QTO_CHECK:-0}" != 1 && -e "$QTO_ROOT/$dest" ]] && ! grep -qF "It is the \`$lang\` translation of qto doc \`$doc\`." "$QTO_ROOT/$dest"; then
+      do_log "FATAL $dest is not the $lang export of qto doc $doc: not overwritten"
+      return 1
+    fi
+    rc=0
+    _spl_doctree_export_one "$id" "$dest" "$doc" "$lang" || rc=$?
+    (( rc == 0 || rc == 3 )) || return 1
+    n=$((n + 1)) drift=$((drift + (rc == 3)))
+  done <<<"$list"
+}
+
+# _spl_doctree_export_one <doc id> <md path> [<source doc id> <lang>]: one doc
+# (with the last two, a translation) to its md file; the file is replaced only
+# when its bytes differ. QTO_CHECK=1: nothing is written, and a file that
+# differs returns 3.
 _spl_doctree_export_one() {
   local doc="$1" rel="$2" tmp root rc=0
   _spl_doctree_is_txt "$rel" || _spl_doctree_md_path "$rel" || return 1
@@ -112,7 +167,7 @@ _spl_doctree_export_one() {
       _spl_doctree_call "read $doc --item $root" >"$tmp/root.json" &&
       _spl_doctree_call "export $doc" >"$tmp/export.md" &&
       python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" compose \
-        "$tmp/head.json" "$tmp/root.json" "$tmp/export.md" "$doc" "${QTO_WS:?}" >"$tmp/out.md" || rc=1
+        "$tmp/head.json" "$tmp/root.json" "$tmp/export.md" "$doc" "${QTO_WS:?}" "${@:3}" >"$tmp/out.md" || rc=1
   fi
   if (( rc )); then
     do_log "FATAL qto doc $doc was not exported: $(cat "$tmp"/*.json "$tmp/export.md" 2>/dev/null | tail -3)"

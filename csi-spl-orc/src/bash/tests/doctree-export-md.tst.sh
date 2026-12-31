@@ -42,6 +42,10 @@
 #      order; a fenced '## ' gets none; a re-import drops them (no body text,
 #      byte-stable). The round trips above compare the page with those lines
 #      left out (noanchor)
+#  25. spec 202 row X1 (SPL-7156): the map's fourth column. A listed language
+#      with a published translation writes <stem>.<lang>.md; the others are
+#      named and left out; a 3-column row asks for none; an unknown code is
+#      refused before any call; a .<lang>.md is never imported
 #  Split (SPL-9086, no file over ~120 s): cases 17..19 and 21..24 are in
 #  doctree-export-md-fidelity.tst.sh, which copies this preamble (the fake
 #  hub, run, roundtrip); case 20 stays here, it reads case 13's doc.
@@ -72,6 +76,7 @@ cat >"$T/state/dev/bin/spool" <<'EOF_STUB'
 #!/usr/bin/env python3
 import json, os, shlex, subprocess, sys
 st = os.environ["DT_STATE"]
+if len(sys.argv) > 3 and os.path.exists(st + "." + sys.argv[3]): st += "." + sys.argv[3]  # another doc
 db = json.load(open(st)) if os.path.exists(st) else {"items": []}
 open(os.environ["CALLS"], "a").write(shlex.join(sys.argv[1:]) + "\n")
 open(os.environ["CALLS"] + ".fs", "a").write(os.environ.get("SPOOL_DOCTREE_FS", "") + "\n")
@@ -122,6 +127,9 @@ elif v == "delete":
     db = {"items": [], "deleted": a[1]}
 elif v == "head":
     print(json.dumps({"id": a[1], "title": db["title"], "root": "r00t"}))
+elif v == "translations":
+    if "DT_TR_ERR" in os.environ: sys.exit(os.environ["DT_TR_ERR"])
+    print(open(st + ".tr").read())
 elif v == "read":
     print(json.dumps({"items": [root()] + outline()}))
 elif v == "asset-put":
@@ -460,5 +468,60 @@ run do_spl_doctree_import_md MD_PATH="csi-spl-doc/doc/md/fence20.md" DRY_RUN=0 Q
 [[ $rc -eq 0 ]] && cmp -s "$T/fence20.md" "$R/csi-spl-doc/doc/md/fence20.md" &&
   pass "spec 138 G4: an exported page with anchors round-trips byte-stable" ||
   fail "spec 138 G4 round trip (rc=$rc): $(cat "$T/o") / $(diff "$T/fence20.md" "$R/csi-spl-doc/doc/md/fence20.md")"
+
+# --- 25. spec 202 row X1: the languages of a row -------------------------------------------------
+P="csi-spl-doc/doc/md/guide.v2.md" S="csi-spl-doc/doc/md/guide.v2" X="$T/dt.25.json"
+python3 - "$X" <<'EOF_PY'
+import json, sys
+st = sys.argv[1]
+def doc(title, items):
+    return {"title": title, "root_body": "", "root_attrs": {}, "items": items}
+def item(i, title, body, **attrs):
+    return {"id": i, "depth": 1, "title": title, "body": body, "attrs": attrs}
+json.dump(doc("Guide", [item("s1", "Start", "Hello.\n")]), open(st, "w"))
+json.dump(doc("Opas", [item("t1", "Alku", "Hei.\n", translation_of="s1")]), open(st + ".tr-fi", "w"))
+def tr(lang, state, on=True):
+    return {"lang": lang, "doc_id": "tr-" + lang, "state": state, "made_by": "gct", "machine": True, "on": on}
+json.dump({"source_doc_id": "d0c", "lang": "en", "translations": [
+    tr("fi", "published"), tr("sv", "draft"), tr("lt", "published", False)]}, open(st + ".tr", "w"))
+EOF_PY
+row() { printf 'd0c\t%s\tt1%s\n' "$P" "$1" >"$T/map.25"; }
+run25() { run "${ACT:-do_spl_doctree_export_md}" QTO_MAP="$T/map.25" DT_STATE="$X" "$@"; }
+row ""; run25
+[[ $rc -eq 0 && "$(calls)" == $'head d0c\nread d0c --item r00t\nexport d0c' && "$(ls "$R/$S".*)" == "$R/$P" ]] &&
+  pass "X1 CONTROL: a 3-column row asks for no translation and writes its one file" || fail "X1 3 columns (rc=$rc): $(cat "$T/o" "$T/calls")"
+cp "$R/$P" "$T/src25.md"
+row $'\t fi ,sv,fi,,et,lt'; run25
+printf '%s\n' '# Opas' '' "${GEN/d0c/tr-fi}" '' '<a id="ws-doc-s1"></a>' '## 1 Alku' '' 'Hei.' |
+  sed 's/ This file is/ It is the `fi` translation of qto doc `d0c`.&/' >"$T/fi25.md"
+if [[ $rc -eq 0 && "$(ls "$R/$S".*)" == "$R/$S.fi.md"$'\n'"$R/$P" && "$(grep -c '^doctree export tr-' "$T/calls")" == 1 ]] &&
+  cmp -s "$T/src25.md" "$R/$P" && diff "$T/fi25.md" "$R/$S.fi.md"; then
+  pass "X1: 'fi' writes <stem>.fi.md, once: its ids and language in the generated-from line, the source's anchors, no machine mark"
+else fail "X1 fi (rc=$rc): $(cat "$T/o" "$T/calls")"; fi
+grep -q "$S.sv.md left out: the sv translation is a draft" "$T/o" && grep -q "$S.et.md left out: there is no et translation" "$T/o" &&
+  grep -q "$S.lt.md left out: lt is turned off" "$T/o" && pass "X1: a draft, a missing and a turned-off one are named, the run is OK" || fail "X1 left out: $(cat "$T/o")"
+run25 QTO_CHECK=1; ok1=$rc
+sed -i 's/Hei/Moi/' "$R/$S.fi.md"; cp "$R/$S.fi.md" "$T/hand25"; run25 QTO_CHECK=1
+[[ $ok1 -eq 0 && $rc -ne 0 ]] && grep -q "FAIL $S.fi.md differs from qto doc tr-fi" "$T/o" && cmp -s "$T/hand25" "$R/$S.fi.md" &&
+  pass "X1: QTO_CHECK=1 compares the translation too, a hand edit is red" || fail "X1 check ($ok1, $rc): $(cat "$T/o")"
+printf 'by hand\n' >"$R/$S.fi.md"; run25
+[[ $rc -ne 0 && "$(cat "$R/$S.fi.md")" == "by hand" ]] && grep -q "$S.fi.md is not the fi export of qto doc d0c" "$T/o" &&
+  pass "X1: a file that is not this translation's export is never overwritten" || fail "X1 overwrite (rc=$rc): $(cat "$T/o")"
+rm "$R/$S.fi.md"
+run25 DT_TR_ERR='404: no doc (no such document)'
+[[ $rc -eq 0 && ! -e "$R/$S.fi.md" ]] && grep -q "$S.fi.md left out: this caller may not read" "$T/o" &&
+  pass "X1: a translation the caller may not read is left out" || fail "X1 404 (rc=$rc): $(cat "$T/o")"
+run25 DT_TR_ERR='hub answered 502'
+[[ $rc -ne 0 ]] && grep -q 'translations of qto doc d0c were not read' "$T/o" && pass "X1 CONTROL: any other hub error fails the run" || fail "X1 502 (rc=$rc): $(cat "$T/o")"
+for bad in $'\tfi,xx' $'\tfi-FI' $'\tfi\tsv'; do
+  row ""; printf 'd1\tb.md\tt1%s\n' "$bad" >>"$T/map.25"; run25
+  [[ $rc -ne 0 && ! -s "$T/calls" ]] && grep -q 'is not a language code' "$T/o" && pass "X1: column '${bad//$'\t'/|}' is refused before any call" || fail "X1 '$bad' (rc=$rc): $(cat "$T/o")"
+done
+codes="$(yq -r '.env.i18n.locales | join(",")' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")"
+[[ -n "$codes" && "$(python3 "$PROJ_ROOT/src/bash/run/spl-doctree-md.py" langs "$codes" | wc -l)" == "$(sed -n 's/^LANGS = "\(.*\)".*/\1/p' "$PROJ_ROOT/src/bash/run/spl-doctree-md.py" | wc -w)" ]] &&
+  pass "X1: the known codes are cnf env.i18n.locales" || fail "X1 LANGS is not cnf '$codes'"
+cp "$T/fi25.md" "$R/$S.fi.md"; : >"$T/map.25"
+ACT=do_spl_doctree_import_md run25 MD_PATH="$S.fi.md" DRY_RUN=0
+[[ $rc -ne 0 && ! -s "$T/calls" && ! -s "$T/map.25" ]] && grep -q 'is a translation' "$T/o" && pass "X1: a .<lang>.md file is never imported as a source" || fail "X1 import (rc=$rc): $(cat "$T/o")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

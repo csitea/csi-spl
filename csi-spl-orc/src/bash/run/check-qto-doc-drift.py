@@ -5,6 +5,7 @@ check-qto-doc-drift.py <tree> <map> <known> [<cnf>], <cnf> default
 <tree>/csi-spl-cnf/csi-spl/all.env.yaml (its docs.repo_export_tenants).
 Prints one FAIL / WARN line per finding, then OK; exit 1 on any FAIL."""
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -68,9 +69,37 @@ def allowed_workspaces(cnf):
     return {str(w) for w in got}
 
 
-def read_map(mapf, fail, hard):
-    """hard(path, why): a finding the known-drift list never downgrades."""
-    by_path, by_id, ws_of, rows = {}, {}, {}, 0
+def row_langs(column):
+    """The languages of a row's fourth column (spec 202 section 7.1), None
+    when it names an unknown one; the parser is the export's own."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spl-doctree-md.py")
+    spec = importlib.util.spec_from_file_location("doctree_md", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    try:
+        return mod.langs(column)
+    except ValueError:
+        return None
+
+
+def check_translation(tree, rel, doc, lang, fail):
+    """A <stem>.<lang>.md that exists says once whose translation it is; one
+    that does not is not published yet: the export names it."""
+    if not os.path.isfile(os.path.join(tree, rel)):
+        return
+    says = f"It is the `{lang}` translation of qto doc `{doc}`."
+    with open(os.path.join(tree, rel), encoding="utf-8", errors="replace") as fh:
+        lines = [line for line in fh if STAMP.match(line)]
+    if len(lines) != 1 or says not in lines[0]:
+        fail(
+            rel, f"it must say once that it is the {lang} translation of qto doc {doc}"
+        )
+
+
+def read_map(tree, mapf, fail, hard):
+    """hard(path, why): a finding the known-drift list never downgrades. The
+    workspaces it returns are the rows' and their translations' files'."""
+    by_path, by_id, ws_of, rows, tr = {}, {}, {}, 0, {}
     with open(mapf, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
             line = line.rstrip("\n")
@@ -78,10 +107,13 @@ def read_map(mapf, fail, hard):
                 continue
             rows += 1
             f = line.split("\t")
-            doc, rel, fs = (f + ["", "", ""])[:3]
+            doc, rel, fs, col = (f + ["", "", "", ""])[:4]
+            langs = row_langs(col) if col else []
             where = f"{os.path.basename(mapf)}:{n}"
             if (
-                len(f) > 3
+                len(f) > 4
+                or langs is None
+                or (langs and TXT.match(rel))
                 or not UUID.match(doc)
                 or not WS.match(fs)
                 or fs == "workspace"
@@ -89,7 +121,7 @@ def read_map(mapf, fail, hard):
             ):
                 hard(
                     rel or where,
-                    f"{where}: a row is <uuid> TAB <repo-relative .md> TAB <repo|workspace id>, got {line!r}",
+                    f"{where}: a row is <uuid> TAB <repo-relative .md> TAB <repo|workspace id> [TAB <languages>], got {line!r}",
                 )
                 continue
             if doc in by_id:
@@ -101,6 +133,13 @@ def read_map(mapf, fail, hard):
                 )
             by_id[doc], by_path[rel] = rel, doc
             ws_of[rel] = "system" if fs == "repo" else fs
+            tr.update({f"{rel[:-3]}.{la}.md": (rel, doc, la) for la in langs})
+    for path, (rel, doc, lang) in tr.items():
+        if path in by_path:
+            fail(path, f"it has its own row, and is the {lang} translation of {rel}")
+            continue
+        ws_of[path] = ws_of[rel]
+        check_translation(tree, path, doc, lang, fail)
     return by_path, ws_of, rows
 
 
@@ -170,7 +209,7 @@ def main(tree, mapf, knownf, cnf=None):
             f"FAIL {cnf}: cnf docs.repo_export_tenants is not readable or empty: no workspace can be allowed"
         )
         return 1
-    by_path, ws_of, rows = read_map(mapf, fail, hard)
+    by_path, ws_of, rows = read_map(tree, mapf, fail, hard)
     stamped = stamped_files(tree)
     not_public = (
         "is not in cnf docs.repo_export_tenants ("
@@ -216,7 +255,7 @@ def main(tree, mapf, knownf, cnf=None):
                 rel, f"its generated-from line names qto doc {ids[0][0]}, the map {doc}"
             )
     for rel, ids in sorted(stamped.items()):
-        if rel not in by_path and not FIXTURE.search(rel):
+        if rel not in ws_of and not FIXTURE.search(rel):
             fail(
                 rel,
                 f"says generated from qto doc {ids[0][0]}, but no map row names it: add the row or drop the line",

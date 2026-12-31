@@ -14,7 +14,25 @@ import (
 const (
 	shareFleet       = "main"         // the fleet whose lanes run on the pool
 	shareEstimateAge = 24 * time.Hour // the samples the lane estimate is the median of
+	shareEstimateGap = 2 * time.Hour  // of each box, the newest tick in each part this long
 )
+
+// shareEstimateParts cuts the shareEstimateAge up to now, both ends in it, at
+// the even hours UTC into parts [lo, hi). The lane estimate reads one tick per
+// box and part: a whole day of 10 boxes is 115,000 rows, too slow under the
+// lock of SetRoster. The ticks of a past part stay the same from call to call.
+func shareEstimateParts(now time.Time) (lo, hi []time.Time) {
+	end := now.Add(time.Microsecond)
+	for at := now.Add(-shareEstimateAge); at.Before(end); {
+		next := at.Truncate(shareEstimateGap).Add(shareEstimateGap)
+		if next.After(end) {
+			next = end
+		}
+		lo, hi = append(lo, at), append(hi, next)
+		at = next
+	}
+	return lo, hi
+}
 
 // ClusterShareKnobs is what the measure needs of cnf env.cluster_share.
 type ClusterShareKnobs struct {

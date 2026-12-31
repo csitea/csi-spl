@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
 )
 
 // hasClusterShare is the catalogue probe for rdb 0450, as hasAgentCaps.
@@ -33,9 +35,16 @@ const (
 			LEFT JOIN agent_seats a USING (tenant_id, box_id, agent_id)
 		WHERE r.box_id = ANY($1) AND b.last_hello_at >= $2 AND p.revoked_at IS NULL AND t.archived_at IS NULL
 		ORDER BY r.tenant_id = $3, r.tenant_id COLLATE "C"`
-	shareEstimateSQL = `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY cpu_cores),
-			percentile_cont(0.5) WITHIN GROUP (ORDER BY rss_kb + swap_kb)
-		FROM box_lane_usage WHERE box = ANY($1) AND at BETWEEN $2 AND $3 AND agent_id !~ '-00[123]$' HAVING count(*) > 0`
+	// shareEstimateSQL: $1 the pool, $2 and $3 shareEstimateParts, $4 the role
+	// seats. ANY(ARRAY[..]) and not =, so that only the index on (box, at)
+	// gives the order asked for; see shareEstimate.
+	shareEstimateSQL = `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY u.cpu_cores),
+			percentile_cont(0.5) WITHIN GROUP (ORDER BY u.rss_kb + u.swap_kb)
+		FROM unnest($1::text[]) b(box) CROSS JOIN unnest($2::timestamptz[], $3::timestamptz[]) h(lo, hi)
+			CROSS JOIN LATERAL (SELECT l.at FROM box_lane_usage l WHERE l.box = ANY(ARRAY[b.box]) AND l.at >= h.lo AND l.at < h.hi
+				AND split_part(l.agent_id, '@', 1) <> ALL($4::text[]) ORDER BY l.box, l.at DESC LIMIT 1) n
+			JOIN box_lane_usage u ON u.box = b.box AND u.at = n.at AND split_part(u.agent_id, '@', 1) <> ALL($4::text[])
+		HAVING count(*) > 0`
 	shareWaitingSQL = `SELECT tenant_id, stalled_until FROM cluster_share_waiting
 		WHERE published_at >= $1 ORDER BY tenant_id COLLATE "C"`
 )
@@ -77,7 +86,6 @@ func (s *Postgres) clusterShareMeasure(ctx context.Context, tx pgx.Tx, op string
 			r.lanes = append(r.lanes, l)
 			return err
 		}},
-		{shareEstimateSQL, []any{boxes, now.Add(-shareEstimateAge), now}, func(w pgx.Rows) error { return w.Scan(&r.estCores, &r.estKB) }},
 		{clusterShareSQL, nil, scanClusterShares(&shares)},
 		{shareWaitingSQL, []any{now.Add(-k.WaitingMaxAge)}, func(w pgx.Rows) error {
 			var v ClusterShareWaiting
@@ -94,6 +102,28 @@ func (s *Postgres) clusterShareMeasure(ctx context.Context, tx pgx.Tx, op string
 			return ClusterShareMeasure{}, err
 		}
 	}
+	if err := s.shareEstimate(ctx, tx, shareEstimateSQL, boxes, now, func(w pgx.Rows) error { return w.Scan(&r.estCores, &r.estKB) }); err != nil {
+		return ClusterShareMeasure{}, err
+	}
 	r.addSchedules(shares)
 	return r.measure(op, now)
+}
+
+// shareEstimate runs shareEstimateSQL with sorting off: the planner cannot
+// estimate the row security test, expects one row, and else sorts every tick of
+// a part to find its newest. The savepoint's rollback puts the setting back.
+func (s *Postgres) shareEstimate(ctx context.Context, tx pgx.Tx, sql string, boxes []string, now time.Time, each func(pgx.Rows) error) error {
+	sub, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer sub.Rollback(ctx) //nolint:errcheck
+	if _, err := sub.Exec(ctx, `SET LOCAL enable_sort = off`); err != nil {
+		return err
+	}
+	lo, hi := shareEstimateParts(now)
+	if err := s.asOperatorInTx(ctx, sub, sql, []any{boxes, lo, hi, agentid.RoleSeatIDs()}, each); err != nil {
+		return err
+	}
+	return sub.Rollback(ctx)
 }

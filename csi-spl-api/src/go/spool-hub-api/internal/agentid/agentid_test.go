@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -203,6 +204,32 @@ func TestIsResponder(t *testing.T) {
 
 // SPL-1685: a role seat is 001-003 in every vendor letter, with or without a
 // box, and its legacy form; the id a vendor runs a seat as round-trips Kind.
+// TestRoleSeatIDs: the list is exactly what IsRoleSeat names, over every vendor
+// letter and every three-letter legacy code.
+func TestRoleSeatIDs(t *testing.T) {
+	var want []string
+	add := func(prefix string) {
+		for _, n := range []string{"000", "001", "002", "003", "004", "1", "0001"} {
+			if id := prefix + "-" + n; IsRoleSeat(id) {
+				want = append(want, id)
+			}
+		}
+	}
+	for a := 'A'; a <= 'Z'; a++ {
+		add(string(a))
+		add(string(a + 'a' - 'A'))
+		for b := 'A'; b <= 'Z'; b++ {
+			for c := 'A'; c <= 'Z'; c++ {
+				add(string([]rune{a, b, c}))
+			}
+		}
+	}
+	slices.Sort(want)
+	if got := RoleSeatIDs(); len(got) == 0 || !slices.Equal(got, want) {
+		t.Errorf("RoleSeatIDs() = %v, IsRoleSeat names %v", got, want)
+	}
+}
+
 func TestRoleSeat(t *testing.T) {
 	for _, l := range []string{"a", "c", "g", "m", "q"} {
 		for _, n := range []string{"001", "002", "003"} {

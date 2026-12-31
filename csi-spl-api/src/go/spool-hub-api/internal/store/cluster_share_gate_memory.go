@@ -106,9 +106,22 @@ func (s *Memory) shareEstimate(r *clusterShareReads, pool map[string]BoxStat, no
 	var cores, kb []float64
 	memLaneUsage.Lock()
 	defer memLaneUsage.Unlock()
-	for _, l := range memLaneUsage.m[s] {
-		if _, ok := pool[l.Box]; ok && !l.At.Before(now.Add(-shareEstimateAge)) && !l.At.After(now) && !agentid.IsRoleSeat(l.AgentID) {
-			cores, kb = append(cores, float64(l.CPUCores)), append(kb, float64(l.RSSKB+l.SwapKB))
+	los, his := shareEstimateParts(now)
+	for i, lo := range los {
+		newest, ticks := map[string]time.Time{}, map[string][]BoxLaneUsage{}
+		for _, l := range memLaneUsage.m[s] {
+			if _, ok := pool[l.Box]; !ok || l.At.Before(lo) || !l.At.Before(his[i]) || l.At.Before(newest[l.Box]) || agentid.IsRoleSeat(l.AgentID) {
+				continue
+			}
+			if l.At.After(newest[l.Box]) {
+				newest[l.Box], ticks[l.Box] = l.At, nil
+			}
+			ticks[l.Box] = append(ticks[l.Box], l)
+		}
+		for _, tick := range ticks {
+			for _, l := range tick {
+				cores, kb = append(cores, float64(l.CPUCores)), append(kb, float64(l.RSSKB+l.SwapKB))
+			}
 		}
 	}
 	if n := len(cores); n > 0 {

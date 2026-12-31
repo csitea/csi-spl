@@ -13,6 +13,7 @@ package agentid
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,22 @@ var roleSeatNumbers = map[string]bool{"001": true, "002": true, "003": true}
 func IsRoleSeat(s string) bool {
 	id, _ := SplitAtBox(s)
 	return IsAgent(id) && roleSeatNumbers[Number(id)]
+}
+
+// RoleSeatIDs is every id IsRoleSeat names, without "@<box>": the list a store
+// query leaves out.
+func RoleSeatIDs() []string {
+	var out []string
+	for n := range roleSeatNumbers {
+		for l := range kinds {
+			out = append(out, string(l)+"-"+n)
+		}
+		for l := range legacyKinds {
+			out = append(out, l+"-"+n)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // RoleSeatID is the id kind runs role seat n (1-3) as: ("grok", 1) -> g-001;

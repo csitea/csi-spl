@@ -140,8 +140,8 @@ every write action, built from `do_nvs_private_cost`. In order:
    (`SPOOL_DESK_BOX`, `HOME`, an `NVS_*` override) is read for it. It must
    equal `NVS_WRITE_BOX` in `csi-int-nvs-utl/cnf/nvs-write-box.env`, a
    tracked, non-secret file of the private repository holding only that
-   line and the two paths of item 5, found from the gate's own path and
-   read with a plain line read, never by sourcing the keys file of item 2. Else, the file or the
+   line, found from the gate's own path and read with a plain line read,
+   never by sourcing the keys file of item 2. Else, the file or the
    machine id missing, exit 14 before the keys are read (R11).
 2. **Settings file** mode `0600`, else exit 11 (R7).
 3. **Dry run** unless `DRY_RUN=0`: it writes the request, its summary,
@@ -156,7 +156,8 @@ every write action, built from `do_nvs_private_cost`. In order:
    invoice of one ask (spec 13.5).
 4. **The go, read on the hub** (`spool tail --url <hub>/m/<id> --json`,
    read only): `NVS_REQ_MSG_ID` is sent on only if its author, as the hub
-   stored it, is in the settings' `NVS_WRITE_ASKERS` (`HUM-10`, `HUM-24`),
+   stored it, is in `NVS_WRITE_ASKERS` (`HUM-10`, `HUM-24`) of the box
+   write file (item 5), never of a `HOME` file,
    it is in `NVS_REQ_TOPIC`, and it answers the form naming THIS key and
    THIS digest. An agent's message, another key, another digest, free text
    or an unreadable hub: 0 calls.
@@ -166,11 +167,23 @@ every write action, built from `do_nvs_private_cost`. In order:
    business key (W3: supplier business id + invoice number; W4: invoice
    key + the PDF's sha256), created with an exclusive create inside the
    call lock, holding every request id that asked. ONE record directory
-   and ONE lock file per box, named in `nvs-write-box.env` (item 1) and
-   no env value (`HOME`, an `NVS_*` override) moves them; a test sets them
-   only through that file of its tree copy. The record is read, checked
-   and moved to `sending` under the same hold of the call lock that
-   covers the POST, also out of `cleared`. `sending` before the
+   and ONE lock file per box, named in the box write file: one root-owned
+   file outside every checkout whose absolute path is a constant of the
+   gate, so no checkout's file and no env value (`HOME`, an `NVS_*`
+   override) moves them and two checkouts on one box read the same two
+   paths. Both must be absolute and, after `realpath`, outside the gate's
+   own tree, else 0 calls. A record directory, a record or the lock file
+   that cannot be opened, read or written (another OS user, a wrong mode,
+   missing) -> 0 calls, never "no record": the gate creates neither the
+   directory nor the lock file, and a key has no record only when the
+   directory opens for reading and writing and the exclusive create of
+   its record succeeds (`EEXIST`: read it; any other error: 0 calls).
+   A test names its own box write file with `NVS_WRITE_TEST_ROOT`; set,
+   the gate has only the stub transport and signs nothing, so it moves
+   no real send's record; the tests' pause hook is read only then.
+   The record is first read once the call lock is held, then checked
+   and moved to `sending` under the same hold that covers the POST,
+   also out of `cleared`. `sending` before the
    POST, then `sent:<netvisor key>`, or `unconfirmed` when no answer was
    readable. Each of the three refuses every request with that key. A
    second run of the same key started at the same time fails the `flock
@@ -179,10 +192,11 @@ every write action, built from `do_nvs_private_cost`. In order:
    holds no call lock is read as `unconfirmed`. `unconfirmed` turns into
    `sent:<key>` only when a read-back FINDS it (W2 for an entry), or by
    `--resolve booked:<key>|not-booked` with a go checked as in item 4
-   against the settings' `NVS_WRITE_RESOLVERS` (`HUM-10` only), not the
-   askers list, that answers a resolve form naming this one key and the
-   outcome. A read-back that finds nothing changes nothing: the list
-   may lag. `booked:<key>` leaves `sent:<key>`. `not-booked` leaves
+   against the box write file's `NVS_WRITE_RESOLVERS` (`HUM-10` only),
+   not the askers list, that answers a resolve form naming this one key
+   and the outcome; a resolve go already in the record, or older on the
+   hub than the go of the send it clears, clears nothing. A read-back
+   that finds nothing changes nothing: the list may lag. `booked:<key>` leaves `sent:<key>`. `not-booked` leaves
    `cleared` and adds the resolve go id to the record. From `cleared` a
    send needs a NEW go: a message id not yet in the record (no ask go, no
    resolve go used before) and newer on the hub than the resolve go,
@@ -198,11 +212,19 @@ spec 13.4, plus a dead `sending` and a new go -> 0 calls. Named among
 them: two runs of one business key started at once (the stub POST of the
 first run blocks until the second run has exited) -> 1 call, the second
 refused; record `sent`, another `HOME` or an `NVS_*` override -> 0 calls;
-`cleared`, two runs with two new go ids at once -> 1 call; the request
+run A holds the lock with its stub POST blocked, run B with another
+`HOME` or an `NVS_*` lock override -> refused, 1 call; `cleared`, two new
+go ids, run B held by a test hook right before its lock take while run A
+sends -> 1 call in all; two tree copies on one machine id, each naming a
+record directory inside itself, both live -> 1 call; a relative record
+path or one under the gate's tree -> 0 calls; the key's record unreadable
+-> 0 calls; the request
 or its PDF edited after the go -> 0 calls; `SPOOL_DESK_BOX=<main>` in the env,
 the gate run from a copy of the tree whose `nvs-write-box.env` names
 another machine -> exit 14, 0 calls; `cleared`, the old go replayed -> 0
-calls, a new go -> 1 call. About 240
+calls, an unused go older than the resolve go -> 0 calls, a new go -> 1
+call; a resolve go replayed on the key's next `unconfirmed` -> still
+`unconfirmed`, 0 calls. About 240
 lines. Can break: the existing reads if the shared signer changes; a hub
 outage stops every send, by design.
 

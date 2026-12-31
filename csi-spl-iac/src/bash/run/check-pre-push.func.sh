@@ -81,7 +81,7 @@
 # @description commits that only touch OTHER parts re-uses it instead of
 # @description re-running; any change under the part's own paths re-runs it.
 # @description CARRIED REVIEW VERDICT (SPL-9086): a land run re-uses the green
-# @description orc / orc-features / api / wui / wui-e2e verdict of the review run of the same patch, on any box,
+# @description orc / orc-features / api / api-pg / wui / wui-e2e verdict of the review run of the same patch, on any box,
 # @description when master's new commits touch none of that part's inputs
 # @description (_pp_carry_has); it is logged PASS-cached carry=<review head>.
 # @description NO SILENT SKIPS: a part's tools are checked up front; a missing
@@ -108,7 +108,7 @@
 # @param PRE_PUSH_PASS (optional) - whole-tree pass record, default pre-push.tree.pass beside PRE_PUSH_CACHE
 # @param PRE_PUSH_CARRY (optional) - review-verdict carry records (SPL-9086), default PRE_PUSH_CACHE.carry
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
-# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features api wui wui-e2e";
+# @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features api api-pg wui wui-e2e";
 # @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
@@ -777,11 +777,14 @@ _pp_tree_pass_add() {  # <key>
 # api, wui, wui-e2e (SPL-9538): any file of the other changes under the part's
 # paths or outside inputs (_pp_carry_ext, _pp_carry_scanned) runs it; there is
 # no name map. A wui or wui-e2e record names node and pnpm, wui's its scope too.
-_PP_CARRY_PARTS_DEFAULT="orc orc-features api wui wui-e2e"
+# api-pg (SPL-10281, owner HUM-10 t1 0cf29e1b): api's rules, its paths and
+# outside inputs; it was in no list, so every land re-ran it (2193 s of a
+# 2825 s land gate, SPL-7152) after review-ready had run it green.
+_PP_CARRY_PARTS_DEFAULT="orc orc-features api api-pg wui wui-e2e"
 # hygiene, commit-links, arch, iac-cross and lint-* are never carried,
 # whatever PRE_PUSH_CARRY_PARTS says: only a part named here can be
 _pp_carry_on() {  # <part>
-  case "$1" in orc|orc-features|api|wui|wui-e2e) ;; *) return 1 ;; esac
+  case "$1" in orc|orc-features|api|api-pg|wui|wui-e2e) ;; *) return 1 ;; esac
   [[ " ${PRE_PUSH_CARRY_PARTS-$_PP_CARRY_PARTS_DEFAULT} " == *" $1 "* ]]
 }
 _pp_carry_file() { printf '%s' "${PRE_PUSH_CARRY:-$_PP_CACHE.carry}"; }
@@ -941,7 +944,7 @@ _pp_carry_shared() {
 _pp_carry_ext() {  # <part>
   local orc=csi-spl-orc/src/bash
   case "$1" in
-    api) echo "csi-spl-cnf/csi-spl docker-compose.yml example.env.yaml .github/workflows/10_ci-quality.yml csi-spl-wui" \
+    api|api-pg) echo "csi-spl-cnf/csi-spl docker-compose.yml example.env.yaml .github/workflows/10_ci-quality.yml csi-spl-wui" \
       "csi-spl-orc/lib/bash/funcs $orc/run $orc/features/spawn-agents/lib $orc/tests/fixtures/i18n-mask csi-spl-orc/cnf/public-dataset" \
       "csi-spl-iac/lib/bash/funcs" ;;
     wui) echo "csi-spl-cnf/csi-spl example.env.yaml" ;;
@@ -965,7 +968,7 @@ _pp_carry_scanned() {
   case "$2:$4" in
     wui:*.md|wui-e2e:*.md) _pp_carry_md_public "$1" "$3" "$4" && return 0 ;;&
     wui:*) [[ -e "$1/$4" ]] || return 0 ;;&
-    api:csi-spl-*/src/bash/*.sh) re=GOMODCACHE ;;
+    api:csi-spl-*/src/bash/*.sh|api-pg:csi-spl-*/src/bash/*.sh) re=GOMODCACHE ;;
     wui:csi-spl-iac/src/bash/run/*.sh|wui:csi-spl-orc/src/bash/run/*.sh) re='typecheck|vue-ts[c]|NODE_OPTIONS' ;;
     *) return 1 ;;
   esac

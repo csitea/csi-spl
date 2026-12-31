@@ -107,6 +107,8 @@
 //	          (via $SPOOL_HUB_DB_DSN) + the invitation email via $SPOOL_HUB_MAIL_* (010 FR-016)
 //	hub-provision-member --tenant <id> --email <addr> --role <role-id> [--name <n>] [--password-stdin]
 //	          seat a member by email before any sign-in, no mail (via $SPOOL_HUB_DB_DSN)
+//	cluster-share get|delete --tenant <ws> | cluster-share set --tenant <ws> --file <schedule.json>
+//	          one workspace's share of the shared machines, as the operator service account (spec 199 5.2)
 //	hub-reset-password --email <addr> --password-stdin [--tenant <id>]
 //	          replace a native password from STDIN and revoke the human's sessions (via $SPOOL_HUB_DB_DSN)
 //	hub-clear-lockout --email <addr>   drop the address's counted wrong sign-ins (via $SPOOL_HUB_DB_DSN)
@@ -241,6 +243,7 @@ a box and its hub ($SPOOL_HUB_URL):
 running a hub:
   serve               run the hub (configured by SPOOL_HUB_* env vars)
   migrate             apply the schema migrations (--dry-run: check, apply nothing)
+  cluster-share       get, set (--file) or delete a workspace's share of the shared machines (--tenant <ws>, operator only)
   fleet-tokens-reprice  price, once, the fleet token minutes stored before their model had a price
   message-tags-backfill  tag, once, the existing messages of a workspace with the issues they name (--undo takes it back)
   root-keygen         make a tenant root key pair (private key 0600, never printed)
@@ -317,6 +320,8 @@ func run(args []string) int {
 		return cmdRootKeygen(rest)
 	case "mcp-gcp-alerts": // SPL-2887: no box config, the iac actions read the keys
 		return cmdMCPGCPAlerts(rest)
+	case "cluster-share": // spec 199 5.2: no box config, the operator's service account
+		return cmdClusterShare(rest)
 	case "watchdog": // SPL-8806: no box config, it reads the tick's files
 		return cmdWatchdog(rest)
 	}

@@ -16,6 +16,10 @@
 #          at enqueue without the hand pin to that box, and with it starts no
 #          launch in a whole tick while that box has no BOX line (both RED on
 #          origin/master 5f75277999); its BOX line back, it starts there once.
+#          SPL-10170 (spec 157 4.25): that row waits because its box is off: one
+#          note to the owner in the row's own discussion, still one after five
+#          more ticks and a lease move (RED on origin/master b060a0fde8: 0
+#          notes); none for a cordoned box, an After: hold, inside the grace.
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -52,6 +56,7 @@ cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys, time
 a = sys.argv[1:]
+if a[0] == "lane" and os.path.exists(os.environ.get("LANE_ROWS", "")): print(open(os.environ["LANE_ROWS"]).read()); sys.exit(0)  # SPL-10170
 assert a[0] == "ask"; op = a[1]; kv = {}; i = 2
 while i < len(a):
     if a[i] == "--all": kv["all"] = True; i += 1
@@ -406,6 +411,77 @@ out="$(on pc do_spl_spawn_place "PICK_BOXES=BOX box-b  load5 1.0  cpus 16  6%  u
 out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-509 2>&1; on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" 2>&1)"
 [[ "$(jq -r .reason <<<"$(hubrow "$BO")")" == placed:\ c-509@* && "$(cat "$T/launch.log")" == *"bo SPAWN_BOX=sat" && "$(wc -l <"$T/launch.log")" == 1 ]] &&
   pass "SPL-10169: sat is back: the row starts there once" || fail "SPL-10169 back: $out | $(cat "$T/launch.log")"
+
+# SPL-10170: one note to the owner when the only box of a row is off ------------------
+N1=f2f2f2f2-0000-4000-8000-000000010170; N2=f3f3f3f3-0000-4000-8000-000000010170; D2=7c0de153-0000-4000-8000-000000010170
+NB="BOX box-b  load5 1.0  cpus 16  6%  under  band 50..85 (box)"
+printf 'env:\n  owner: {quiet_hours: {human: HUM-7}}\n  box: {box_off_notice: {grace_min: 20}}\n' >"$T/off.yaml"
+cat >"$T/bin/boxoff" <<'STUB'
+#!/usr/bin/env bash
+set -uo pipefail
+do_log() { echo "$*"; }
+for f in spl-lane-map spl-asks-open spl-asks-tick spl-spawn-queue spl-spawn-place spl-box-off-notice; do source "$PROJ_PATH/src/bash/run/$f.func.sh"; done
+SPAWN_PLACE_CNF="$OFF_CNF" DRY_RUN=0 do_spl_box_off_notice
+STUB
+cat >"$T/bin/reply" <<'STUB'
+#!/usr/bin/env bash
+echo "$TENANT_ID $DESK_TASK $DESK_TO $DESK_AGENT $DESK_KIND $(tr '\n' ' ' <<<"$DESK_BODY")" >>"$NOTES.try"
+[[ ! -s "$NOTES.rc" ]] || exit "$(<"$NOTES.rc")"
+tail -1 "$NOTES.try" >>"$NOTES"
+STUB
+# shellcheck disable=SC2016 # expanded by the stub, not here
+printf '#!/usr/bin/env bash\necho csitea\n' >"$T/bin/topicws"; chmod +x "$T/bin/boxoff" "$T/bin/reply" "$T/bin/topicws"
+seen() { jq -n --arg t "$(iso "$1")" '{lanes: [{agent_id: "BOX-0", agent_box: "sat", state: "live", updated_at: $t}]}' >"$T/lanes.json"; }  # MIN_AGO
+offtick() {  # MACHINE N [env...]: N whole ticks, sat has no BOX line
+  local m="$1" n="$2"; shift 2
+  while (( n-- > 0 )); do
+    on "$m" do_spl_spawn_place "PICK_BOXES=$NB" "SPAWN_BOX_OFF_CMD=$T/bin/boxoff" "BOX_OFF_REPLY_CMD=$T/bin/reply" "SPL_TOPIC_WS_CMD=$T/bin/topicws" \
+      "OFF_CNF=$T/off.yaml" "NOTES=$T/notes" "LANE_ROWS=$T/lanes.json" "$@" 2>&1
+  done
+}
+notes() { cat "$T/notes" 2>/dev/null | wc -l; }
+offrow() {  # ID SLUG LINES
+  printf '# Lane brief: read the %s page (SPL-77)\nIssue: SPL-77\nBox-only: sat\n%s\n' "$2" "$3" >"$T/briefs/$2.md"
+  put "$1" c-002@box-desk "dispatch-$2" "SPAWN REQUEST $2"
+  on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug "SPAWN_PLACE=claude:hand-sat-$2" 2>&1 | grep FATAL
+}
+offrow "$N1" off1 "$ES"; seen 10; : >"$T/launch.log"
+out="$(offtick pc 3)"
+[[ "$(listrow "$N1" | jq -r .hold_reason)" == "pinned to sat: no reply from sat"* && "$(notes)" == 0 ]] &&
+  pass "SPL-10170: sat silent for 10 min, inside the grace of 20: no note" || fail "SPL-10170 grace: $(notes) | $out"
+seen 30; echo 1 >"$T/notes.rc"; out="$(offtick pc 1)"; rm -f "$T/notes.rc"
+[[ "$(notes)" == 0 && "$(wc -l <"$T/notes.try")" == 1 ]] && grep -q "was not sent (rc 1): tried again next tick" <<<"$out" &&
+  pass "SPL-10170: a send that fails stops no tick and leaves the note to do" || fail "SPL-10170 failed send: $(cat "$T/notes.try") | $out"
+out="$(offtick pc 1)"
+[[ "$(notes)" == 1 ]] && grep -q "^csitea 7c0de153-0000-4000-8000-000000003170 HUM-7 c-002 note @HUM-7 .*\"read the off1 page\" (SPL-77).* sat, last heard from at $(jq -r '.lanes[0].updated_at' "$T/lanes.json") .*starts by itself" "$T/notes" &&
+  pass "SPL-10170: past the grace, one note in the row's own discussion and workspace: the owner, the job, the machine, since when" || fail "SPL-10170 note: $(cat "$T/notes" 2>&1) | $out"
+out="$(offtick pc 5)"
+[[ "$(notes)" == 1 ]] && pass "SPL-10170: five more ticks: still one" || fail "SPL-10170 repeat: $(cat "$T/notes")"
+out="$(offtick sat 2 SPAWN_SHARE_DISPATCH=c-003@sat)"
+[[ "$(notes)" == 1 ]] && grep -q "told before, from another box" <<<"$out" &&
+  pass "SPL-10170: the lease moved to a box with no ledger: the hub's marker keeps it at one" || fail "SPL-10170 lease move: $(cat "$T/notes") | $out"
+offrow "$N2" off2 "${ES/7c0de153-0000-4000-8000-000000003170/$D2}"
+offtick pc 3 >/dev/null
+[[ "$(notes)" == 2 && "$(tail -1 "$T/notes")" == "csitea $D2 "* ]] && pass "SPL-10170: a second row on the same box has its own note, in its own discussion" || fail "SPL-10170 two rows: $(cat "$T/notes")"
+seen 25; offtick pc 2 >/dev/null
+[[ "$(notes)" == 4 ]] && pass "SPL-10170: the box was back and went off again: a new outage, one new note per row" || fail "SPL-10170 new outage: $(cat "$T/notes")"
+# guards, each on a new outage: a cordoned box, an After: hold, no lease here, a withdrawn row
+seen 40; printf 'until=%s at=x by=c-001 min=60\n' "$(( $(date +%s) + 3600 ))" >"$CD/sat"
+offtick pc 1 >/dev/null; out="$(offtick pc 2)"; rm -f "$CD/sat"
+[[ "$(listrow "$N1" | jq -r .hold_reason)" == *CORDONED* && "$(notes)" == 4 ]] && pass "SPL-10170: GUARD a cordoned box: no note" || fail "SPL-10170 cordon: $(notes) | $out"
+offtick pc 1 SPAWN_SHARE_DISPATCH=c-003@sat >/dev/null
+for i in off1 off2; do sed -i '/^After:/d; 1a After: not-landed-yet' "$T/briefs/$i.md"; done
+out="$(offtick pc 2)"
+[[ "$(notes)" == 4 ]] && pass "SPL-10170: GUARD a row its After: line holds, or a box without the lease: no note" || fail "SPL-10170 after: $(notes) | $out"
+sed -i '/^After:/d' "$T/briefs/off1.md" "$T/briefs/off2.md"
+HUB_DIR="$T/hub" "$T/bin/hub" ask decline --fleet main --id "$N2" --by c-001@box-desk --reason withdrawn >/dev/null
+cp "$T/briefs/off1.md" "$T/off1.keep"; sed -i '/^Topic:/d' "$T/briefs/off1.md"; jq -c --arg i "$N1" 'map(if .ask_id == $i then .discussion = "" else . end)' "$T/hub/main.json" >"$T/m.json" && mv "$T/m.json" "$T/hub/main.json"
+out="$(offtick pc 3)"
+[[ "$(notes)" == 4 && "$(grep -c "no discussion, nothing sent" <<<"$out")" == 1 ]] && pass "SPL-10170: a withdrawn row has no note; one with no discussion is logged once, nothing sent" || fail "SPL-10170 no discussion: $(notes) | $out"
+[[ ! -s "$T/launch.log" ]] && pass "SPL-10170: no tick of the outage started the row" || fail "SPL-10170 launch: $(cat "$T/launch.log")"
+mv "$T/off1.keep" "$T/briefs/off1.md"
+out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-510 2>&1; on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" 2>&1)"
+[[ "$(jq -r .reason <<<"$(hubrow "$N1")")" == placed:\ c-510@* && "$(wc -l <"$T/launch.log")" == 1 ]] && pass "SPL-10170: sat is back: the row starts once" || fail "SPL-10170 back: $out | $(cat "$T/launch.log")"
 
 # 12b. SPL-4009: a row pinned to a full box blocks nothing -----------------------
 # The head pinned to sat past its overflow mark leaves this tick's line: the

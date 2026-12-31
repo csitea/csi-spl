@@ -1299,8 +1299,11 @@ HUM-10, 2026-12-30 (msg `9995129b`): work that may run on one box only waits whe
 - **A priority 1 row of this kind on a box that is off holds no lower row**: that WAIT line is of the silent box class, which `spl_spawn_q_p1_stuck` reads as "cannot start", from the tick after the first hold on.
 - **`Box: <box> ONLY` is unchanged**: it stops the fall-over, but it is accepted without a pin, and a row pinned to a box with no BOX line is still tried there. Hundreds of briefs carry it, so it did not get the stricter rule.
 - **Not covered**: a lane started by hand with `spawn-window.sh`, which reads only `Box: <box> ONLY`. A brief may carry both lines.
-- **Not built yet, SPL-10170**: when such a row waits because its box is off, one message in the row's discussion that tags HUM-10, sent from the box that holds the dispatch lease, with a marker per row and outage; the row runs once when the box is back.
-- **Tests**: `spl-spawn-queue-pin.tst.sh` (the enqueue, a whole tick), `spl-spawn-place-pin-p1.tst.sh` case 11.
+- **The owner is told once (SPL-10170)**: when such a row waits because its box is off, one note goes to the row's own discussion, in that discussion's workspace, tagged to the owner (cnf `env.owner.quiet_hours.human`): the job, the machine, when it was last heard from, and that the job starts by itself. The last step of a placer run on the box of the dispatch lease starts it, detached (`do_spl_box_off_notice`, by hand a dry run), so a slow or failed send holds no tick; a failed one is tried again next tick.
+  - **When**: the hub's hold reason of the row says so, and the box's last `BOX-0` row at the hub is `env.box.box_off_notice.grace_min` (20) minutes old or more: the 15 min after which the box pick drops a silent box, plus one 5 min row that may get lost. Not for a box that is cordoned, busy or DEGRADED, nor for a row that its `After:` line or the priority barrier holds too. It is a note, not a form, so the quiet hours let it through.
+  - **Once**: the marker is a hub ask (role `box-off`) whose id is made of the row and the time of that last `BOX-0` row, so a lease move, a restart or the next tick sends nothing again, and a new outage sends one new note. The hub keeps a closed marker 7 days; `<asks dir>/.place.box-off` keeps it on the sending box. An outage over 7 days with a lease move after that may send a second one.
+  - **Logged, not sent**: a row with no discussion (once); a discussion whose workspace is unknown, or that several hold (each tick). Log: `dispatch/box-off-notice.log`.
+- **Tests**: `spl-spawn-queue-pin.tst.sh` (the enqueue, a whole tick, the note), `spl-spawn-place-pin-p1.tst.sh` case 11.
 
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence
 

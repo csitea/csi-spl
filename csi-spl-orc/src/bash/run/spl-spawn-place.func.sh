@@ -385,6 +385,7 @@
 # @param SPAWN_PLACE_BRIEF_DIR (optional) - where <slug>.md (or c001-<slug>.md) is, default <spool root>/dispatch/briefs
 # @param SPAWN_PLACE_BOXES (optional) - more box ids a hand pin may name, comma or space separated, beside this box and lease.conf's LEASE_PRIORITY* / LEASE_INTERMITTENT (SPL-7944)
 # @param SPAWN_PLACE_CNF (optional) - the cnf whose mistral_ui_allowed and mistral_coding_allowed the UI and coding rules read, default <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml
+# @param SPAWN_BOX_OFF_CMD (optional, tests) - runs in place of the detached do_spl_box_off_notice (SPL-10170)
 # @param SPAWN_PLACE_REASONS_LOG SPAWN_PLACE_REASONS_MAX_KB (optional) - with env.box.intake reasons on for this box (SPL-10179): the log of its rounds, default <spool root>/dispatch/intake-rounds.tsv, and the KB at which it becomes <log>.1, default 10240
 # @param SPAWN_PLACE_WORKDIR (optional) - the launcher's WORKDIR, default the checkout this action runs from
 # @param SPOOL_TMUX_SOCKET (optional) - the box's tmux server, whose agent windows are counted, else box.env's, else /tmp/tmux-<uid of the box user>/default
@@ -438,6 +439,7 @@ do_spl_spawn_place() {
   spl_spawn_place_reasons_start
   spl_spawn_place_run || rc=$?
   spl_spawn_place_reasons_write
+  spl_spawn_place_box_off_start
   return "$rc"
 }
 
@@ -1826,6 +1828,21 @@ spl_spawn_place_box_only_why() {  # SLUG BOX PICK_OUT
   if [[ "$REPLY" != "$2" ]]; then printf 'its brief says "Box-only: %s", not %s' "$REPLY" "${2:-no box}"
   elif ! grep -qE "^BOX $2 " <<<"$3"; then printf 'no reply from %s: the box pick has no BOX line for it, and its brief says "Box-only: %s", so the row waits for it' "$2" "$2"
   else return 1; fi
+}
+
+# SPL-10170: the last step of a run on the box of the dispatch lease. When the
+# hub's reason of a row it read says its only box is off, do_spl_box_off_notice
+# starts, detached: a slow or failed note holds no tick. A test starts nothing
+# but its own SPAWN_BOX_OFF_CMD.
+spl_spawn_place_box_off_start() {
+  local to log="$SPOOL_ROOT/dispatch/box-off-notice.log"
+  grep -qE '"hold_reason":"pinned to [a-z0-9-]+: no reply from [^"]*\\"Box-only: ' <<<"${SPAWN_PLACE_SEEN:-}" || return 0
+  to="$(spl_spawn_place_dispatch)"
+  [[ -n "$to" && "${to##*@}" == "$ASKS_BOX" ]] || return 0
+  if [[ -n "${SPAWN_BOX_OFF_CMD:-}" ]]; then "$SPAWN_BOX_OFF_CMD"; return 0; fi
+  [[ "${SPOOL_TEST:-}" != 1 ]] || return 0
+  [[ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -lt 1048576 ]] || mv -f "$log" "$log.1"
+  spl_desk_detach "$log" env DRY_RUN=0 "$PROJ_PATH/run" -a do_spl_box_off_notice
 }
 
 # 2a. Under the hold WHY, take the first logged review seat of ROWS when it may

@@ -43,6 +43,14 @@ func TestClusterShareJudge(t *testing.T) {
 	noPool.boxes = nil
 	opFull.schedules = []ClusterShareSchedule{shareSchedule("op", "Europe/Berlin", 10, 50)}
 	night.schedules = []ClusterShareSchedule{shareSchedule("csitea", "Europe/Berlin", 10, 50, ClusterShareWindow{[]int{2}, "22:00", "06:00", 0, 60})}
+	// Two are owed room: G by an estimated use of 12.5 % (first, 12.5 of 50) and
+	// ws-min by a measured one of 12.5 % (12.5 of 20). csitea is above its min of 30.
+	twoOwed := waits(waits(gateReads([]BoxLaneUsage{use("csitea", 19.2), use("ws-min", 4)}, lane("box-b", "c-301", "ws-other")),
+		"ws-other", time.Time{}), "ws-min", time.Time{})
+	twoOwed.schedules = []ClusterShareSchedule{shareSchedule("csitea", "Europe/Berlin", 30, 100), shareSchedule("ws-min", "Europe/Berlin", 20, 100)}
+	// above a min of 70, one lane below the max
+	owedNearMax := waits(gateReads([]BoxLaneUsage{use("csitea", 23.68)}, lane("box-b", "c-301", "ws-other")), "ws-other", time.Time{})
+	owedNearMax.schedules = []ClusterShareSchedule{shareSchedule("csitea", "Europe/Berlin", 70, 75)}
 	halfSilent := gateReads([]BoxLaneUsage{use("csitea", 24)}, lane("box-b", "c-301", "ws-other"))
 	halfSilent.schedules[0].Windows[0].MaxPct = 75
 
@@ -77,6 +85,10 @@ func TestClusterShareJudge(t *testing.T) {
 			next: "c-101", note: "cluster share: csitea admitted, its at_max rests on missing data; workspace csitea has no lane usage from box-a, box-b"},
 		{name: "missing data: whom the min is owed to", r: waits(gateReads([]BoxLaneUsage{use("csitea", 25.6)}, lane("box-b", "c-301", "ws-other")), "ws-other", time.Time{}),
 			next: "c-101", note: "cluster share: csitea admitted, its min_owed rests on missing data; workspace ws-other has no lane usage from box-b"},
+		{name: "missing data: a debt on it is left out, the measured one behind it holds", r: twoOwed, next: "c-101",
+			want: &share{"csitea", "min_owed", 30, 100, 60, ""}},
+		{name: "missing data: the agents after a debt left out are judged", r: owedNearMax, next: "c-101 c-102",
+			want: &share{"csitea", "at_max", 70, 75, 75, ""}},
 		{name: "a silent box of another workspace", r: halfSilent, next: "c-101", want: atMax},
 	} {
 		t.Run(c.name, func(t *testing.T) {

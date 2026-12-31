@@ -848,7 +848,9 @@ resource, and its age would have come from each machine's own clock.
   it fails fast on a box in no ranking, a box the hub beats do not call
   healthy, or (this machine) no able seat, and waits for the hub row to be
   renewed from the box, else undoes the pin. The pin ends after
-  `LEASE_PIN_TTL` (86400 s, 0 = never) or with `TO_BOX=none`. Test:
+  `LEASE_PIN_TTL` (86400 s, 0 = never) or with `TO_BOX=none`. A box of
+  `LEASE_FALLBACK_BOXES` is no last-rank box for a role pinned to it
+  (SPL-9617). Test:
   `csi-spl-orc/src/bash/tests/spl-role-move.tst.sh`.
 - Tests: `csi-spl-orc/src/bash/tests/fleet-lease.tst.sh` simulates two
   machines against a hub stub (CAS, expiry at 181 s, priority handback, local

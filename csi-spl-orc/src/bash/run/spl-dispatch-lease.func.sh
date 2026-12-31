@@ -2296,9 +2296,15 @@ spl_fleet_intermittent() { [[ ",${LEASE_INTERMITTENT:-}," == *",$1,"* ]]; }
 #  - holding a role, hands it to any box outside the list whose seat is able
 #    for LEASE_HOLDDOWN, whatever the vendor tiers (the usual handback).
 # Among the listed boxes the rules are as before.
+# A listed box that a role is pinned to (do_spl_role_move) is no last-rank box
+# for THAT role while the pin holds (SPL-9617): the move goes there and stays.
 
-# spl_fleet_last_rank <box>: 0 when <box> is listed in LEASE_FALLBACK_BOXES.
-spl_fleet_last_rank() { [[ -n "$1" && ",${LEASE_FALLBACK_BOXES:-}," == *",$1,"* ]]; }
+# spl_fleet_last_rank <box> <role>: 0 when <box> is listed in
+# LEASE_FALLBACK_BOXES and <role> is not pinned to it (spl_fleet_pin).
+spl_fleet_last_rank() {
+  local p="LEASE_PIN_BOX_${2^^}"
+  [[ -n "$1" && "$1" != "${!p:-}" && ",${LEASE_FALLBACK_BOXES:-}," == *",$1,"* ]]
+}
 
 # spl_fleet_last_rank_wait <cand tier>: the holder's silence a last-rank box
 # waits before it takes a stale role.
@@ -2570,7 +2576,7 @@ spl_fleet_role_hub() {
   wait=$(( LEASE_STALE + ct * ${LEASE_FALLBACK_WAIT:-60} ))
   # SPL-7873: lr = this box is last-rank and the holder's is not; up = the reverse
   local lr=false up=false
-  if spl_fleet_last_rank "$me"; then spl_fleet_last_rank "$hm" || { lr=true; wait="$(spl_fleet_last_rank_wait "$ct")"; }; else spl_fleet_last_rank "$hm" && up=true; fi
+  if spl_fleet_last_rank "$me" "$role"; then spl_fleet_last_rank "$hm" "$role" || { lr=true; wait="$(spl_fleet_last_rank_wait "$ct")"; }; else spl_fleet_last_rank "$hm" "$role" && up=true; fi
   if [[ -z "$cand" ]]; then
     spl_fleet_nocand "$role" "$hm" "$now"; want="$FWANT"
   elif (( FG == 0 )) || { [[ "$hm" == "$me" ]] && (( ct <= ht )); }; then

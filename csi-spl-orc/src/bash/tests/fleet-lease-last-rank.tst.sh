@@ -23,6 +23,15 @@
 #   6. sat comes back on grok while deb's claude holds: both roles return to
 #      sat after LEASE_HOLDDOWN, not before (RED before: never, the claude
 #      holder outranked the grok box)
+#  SPL-9617, a role pinned to the last-rank box (do_spl_role_move):
+#   7. sat healthy, orch pinned to deb: deb takes orch after LEASE_HOLDDOWN and
+#      keeps it, dispatch stays on sat (RED before: LAST-RANK, deb took nothing)
+#   8. the pin written to none: sat takes orch back after LEASE_HOLDDOWN
+#   9. the pin older than LEASE_PIN_TTL: the same
+#  10. the pinned deb goes silent: sat takes orch once stale, at 181..240 s
+#  11. CONTROL: LEASE_PIN=0 with the pin row there = no pin, sat keeps both
+#  12. deb pinned with only a worse vendor able: sat's claude keeps orch
+#  13. pc listed too: it takes nothing from the pinned deb
 #  n: 1 replay per case, 3 machines, 60 s ticks; the stub hub is the one of
 #  fleet-lease.tst.sh. Fixtures only in a mktemp root.
 #------------------------------------------------------------------------------
@@ -171,6 +180,71 @@ run 60780 60900
   fail "6. return: hub $(hub2): $(cat "$T/sat/spool/dispatch/lease.log" 2>&1)"
 run 60960 61200
 [[ "$(hub2)" == "g-001@sat g-002@sat" ]] && pass "6. deb does not take them back" || fail "6. ping-pong: hub $(hub2)"
+
+# --- 7. a role pinned to the last-rank box goes there and stays (SPL-9617) --------------
+# pin <role> <box> <now>: the hub row do_spl_role_move writes
+pin() { local g=0; [[ -s "$T/hub/main.pin-$1" ]] && g="$(cut -d' ' -f2 "$T/hub/main.pin-$1")"; echo "c-001@$2 $((g + 1)) $3" >"$T/hub/main.pin-$1"; }
+P=(LEASE_PIN=1 LEASE_PIN_READ=0)
+# pinned <from>: sat holds both, then orch is pinned to deb at <from> + 60
+pinned() { reset; run "$1" $(( $1 + 60 )) "${P[@]}"; [[ "$(hub2)" == "c-001@sat c-002@sat" ]] || fail "setup $1: hub $(hub2)"; pin orch deb $(( $1 + 60 )); }
+pinned 70000
+run 70120 70600 "${P[@]}"
+[[ "$(hub2)" == "c-001@deb c-002@sat" ]] &&
+  pass "7. orch pinned to deb, sat healthy: deb takes orch and still holds it 480 s later, dispatch (not pinned) stays on sat" ||
+  fail "7. hub $(hub2): $(cat "$T/deb/spool/dispatch/lease.log" 2>&1)"
+[[ "$(logc deb 'FLEET orch: deb takes over')" == 1 && "$(logc sat 'FLEET orch: sat takes over')" == 0 && "$(logc deb 'LAST-RANK orch')" == 1 && "$(logc deb 'LAST-RANK dispatch')" == 1 ]] &&
+  pass "7. ... (one LAST-RANK orch line, from before the pin) in one move, no ping-pong; deb stays last-rank for dispatch" || fail "7. log: $(cat "$T"/{sat,deb}/spool/dispatch/lease.log 2>&1)"
+# the hold-down: a deb whose seat has just become able waits it out
+reset; dead deb 400
+run 71000 71060 "${P[@]}"; pin orch deb 71060; rm -f "$T"/deb/pane/* "$T"/deb/tr/*
+run 71120 71180 "${P[@]}"
+[[ "$(hubh orch)" == c-001@sat && "$(logc deb 'HOLD orch: deb able')" == 1 ]] && pass "7. ... not inside LEASE_HOLDDOWN" || fail "7. hold: hub $(hub2)"
+run 71240 71240 "${P[@]}"
+[[ "$(hubh orch)" == c-001@deb ]] && pass "7. ... right after it" || fail "7. after the hold: hub $(hub2)"
+
+# --- 8. / 9. the pin gone or expired: last-rank again ------------------------------------
+pinned 72000
+run 72120 72180 "${P[@]}"
+[[ "$(hubh orch)" == c-001@deb ]] || fail "8. setup: hub $(hub2)"
+pin orch none 72180; run 72240 72420 "${P[@]}"
+[[ "$(hub2)" == "c-001@sat c-002@sat" ]] && pass "8. TO_BOX=none: sat takes orch back" || fail "8. hub $(hub2)"
+run 72480 72660 "${P[@]}"
+[[ "$(hub2)" == "c-001@sat c-002@sat" && "$(logc deb 'LAST-RANK orch')" == 2 ]] && pass "8. ... and deb is last-rank for orch again (its second LAST-RANK orch line)" || fail "8. again: hub $(hub2): $(cat "$T/deb/spool/dispatch/lease.log" 2>&1)"
+pinned 73000
+run 73120 73300 "${P[@]}" LEASE_PIN_TTL=300
+[[ "$(hubh orch)" == c-001@deb ]] || fail "9. setup: hub $(hub2)"
+run 73360 73600 "${P[@]}" LEASE_PIN_TTL=300
+[[ "$(hub2)" == "c-001@sat c-002@sat" ]] && pass "9. the pin past LEASE_PIN_TTL: sat takes orch back" || fail "9. hub $(hub2)"
+
+# --- 10. the pinned box goes silent -------------------------------------------------------
+pinned 74000
+run 74120 74180 "${P[@]}"
+[[ "$(hubh orch)" == c-001@deb ]] || fail "10. setup: hub $(hub2)"
+for n in 74240 74300 74360 74420; do tick sat $n "${P[@]}"; tick pc $n "${P[@]}"; done
+s="$(took orch sat)"
+[[ "$(hubh orch)" == c-001@sat && -n "$s" ]] && (( s > 180 && s <= 240 )) &&
+  pass "10. the pinned deb silent: sat takes orch at ${s} s, the usual LEASE_STALE" || fail "10. hub $(hub2), took at ${s:-never}"
+
+# --- 11. CONTROL: the pin switched off ----------------------------------------------------
+reset; run 75000 75060; pin orch deb 75060
+run 75120 75360 LEASE_PIN=0
+[[ "$(hub2)" == "c-001@sat c-002@sat" && "$(logc deb 'LAST-RANK orch')" == 1 ]] &&
+  pass "11. CONTROL (LEASE_PIN=0, the pin row there): deb takes nothing" || fail "11. hub $(hub2)"
+
+# --- 12. the pinned box has only a worse vendor -------------------------------------------
+reset; grok_seats deb 410
+run 76000 76060 "${P[@]}"; pin orch deb 76060
+run 76120 76480 "${P[@]}"
+[[ "$(hub2)" == "c-001@sat c-002@sat" ]] &&
+  pass "12. deb pinned but on grok: sat's claude keeps orch (the vendor tier, as for any pinned box)" || fail "12. hub $(hub2)"
+
+# --- 13. another last-rank box -------------------------------------------------------------
+FB=pc,deb; pinned 77000; grok_seats deb 410
+run 77120 77180 "${P[@]}"
+echo "g-001@deb 9 77180" >"$T/hub/main.orch"
+for n in 77240 77300 77360 77420; do tick deb $n "${P[@]}"; tick pc $n "${P[@]}"; done; FB=deb
+[[ "$(hubh orch)" == g-001@deb && "$(logc pc 'FLEET orch: pc takes over')" == 0 ]] &&
+  pass "13. pc listed too, on claude: it takes nothing from the pinned deb's grok" || fail "13. hub $(hub2): $(cat "$T/pc/spool/dispatch/lease.log" 2>&1)"
 
 (( fails == 0 )) && { echo "PASS: all fleet-lease-last-rank.tst.sh assertions"; exit 0; }
 echo "FAIL: $fails fleet-lease-last-rank.tst.sh assertion(s)"; exit 1

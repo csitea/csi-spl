@@ -25,10 +25,10 @@ func newTenantID(prefix string) string {
 
 // operatorEnv is a hub whose operator workspace is op (created here) and
 // one other workspace; both with one member per role.
-func operatorEnv(t *testing.T, opTenant func(op, other string) string) (e *env, op, other string, who, whoOther map[string]string) {
+func operatorEnv(t *testing.T, opTenant func(op, other string) string, mut ...func(*hub.Options)) (e *env, op, other string, who, whoOther map[string]string) {
 	t.Helper()
 	op, other = newTenantID("op"), newTenantID("ot")
-	e = rbacEnv(t, func(o *hub.Options) { o.OperatorTenant = opTenant(op, other) })
+	e = rbacEnv(t, append(mut, func(o *hub.Options) { o.OperatorTenant = opTenant(op, other) })...)
 	for _, id := range []string{op, other} {
 		pub, _, _ := ed25519.GenerateKey(nil)
 		if err := e.st.CreateTenant(context.Background(), store.Tenant{ID: id, RootPubKey: pub}); err != nil {

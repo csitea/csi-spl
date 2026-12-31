@@ -20428,6 +20428,116 @@
         "x-role": "operator"
       }
     },
+    "/v1/operator/workspaces/{id}/cluster-share": {
+      "delete": {
+        "operationId": "deleteOperatorWorkspacesClusterShare",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Spec 199 5.2: the workspace is unscheduled again; one operator_audit row. 404 also when it has no schedule, 503 not_migrated (rdb 0450). An admin of the operator workspace or the operator service account."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Remove a workspace's share of the shared machines",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      },
+      "get": {
+        "operationId": "getOperatorWorkspacesClusterShare",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spec 199 5.2: {workspace_id, schedule, updated_at, updated_by, can_edit}; schedule null = the workspace has none. An admin or a product owner (can_edit false) of the operator workspace, or the operator service account (403 operator.workspaces)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Read a workspace's share of the shared machines",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      },
+      "put": {
+        "operationId": "putOperatorWorkspacesClusterShare",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spec 199 4.2, 5.2: body {timezone, default_min_pct, default_max_pct, windows: [{days, start, end, min_pct, max_pct}], enabled}; an absent field is its default (max 100, enabled), timezone is required. Answers as GET. 400 bad_schedule, or schedule_overcommit with at, sum_min_pct and workspaces; 503 not_migrated (rdb 0450). An admin of the operator workspace or the operator service account."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "summary": "Set a workspace's share of the shared machines",
+        "tags": [
+          "operator"
+        ],
+        "x-role": "operator"
+      }
+    },
     "/v1/operator/workspaces/{id}/delete": {
       "post": {
         "operationId": "postOperatorWorkspacesDelete",

@@ -692,6 +692,7 @@ func (s *Server) routeSections(mux *http.ServeMux) {
 	s.routeTopicExport(mux)    // spec 183 7.1.1: GET /v1/topics/{task_id}/export.pdf, topic_export.go
 	// spec 158 10.8 row V1: GET /v1/operator/workspaces/{id}/readiness, operator_readiness.go
 	s.routeOperatorReadiness(mux)
+	s.routeOperatorClusterShare(mux)
 	s.routeWorkspaceCancel(mux)  // spec 181 B9: POST /v1/operator/workspaces/{id}/cancel, workspace_cancel.go
 	s.routeWorkspaceDelete(mux)  // spec 203 B4: delete-inventory, freeze, delete, delete-verify, workspace_delete.go
 	s.routeOperatorInvoices(mux) // spec 181 B13: the overdue invoices and mark paid, operator_invoices.go

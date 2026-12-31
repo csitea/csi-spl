@@ -46,6 +46,9 @@
 #      with a published translation writes <stem>.<lang>.md; the others are
 #      named and left out; a 3-column row asks for none; an unknown code is
 #      refused before any call; a .<lang>.md is never imported
+#  26. row X1: a translation writes pictures only below <stem>.<lang>.assets/; one
+#      that names any other path is left out as a whole, unless the source has
+#      the same bytes there
 #  Split (SPL-9086, no file over ~120 s): cases 17..19 and 21..24 are in
 #  doctree-export-md-fidelity.tst.sh, which copies this preamble (the fake
 #  hub, run, roundtrip); case 20 stays here, it reads case 13's doc.
@@ -523,5 +526,54 @@ codes="$(yq -r '.env.i18n.locales | join(",")' "$APP_ROOT/csi-spl-cnf/csi-spl/al
 cp "$T/fi25.md" "$R/$S.fi.md"; : >"$T/map.25"
 ACT=do_spl_doctree_import_md run25 MD_PATH="$S.fi.md" DRY_RUN=0
 [[ $rc -ne 0 && ! -s "$T/calls" && ! -s "$T/map.25" ]] && grep -q 'is a translation' "$T/o" && pass "X1: a .<lang>.md file is never imported as a source" || fail "X1 import (rc=$rc): $(cat "$T/o")"
+
+# --- 26. X1: a translation's pictures never touch another document's --------------------------------
+# pics <doc state> <path=text>...: the doc's root names these pictures, as the hub stores them
+pics() {
+  python3 - "$@" <<'EOF_PY'
+import base64, hashlib, json, sys
+db, new = json.load(open(sys.argv[1])), dict(a.split("=", 1) for a in sys.argv[2:])
+db["assets"] = {p: base64.b64encode(t.encode()).decode() for p, t in new.items()}
+db["root_attrs"]["assets"] = {p: hashlib.sha256(t.encode()).hexdigest() for p, t in new.items()}
+json.dump(db, open(sys.argv[1], "w"))
+EOF_PY
+}
+A="guide.v2.assets/01-a.png" F="guide.v2.fi.assets/01-a.png" O="guide.assets/01-a.png" DIR="$R/csi-spl-doc/doc/md"
+# tree: every file of the page's dir with its sha256
+tree() { (cd "$DIR" && find . -type f -exec sha256sum {} + | sort -k2); }
+rm -f "$R/$S.fi.md"; mkdir -p "$DIR/guide.assets"; printf other >"$DIR/$O"
+pics "$X" "$A=source"; row ""; run25
+[[ $rc -eq 0 && "$(cat "$DIR/$A")" == source ]] && cmp -s "$T/src25.md" "$R/$P" || fail "X1 pictures: the source alone (rc=$rc): $(cat "$T/o")"
+tree >"$T/tree26"; row $'\tfi,sv'
+# leftout <label> <path> [VAR=value]...: fi is left out as a whole, naming <path>; the run goes on; no file changed
+leftout() {
+  local label="$1" path="$2"; shift 2
+  run25 "$@"
+  [[ $rc -eq 0 ]] && grep -qF "$S.fi.md left out: its picture $path " "$T/o" && grep -q "$S.sv.md left out" "$T/o" &&
+    ! grep -q '^doctree asset-get tr-fi' "$T/calls" && diff "$T/tree26" <(tree) &&
+    pass "X1 pictures: $label: left out by name, no file changed" || fail "X1 pictures: $label (rc=$rc): $(cat "$T/o" "$T/calls")"
+}
+pics "$X.tr-fi" "$F=own" "$A=translated"
+leftout "other bytes at the source's path" "$A"
+leftout "the same with QTO_CHECK=1" "$A" QTO_CHECK=1
+pics "$X.tr-fi" "$F=own" "$O=other"
+leftout "a path in another document's folder, even with its bytes" "$O"
+pics "$X.tr-fi" "$F=own" "guide.v2.assets/02-b.png=new"
+leftout "a path below the source's folder the source does not name" "guide.v2.assets/02-b.png"
+pics "$X.tr-fi" "$F=own" "$A=source"
+run25 QTO_CHECK=1
+[[ $rc -ne 0 ]] && grep -q "FAIL $S.fi.md differs from qto doc tr-fi" "$T/o" && diff "$T/tree26" <(tree) &&
+  pass "X1 pictures: QTO_CHECK=1 on a good translation writes nothing" || fail "X1 pictures check (rc=$rc): $(cat "$T/o")"
+run25
+[[ $rc -eq 0 && "$(cat "$DIR/$F")" == own && "$(grep '^doctree asset-get tr-fi' "$T/calls")" == "doctree asset-get tr-fi $F" ]] &&
+  cmp -s "$T/fi25.md" "$R/$S.fi.md" && diff "$T/tree26" <(tree | grep -v ' \./guide\.v2\.fi\.') &&
+  pass "X1 pictures: its own folder is written; the source's path with the same bytes is not" || fail "X1 pictures own (rc=$rc): $(cat "$T/o" "$T/calls")"
+tree >"$T/tree26"; pics "$X.tr-fi" "$A=translated"
+leftout "an earlier export of it stays as it was" "$A"
+grep -q "$S.fi.md left out: .*(the file of an earlier export is still there)" "$T/o" &&
+  pass "X1 pictures: the earlier export is named" || fail "X1 pictures earlier: $(cat "$T/o")"
+pics "$X" "$A=source" "$F=the source's"; row ""; run25; tree >"$T/tree26"; row $'\tfi,sv'; pics "$X.tr-fi" "$F=own"
+[[ "$(cat "$DIR/$F")" == "the source's" ]] || fail "X1 pictures: the source's picture in the fi folder: $(cat "$T/o")"
+leftout "its own folder, where the source names a picture with other bytes" "$F"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

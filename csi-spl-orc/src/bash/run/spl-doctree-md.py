@@ -2,7 +2,7 @@
 """The Markdown side of the qto doc <-> md file round trip.
 
 Helper of do_spl_doctree_import_md and do_spl_doctree_export_md; run by them,
-never by hand. Eight verbs:
+never by hand. Its verbs:
 
   split <md> <out dir>
       An md page (an optional YAML front matter, one '# ' title, a preamble,
@@ -89,6 +89,12 @@ never by hand. Eight verbs:
   assets <root read.json>
       The picture paths the doc's root names (attrs.assets), one per line,
       each checked against the layout: what the export writes back.
+
+  foreign-assets <root read.json> <own folder/>
+      Why a translation may not be exported, '' when it may (spec 202 row X1):
+      the pictures its root names that its source's root read (stdin) names
+      at the same path with another sha256, or that its source does not name
+      and that are not below its own folder (<stem>.<lang>.assets/), one line.
 
   asset-write <asset-get.json> <dest file>
       One picture as `spool doctree asset-get` printed it (base64, sha256)
@@ -589,13 +595,36 @@ def prompt(export_path):
     sys.stdout.write("".join(line + "\n" for line in blocks[0]))
 
 
-def assets(root_path):
-    items = json.load(open(root_path, encoding="utf-8")).get("items") or []
+def root_assets(read):
+    """The {picture path: sha256} a root read's root names (attrs.assets)."""
+    items = read.get("items") or []
     root = items[0] if items and not items[0].get("parent") else {}
     names = (root.get("attrs") or {}).get("assets") or {}
     if not isinstance(names, dict):
         sys.exit(f"FATAL attrs.assets of the root is not an object: {names!r}")
-    for p in names:
+    return names
+
+
+def foreign_assets(root_path, own):
+    mine = root_assets(json.load(open(root_path, encoding="utf-8")))
+    source = root_assets(json.load(sys.stdin))
+    bad = [
+        p
+        for p, sha in mine.items()
+        if (
+            source[p] != sha
+            if p in source
+            else not (ASSET.fullmatch(p) and p.startswith(own))
+        )
+    ]
+    if bad:
+        print(
+            f"its picture {', '.join(bad)} is not its own: only its source's with the same bytes, or a path below {own} its source does not name"
+        )
+
+
+def assets(root_path):
+    for p in root_assets(json.load(open(root_path, encoding="utf-8"))):
         if not ASSET.match(p):
             sys.exit(
                 f"FATAL attrs.assets names {p!r}, which is not <doc>.assets/NN-name.ext"
@@ -635,6 +664,8 @@ if __name__ == "__main__":
         prompt(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "assets":
         assets(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "foreign-assets":
+        foreign_assets(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "asset-write":
         asset_write(sys.argv[2], sys.argv[3])
     else:

@@ -18,6 +18,10 @@
 # @description that is missing, a draft, turned off or not the caller's to read
 # @description is named in the output as left out, and the run goes on; an
 # @description unknown code is refused before any hub call. No column, none.
+# @description A translation's pictures go only below <stem>.<lang>.assets/; one
+# @description that names a picture anywhere else is left out as a whole, by that
+# @description path, unless its source names the same path with the same bytes
+# @description (then the source's file serves both and is not written again).
 # @description Per doc it reads, through do_spl_desk_doctree (so no key or desk
 # @description path reaches the caller), the head (title, hidden root), the
 # @description root read (its attrs.front_matter) and the Markdown of
@@ -71,7 +75,7 @@
 #------------------------------------------------------------------------------
 do_spl_doctree_export_md() {
   do_require_bin python3 || return 1
-  local QTO_ROOT QTO_PRIVATE_REPO map want="${QTO_DOC:-}" doc rel ws langs fs n=0 drift=0 rc
+  local QTO_ROOT QTO_PRIVATE_REPO map want="${QTO_DOC:-}" doc rel ws langs fs n=0 drift=0 rc QTO_SRC_ROOT=""
   _spl_doctree_target do_spl_doctree_export_md || return 1
   map="${QTO_MAP:-$QTO_ROOT/csi-spl-doc/doc/md/qto-docs.tsv}"
   [[ -z "$QTO_PRIVATE_REPO" ]] || map="$QTO_ROOT/qto-docs.tsv"
@@ -124,7 +128,7 @@ _spl_doctree_map_langs_ok() {
 # (its 404 "no doc" is an answer: the caller may not read them), or a file in
 # the way is not that translation's export.
 _spl_doctree_export_langs() {
-  local doc="$1" rel="$2" out list lang id why dest rc
+  local doc="$1" rel="$2" out list lang id why dest old rc
   if ! out="$(_spl_doctree_call "translations $doc")"; then
     [[ "$out" == *"404: no doc"* ]] || { do_log "FATAL the translations of qto doc $doc were not read: $out"; return 1; }
     out=""
@@ -134,9 +138,10 @@ _spl_doctree_export_langs() {
   while IFS=$'\t' read -r lang id why; do
     [[ -n "$lang" ]] || continue
     dest="${rel%.md}.$lang.md"
+    old=""
+    [[ ! -e "$QTO_ROOT/$dest" ]] || old=" (the file of an earlier export is still there)"
     if [[ "$id" == - ]]; then
-      [[ ! -e "$QTO_ROOT/$dest" ]] || why+=" (the file of an earlier export is still there)"
-      do_log "INFO $dest left out: $why"
+      do_log "INFO $dest left out: $why$old"
       continue
     fi
     if [[ "${QTO_CHECK:-0}" != 1 && -e "$QTO_ROOT/$dest" ]] && ! grep -qF "It is the \`$lang\` translation of qto doc \`$doc\`." "$QTO_ROOT/$dest"; then
@@ -145,6 +150,7 @@ _spl_doctree_export_langs() {
     fi
     rc=0
     _spl_doctree_export_one "$id" "$dest" "$doc" "$lang" || rc=$?
+    (( rc != 4 )) || { do_log "INFO $dest left out: $why$old"; continue; }
     (( rc == 0 || rc == 3 )) || return 1
     n=$((n + 1)) drift=$((drift + (rc == 3)))
   done <<<"$list"
@@ -153,7 +159,9 @@ _spl_doctree_export_langs() {
 # _spl_doctree_export_one <doc id> <md path> [<source doc id> <lang>]: one doc
 # (with the last two, a translation) to its md file; the file is replaced only
 # when its bytes differ. QTO_CHECK=1: nothing is written, and a file that
-# differs returns 3.
+# differs returns 3. A source leaves its root read in the caller's QTO_SRC_ROOT;
+# a translation with a picture that is not its own to write (foreign-assets)
+# returns 4 before any file is written, the reason in the caller's why.
 _spl_doctree_export_one() {
   local doc="$1" rel="$2" tmp root rc=0
   _spl_doctree_is_txt "$rel" || _spl_doctree_md_path "$rel" || return 1
@@ -169,6 +177,12 @@ _spl_doctree_export_one() {
       python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" compose \
         "$tmp/head.json" "$tmp/root.json" "$tmp/export.md" "$doc" "${QTO_WS:?}" "${@:3}" >"$tmp/out.md" || rc=1
   fi
+  if (( rc == 0 && $# < 3 )); then
+    QTO_SRC_ROOT="$(<"$tmp/root.json")"
+  elif (( rc == 0 )); then
+    why="$(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" foreign-assets "$tmp/root.json" "$(_spl_doctree_assets_dir "$rel")" <<<"$QTO_SRC_ROOT")" || rc=1
+    (( rc )) || [[ -z "$why" ]] || { rm -rf "$tmp"; return 4; }
+  fi
   if (( rc )); then
     do_log "FATAL qto doc $doc was not exported: $(cat "$tmp"/*.json "$tmp/export.md" 2>/dev/null | tail -3)"
   elif cmp -s "$tmp/out.md" "$QTO_ROOT/$rel"; then
@@ -183,9 +197,16 @@ _spl_doctree_export_one() {
   else
     mkdir -p "$(dirname "$QTO_ROOT/$rel")" && cp "$tmp/out.md" "$QTO_ROOT/$rel" && do_log "OK $rel written from qto doc $doc" || rc=1
   fi
-  (( rc )) || [[ "${QTO_CHECK:-0}" == 1 ]] || _spl_doctree_export_assets "$doc" "$rel" "$tmp" || rc=1
+  (( rc )) || [[ "${QTO_CHECK:-0}" == 1 ]] || _spl_doctree_export_assets "$doc" "$rel" "$tmp" "${4:-}" || rc=1
   rm -rf "$tmp"
   return "$rc"
+}
+
+# _spl_doctree_assets_dir <md path>: the folder of its own pictures, as its
+# picture paths start: <stem>.assets/ (unified-fs.md section 7).
+_spl_doctree_assets_dir() {
+  local base="${1##*/}"
+  printf '%s.assets/' "${base%.md}"
 }
 
 # _spl_doctree_is_txt <rel>: 0 for a .txt row, a seed text of an orc feature.
@@ -218,14 +239,16 @@ _spl_doctree_drift_sections() {
   done < <(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" sections "$QTO_ROOT/$rel" "$tmp/out.md")
 }
 
-# _spl_doctree_export_assets <doc id> <md path> <tmp dir>: each picture the
-# doc's root names (tmp/root.json) to <md dir>/<its path>; a file that holds
-# the same bytes is not rewritten.
+# _spl_doctree_export_assets <doc id> <md path> <tmp dir> [<lang>]: each picture
+# the doc's root names (tmp/root.json) to <md dir>/<its path>; a file that holds
+# the same bytes is not rewritten. With a language (a translation), only those
+# in its own folder: any other is its source's, which wrote it.
 _spl_doctree_export_assets() {
-  local doc="$1" rel="$2" tmp="$3" paths path dest how
+  local doc="$1" rel="$2" tmp="$3" own="" paths path dest how
+  [[ -z "${4:-}" ]] || own="$(_spl_doctree_assets_dir "$rel")"
   paths="$(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" assets "$tmp/root.json")" || { do_log "$paths"; return 1; }
   while IFS= read -r path; do
-    [[ -n "$path" ]] || continue
+    [[ -n "$path" && "$path" == "$own"* ]] || continue
     dest="$QTO_ROOT/$(dirname "$rel")/$path"
     if ! _spl_doctree_call "asset-get $doc $(_spl_doctree_q "$path")" >"$tmp/asset.json" ||
       ! how="$(python3 "$PROJ_PATH/src/bash/run/spl-doctree-md.py" asset-write "$tmp/asset.json" "$dest" 2>&1)"; then

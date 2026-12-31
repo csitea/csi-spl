@@ -16,13 +16,21 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
-R="$T_SCRIPTS/lane-rebase-tick.sh"
+TICK="$T_SCRIPTS/lane-rebase-tick.sh"
+# The tick reads the whole box's /proc for a process with a lane's id, so the
+# registry names every lane <id>.fx, an id no real seat can have (SPL-9808: a
+# busy real c-070 made the lane "alive": skipped before its replay, so the
+# stub below never made its change). Only c-058, c-066 and c-067, alive by
+# their panes, keep the bare id their branches' owners are read by. R is the
+# tick itself (exec: its pid, its exit), its lines without the .fx.
+R="$T_TMP/tick.sh"
+printf '#!/usr/bin/env bash\nexec bash "%s" "$@" > >(exec sed "s/[.]fx//g") 2>&1\n' "$TICK" >"$R"
 export XDG_CACHE_HOME="$T_TMP/cache" GIT_CONFIG_GLOBAL="$T_TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
 git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch master
 SENT="$T_TMP/sent"; : >"$SENT"
 cat >"$T_TMP/send.sh" <<EOF
 #!/usr/bin/env bash
-printf '%s\n' "\$*" >>"$SENT"
+set -- "\${@//.fx/}"; printf '%s\n' "\$*" >>"$SENT"
 [ ! -r "$T_TMP/send-rc.\$4" ] || exit "\$(cat "$T_TMP/send-rc.\$4")"
 exit \${SEND_RC:-0}
 EOF
@@ -105,7 +113,8 @@ peer_branch review/c-065-n "fix(orc, SPL-66): a.txt of c-065's second issue"
 # trunk moves on: c-052's shared.txt now conflicts
 commit "$T_TMP/seed" shared.txt two && commit "$T_TMP/seed" c.txt trunk && g -C "$T_TMP/seed" push -q origin master
 for id in c-050 c-051 c-052 c-053 c-058; do
-  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+  x="$id.fx"; [ "$id" != c-058 ] || x="$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$x" "${id#c-}" "$W/$id"
 done >"$SPOOL_ROOT/registry.tsv"
 # c-053 waits on the first tick in its pre-push gate (pid of this shell)
 st="$(cat /proc/$$/stat)"; st="${st##*) }"; st="$(awk '{ print $20 }' <<<"$st")"
@@ -233,7 +242,8 @@ chmod +x "$B/stat" "$B/sudo" "$B/getent" "$B/git"
 commit "$T_TMP/seed" top.txt one && mkdir -p "$T_TMP/seed/sub" && commit "$T_TMP/seed" sub/s.txt one && g -C "$T_TMP/seed" push -q origin master
 for id in c-054 c-055 c-056 c-057; do
   g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
-  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+  x="$id.fx"; [ "$id" != c-058 ] || x="$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$x" "${id#c-}" "$W/$id"
 done >"$SPOOL_ROOT/registry.tsv"
 commit "$T_TMP/seed" top.txt two && commit "$T_TMP/seed" sub/s.txt two && g -C "$T_TMP/seed" push -q origin master
 # c-054 and c-057 belong to lane-owner, c-055 to a user the tick may not sudo
@@ -263,7 +273,7 @@ hasnt "the tick's own lanes run git without sudo" "$W/c-056 " "$(grep -v ' procs
 # (a sudo log entry is many lines: the function, then its arguments; the
 # tick's own lane is sudo'd only to the agent user)
 has "the box's agent user's processes are read too (R7 r9 N1)" "lane-agent bash -c procs_of" "$(cat "$SUDOLOG")"
-has "for the tick's own lanes too" "echo ok _ $W/c-056 c-056 " "$(cat "$SUDOLOG")"
+has "for the tick's own lanes too" "echo ok _ $W/c-056 c-056.fx " "$(cat "$SUDOLOG")"
 has "a refused sudo reads PERM: its owner's processes are unknown" "PERM c-055 its processes could not be read as no-sudo-user: sudo: a password is required (its agent may be alive: not rebased, nothing written)" "$out"
 has "a directory the owner may not write reads PERM, before any write" "PERM c-056 move to the rebased commit as $(id -un): $W/c-056/sub is not writable (not moved, nothing written)" "$out"
 hasnt "a permission failure is never a CONFLICT" "CONFLICT" "$out"
@@ -329,16 +339,17 @@ mkdir -p "$T_TMP/seed/d" && commit "$T_TMP/seed" d/x dx && commit "$T_TMP/seed" 
 L3="c-070 c-071 c-072 c-073 c-074 c-075 c-076 c-077 c-078 c-079 c-080 c-081 c-082 c-083 c-084 c-085 c-086 c-087 c-088 c-094"
 for id in $L3; do
   g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
-  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$id" "${id#c-}" "$W/$id"
+  x="$id.fx"; [ "$id" != c-058 ] || x="$id"
+  printf '%s\tclaude\t%%%s\t%s\t20261216T100000Z\n' "$x" "${id#c-}" "$W/$id"
 done >"$SPOOL_ROOT/registry.tsv"
 # R7 r8 W2: c-086's agent has no pane but runs in a folder under its folder,
 # c-087's runs elsewhere with its id; c-089, live in tmux, shares c-088's
 # folder; c-075's id runs under another spool root (a control). W3: c-094's
 # agent is restored while the tick replays it (a registry row, a live pane).
-printf 'c-089\tclaude\t%%058\t%s\t20261217T100000Z\n' "$W/c-088" >>"$SPOOL_ROOT/registry.tsv"
+printf 'c-089.fx\tclaude\t%%058\t%s\t20261217T100000Z\n' "$W/c-088" >>"$SPOOL_ROOT/registry.tsv"
 (cd "$W/c-086/d" && exec sleep 300) & P1=$!
-SPOOL_AGENT_ID=c-087 SPOOL_ROOT="$SPOOL_ROOT" sleep 300 & P2=$!
-SPOOL_AGENT_ID=c-075 SPOOL_ROOT="$T_TMP/other-root" sleep 300 & P3=$!
+SPOOL_AGENT_ID=c-087.fx SPOOL_ROOT="$SPOOL_ROOT" sleep 300 & P2=$!
+SPOOL_AGENT_ID=c-075.fx SPOOL_ROOT="$T_TMP/other-root" sleep 300 & P3=$!
 # R7 r8 W4: another worktree of c-076's repository the tick cannot see
 g -C "$W/c-076" worktree add -q --detach "$T_TMP/hidden/wt" && mv "$T_TMP/hidden" "$T_TMP/hidden.away"
 printf 'gen.txt\np\ncache/\n:x\nkeep.log\n' >"$T_TMP/excl"
@@ -354,7 +365,7 @@ mkdir -p "$T_TMP/seed/p" && commit "$T_TMP/seed" gen.txt trunk && commit "$T_TMP
 git -C "$W/c-077" update-index --chmod=+x base.txt
 rm -rf "$W/c-078/d" && echo agent-file >"$W/c-078/d"
 mv "$W/c-079/d" "$W/c-079/d.real" && ln -s d.real "$W/c-079/d"
-printf '%s add stagemode base.txt\n%s add fileoverdir d\n%s add symlinkdir d\n%s move commit agent.txt\n%s move append e.txt\n%s add restore c-094\n' \
+printf '%s add stagemode base.txt\n%s add fileoverdir d\n%s add symlinkdir d\n%s move commit agent.txt\n%s move append e.txt\n%s add restore c-094.fx\n' \
   "$W/c-070" "$W/c-071" "$W/c-072" "$W/c-073" "$W/c-074" "$W/c-094" >"$RACE"
 for id in $L3; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
 : >"$SENT"
@@ -414,7 +425,7 @@ eq "once the trunk moved it is replayed again" "SKIP c-080 an ignored file is in
 # R7 r8 W5: TERM mid-replay leaves no throwaway worktree; a gone tick's
 # leftovers (its pid in the folder's name) are swept by the next tick
 g clone -q "$O" "$W/c-095" && g -C "$W/c-095" checkout -qb c-095-work && commit "$W/c-095" c-095.txt c-095
-printf 'c-095\tclaude\t%%95\t%s\t20261216T100000Z\n' "$W/c-095" >"$SPOOL_ROOT/registry.tsv"
+printf 'c-095.fx\tclaude\t%%95\t%s\t20261216T100000Z\n' "$W/c-095" >"$SPOOL_ROOT/registry.tsv"
 commit "$T_TMP/seed" f.txt two && g -C "$T_TMP/seed" push -q origin master && git -C "$W/c-095" fetch -q --all
 h95="$(git -C "$W/c-095" rev-parse HEAD)"
 : >"$T_TMP/hang"; rm -f "$T_TMP/hanging"

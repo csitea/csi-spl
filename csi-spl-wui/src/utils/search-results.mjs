@@ -309,14 +309,15 @@ export function searchTarget(row) {
 /**
  * Spec 202 section 8: the language a document hit's text matched in, whose
  * prefix its page opens under: the locale for the caller's localePath.
- * undefined = the page's own (any other row, an older hub's hit).
+ * undefined = the page's own: a document whose one text is its source, a hit
+ * of an older hub (no has_translation), any other row.
  *
  * @param {unknown} row
  * @returns {string | undefined}
  */
 export function hitLang(row) {
   const r = row && typeof row === 'object' ? row : {}
-  return r.type === 'docs' && /^[a-z]{2,3}$/.test(String(r.lang || '')) ? r.lang : undefined
+  return r.type === 'docs' && r.has_translation === true && /^[a-z]{2,3}$/.test(String(r.lang || '')) ? r.lang : undefined
 }
 
 /**

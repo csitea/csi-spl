@@ -411,9 +411,9 @@ source and route.
 ### 4.10 `doc`
 
 The workspace's own Qto documents (spec 100 section 14), one row per
-section, last edited first: `{ "doc_id", "item_id", "top", "lang", "doc_title":
-{text, highlights}, "title": {text, highlights}, "snippet": {text,
-highlights}, "updated_at" }`. `top` marks the document's root section, which
+section, last edited first: `{ "doc_id", "item_id", "top", "lang",
+"has_translation", "doc_title": {text, highlights}, "title": {text,
+highlights}, "snippet": {text, highlights}, "updated_at" }`. `top` marks the document's root section, which
 stands for the document: its `title` is the document's title. Free text
 matches a section's heading and body (the root's also the document's title),
 in the message configuration (§2.2); `title:` the heading; `name:` the
@@ -429,6 +429,9 @@ the title and the snippet are the translation's. A document that matches in
 several languages is found in one: `?locale=`, else its source's, else the
 first by code. A translation in a language that is turned off is not
 searched, and a draft is found only by those who may edit the document.
+`has_translation` is on every hit: `true` when the source has a translation
+this reader may find by those rules. The web UI opens the hit in `lang` only
+then; else the reader's page keeps its own language.
 
 ### 4.11 `file_line`
 

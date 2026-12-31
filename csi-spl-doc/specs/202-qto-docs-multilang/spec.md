@@ -481,7 +481,9 @@ is not a row here; it belongs to the wiki connector lane named in spec 137
   the source's. Reading rights are the source's (section 3.1 rule 3), and a
   translation in a language turned off is not searched.
 - The WUI search link (`search-results.mjs:302`) opens the hit under the
-  hit's language prefix, so a Finnish match opens the Finnish text.
+  hit's language prefix, so a Finnish match opens the Finnish text. A hit of
+  a document with no translation this reader may find (`has_translation`
+  false or not sent) keeps the prefix of the page the reader is on.
 - Drafts are found only by those who may edit them.
 
 ## 9. Build rows (final; disjoint files)

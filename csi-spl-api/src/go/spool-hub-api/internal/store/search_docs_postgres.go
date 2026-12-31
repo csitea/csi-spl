@@ -41,6 +41,9 @@ type SearchDocRow struct {
 	Title     string // the section's heading ("" for the root)
 	Body      string
 	UpdatedAt time.Time
+	// HasTranslation: the source has a translation this viewer may find
+	// (docSearchSeenSQL); false = its one text is all there is to read.
+	HasTranslation bool
 }
 
 // DocSearcher is the doc section's store. Postgres only: the memory store
@@ -174,8 +177,9 @@ func searchDocsSQL(tenant, lang string, q SearchQuery, stored bool, ns ...string
 		SELECT id, doc_id, updated_at, src, lang, item FROM fold WHERE nth = 1` + page + `
 		ORDER BY updated_at DESC, item DESC LIMIT ` + c.arg(pgLimit(q.Limit)) + `
 	)
-	SELECT p.src::text, p.item, p.lang, i.parent_id IS NULL, d.title, i.title, i.body, p.updated_at
-		FROM page p JOIN workspace_doc_item i ON i.id = p.id JOIN workspace_doc d ON d.id = p.doc_id
+	SELECT p.src::text, p.item, p.lang, i.parent_id IS NULL, d.title, i.title, i.body, p.updated_at,
+			EXISTS (SELECT 1 FROM workspace_doc_translation x WHERE x.tenant_id = ` + t + ` AND x.source_doc_id = p.src AND ` + docSearchSeenSQL + `)
+		FROM page p JOIN workspace_doc_item i ON i.id = p.id JOIN workspace_doc d ON d.id = p.doc_id CROSS JOIN me
 		ORDER BY p.updated_at DESC, p.item DESC`
 	return sql, c.args
 }
@@ -198,7 +202,7 @@ func (s *Postgres) SearchDocsIn(ctx context.Context, tenant string, q SearchQuer
 	out := []SearchDocRow{}
 	err := s.search(ctx, tenant, q, sql, args, func(rows pgx.Rows) error {
 		var r SearchDocRow
-		if err := rows.Scan(&r.DocID, &r.ItemID, &r.Lang, &r.Top, &r.DocTitle, &r.Title, &r.Body, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.DocID, &r.ItemID, &r.Lang, &r.Top, &r.DocTitle, &r.Title, &r.Body, &r.UpdatedAt, &r.HasTranslation); err != nil {
 			return err
 		}
 		out = append(out, r)

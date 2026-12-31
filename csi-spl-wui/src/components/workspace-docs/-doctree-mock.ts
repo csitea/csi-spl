@@ -731,6 +731,9 @@ function tagTerms(q: string): string[] {
   return (String(q || '').match(/(?:^|\s)tag:(\S+)/gi) || []).map((m) => normalizeTopicTag(m.trim().slice(4)))
 }
 
+/** a hit's language, and whether its source has a translation this reader may find (search-v1 section 4.10); only sources are searched here */
+const hitLangs = (d: Doc) => ({ lang: sourceLang(), has_translation: translationsSeen(d.id).some((x) => x.on) })
+
 export function mockSearchDocs(q: string): Record<string, unknown>[] {
   seed()
   const words = String(q || '').toLowerCase().split(/\s+/).filter((w) => w && !w.includes(':'))
@@ -748,7 +751,7 @@ export function mockSearchDocs(q: string): Record<string, unknown>[] {
       const title = top ? d.title : it.title
       if (!words.every((w) => `${title} ${it.body}`.toLowerCase().includes(w))) continue
       out.push({ doc_id: d.id, item_id: it.id, top, doc_title: { text: d.title, highlights: mark(d.title) },
-        title: { text: title, highlights: mark(title) }, snippet: { text: it.body, highlights: mark(it.body) }, updated_at: d.updated })
+        title: { text: title, highlights: mark(title) }, snippet: { text: it.body, highlights: mark(it.body) }, updated_at: d.updated, ...hitLangs(d) })
     }
   }
   return out
@@ -762,7 +765,7 @@ function mockTaggedDocs(tags: string[], words: string[]): Record<string, unknown
     if (!words.every((w) => d.title.toLowerCase().includes(w))) continue
     const top = d.items.get(d.root)
     out.push({ doc_id: d.id, item_id: d.root, top: true, doc_title: { text: d.title, highlights: [] },
-      title: { text: d.title, highlights: [] }, snippet: { text: top?.body ?? '', highlights: [] }, updated_at: d.updated })
+      title: { text: d.title, highlights: [] }, snippet: { text: top?.body ?? '', highlights: [] }, updated_at: d.updated, ...hitLangs(d) })
   }
   return out
 }

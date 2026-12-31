@@ -219,7 +219,7 @@ func TestSearchDocsTenantPin(t *testing.T) {
 		var out []string
 		err := pg.queryTenant(context.Background(), ta, stmt, args, func(r pgx.Rows) error {
 			var row SearchDocRow
-			if err := r.Scan(&row.DocID, &row.ItemID, &row.Lang, &row.Top, &row.DocTitle, &row.Title, &row.Body, &row.UpdatedAt); err != nil {
+			if err := r.Scan(&row.DocID, &row.ItemID, &row.Lang, &row.Top, &row.DocTitle, &row.Title, &row.Body, &row.UpdatedAt, &row.HasTranslation); err != nil {
 				return err
 			}
 			out = append(out, row.DocID+":"+row.ItemID)
@@ -360,6 +360,51 @@ func TestSearchDocsTranslations(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("a deleted source", editor, "", "sv"+w, none)
+}
+
+// Spec 202 section 8: a hit says whether its source has a translation this
+// viewer may find, so the WUI changes the page's language only then.
+func TestSearchDocsHasTranslation(t *testing.T) {
+	pg := pgOnly(t)
+	ta := newTenant(t, pg)
+	w := "zq" + strings.ReplaceAll(uuid4()[:8], "-", "")
+	editor, reader := seatMember(t, pg, ta, rbac.Admin), seatMember(t, pg, ta, rbac.Developer)
+	if err := pg.SetRoleCells(context.Background(), ta, editor, []RoleCell{{Role: rbac.Developer, Action: rbac.DocsWrite, Granted: new(bool)}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	locales := func(l string) {
+		trExec(t, pg, ta, `UPDATE tenants SET doc_locales = $2::text[] WHERE tenant_id = $1`, ta, l)
+	}
+	locales("{en,fi,sv}")
+	doc := func(word string) (string, string) {
+		id, _, item := docSeed(t, pg, ta, "Guide", "Steps", word+w)
+		return id, item
+	}
+	check := func(what, viewer, q, lang string, want bool) {
+		t.Helper()
+		rows, err := pg.SearchDocs(context.Background(), ta, SearchQuery{Q: mustParse(t, q+w), Now: time.Now(), Viewer: viewer, Limit: 10, Budget: 5 * time.Second})
+		if err != nil || len(rows) != 1 || rows[0].Lang != lang || rows[0].HasTranslation != want {
+			t.Errorf("%s: %+v %v, want one row in %s with HasTranslation %v", what, rows, err, lang, want)
+		}
+	}
+	doc("alone")
+	published, item := doc("published")
+	trText(t, pg, ta, published, item, "fi", "published", "Opas", "julkaistu"+w)
+	draft, item := doc("draft")
+	trText(t, pg, ta, draft, item, "sv", "draft", "Utkast", "utkast"+w)
+	estonian, _ := doc("eesti")
+	trExec(t, pg, ta, `UPDATE workspace_doc SET lang = 'et' WHERE id = $1`, estonian)
+
+	check("only its source", editor, "alone", "en", false)
+	check("a source in Estonian, only itself", editor, "eesti", "et", false)
+	check("the source of a published translation", reader, "published", "en", true)
+	check("the published translation", reader, "julkaistu", "fi", true)
+	check("only a draft, a reader", reader, "draft", "en", false)
+	check("only a draft, an editor", editor, "draft", "en", true)
+	locales("{sv}")
+	check("the translation's language turned off", editor, "published", "en", false)
+	locales("{}")
+	check("no language on", editor, "draft", "en", false)
 }
 
 // rdb 0227 is the backfill: rows written before the column existed get their

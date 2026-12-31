@@ -853,14 +853,23 @@ describe('doc hits (spec 100 section 14, SPL-3337)', () => {
     assert.equal(originalHref(sec), `/workspace/docs?doc=${DOC}&view=doc#ws-doc-${ITEM}`)
     assert.deepEqual(searchRowMenuItems(sec).map((m) => m.id), ['original', 'copy'])
   })
-  it('opens under the prefix of the language that matched (spec 202 section 8); without one, the page\'s own', () => {
-    const pathFor = (p, lang = 'sv') => (lang === 'en' ? p : `/${lang}${p}`)
-    const [sec] = res().groups[1].items
+  const pathFor = (p, lang = 'fi') => (lang === 'en' ? p : `/${lang}${p}`) /* the page is Finnish */
+  it('opens under the prefix of the language that matched (spec 202 section 8) when the document has a translation', () => {
+    const [row] = res().groups[1].items
+    const sec = { ...row, has_translation: true }
     const to = `/workspace/docs?doc=${DOC}&view=doc#ws-doc-${ITEM}`
-    assert.equal(originalHref({ ...sec, lang: 'fi' }, { pathFor }), '/fi' + to)
+    assert.equal(originalHref({ ...sec, lang: 'sv' }, { pathFor }), '/sv' + to)
     assert.equal(originalHref({ ...sec, lang: 'en' }, { pathFor }), to)
-    for (const lang of [undefined, '', '../x']) assert.equal(originalHref({ ...sec, lang }, { pathFor }), '/sv' + to)
-    assert.equal(hitLang({ type: 'issues', lang: 'fi' }), undefined)
+    for (const lang of [undefined, '', '../x']) assert.equal(originalHref({ ...sec, lang }, { pathFor }), '/fi' + to)
+    assert.equal(hitLang({ type: 'issues', lang: 'fi', has_translation: true }), undefined)
+  })
+  it('a document without a translation, or a hub that does not say, keeps the page\'s own prefix', () => {
+    const [sec] = res().groups[1].items
+    for (const lang of ['en', 'et', 'fi']) for (const x of [{ has_translation: false }, {}, { has_translation: 'true' }]) {
+      const row = { ...sec, lang, ...x }
+      assert.equal(hitLang(row), undefined)
+      assert.equal(originalHref(row, { pathFor }), `/fi/workspace/docs?doc=${DOC}&view=doc#ws-doc-${ITEM}`)
+    }
   })
   it('CONTROL: a doc row without a document id has no target (no link built from junk)', () => {
     for (const r of [{ type: 'docs' }, { type: 'docs', doc_id: '../x', item_id: ITEM }, { type: 'docs', doc_id: 'not-a-uuid' }]) {

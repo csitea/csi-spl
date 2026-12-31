@@ -151,6 +151,21 @@ try {
   const readers = await menu(2)
   ok('a reader\'s menu has no draft', same(readers, on), readers)
 
+  /* a search on a Finnish page: the address its hit opens */
+  const hit = async (q, doc, top) => {
+    await p.goto('about:blank')
+    await go(`/fi/search?q=${encodeURIComponent(q)}`)
+    const row = `[data-test=search-results] [data-test=search-row][data-type=docs][data-key="docs:${top}"]`
+    await p.waitForSelector(row, { visible: true, timeout: STEP }).then((e) => e.click())
+    await p.waitForFunction((d) => location.pathname.endsWith('/workspace/docs') && location.search.includes(d), { timeout: STEP }, doc).catch(() => null)
+    return p.evaluate(() => location.pathname)
+  }
+  const { id: only, root: onlyTop } = await hub('POST', '', { title: 'E2E Alone' })
+  const kept = await hit('E2E Alone', only, onlyTop)
+  ok('a hit of a document with only its source keeps the reader\'s Finnish page', kept === '/fi/workspace/docs', kept)
+  const inEn = await hit(EN, src, root)
+  ok('a match in the English source of a translated document opens the English text', inEn === '/workspace/docs', inEn)
+
   await flag('wsdoc-mock-not-admin', '')
   await flag('wsdoc-mock-source-lang', 'et')
   await translate(src, 'en', 'E2E Translated', 'Chapter', 'published')

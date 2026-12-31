@@ -98,10 +98,22 @@ func TestSearchDocs(t *testing.T) {
 		if dt["text"] != "Runbook" {
 			t.Fatalf("%q: doc_title %v", q, dt)
 		}
+		if tr, sent := got[0]["has_translation"].(bool); !sent || tr { // spec 202 section 8: only its source
+			t.Fatalf("%q: has_translation %v, want false", q, got[0]["has_translation"])
+		}
 	}
 	// the title finds the document itself: its root, marked top
 	if got := docs("type:doc runbook", "HUM-1"); len(got) != 1 || got[0]["item_id"] != root || got[0]["top"] != true {
 		t.Fatalf("the title: %v, want the root %s", got, root)
+	}
+	// a published translation in a turned-on language: the source's hit says so
+	trSQL(t, e, ta, `UPDATE tenants SET doc_locales = '{fi}' WHERE tenant_id = $1`, ta)
+	if _, err := pg.DocTranslationCreate(ctx, ta, store.DocTranslationNew{Source: doc, Lang: "fi", MadeBy: "gct", Actor: "HUM-1"}); err != nil {
+		t.Fatal(err)
+	}
+	trSQL(t, e, ta, `UPDATE workspace_doc_translation SET state = 'published' WHERE source_doc_id = $1`, doc)
+	if got := docs(w, "HUM-1"); len(got) != 1 || got[0]["lang"] != "en" || got[0]["has_translation"] != true {
+		t.Fatalf("the source of a published translation: %v, want lang en and has_translation true", got)
 	}
 	// CONTROL: another workspace's doc with the same word never shows
 	for _, row := range docs(w, "HUM-1") {

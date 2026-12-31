@@ -13,9 +13,11 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +39,11 @@ type Message struct {
 	// one send can be traced in the relay and the sender's mailbox.
 	MessageID string
 }
+
+// ErrOutcomeUnknown marks a Send whose whole text was handed to the relay but
+// whose final answer never came: the mail may or may not go out (SPL-9389).
+// A caller must not send it again by itself. Every other error = not sent.
+var ErrOutcomeUnknown = errors.New("outcome unknown, no final answer from the relay")
 
 // Sender delivers a rendered Message.
 type Sender interface {
@@ -250,7 +257,8 @@ func (s *SMTP) secureAndAuth(c *smtp.Client, addr string, secure bool) error {
 	return nil
 }
 
-// deliver runs MAIL FROM, RCPT TO and DATA for one message, then QUIT.
+// deliver runs MAIL FROM, RCPT TO and DATA for one message, then QUIT. A
+// failing QUIT is no error: the relay has accepted the mail by then.
 func deliver(c *smtp.Client, from, to string, raw []byte) error {
 	if err := c.Mail(from); err != nil {
 		return fmt.Errorf("mail: MAIL FROM: %w", err)
@@ -267,9 +275,15 @@ func deliver(c *smtp.Client, from, to string, raw []byte) error {
 		return fmt.Errorf("mail: write body: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("mail: close body: %w", err)
+		// Close hides a failed write of the text's end; the writer keeps it.
+		var refused *textproto.Error
+		if c.Text.W.Flush() != nil || errors.As(err, &refused) {
+			return fmt.Errorf("mail: close body: %w", err)
+		}
+		return fmt.Errorf("mail: %w: %w", ErrOutcomeUnknown, err)
 	}
-	return c.Quit()
+	_ = c.Quit()
+	return nil
 }
 
 func buildRFC822(from string, msg Message) []byte {

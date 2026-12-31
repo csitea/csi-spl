@@ -188,6 +188,9 @@ Already built: `POST /api/v1/auth/logout` (010).
   (for a relay) user + password — **no default host in code**; the password is
   a Secret Manager slot. STARTTLS is **required** before AUTH on a non-loopback
   host (the donor's known bug). `log` records recipient-hash + template only, never the link.
+  A send ends sent, failed or unknown (SPL-9389): unknown = the whole text was
+  handed over and the relay's final answer never came, so the mail may have
+  gone out. A QUIT that fails after the relay accepted is still sent.
 - **FR-011** `SPOOL_HUB_AUTH_NATIVE_DEBUG_TOKENS=true` returns the plaintext
   token in the `register` / `forgot` body. Default off; opt-in for `lde`
   only (SPL-2157). In `dev` the hub drops the flag and logs

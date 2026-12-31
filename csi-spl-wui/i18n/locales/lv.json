@@ -731,6 +731,7 @@
     "send_failed_empty": "Nav ko sūtīt — tikai pieminējums nav ziņa. Pievienojiet tekstu vai pievienojiet failu.",
     "send_failed_session_expired": "Nav nosūtīts — jūsu sesija beidzās. Piesakieties vēlreiz; jūsu teksts ir saglabāts.",
     "send_failed_hub_down": "Nav nosūtīts — savienojums ar hub ir pārtraukts. Jūsu fails un teksts ir saglabāti; mēģiniet vēlreiz.",
+    "send_failed_away": "Nav nosūtīts uz {place}. Jūsu ziņa ir saglabāta: “Mēģināt vēlreiz” atgriežas tur un to nosūta.",
     "send_failed_upload": "Nav nosūtīts — hub noraidīja failu ({status} {error}). Jūsu fails un teksts ir saglabāti; mēģiniet vēlreiz.",
     "target_thread": "Atbilde atvērtajā pavedienā",
     "target_new": "Jauna tēma: {target}",

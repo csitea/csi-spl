@@ -116,6 +116,7 @@ Network interruptions or temporary server restarts will never cause you to lose 
 - A file that still cannot reach the hub says so, never a silent nothing. The file and the text come back to the box with **Try again** (text you typed meanwhile stays; **Try again** still sends the first message):
   - *the connection to the hub is down*: the connection did not come back within about 35 seconds, or the hub did not take the upload on a second try either (each try may take 15 seconds, plus 1 second per 100 KB of the file);
   - *the hub refused the file (503 unavailable)*: the hub answered with an error, and the notice names its status and reason.
+- If you opened another channel, topic or direct message before the send failed, your message stays out of the box there. The notice names the place you wrote it for. **Try again** takes you back there and sends it. If you go back yourself, the text and the file are in the box again.
 - Once the send succeeds, the composer smoothly clears and resets focus.
 
 ### 6.1 Waiting for an agent's answer: the hourglass

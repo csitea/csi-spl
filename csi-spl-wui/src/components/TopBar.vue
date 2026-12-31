@@ -85,7 +85,7 @@
       <ErrorNotice
         v-if="sendError"
         class="top-bar__send-error"
-        :message="plainErrorDetail(sendError.err) || t(sendError.key, sendFailureParams(sendError.err))"
+        :message="sendError.away ? t('composer.send_failed_away', { place: sendError.at?.name }) : plainErrorDetail(sendError.err) || t(sendError.key, sendFailureParams(sendError.err))"
         :error="sendError.err"
         source="omnibox-send"
         test-id="omnibox-send-error"
@@ -193,6 +193,7 @@ import { sendFailureKey, sendFailureParams } from '~/utils/send-failure-key.mjs'
 import { plainErrorDetail } from '~/utils/plain-error.mjs'
 import { retryWith } from '~/utils/offline-queue.mjs'
 import { useChannelStore } from '~/stores/channel'
+import { productPath } from '~/utils/signed-out-redirect.mjs'
 import ErrorNotice from '~/components/common/ErrorNotice.vue'
 import { useSessionStore } from '~/stores/session'
 import { debugPanelVisibleFor } from '~/composables/debugAudience.mjs'
@@ -323,7 +324,24 @@ const busy = computed(() => (multicastN.value ? topicSelect.busy : Boolean(omnib
 
    Now a failure puts the text back in the box, names the reason and offers a
    Retry. Nothing is cleared until the send has resolved. */
-const sendError = ref<{ key: string, err: unknown, text: string, files: File[], topicId?: string, channelId?: string, msgId?: string } | null>(null)
+const sendError = ref<{ key: string, err: unknown, text: string, files: File[], topicId?: string, channelId?: string, msgId?: string, at?: SendPlace, away?: boolean, resend?: boolean } | null>(null)
+
+/* SPL-10293: the place a message was written for. `feed` is what the channel
+   store sends to when it is called (/lobby names its own): it follows the page
+   a moment later, so the page's `place` alone does not say where a send goes. */
+type SendPlace = { place: string, feed: string, name: string, path: string }
+function sendPlace(): SendPlace {
+  return {
+    place: omnibox.target?.place?.() || '',
+    feed: productPath(route.path) === '/lobby' ? '' : `${channelStore.active || ''}|${channelStore.peer || ''}`,
+    name: dockTarget.value?.target || '',
+    path: route.path,
+  }
+}
+function isAt(at: SendPlace) {
+  const now = sendPlace()
+  return now.place === at.place && now.feed === at.feed
+}
 
 /* 080 T006: the msg_id the failed send carried (stores put it on the error) */
 function msgIdOf(err: unknown) {
@@ -335,17 +353,23 @@ async function onSend(text: string, parent?: string, files?: File[], channelId?:
   if (omniboxMode(text) === 'note') return sendNote(text)
   /* an `in: <title>` names its one topic: that stays a normal send */
   if (multicastN.value && !parent) return sendMulticast(text, files || [])
+  await post(text, files || [], parent, channelId)
+}
+
+/* Retry passes the place it is for: just after a walk back `route` still names the page left */
+async function post(text: string, sent: File[], parent?: string, channelId?: string, at = sendPlace()) {
   const target = omnibox.target
   if (!target) return
-  const sent = files || []
-  sendError.value = null
+  /* the line about another place is the only copy of that message: a send here leaves it */
+  if (!sendError.value?.away) sendError.value = null
   channelStore.sendNote = null
   try {
     await target.send(text, sent, parent, channelId)
   } catch (err) {
-    sendError.value = { key: sendFailureKey(err), err, text, files: sent, topicId: parent, channelId, msgId: msgIdOf(err) }
+    const away = !isAt(at)
+    sendError.value = { key: sendFailureKey(err), err, text, files: sent, topicId: parent, channelId, msgId: msgIdOf(err), at, away }
     /* SPL-10293: an upload may say so seconds later: a next line typed meanwhile stays, Retry holds this one */
-    composer.value?.restore(text, sent, true)
+    if (!away) composer.value?.restore(text, sent, true)
   }
 }
 
@@ -405,13 +429,21 @@ function openNote() {
 }
 
 /* 080 T006 (FR-009): Retry sends the SAME msg_id, so a first copy that did
-   reach the hub is de-duped instead of posted twice */
+   reach the hub is de-duped instead of posted twice.
+   SPL-10293: it goes only to the place the message was written for; from
+   another one, Retry walks back there and the watch below sends it. */
 async function retrySend() {
   const failed = sendError.value
   if (!failed) return
+  const { at } = failed
+  if (at && !isAt(at)) {
+    Object.assign(failed, { away: true, resend: true })
+    await router.push({ path: at.path, query: at.place.startsWith('t:') ? { topic: at.place.slice(2) } : {} })
+    return
+  }
   retryWith(failed.msgId || '', failed.text)
   try {
-    await onSend(failed.text, failed.topicId, failed.files, failed.channelId)
+    await (at ? post(failed.text, failed.files, failed.topicId, failed.channelId, at) : onSend(failed.text, failed.topicId, failed.files, failed.channelId))
   } finally {
     retryWith('')
   }
@@ -429,8 +461,23 @@ watch(() => channelStore.queueFailure, (f) => {
 })
 
 /* the reader edited the text, or moved on: the old failure is not about what
-   is in the box any more */
-watch(() => route.fullPath, () => { sendError.value = null; channelStore.sendNote = null })
+   is in the box any more. One about another place (SPL-10293) stays until the
+   reader is back there: then its text and files are in the box again. */
+watch(() => route.fullPath, () => {
+  channelStore.sendNote = null
+  const f = sendError.value
+  const back = Boolean(f?.at && route.path === f.at.path)
+  if (f?.away) f.resend = f.resend && back
+  else if (!f?.at || !back || !isAt(f.at)) sendError.value = null
+})
+/* post: after the composer has brought in the place's own draft */
+watch(() => Boolean(sendError.value?.away && sendError.value.at && isAt(sendError.value.at)), (back) => {
+  const f = sendError.value
+  if (!back || !f) return
+  f.away = false
+  if (f.resend) void retrySend()
+  else composer.value?.restore(f.text, f.files, true)
+}, { flush: 'post' })
 
 /* SPL-6675 (owner HUM-10, t1 bcfd15e1 msg b996a06b): no results page - a
    search opens its own panel beside the page (SearchPanel) and the page

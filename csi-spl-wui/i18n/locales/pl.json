@@ -731,6 +731,7 @@
     "send_failed_empty": "Nie ma czego wysłać — samo wspomnienie to nie wiadomość. Dodaj tekst lub załącz plik.",
     "send_failed_session_expired": "Nie wysłano — Twoja sesja wygasła. Zaloguj się ponownie; Twój tekst jest zachowany.",
     "send_failed_hub_down": "Nie wysłano — połączenie z hubem zostało przerwane. Twój plik i tekst są zachowane; spróbuj ponownie.",
+    "send_failed_away": "Nie wysłano do {place}. Twoja wiadomość jest zachowana: „Spróbuj ponownie” wraca tam i ją wysyła.",
     "send_failed_upload": "Nie wysłano — hub odrzucił plik ({status} {error}). Twój plik i tekst są zachowane; spróbuj ponownie.",
     "target_thread": "Odpowiedź w otwartym wątku",
     "target_new": "Nowy temat w {target}",

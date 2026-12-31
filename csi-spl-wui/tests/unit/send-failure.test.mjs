@@ -34,7 +34,7 @@ describe('a send refused by a channel box pin (SPL-7023, alert SPL-6957)', () =>
     const { plainErrorDetail } = await import('../../src/utils/plain-error.mjs')
     assert.equal(plainErrorDetail(err), detail)
     const bar = src('src/components/TopBar.vue')
-    assert.match(bar, /:message="plainErrorDetail\(sendError\.err\) \|\| t\(sendError\.key, sendFailureParams\(sendError\.err\)\)"/)
+    assert.match(bar, /:message="sendError\.away \? t\('composer\.send_failed_away', \{ place: sendError\.at\?\.name \}\) : plainErrorDetail\(sendError\.err\) \|\| t\(sendError\.key, sendFailureParams\(sendError\.err\)\)"/)
   })
   it('it is no auto-resend: the pin refuses it again', () => {
     assert.equal(shouldAutoResend(err), false)
@@ -165,7 +165,7 @@ describe('the send path cannot lose text silently any more', () => {
     assert.equal(files.length, 19)
     for (const code of files) {
       const c = JSON.parse(readFileSync(join(dir, `${code}.json`), 'utf8')).composer
-      for (const k of ['send_failed', 'send_failed_closed', 'send_failed_timeout', 'send_failed_empty', 'send_failed_session_expired', 'send_failed_agent_inactive', 'send_retry']) {
+      for (const k of ['send_failed', 'send_failed_closed', 'send_failed_timeout', 'send_failed_empty', 'send_failed_session_expired', 'send_failed_agent_inactive', 'send_failed_away', 'send_retry']) {
         assert.equal(typeof c[k], 'string', `${code}: composer.${k} missing`)
         assert.ok(c[k].trim().length > 0, `${code}: composer.${k} empty`)
       }

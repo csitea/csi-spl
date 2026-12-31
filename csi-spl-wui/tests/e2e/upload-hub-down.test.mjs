@@ -18,6 +18,12 @@
 // channel with no error. Away past the wait: one error, text and file kept.
 // CONTROL: on master 'away' shows the error at once and nothing lands.
 //
+// SPL-10293 W1: written in a DM (or as a reply in a topic), the wait ends while
+// the reader is in a channel: that channel's box stays the reader's own, the
+// line names the place, and Retry, or a walk back, reaches only that place.
+// CONTROL: on c2a0288a1e the channel's box holds the text and file, and Retry
+// posts them in the channel.
+//
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e upload-hub-down
 //   SHOT_DIR=<dir> also saves the message as desktop and phone .png
@@ -199,6 +205,85 @@ async function awayCase(browser, awayMs, { leave = false, vp } = {}) {
   await p.close()
 }
 
+const BOX = 'form.omnibox--global textarea'
+const PEER = 'GRK-03@box-a'
+const DM = `/dm/${PEER}`
+const REPLY = '/channel/alerts?topic=ffffffff-ffff-4fff-8fff-ffffffffffff'
+const boxText = (p) => p.$eval(BOX, (e) => e.value)
+const errorText = async (p) => (await notice(p))?.text || ''
+const withText = (p, text) => p.evaluate((t) => [...document.querySelectorAll('article.msg[data-msg-id]')]
+  .filter((el) => el.querySelector('.msg-body')?.textContent.trim() === t).map((el) => el.getAttribute('data-msg-id')), text)
+async function walk(p, path) {
+  await p.evaluate((to) => { window.useNuxtApp().$router.push(to) }, path)
+  await p.waitForFunction((to) => location.pathname === to.split('?')[0], { timeout: 5000 }, path)
+  await sleep(1500)
+}
+
+/** A message with a file written at `from`; the network is away past the wait. `move`: the reader opens #feedback meanwhile. */
+async function wroteAt(browser, from, text, move = true) {
+  const { p, errors } = await openChannel(browser)
+  await walk(p, from)
+  const net = { away: true }
+  await p.setBypassServiceWorker(true)
+  await p.setRequestInterception(true)
+  p.on('request', (r) => void (net.away && r.url().includes('/build.json') ? r.abort('internetdisconnected') : r.continue()))
+  await p.evaluate((k) => localStorage.setItem(k, 'down'), HOOK)
+  net.back = async () => { net.away = false; await p.evaluate((k) => localStorage.removeItem(k), HOOK) }
+  await p.type(BOX, text)
+  await attachAndSend(p)
+  await sleep(1000)
+  if (move) await walk(p, '/channel/feedback')
+  await waitFor(() => notice(p), 36000)
+  return { p, errors, net }
+}
+
+/** Retry from another channel: only the place it was written for gets it. */
+async function movedRetry(browser, from, name) {
+  const tag = `moved, written at ${name}`
+  const text = `private ${name}`
+  const { p, errors, net } = await wroteAt(browser, from, text)
+  ok(`${tag}: the other channel's box has neither the text nor the file`, (await boxText(p)) === '' && (await chips(p)) === 0, { box: await boxText(p), chips: await chips(p) })
+  ok(`${tag}: the line names the place and offers Retry`, (await errorText(p)).includes(name) && Boolean((await notice(p))?.retry), await notice(p))
+  await p.type(BOX, 'next line')
+  await net.back()
+  if (await notice(p)) await p.click('[data-test=omnibox-send-retry]')
+  await sleep(4000)
+  await walk(p, from)
+  const there = await withText(p, text)
+  ok(`${tag}: Retry lands there once, the line gone`, new Set(there).size === 1 && !(await notice(p)), { there, n: await notice(p) })
+  await walk(p, '/channel/feedback')
+  ok(`${tag}: nothing of it in the other channel, the next line untouched`, !(await withText(p, text)).length && (await boxText(p)) === 'next line' && (await chips(p)) === 0, { rows: await withText(p, text), box: await boxText(p) })
+  ok(`${tag}: no page error`, errors.length === 0, errors)
+  await p.close()
+}
+
+/** Retry fails again while the reader walks off again; walking back by hand gives the text and the file back. */
+async function movedTwice(browser, from) {
+  const tag = 'moved, Retry fails too'
+  const text = 'private twice'
+  const { p, errors, net } = await wroteAt(browser, from, text)
+  await p.click('[data-test=omnibox-send-retry]')
+  await sleep(2000)
+  await walk(p, '/channel/feedback')
+  const { v: n } = await waitFor(() => notice(p), 36000)
+  ok(`${tag}: one line again, the box of the other channel empty`, Boolean(n?.retry) && (await boxText(p)) === '' && (await chips(p)) === 0, { n, box: await boxText(p) })
+  await walk(p, from)
+  ok(`${tag}: back there by hand, the text and the file are in the box`, (await boxText(p)) === text && (await chips(p)) === 1 && DOWN.test(await errorText(p)), { box: await boxText(p), chips: await chips(p), n: await notice(p) })
+  await net.back()
+  await p.click('[data-test=omnibox-send-retry]')
+  await sleep(3000)
+  ok(`${tag}: Retry there sends it once`, (await withText(p, text)).length === 1 && !(await notice(p)))
+  ok(`${tag}: no page error`, errors.length === 0, errors)
+  await p.close()
+}
+
+/** Control: the reader did not move, so the text and the file are back in the box. */
+async function stayed(browser, from) {
+  const { p } = await wroteAt(browser, from, 'private stay', false)
+  ok('stayed: the text and the file are back in the box, the reason and Retry shown', (await boxText(p)) === 'private stay' && (await chips(p)) === 1 && DOWN.test(await errorText(p)) && Boolean((await notice(p))?.retry), await notice(p))
+  await p.close()
+}
+
 const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true }
 const DOWN = /connection to the hub is down/i
 const REFUSED = /hub refused the file \(503 unavailable\)/i
@@ -216,6 +301,10 @@ try {
   await awayCase(browser, 8000, { vp: PHONE })
   await awayCase(browser, 8000, { leave: true })
   await awayCase(browser, 32000)
+  await stayed(browser, DM)
+  await movedRetry(browser, DM, PEER)
+  await movedRetry(browser, REPLY, '#alerts')
+  await movedTwice(browser, DM)
 } finally {
   await browser.close()
   await server.stop()

@@ -43,6 +43,8 @@
 # lane of the id, c-763) or a message since (c-764) -> kept; RED CONTROL: without
 # the brief check c-763 is freed, without the message check c-764. Case 10: a keep 24 h or more is asked about again
 # once a day per lane, not per run. RED CONTROL: without the re-ask 10c sends none.
+# SPL-7970 (case 15): a lane mid-rotation is a skip line. RED CONTROL: on
+# origin/master 15a, 15b and 15e read `free`.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -508,6 +510,25 @@ out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close9")"
 [[ "$(closed c-780)" == 1 && "$out" == *"FREED c-780 "* ]] && pass "14j one slow lane of eight does not hold up the ninth" || fail "14j: $out"
 brief c-790 $'# Lane\n\nTask: dispatch-aaaaaaaa'; echo c-790 | tee -a "$T/windows" >"$T/archived.ids"; out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD=)"
 [[ "$out" == *"no ARCHIVED_SEATS_CLOSE_CMD: c-790 is not closed"* ]] && pass "14k a test without its own close command closes no real window" || fail "14k: $out"
+
+# 15. SPL-7970: c-701 was freed 4 min into its lane rotation (RETIRE WAIT) and
+# lost unseen. An unfinished rotate.lane.ctx younger than
+# ARCHIVED_SEATS_ROTATE_MAX_S is a skip line; DONE, FAIL, ABORT, an old ctx or
+# none frees it. RED CONTROL: on origin/master 15a, 15b and 15e read `free`.
+ctx15() { printf 'ROTATE_RID=20261214T0506Z-lane-c-795\nROTATE_PHASE=%s\n' "$1" >"$SP/c-795/lifetime/rotate.lane.ctx"; }
+brief c-795 $'# Lane\n\nAsk-Topic: '"$ARCH"
+verdict15() { SNIPPET="spl_archived_seat_verdict $(printf '%q' "$SP") c-795 $ARCH $AT '[\"c-795\"]'" run "$@"; }
+ctx15 RETIRE; v="$(verdict15)"
+[[ "$v" == skip*"a lane rotation is in flight (phase RETIRE, ctx "*"s old)"* ]] && pass "15a rotation at RETIRE: skip, never freed mid-rotation" || fail "15a: $v"
+ctx15 SPAWN; v="$(verdict15)"; [[ "$v" == skip*"in flight (phase SPAWN"* ]] && pass "15b rotation at SPAWN: skip" || fail "15b: $v"
+for ph in DONE FAIL ABORT; do
+  ctx15 "$ph"; v="$(verdict15)"; [[ "$v" == free ]] && pass "15c control: a finished rotation ($ph) frees it" || fail "15c $ph: $v"
+done
+ctx15 ACK; touch -d '-2 hours' "$SP/c-795/lifetime/rotate.lane.ctx"
+v="$(verdict15)"; [[ "$v" == free ]] && pass "15d control: an unfinished ctx 2 h old (a dead worker) frees it" || fail "15d: $v"
+v="$(verdict15 ARCHIVED_SEATS_ROTATE_MAX_S=86400)"; [[ "$v" == skip*"in flight (phase ACK"* ]] && pass "15e ARCHIVED_SEATS_ROTATE_MAX_S widens it" || fail "15e: $v"
+rm -f "$SP/c-795/lifetime/rotate.lane.ctx"
+v="$(verdict15)"; [[ "$v" == free ]] && pass "15f control: no ctx frees it" || fail "15f: $v"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

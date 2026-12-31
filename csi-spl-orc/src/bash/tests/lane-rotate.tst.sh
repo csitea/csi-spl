@@ -147,6 +147,11 @@
 #      the lane, the new one is closed, ABORT HELD; no START before the time
 #      the WARN announced, even for a busy lane past its deadline. Red
 #      control (origin/master + this case): 42a, 42b and 42c rotated.
+#  43. SPL-7970: a lane lost after its rotation (record gone, no ACCEPTED,
+#      done mark or issue end since the start) = ONE note to the orch lease
+#      holder, never a second; no note for a finished lane, one closed on
+#      purpose, a rotation still running, a live record or a box restarted
+#      since. Red control (origin/master + this case): no watch, no note.
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -1161,6 +1166,44 @@ echo "2423 $(date +%s)" >"$S/c-423/lifetime/rotate.lane.warned"
 ROTATE_LANE_WARN_LEAD="" tick
 check "42c. control: T reached: START, rotated" 'grep -q "c-423 START rotate" "$T/tick.out" && grep -q "lane-c-423 DONE OK" "$D/rotate.log"'
 check "42. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
+
+# --- 43. SPL-7970: a lane lost after its rotation is ONE note, never silence ------------------
+# c-701, 2026-12-14: rotation 0506Z reached RETIRE, then do_spl_archived_seats_free
+# closed its window and retired the id; nobody was told.
+rec43() { mkdir -p "$S/agents"; printf '{"id":"%s","kind":"claude"}\n' "$1" >"$S/agents/$1.json"; }
+# retire43 <id>: what tmux-close-window.sh --retire leaves (agent-id-retire.sh)
+retire43() {
+  rm -rf "$T/proc/$(cat "$T/ai.$1")"; mkdir -p "$S/agents/retired" "$S/.retired"
+  mv "$S/agents/$1.json" "$S/agents/retired/$1.20261214T050651Z.json"; mv "$S/$1" "$S/.retired/$1.20261214T050651Z"
+}
+lost43() { n "$T/send.log" "note lane-rotate-lost-$1: "; }
+reset; for i in 1 2 3 4 5 6; do lane "c-43$i" 70; rec43 "c-43$i"; done
+ROTATE_LANE_CAP=6 tick
+check "43. six rotations DONE, each watched" '[ "$(grep -c "lane-c-43[1-6] DONE OK" "$D/rotate.log")" = 6 ] && [ "$(ls "$D/lane-rotate"/watch.c-43? | wc -l)" = 6 ]'
+retire43 c-431
+touch "$S/c-432/lifetime/done"; retire43 c-432
+printf 'onhold\tdiscussion archived\n' >"$S/c-433/lifetime/issue-end"; retire43 c-433
+printf '{"v":1,"from":"c-002","kind":"note","body":"ACCEPTED SPL-1: landed"}\n' >"$S/c-434/inbox/acc.json"; retire43 c-434
+rm -f "$S/agents/c-435.json"; printf 'ROTATE_RID=x\nROTATE_PHASE=RETIRE\n' >"$S/c-435/lifetime/rotate.lane.ctx"
+DRY=1 tick
+check "43a. dry run: a PLAN line, no note, the watch kept" 'grep -q "PLAN lost alert to c-900: c-431" "$T/tick.out" && [ "$(lost43 c-431)" = 0 ] && [ -f "$D/lane-rotate/watch.c-431" ]'
+tick
+check "43b. lost (record gone, no close record): ONE note to the orch lease holder naming the record" '[ "$(lost43 c-431)" = 1 ] && grep "lane-rotate-lost-c-431" "$T/send.log" | grep -q "^send c-900 -> c-900 note .*c-431 LOST after rotation [0-9]*T[0-9]*Z-lane-c-431: .*Its record: agents/retired/c-431.20261214T050651Z.json"'
+check "43c. finished lane (/exit-clean done mark): INFO, no note" '[ "$(lost43 c-432)" = 0 ] && grep -q "c-432 INFO closed after rotation .*: .retired/c-432.20261214T050651Z/lifetime/done" "$T/tick.out"'
+check "43d. closed on purpose (issue end), or ACCEPTED: INFO, no note" '[ "$(lost43 c-433)" = 0 ] && [ "$(lost43 c-434)" = 0 ] && grep -q "c-433 INFO closed .*lifetime/issue-end" "$T/tick.out" && grep -q "c-434 INFO closed .*acc.json" "$T/tick.out"'
+check "43e. rotation still running (ctx RETIRE): no note, still watched" '[ "$(lost43 c-435)" = 0 ] && [ -f "$D/lane-rotate/watch.c-435" ]'
+check "43f. record still there: no note, still watched; the decided watches ended" '[ "$(lost43 c-436)" = 0 ] && [ -f "$D/lane-rotate/watch.c-436" ] && ! ls "$D/lane-rotate"/watch.c-43[1-4] 2>/dev/null'
+tick
+# this tick resumed c-435's rotation; once it ended with still no record and no close record, c-435 is lost
+check "43g. a second tick: no second note of c-431; c-435 told once its rotation ended" '[ "$(lost43 c-431)" = 1 ] && [ "$(lost43 c-435)" = 1 ]'
+ROTATE_LANE_LOST_WATCH=0 tick
+check "43h. past ROTATE_LANE_LOST_WATCH the watch of a live record ends, no note; no note repeated" '[ ! -e "$D/lane-rotate/watch.c-436" ] && [ "$(lost43 c-436)" = 0 ] && [ "$(n "$T/send.log" "lane-rotate-lost-")" = 2 ]'
+# 43i: the box restarted after the rotation started: its restore and reaper own the id
+reset; lane c-437 70; rec43 c-437; tick; retire43 c-437
+echo "$(( $(date +%s) - 3600 )) x" >"$D/lane-rotate/watch.c-437"; echo "60.00 0.00" >"$T/proc/uptime"
+tick
+check "43i. box restarted since the rotation: INFO, no note, the watch ended" '[ "$(lost43 c-437)" = 0 ] && grep -q "c-437 INFO gone after rotation x: the box restarted" "$T/tick.out" && [ ! -e "$D/lane-rotate/watch.c-437" ]'
+check "43. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 
 # --- 12. the cron row ----------------------------------------------------------------------------
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"

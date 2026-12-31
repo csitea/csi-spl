@@ -59,7 +59,14 @@
 # @description     one do_spl_agent_login_check runs) says ok; else no rotation
 # @description     and ONE note to the dispatch lease holder;
 # @description   any session older than ROTATE_LANE_REPORT_AGE (65 min) is
-# @description     reported to the dispatch lease holder (do_spl_agent_age_check).
+# @description     reported to the dispatch lease holder (do_spl_agent_age_check);
+# @description   a lane LOST after its rotation is told (SPL-7970): each started
+# @description     rotation of an id with an agents/<id>.json is watched
+# @description     (lane-rotate/watch.<id>) for ROTATE_LANE_LOST_WATCH; the record
+# @description     gone with no close record since the start (an ACCEPTED, a
+# @description     lifetime/done or a lifetime/issue-end, live or .retired/<id>.*)
+# @description     is ONE note to the orch lease holder, then the watch ends; a
+# @description     rotation still in flight waits, a boot since the start ends it.
 # @description The worker is ROTATE_CMD=one ID=<id> (it holds the id lock of
 # @description spec 102 4.2); the new session runs ROTATE_CMD=ack. One line
 # @description per step in <spool root>/dispatch/rotate.log (run id
@@ -77,6 +84,7 @@
 # @param ROTATE_LANE_HOLD_GRACE (optional) - seconds a seat stays untouched after its human hold lapsed, default 120 (0 = none)
 # @param ROTATE_LANE_RETRY (optional) - seconds after a failed rotation before the next try, default 900
 # @param ROTATE_LANE_REPORT_AGE (optional) - seconds, default 3900
+# @param ROTATE_LANE_LOST_WATCH (optional) - seconds a started rotation is watched for a lost lane, default 3600
 # @param ROTATE_LANE_ACK_TIMEOUT / ROTATE_LANE_EXIT_WAIT (optional) - seconds, default 600 / 120
 # @param ROTATE_LANE_TMUX_TIMEOUT (optional) - seconds each tmux call of RETIRE may take, default 15 (0 = no bound)
 # @param ROTATE_LANE_LIMIT_PROOF (optional) - seconds a seat started after a recorded limit dialog must run clean to lift it, default 300
@@ -117,13 +125,13 @@ spl_lane_rotate_conf() {
   : "${ROTATE_LANE_SLOT:=300}" "${ROTATE_LANE_RETRY:=900}" "${ROTATE_LANE_REPORT_AGE:=3900}"
   : "${ROTATE_LANE_ACK_TIMEOUT:=600}" "${ROTATE_LANE_EXIT_WAIT:=120}" "${ROTATE_LANE_PROBE_MAX_AGE:=600}" "${ROTATE_LANE_REPORT_GRACE:=900}"
   : "${ROTATE_LANE_TMUX_TIMEOUT:=15}" "${ROTATE_LANE_LIMIT_PROOF:=300}" "${ROTATE_LANE_GATE_MAX_AGE:=0}"
-  : "${ROTATE_LANE_WARN_LEAD:=120}" "${ROTATE_LANE_HOLD_GRACE:=120}"
+  : "${ROTATE_LANE_WARN_LEAD:=120}" "${ROTATE_LANE_HOLD_GRACE:=120}" "${ROTATE_LANE_LOST_WATCH:=3600}"
   : "${ROTATE_LANE_GATE_SLOT_DIR:=${SPL_GATE_SLOT_DIR:-${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}}}"
   [[ -n "${ROTATE_LANE_GATE_SLOT_MAX_AGE:-}" ]] || ROTATE_LANE_GATE_SLOT_MAX_AGE="$(spl_lane_rotate_slot_cap_cnf)"
   for k in ROTATE_LANE ROTATE_LANE_CAP ROTATE_LANE_WARN_AGE ROTATE_LANE_MAX_AGE ROTATE_LANE_SLOT ROTATE_LANE_RETRY \
            ROTATE_LANE_REPORT_AGE ROTATE_LANE_ACK_TIMEOUT ROTATE_LANE_EXIT_WAIT ROTATE_LANE_PROBE_MAX_AGE ROTATE_LANE_REPORT_GRACE \
            ROTATE_LANE_TMUX_TIMEOUT ROTATE_LANE_LIMIT_PROOF ROTATE_LANE_GATE_MAX_AGE ROTATE_LANE_GATE_SLOT_MAX_AGE \
-           ROTATE_LANE_WARN_LEAD ROTATE_LANE_HOLD_GRACE; do
+           ROTATE_LANE_WARN_LEAD ROTATE_LANE_HOLD_GRACE ROTATE_LANE_LOST_WATCH; do
     [[ "${!k}" =~ ^[0-9]+$ ]] || { do_log "FATAL $k must be a whole number, got: '${!k}'"; return 1; }
   done
   (( ROTATE_LANE_CAP > 0 )) || { do_log "FATAL ROTATE_LANE_CAP must be at least 1"; return 1; }
@@ -171,6 +179,7 @@ spl_lane_rotate_tick() {
   scan="$(spl_lane_rotate_scan)"
   LR_SCAN="$scan"
   spl_lane_rotate_run_sweep
+  spl_lane_rotate_lost_check
   LR_ROLE_ROT="$(spl_lane_rotate_role_inflight)"
   LR_ROLES=" $(spl_lane_rotate_role_ids | tr '\n' ' ') " LR_INFLIGHT=" $(spl_lane_rotate_inflight | tr '\n' ' ') "
   LR_SLOTS=$(( ROTATE_LANE_CAP - $(wc -w <<<"$LR_INFLIGHT") )) LR_K=0 LR_STARTED=0 LR_STARTED_IDS=" " LR_DEFER=0 LR_LOGIN="" LR_LOGIN_HELD=""
@@ -864,6 +873,71 @@ spl_lane_rotate_age_alert() {
   echo "$(date -u +%FT%TZ) ALERT age to $to: $new" | tee -a "$ROTATE_LANE_LOG"
 }
 
+# ---- a lane lost after its rotation (SPL-7970) --------------------------------------
+# c-701, 2026-12-14: rotation 20261214T0506Z-lane-c-701 reached RETIRE, then
+# do_spl_archived_seats_free closed its window and retired the id; no window,
+# process or watchdog line carried it any more, and nobody was told.
+
+# spl_lane_rotate_watch_start ID: lane-rotate/watch.ID "<epoch> <rid>", when ID
+# has an identity record to lose.
+spl_lane_rotate_watch_start() {
+  [[ -f "$SPOOL_ROOT/agents/$1.json" ]] || return 0
+  echo "$(date +%s) $ROTATE_RID" > "$ROTATE_LANE_DIR/watch.$1" 2>/dev/null || true
+}
+
+# spl_lane_rotate_lost_check: each watch. Record there: the watch ends after
+# ROTATE_LANE_LOST_WATCH. Record gone: a boot since the start or a close record
+# is an INFO line, a rotation still in flight waits, else ONE alert. The watch
+# then ends (a dry run keeps it), so nothing is said twice.
+spl_lane_rotate_lost_check() {
+  local f id t rid why boot
+  boot=$(( $(date +%s) - $(spl_rotate_uptime) ))
+  for f in "$ROTATE_LANE_DIR"/watch.*; do
+    id="${f##*/watch.}" t="" rid=""
+    [[ -f "$f" ]] && spl_is_agent_id "$id" || continue
+    read -r t rid _ < "$f" 2>/dev/null || true
+    if [[ ! "$t" =~ ^[0-9]+$ ]]; then why=""
+    elif [[ -f "$SPOOL_ROOT/agents/$id.json" ]]; then
+      (( $(date +%s) - t >= ROTATE_LANE_LOST_WATCH )) || continue
+      why=""
+    elif (( boot > t )); then why="INFO gone after rotation $rid: the box restarted since, its restore and reaper own it"
+    elif spl_lane_rotate_ctx_open "$id"; then continue
+    elif why="$(spl_lane_rotate_close_record "$id" "$t")"; then why="INFO closed after rotation $rid: $why"
+    else spl_lane_rotate_lost_alert "$id" "${rid:-?}" || continue; why=""
+    fi
+    [[ -z "$why" ]] || spl_lane_rotate_say "$id" "$why"
+    [[ "${DRY_RUN:-1}" == 1 ]] || rm -f "$f" 2>/dev/null || true
+  done
+  return 0
+}
+
+# spl_lane_rotate_close_record ID SINCE: rc 0 + what closed ID on purpose since
+# SINCE, in its live or retired spool dirs: an ACCEPTED message, /exit-clean's
+# lifetime/done, or a lifetime/issue-end (a closer that ended its issue).
+spl_lane_rotate_close_record() {
+  local d f
+  for d in "$SPOOL_ROOT/$1" "$SPOOL_ROOT/.retired/$1".*; do
+    for f in "$d"/lifetime/done "$d"/lifetime/issue-end "$d"/inbox/*.json "$d"/archive/*.json; do
+      [[ -f "$f" ]] && (( $(stat -c %Y "$f" 2>/dev/null || echo 0) >= $2 )) || continue
+      [[ "$f" == */lifetime/* ]] || grep -qsE '"body" *: *"ACCEPTED' "$f" || continue
+      echo "${f#"$SPOOL_ROOT"/}"; return 0
+    done
+  done
+  return 1
+}
+
+# spl_lane_rotate_lost_alert ID RID: ONE note to the orch lease holder naming
+# the run and the retired record. rc 1 on a dry run (the watch stays).
+spl_lane_rotate_lost_alert() {
+  local to rec body
+  rec="$(ls -t "$SPOOL_ROOT/agents/retired/$1".*.json 2>/dev/null | sed -n 1p || true)"
+  to="$(spl_lane_rotate_holder_to)"
+  body="**lane-rotate@$ROTATE_BOX**: $1 LOST after rotation $2: no agents/$1.json and no close record (ACCEPTED, done or issue end) since the rotation started, so no window, process or watchdog line carries it.${rec:+ Its record: ${rec#"$SPOOL_ROOT"/}.} Decide whether its work goes on (SPL-7970)."
+  if [[ "${DRY_RUN:-1}" == 1 ]]; then echo "PLAN lost alert to $to: $1 ($2)"; return 1; fi
+  spl_rotate_note "$to" "lane-rotate-lost-$1" "$body"
+  echo "$(date -u +%FT%TZ) $1 ALERT lost after rotation $2: one note to $to" | tee -a "$ROTATE_LANE_LOG"
+}
+
 # ID's last decision line (why it was not rotated), as said, digits kept
 # (line 2 of why.<id>; a file from before SPL-3792 has the key only).
 spl_lane_rotate_why_last() {
@@ -944,6 +1018,7 @@ spl_lane_rotate_one() {
   ROTATE_HANDOFF="$ROTATE_HANDOFF_DIR/$rid.md"
   ROTATE_ACK_TIMEOUT="$ROTATE_LANE_ACK_TIMEOUT"
   spl_lane_rotate_step GATE OK "$ROTATE_KIND pid $pid, $((age / 60)) min old, pane $pane$([[ "${LANE_ROTATE_FORCED:-0}" == 1 ]] && echo "; deadline, in flight: ${LANE_ROTATE_WHY:-}")"
+  spl_lane_rotate_watch_start "$id"
   spl_lane_rotate_run "$id"
 }
 

@@ -60,6 +60,10 @@
 # @description unreadable, is a skip line; the hub stops answering a topic put
 # @description back, so a later run never frees it. The follow-up keeps its own
 # @description wait (ARCHIVED_FOLLOWUP_SETTLE_MIN, do_spl_archived_followup).
+# @description SPL-7970: a lane mid-rotation (<id>/lifetime/rotate.lane.ctx names
+# @description a phase other than DONE, FAIL or ABORT, written under
+# @description ARCHIVED_SEATS_ROTATE_MAX_S ago) is a skip line: c-701's close cut
+# @description its rotation at RETIRE and the lane was lost unseen.
 # @description The lanes of one run are closed side by side, up to 8 at a time.
 # @description A re-run frees nothing
 # @description more: a freed lane's row is done and its window gone.
@@ -75,6 +79,7 @@
 # @param ARCHIVED_SEATS_ISSUE_CMD (optional, tests) - replaces `./run -a do_spl_lane_issue` for the issue end: AGENT_ID, LANE_ISSUE_OP=end, LANE_ISSUE_REASON in its env
 # @param ARCHIVED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
 # @param SPL_DESK_AS_CMD (optional, tests) - replaces `sudo -n -u`, as in spl_desk_moved_to
+# @param ARCHIVED_SEATS_ROTATE_MAX_S (optional) - seconds an unfinished rotation ctx counts as in flight, default 3600
 # @param ARCHIVED_SEATS_SETTLE_SEC (optional) - seconds an archive holds before its lanes are freed, default 30 (0..86400)
 # @param ARCHIVED_SEATS_FROM (optional) - the blocker's sender, default the orch role seat (lease.conf LEASE_ORCH)
 # @param ARCHIVED_SEATS_STATE_DIR (optional) - where the last blocker's keys live, default $XDG_STATE_HOME/csi-spl/archived-seats-free
@@ -140,6 +145,9 @@ spl_archived_seat_verdict() {
   if (( ${ARCHIVED_SEATS_NOW:-$(date +%s)} - at_s < settle )); then
     printf 'skip\tits topic was archived at %s, under %s s ago (ARCHIVED_SEATS_SETTLE_SEC): a later run decides\n' "$at" "$settle"; return 0
   fi
+  if line="$(spl_archived_seat_rotating "$root" "$id")"; then
+    printf 'skip\ta lane rotation is in flight (%s): a later run decides\n' "$line"; return 0
+  fi
   line="$(spl_archived_seat_desks "$id")"
   if spl_archived_seat_workspace_wide "$line"; then
     printf 'skip\tit answers a whole workspace (%s): one archived topic never closes it\n' "$(tr '\n' ' ' <<<"$line" | sed 's/ *$//')"; return 0
@@ -160,6 +168,18 @@ spl_archived_seat_verdict() {
     printf 'keep\tits brief was written after the archive (%s): placed on an archived topic on purpose? %s\n' "$at" "$line"; return 0
   fi
   spl_archived_seat_work "$root" "$id"
+}
+
+# spl_archived_seat_rotating ROOT ID: rc 0 + "phase <P>, ctx <N>s old" while
+# ID's rotation is in flight (SPL-7970). An unfinished ctx older than
+# ARCHIVED_SEATS_ROTATE_MAX_S (3600) is a dead worker: it holds nothing back.
+spl_archived_seat_rotating() {
+  local f="$1/$2/lifetime/rotate.lane.ctx" ph age
+  ph="$(sed -n 's/^ROTATE_PHASE=//p' "$f" 2>/dev/null | tail -n1)"
+  [[ -n "$ph" && ! "$ph" =~ ^(DONE|FAIL|ABORT)$ ]] || return 1
+  age=$(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) ))
+  (( age < ${ARCHIVED_SEATS_ROTATE_MAX_S:-3600} )) || return 1
+  printf 'phase %s, ctx %ss old' "$ph" "$age"
 }
 
 # spl_archived_seat_work ROOT ID -> `free` (nothing unsaved in its worktree, or

@@ -34,6 +34,7 @@
 import { isAbortError, statusFrom } from './apiHealth.mjs'
 import { redactPath, redactText, redactUrl } from '../utils/error-journal-format.mjs'
 import { mergeRecord, pushRecord } from '../utils/error-journal-store.mjs'
+import { plainErrorKind } from '../utils/plain-error.mjs'
 
 export {
   ageParts,
@@ -427,14 +428,25 @@ function isClient(opts) {
 /** A transport drop joins the open drop record while drops keep coming this close together. */
 export const TRANSPORT_COALESCE_MS = 30_000
 
-/** A fetch that never got an answer: the browser's TypeError, no HTTP status. */
+/**
+ * A fetch that never got an answer: the browser's TypeError, no HTTP status.
+ * The api client reports only fetch rejections. Any other source (channel,
+ * promise, ...) reports code faults as status-less TypeErrors too ("x is not a
+ * function"), so there the text must be a browser's own words for a failed
+ * fetch: the one list in utils/plain-error.mjs (SPL-10254).
+ */
+function isTransport(source, name, status, message) {
+  return name === 'TypeError' && !(Number(status) > 0)
+    && (source === 'api' || plainErrorKind(0, message) === 'offline')
+}
+
 function isTransportInput(input) {
   const err = input.error && typeof input.error === 'object' ? input.error : null
-  return input.source === 'api' && !!err && err.name === 'TypeError' && !(Number(statusFrom(input)) > 0)
+  return !!err && isTransport(input.source, err.name, statusFrom(input), err.message)
 }
 
 function isTransportRecord(r) {
-  return r.source === 'api' && r.name === 'TypeError' && !r.status
+  return isTransport(r.source, r.name, r.status, r.message)
 }
 
 /** The record this failure belongs to, merged; null when it is a new one. */
@@ -451,8 +463,12 @@ function mergeSameFailure(input, nowMs) {
   // code bug (invalid header name, invalid URL), which must keep its own record.
   // Same class only: a drop while offline and one while online are two records.
   const message = recordMessage(input)
+  // One exception to one drop, one record (SPL-10254): a report that is not
+  // inline never joins an inline record. The snackbar skips an inline one, so
+  // a failed action of the reader's own would show nothing.
   const code = input.code ?? transportContext(nowMs).code
   return mergeRecord((r) => isTransportRecord(r) && r.message === message && r.code === code
+    && (r.inline !== true || input.inline === true)
     && nowMs - Date.parse(String(r.lastAt || r.at)) <= TRANSPORT_COALESCE_MS, bump)
 }
 

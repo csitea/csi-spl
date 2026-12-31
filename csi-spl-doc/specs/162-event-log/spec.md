@@ -285,6 +285,12 @@ test each; this spec adds none beyond this set.
   `net.offline` (no network), `net.resumed` (the tab was hidden, or woke
   or came online <= 10 s before) or `net.unreachable` (online and awake:
   the hub did not answer). A drop of another class is its own record.
+  Any source can report it (SPL-10254: `api`, `channel`, `promise`, ...):
+  outside `api` only a browser's own fetch-failure text counts
+  (`utils/plain-error.mjs`), so a code fault's `TypeError` keeps its own
+  record and no code. Reports of one drop within 30 s are one entry, except
+  that a report the snackbar shows never joins one the page already says in
+  place (`inline`): then there are two.
   Mine marks a `net.offline` / `net.resumed` row **Network** and reads it
   muted: the network went away, the screen did not fail. A
   `net.unreachable` row stays an error row. Only the code reaches the hub

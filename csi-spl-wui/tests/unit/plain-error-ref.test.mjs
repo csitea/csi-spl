@@ -48,6 +48,19 @@ describe('F4: the notice quotes the api record, one failure = one row', () => {
     assert.equal(id, getErrors()[0].errorId)
   })
 
+  it('another rejection of the same drop joins the api record, and the notice quotes that id (SPL-10254)', () => {
+    apiDrop()
+    const id = noticeRef({ message: 'Failed to fetch', error: new TypeError('Failed to fetch'), source: 'channel' }, { journal })
+    assert.deepEqual(getErrors().map((r) => [r.errorId, r.count]), [[id, 2]])
+  })
+
+  it('nothing journaled (a server render, an abort): the notice still quotes an id', () => {
+    const abort = Object.assign(new Error('aborted'), { name: 'AbortError' })
+    assert.match(noticeRef({ message: 'x', source: 'channel' }, { journal: { isClient: false } }), /^ERR-CLIENT-/)
+    assert.match(noticeRef({ message: 'x', error: abort, source: 'channel' }, { journal }), /^ERR-CLIENT-/)
+    assert.equal(getErrors().length, 0)
+  })
+
   it('the channel feed read keeps the rejection for the notice', async () => {
     const s = {
       active: ref('c'), peer: ref(null), messages: ref([]), loading: ref(false), error: ref(null), errorCause: ref(null),

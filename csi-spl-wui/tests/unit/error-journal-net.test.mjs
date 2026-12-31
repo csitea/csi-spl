@@ -110,3 +110,69 @@ describe('errorJournal: a transport drop is classified (SPL-5745)', () => {
     assert.match(page, /t\('events\.network'\)/)
   })
 })
+
+describe('errorJournal: a drop gets its code whichever source reports it (SPL-10254)', () => {
+  beforeEach(() => {
+    EJ.resetErrorJournal()
+    browser()
+    EJ.noteWake(T0 - 60_000)
+  })
+  afterEach(() => restore())
+  const from = (source, error, now = T0, extra = {}) => EJ.noteError({ source, error, ...extra }, { ...CLIENT, now })
+  const rows = () => EJ.getErrors().map((r) => [r.source, r.code, r.count])
+
+  // Chrome, Firefox, Safari
+  for (const text of ['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed']) {
+    it(`"${text}" from channel and promise: a net code, online / visibility / sinceWakeMs`, () => {
+      for (const source of ['channel', 'promise']) {
+        EJ.resetErrorJournal()
+        const r = from(source, new TypeError(text))
+        assert.equal(r.code, 'net.unreachable', source)
+        assert.deepEqual([r.online, r.visibility, r.sinceWakeMs], [true, 'visible', 60_000])
+      }
+    })
+  }
+
+  it('one drop reported by api, channel and promise is one record, whichever comes first', () => {
+    for (const order of [['api', 'channel', 'promise'], ['channel', 'promise', 'api'], ['promise', 'api', 'channel']]) {
+      EJ.resetErrorJournal()
+      order.forEach((source, i) => from(source, drop(), T0 + i))
+      assert.deepEqual(rows(), [[order[0], 'net.unreachable', 3]])
+    }
+  })
+
+  it('an inline channel notice first, then api: two records, so the snackbar still shows the api one', () => {
+    from('channel', drop(), T0, { inline: true })
+    from('api', drop(), T0 + 1)
+    from('promise', drop(), T0 + 2)
+    from('channel', drop(), T0 + 3, { inline: true })
+    assert.deepEqual(EJ.getErrors().map((r) => [r.source, r.code, r.count, r.inline === true]),
+      [['channel', 'net.unreachable', 1, true], ['api', 'net.unreachable', 3, false]])
+  })
+
+  it('drops more than TRANSPORT_COALESCE_MS apart are two records', () => {
+    from('channel', drop())
+    from('promise', drop(), T0 + EJ.TRANSPORT_COALESCE_MS + 1)
+    assert.deepEqual(rows(), [['channel', 'net.unreachable', 1], ['promise', 'net.unreachable', 1]])
+  })
+
+  it('not a drop: a code fault, a stale page file, an invalid URL, a status: own record, no net code', () => {
+    const faults = ['x is not a function', "Cannot read properties of undefined (reading 'id')",
+      'Failed to fetch dynamically imported module: https://x.example.com/_nuxt/a.js', "Failed to parse URL from http://"]
+    for (const source of ['channel', 'promise']) {
+      EJ.resetErrorJournal()
+      from('api', drop())
+      for (const m of faults) from(source, new TypeError(m))
+      from(source, Object.assign(drop(), { status: 502 }))
+      assert.deepEqual(rows(), [['api', 'net.unreachable', 1], ...Array(5).fill([source, '', 1])])
+      assert.ok(EJ.getErrors().slice(1).every((r) => !('online' in r)))
+    }
+  })
+
+  it('an abort is not recorded; an input that brings its own code keeps it', () => {
+    assert.equal(from('channel', Object.assign(drop(), { name: 'AbortError' })), null)
+    assert.equal(from('promise', drop(), T0, { code: 'own_code' }).code, 'own_code')
+    from('channel', drop())
+    assert.deepEqual(rows(), [['promise', 'own_code', 1], ['channel', 'net.unreachable', 1]])
+  })
+})

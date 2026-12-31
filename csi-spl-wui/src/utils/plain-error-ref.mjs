@@ -35,7 +35,8 @@ export function isNotMember(message, error) {
  * The notice's reference: the caller's id or the one stamped on the
  * rejection (nothing journaled); '' for no failure, a compact row or a 403
  * not_member while the session is known not a member (nothing journaled);
- * else a new id, journaled `inline`.
+ * else the id of the record it is journaled in (`inline`), a new one unless
+ * it joined an open drop.
  * @param {{ message?: string, error?: unknown, errorId?: string, compact?: boolean, source?: string }} p
  * @param {{ notMember?: boolean, journal?: { isClient?: boolean, now?: number } }} [o]
  *   `notMember`: the not-member card is up; `journal`: noteError's opts (tests)
@@ -47,6 +48,7 @@ export function noticeRef(p, o = {}) {
   if (!p.message && p.error == null) return ''
   if (o.notMember && isNotMember(p.message, p.error)) return ''
   const id = newClientErrorId()
-  noteError({ source: p.source, message: p.message, error: p.error, errorId: id, inline: true }, o.journal)
-  return id
+  const rec = noteError({ source: p.source, message: p.message, error: p.error, errorId: id, inline: true }, o.journal)
+  // a drop that joined an open record is known by that record's id (SPL-10254)
+  return rec?.errorId || id
 }

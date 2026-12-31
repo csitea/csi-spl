@@ -90,7 +90,8 @@ spl_box_limits() {
 # object), rc 0; rc 1 when none does or WORKSPACES is empty (SPL-8884). "?" in
 # WORKSPACES (unknown, SPL-9384) is refused by a box with any list, printed as
 # "?" when no named one is listed. A box whose limits do not read ({bad}) is
-# not judged here: the pick holds it.
+# not judged here: the pick leaves it out, and spawn-window's sw_ws_check holds
+# a hand pin to it (SPL-9042).
 spl_box_ws_never() {  # OWN BOX WORKSPACES
   local w
   [[ -n "${3//[ ,]/}" ]] || return 1

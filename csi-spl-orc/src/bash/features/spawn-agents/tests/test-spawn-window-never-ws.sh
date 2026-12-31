@@ -13,8 +13,9 @@
 #   6. limits that do not read hold a ws-x brief (fail closed), not a plain one
 #   7. R7 W1: THIS box refuses ws-x, the pick names OTHER, and the spawn there
 #      does not start (spawn-remote exit 3, 4 or 5): HOLD exit 10 naming this
-#      box, no "starting here instead", no local start; CONTROL an empty
-#      never_workspaces, or a t1 brief, still falls back here
+#      box, no "starting here instead", no local start; CONTROL a
+#      never_workspaces without ws-x, or a t1 brief, still falls back here
+#      (an empty list does not read: {bad}, held since SPL-9042)
 #   8. a respawn (SPAWN_REUSE_ID=1) keeps its box, even one that refuses
 #      ws-x: not held (the bypass in sw_ws_check)
 # SPL-9384: the workspace is read from the row's discussion on the hub as
@@ -33,6 +34,11 @@
 #      of two refused, no answer, an answer without the names or about another
 #      topic, a brief that only claims t1; the HOLD line names the discussion
 #      and who was asked. The brief's and the row's discussion are both judged
+# SPL-9042: a box whose limits do not read ({bad}) and a hand pin (SPAWN_BOX).
+#  15. RED control: a pin to it of a brief that names a workspace (ws-x, t1,
+#      unknown) started there; now one HOLD line, exit 10. CONTROL a brief with
+#      no workspace starts, as when no limits read; only the other box bad, or
+#      no entry: starts; a respawn and a role seat are not held
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -139,9 +145,9 @@ for r in 5 4 3; do
 done
 REMOTE_RC=5 spawn "$T_TMP/t1.md"
 fell_back 5 && ok "7b. CONTROL a t1 brief still falls back here" || nok "7b. rc=$RC out=$OUT"
-cnf "{$HERE_BOX: {never_workspaces: []}}"
+cnf "{$HERE_BOX: {never_workspaces: [ws-q]}}"
 REMOTE_RC=5 spawn "$T_TMP/ws.md"
-fell_back 5 && ok "7c. CONTROL an empty never_workspaces still falls back here" || nok "7c. rc=$RC out=$OUT"
+fell_back 5 && ok "7c. CONTROL a never_workspaces without ws-x still falls back here" || nok "7c. rc=$RC out=$OUT"
 # 8.
 cnf "{$HERE_BOX: {never_workspaces: [ws-x]}}"
 rm -f "$T_TMP/remote.calls"; OUT="$(SPAWN_REUSE_ID=1 bash "$SW" claude c-200 "$T_TMP/wd" "$T_TMP/ws.md" 2>&1)"; RC=$?
@@ -238,4 +244,27 @@ hub '"t1"' "$T_TMP/d-q.md" "$U"; held "$OTHER" && ok "14g. the brief's discussio
 cnf; hub '"t1"' "$T_TMP/d-q.md"
 went_there && [ ! -e "$T_TMP/lane.calls" ] && ok "14h. no box has a list: no read" || nok "14h. rc=$RC out=$OUT"
 kill "$side" 2>/dev/null
+# 15.
+held_bad() {  # BOX WORKSPACES
+  [ "$RC" = 10 ] && [ "$(grep -c 'HOLD' <<<"$OUT")" = 1 ] && [ ! -e "$T_TMP/remote.calls" ] &&
+    [[ "$OUT" == *"HOLD auto: the limits of box $1 do not read (max_lanes is not a whole number), so it cannot be cleared for workspace $2 (SPL-9042). Queue it; nothing was spawned."* ]]
+}
+pin() {  # BOX BRIEF [VAR=VALUE ...]
+  rm -f "$T_TMP/remote.calls"; OUT="$(env SPAWN_BOX="$1" "${@:3}" bash "$SW" claude auto "$T_TMP/wd" "$2" 2>&1)"; RC=$?
+}
+cnf "{$OTHER: {max_lanes: x}}"
+pin "$OTHER" "$T_TMP/ws.md"
+held_bad "$OTHER" ws-x && ok "15a. RED control: a pin to $OTHER, whose limits do not read, holds a ws-x brief" || nok "15a. rc=$RC out=$OUT"
+pin "$OTHER" "$T_TMP/t1.md"; held_bad "$OTHER" t1 && ok "15b. and a t1 brief" || nok "15b. rc=$RC out=$OUT"
+pin "$OTHER" "$T_TMP/none.md" SPAWN_LANE_WORKSPACES='?'; held_bad "$OTHER" '?' && ok "15c. and an unknown workspace" || nok "15c. rc=$RC out=$OUT"
+pin "$OTHER" "$T_TMP/none.md"; went_there && ok "15d. CONTROL a brief naming no workspace starts, as when no limits read" || nok "15d. rc=$RC out=$OUT"
+cnf "{$HERE_BOX: {max_lanes: x}, $OTHER: {never_workspaces: [ws-q]}}"
+pin "$OTHER" "$T_TMP/ws.md"; went_there && ok "15e. CONTROL only the other box is bad: $OTHER judges by its own list" || nok "15e. rc=$RC out=$OUT"
+cnf "{$HERE_BOX: {max_lanes: x}}"
+pin "$OTHER" "$T_TMP/ws.md"; went_there && ok "15f. CONTROL $OTHER has no entry: it starts" || nok "15f. rc=$RC out=$OUT"
+cnf "{$HERE_BOX: {max_lanes: x}}"
+rm -f "$T_TMP/remote.calls"; OUT="$(SPAWN_REUSE_ID=1 bash "$SW" claude c-200 "$T_TMP/wd" "$T_TMP/ws.md" 2>&1)"; RC=$?
+[ "$RC" != 10 ] && [[ "$OUT" == *"no tmux session"* ]] && ok "15g. a respawn on this box, whose limits do not read, is not held" || nok "15g. rc=$RC out=$OUT"
+OUT="$(bash "$SW" claude c-001 "$T_TMP/wd" "$T_TMP/ws.md" 2>&1)"; RC=$?
+[ "$RC" != 10 ] && ok "15h. a role seat is not held" || nok "15h. rc=$RC out=$OUT"
 t_done

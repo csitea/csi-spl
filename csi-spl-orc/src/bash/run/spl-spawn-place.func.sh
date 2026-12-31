@@ -2678,7 +2678,8 @@ spl_spawn_place_pin_unknown() {  # PLACEMENT
 # do_spl_box_pick marked it "not picked" for its DISK, its own per-box limits
 # (MEM, LIMITS; SPL-7875), its agent window ceiling (WINDOWS, AGENTS;
 # SPL-9352), a workspace it never runs (WORKSPACE, SPL-8884:
-# only when the pick read BOX_PICK_WORKSPACES), its hardware load (HW THROTTLE,
+# only when the pick read BOX_PICK_WORKSPACES, which the placer never sets:
+# spawn-window's last check holds such a row, SPL-9042), its hardware load (HW THROTTLE,
 # every kind of row, SPL-9529: before, the mark was not read here, and a-079 and
 # a-081 started on a box over its cpu pressure mark) or, with BOX_PICK_KIND,
 # that vendor's weekly quota (SPL-6539). No line for it (it sent no load

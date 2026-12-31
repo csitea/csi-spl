@@ -14,8 +14,10 @@
 #             picked box-a), with room on box-b it goes there; a lane of
 #             another workspace, or with none, still lands on box-a.
 #          4. a review seat and the every-box-degraded fallback skip it too.
-#          5. spl-spawn-place: a row pinned to that box waits with the reason,
-#             hold class "workspace box rule".
+#          5. spl-spawn-place: given a pick that read BOX_PICK_WORKSPACES, a
+#             row pinned to that box waits with the reason, hold class
+#             "workspace box rule". The placer itself never sets it (one pick
+#             serves all its rows): spawn-window holds such a row (SPL-9042).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -137,7 +139,7 @@ echo '{"rows":[]}' >"$T/beats.json"
 # 5. the placer
 cls() { env PROJ_PATH="$PROJ_ROOT" APP_PATH="$REPO_ROOT" SPOOL_ROOT="$T/spool" W="$1" bash -c 'do_log() { :; }; source "'"$PROJ_ROOT"'/src/bash/run/spl-spawn-place.func.sh"; spl_spawn_place_hold_class "$W"'; }
 stats 1; out="$(run BOX_PICK_WORKSPACES=ws-x)"; got="$(place "$out")"
-[[ "$got" == "box box-a WORKSPACE ws-x never runs here: not picked" ]] && pass "5a. a row pinned to the box waits with the reason" || fail "5a. $got"
+[[ "$got" == "box box-a WORKSPACE ws-x never runs here: not picked" ]] && pass "5a. given a pick that read the workspace (the placer's own never does), a row pinned to the box waits with the reason" || fail "5a. $got"
 out="$(run BOX_PICK_WORKSPACES=t1)"; got="$(place "$out")"
 [[ "$got" == FREE ]] && pass "5b. CONTROL another workspace's pinned row is free" || fail "5b. $got"
 [[ "$(cls 'pinned to box-a: box box-a WORKSPACE ws-x never runs here: not picked')" == "workspace box rule" && \

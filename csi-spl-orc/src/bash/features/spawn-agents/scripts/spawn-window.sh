@@ -613,6 +613,14 @@ sw_ws_check() {  # BOX BRIEF
     echo "spawn-window: HOLD ${TITLE}: the per-box limits do not read ($(tail -1 <<<"$own" | cut -c1-160)), so box $1 cannot be cleared for workspace ${BOX_PICK_WORKSPACES}. Queue it; nothing was spawned." >&2
     return 10
   fi
+  # One box's limits that do not read ({bad}) hold it the same way: the pick
+  # would leave it out, but a hand pin (SPAWN_BOX) skips the pick (SPL-9042).
+  # A role seat keeps its box, as a respawn does.
+  w="$(jq -r --arg b "$1" '.[$b] | objects | .bad // empty' <<<"$own" 2>/dev/null)"
+  if [ -n "$w" ] && ! spl_is_role_seat "$TITLE"; then
+    echo "spawn-window: HOLD ${TITLE}: the limits of box $1 do not read ($w), so it cannot be cleared for workspace ${BOX_PICK_WORKSPACES} (SPL-9042). Queue it; nothing was spawned." >&2
+    return 10
+  fi
   w="$(spl_box_ws_never "$own" "$1" "$BOX_PICK_WORKSPACES")" || return 0
   if [ "$w" = "?" ]; then
     echo "spawn-window: HOLD ${TITLE}: a lane whose workspace is unknown never runs on $1 (its never_workspaces; SPL-9384). Queue it; nothing was spawned.${SW_WS_WHY:+ Why unknown: $SW_WS_WHY.}" >&2

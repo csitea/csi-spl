@@ -373,7 +373,14 @@ KWRAP = (
 KILL = (
     "0 1 -1 00 01 -0 -9 -TERM -s -n --signal KILL -l -L --list --table -- - x 3200 -3100 "
     "2>/dev/null $! ${!} $$ ${$} %1 $p \"$p\" '$p' $(x) `x` * '0 1' '' ' \u0661 1\u00a0 # 1.5 +1 "
-).split(" ") + ["0" * 4300 + "1", "0" * 4301]
+).split(" ") + ["0" * 4300 + "1", "0" * 4301, "005003", "9" * 30]
+KILL += [str(i) for i in range(4990, 5100)]
+PROCS = (
+    "/bin/tmux|/x/TMUX: server|cron -f|/x/crond|sshd: x@pts/0|systemd|/sbin/init|-bash|sleep 9|"
+    "claude|/opt/Claude --name x|agy:|node /x/claude|node x claude|bun grok|python3.11 /x/vibe|"
+    "python3x vibe|nodejs qwen| gemini|a\nqwen|[a/tmux]|[tmux]|[x/claude y) (z]|\u00e9 x|node \u00e9|"
+    "tm\x01ux|sh \x7f|"
+).split("|")
 PKILL = (
     "-f -xf -uf -fu -u -x -P -9 -TERM -RTMIN+1 -Tf -9f --full --fu --f --fx --full=1 --exact "
     "--signal --signal=9 --newest -- - node x tmux tmu ux ^tm ^mux x|^cl a^b ^^t t|| $p `x` '' ' "
@@ -390,6 +397,24 @@ def target(r):
         some = [r.choice(words) for _ in range(r.randint(0, 4))]
         cmds.append(nest(r, r.choice(KWRAP) + verb + " ".join(some)))
     return r.choice(["; ", "\n", " | "]).join(cmds)
+
+
+def tree(r, root):
+    """A made /proc and the lines `ps` prints for it: the rows on stdin, 100 more."""
+    rows = [ln.split(None, 2) for ln in sys.stdin.read().splitlines()]
+    ids = [str(i) for i in range(5000, 5100)]
+    up = ids + ["0", "1", "77"] + ["3000", "3200"] * 9
+    rows += [[p, r.choice(up), PROCS[n % len(PROCS)]] for n, p in enumerate(ids)]
+    for pid, ppid, argv in rows:
+        os.mkdir(os.path.join(root, pid))
+        comm = argv[1:-1] if argv[:1] == "[" else ""  # a kernel thread: no command line
+        for name, text in (
+            ("stat", "%s (%s) S %s 0\n" % (pid, comm or "x) (y", ppid)),
+            ("cmdline", "" if comm else argv.replace(" ", "\0") + "\0"),
+        ):
+            with open(os.path.join(root, pid, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        print(pid, ppid, argv.replace("\n", " "))
 
 
 CMDS = [
@@ -485,6 +510,8 @@ def payload(r):
 def main():
     mode, seed, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     r = random.Random(seed)
+    if mode == "tree":
+        return tree(r, sys.argv[4])
     if mode == "payload":
         for i in range(n):
             with open(

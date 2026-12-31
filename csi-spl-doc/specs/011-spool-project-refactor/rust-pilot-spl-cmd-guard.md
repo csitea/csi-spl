@@ -13,18 +13,29 @@ agent shell call, and only those two:
 |---|---|---|
 | payload extractor (claude, grok, qwen, agy shapes) | inline `python3 -c` in the hook | `spl-cmd-guard hook` (src/payload.rs, src/json.rs) |
 | force-push matcher (every form in the header of `force-push-guard.inc.sh`) | `_FORCE_PUSH_GUARD_PY` | the same walk, same reason text (src/guard.rs, src/lexer.rs, src/pytext.rs) |
-| kill-target matcher | `kill-target-guard.inc.sh` | the walk (separators, heredocs, wrappers, `bash -c`), `killall`, `xargs ... kill`, an untokenizable command, and the targets of `kill` and `pkill` but a literal pid (src/kill.rs, SPL-9601), reached only by `batch kill`: the hook still asks Python |
+| kill-target matcher | `kill-target-guard.inc.sh` | the walk (separators, heredocs, wrappers, `bash -c`), `killall`, `xargs ... kill`, an untokenizable command, and the targets of `kill` and `pkill` (src/kill.rs, SPL-9601), reached only by `batch kill`: the hook still asks Python |
 | heredoc-collision matcher | `heredoc-collision-guard.inc.sh` | ported (src/heredoc.rs, SPL-9601), reached only by `batch heredoc`: the hook still asks Python |
 | the deny JSON of a refusal | `refuse()` in the hook | not covered (only refusals pay it) |
 
 `batch kill` answers `0` (allow), `2<TAB><reason>` (refused, Python's text) or
 `3`: Python judges. `3` is what `kill.rs` does not judge yet, never an allow:
 `tmux`, `send-keys`, `send`, `ssh`, `eval`, `screen`, `su`, `runuser`, a text
-that holds both `tmux` and `send`, a `kill` of a literal pid (it needs the
-process table), and a `pkill` pattern with a regex operator other than `|` and
+that holds both `tmux` and `send`, a `kill` of a literal pid whose process the
+binary cannot judge (below), and a `pkill` pattern with a regex operator other than `|` and
 a leading `^` (Python searches with `re`; the crate has no regex engine). The
 first stop on the walk wins, as in Python, so a refusal before a `3` stands and
-one after it (`kill 3200 1`) is Python's to give.
+one after it (`pkill 'x.*'; kill 1`) is Python's to give.
+
+A literal pid is judged on the process table: `/proc`, or the made tree named by
+`batch kill <root>`. As in Python, a pid no process has is allowed, and so are the
+caller agent (`KILL_GUARD_SELF_PID`, else the nearest agent above the process) and
+everything below it; `tmux*`, `cron*`, `systemd*`, `sshd*`, `init*` and any other
+agent are refused. A pid counts only when `/proc` lists it, as in `ps`: a thread's
+id opens there unlisted. The answer is `3` when the table cannot be read or holds
+no process (not mounted), when a process's files cannot be read, when
+`KILL_GUARD_SELF_PID` is no pid, and when one of the first two words of a command
+line it must name holds a character outside printable ASCII: `ps` prints those by
+the locale.
 
 The matchers come over in five parts (SPL-9601); the hook asks neither new
 matcher before part 5, so Python judges both on every box until then:
@@ -34,8 +45,8 @@ matcher before part 5, so Python judges both on every box until then:
 | 1 | payload cap (exit 4), a hung binary is killed | on master |
 | 2 | `batch heredoc`; then the word and digit tables of `src/pytext.rs` | on master |
 | 3a | `batch kill`: the walk, `killall`, `xargs ... kill`, the third answer `3` | on master |
-| 3b | the targets of `kill` (0, 1, a group, computed, not a pid, `-l`, `-s`) and the options and patterns of `pkill` | lands with this line |
-| 3c | a literal pid: the process table from `/proc` | to do |
+| 3b | the targets of `kill` (0, 1, a group, computed, not a pid, `-l`, `-s`) and the options and patterns of `pkill` | on master |
+| 3c | a literal pid: the process table from `/proc` | lands with this line |
 | 4 | `tmux`, `send-keys`, `ssh`, `su`, `eval`, `screen` | to do |
 | 5 | the deny JSON and the cut-over: the hook asks Rust for all three matchers | to do |
 
@@ -49,7 +60,7 @@ nothing to fetch: `--locked --offline` always builds), toolchain pinned to
 `1.100.0` in `rust-toolchain.toml`. It builds a static musl binary linked by
 the toolchain's own `rust-lld`, so neither a box nor a CI runner needs a C
 compiler (measured: an `strace` of a clean build runs only `rustc` and
-`rust-lld`). Stripped size: 525,080 bytes with parts 1 to 3b (494,584 at the pilot).
+`rust-lld`). Stripped size: 561,752 bytes with parts 1 to 3c (525,080 with 3b, 494,584 at the pilot).
 
 Where it departs from section 6.1 and why: the tokenizer is a port of
 CPython's `shlex` (posix, `punctuation_chars`), not a POSIX shell lexer,
@@ -99,11 +110,11 @@ the Python library (loaded in one process) and `spl-cmd-guard batch`:
 | generated soup, seed 5392 | 20,000 | 3,595 | 0 | `parity.sh`, every CI run |
 | generated struct, seed 5392 | 20,000 | 13,974 | 0 | `parity.sh`, every CI run |
 | generated heredoc, seed 5392, `batch heredoc` | 20,000 | 293 | 0 | `parity.sh`, every CI run |
-| `batch kill`: the commands `kill-target-guard.tst.sh` hands its `python3` | 102 | 21 (72 are `3`) | 0 | `parity.sh`, every CI run |
-| `batch kill`: soup, struct and heredoc with kill words, seed 5392 | 60,000 | 20,617 (6,696 are `3`) | 0 | `parity.sh`, every CI run |
+| `batch kill`: the commands `kill-target-guard.tst.sh` hands its `python3` | 102 | 32 (53 are `3`) | 0 | `parity.sh`, every CI run |
+| `batch kill`: soup, struct and heredoc with kill words, seed 5392 | 60,000 | 20,618 (6,693 are `3`) | 0 | `parity.sh`, every CI run |
 | `batch kill`: kills in heredocs and beside characters outside ASCII | 186 | 85 (20 are `3`) | 0 | `parity.sh`, every CI run |
-| `batch kill`: generated targets of `kill` and `pkill`, seed 5392 | 20,000 | 9,418 (6,887 are `3`) | 0 | `parity.sh`, every CI run |
-| one-off: the same, seeds 1 to 4 | 80,000 | 38,176 (27,184 are `3`) | 0 | measured once, 2026-12-27 |
+| `batch kill`: generated targets of `kill` and `pkill`, made pids among them, seed 5392 | 20,000 | 8,959 (6,908 are `3`) | 0 | `parity.sh`, every CI run |
+| one-off: the same, seeds 1 to 4 | 80,000 | 35,961 (27,571 are `3`) | 0 | measured once, 2026-12-31 |
 | generated payloads, seed 5392 | 300 | - | 0 | `parity.sh`, every CI run |
 | one-off: every distinct `Bash` command in the desk box's agent transcripts | 54,355 | 13 | 0 | measured once, 2026-11-13 (not in git: transcript content) |
 | one-off: soup 300,000 + struct 200,000 | 500,000 | 191,442 | 0 | measured once, 2026-11-13 |
@@ -112,8 +123,15 @@ the Python library (loaded in one process) and `spl-cmd-guard batch`:
 For `batch kill`, `py-batch.py` runs the Python walk itself and prints `3` where
 that walk first comes to a part `kill.rs` leaves, so all three answers are
 compared; an allow in place of a `3` is a mismatch (RED control: `kill 1`,
-`kill -- -1`, `kill 3200`, `pkill -f`, `killall`, `tmux send-keys`,
-`tmux kill-server` and `ssh` allowed, 8 of 8 caught).
+`kill -- -1`, `kill` of the tmux server and of two other agents, `pkill -f`,
+`killall`, `tmux send-keys`, `tmux kill-server` and `ssh` allowed, 10 of 10 caught).
+
+Both sides judge one made process table (`corpus-gen.py tree`): the rows of
+`kill-target-guard.tst.sh` and 100 made ones (loops, missing parents, kernel
+threads), a tree of `stat` and `cmdline` files for Rust and the lines of `ps` for
+Python. `parity.sh` also runs both with no `KILL_GUARD_SELF_PID`, so that each
+finds the caller by its parents, and once on the box's own `/proc` and `ps`, with
+a process it starts itself.
 
 Every refusal reason of the force-push matcher occurs in the generated corpora except
 "the command nests too deep", which a unit test covers.

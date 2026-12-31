@@ -19,7 +19,8 @@
 #      heredoc-collision-guard.tst.sh hands its python3, and a made corpus
 #   3c. the same for `batch kill` (SPL-9601), "3" = Python judges: the commands of
 #      kill-target-guard.tst.sh, 3's and 3b's corpora with kill words, and kills
-#      in heredocs and beside characters outside ASCII, and made targets; its RED controls are in 5
+#      in heredocs and beside characters outside ASCII, and made targets; its RED controls are in 5. A literal
+#      pid is judged on one made process table: a tree for Rust, `ps` lines for Python
 #   4. the edges, through the hook with SPL_CMD_GUARD_IMPL=rust, in each of the
 #      four harness shapes: a payload of exactly 1 MiB, one byte more (exit 4,
 #      Python judges), empty, cut short and not UTF-8 ones
@@ -75,9 +76,11 @@ else fail "shadow: $bad of $lines lines do not match"; grep -v $'\tmatch=1\t' "$
 
 # 3. the differential
 # differ BIN CORPUS [heredoc HLIB | kill KLIB]: the number of commands whose verdict lines differ
+ROOT="$T/proc" PSBIN="$T/bin" ME=3000  # kill: the process table and the caller agent
 differ() {
+  [ "${3-}" = kill ] && set -- "$@" "$ROOT" && local -x KILL_GUARD_SELF_PID="$ME" PATH="$PSBIN:$PATH"
   python3 "$P/py-batch.py" "${3:-verdicts}" "${4:-$LIB}" <"$2" >"$T/py.out" || { echo py-error; return; }
-  "$1" batch ${3:+"$3"} <"$2" >"$T/rs.out" || { echo rust-error; return; }
+  "$1" batch "${@:3:1}" "${@:5}" <"$2" >"$T/rs.out" || { echo rust-error; return; }
   diff "$T/py.out" "$T/rs.out" | grep -c '^<'
 }
 python3 "$P/corpus-gen.py" soup "$SEED" "$N" >"$T/soup.bin"
@@ -94,7 +97,7 @@ cat >"$T/py/python3" <<EOF
 #!/usr/bin/env bash
 # the real python3; keeps each command the heredoc and kill matchers are asked about
 [[ "\${1-}" = -c && "\${2-}" = *"holds an inner"* ]] && printf '%s\0' "\${3-}" >>"$T/hcases.bin"
-[[ "\${1-}" = -c && "\${2-}" = *"class Refuse"*killall* ]] && printf '%s\0' "\${3-}" >>"$T/kcases.bin"
+[[ "\${1-}" = -c && "\${2-}" = *"class Refuse"*killall* ]] && printf '%s\0' "\${3-}" >>"$T/kcases.bin" && ps >"$T/table"
 exec "$(command -v python3)" "\$@"
 EOF
 chmod +x "$T/py/python3"
@@ -109,6 +112,8 @@ for c in heredoc hcases; do
     fail "differential heredoc, $c: $d of $k differ, $r refused"
 done
 # 3c. the kill matcher
+mkdir "$ROOT" "$PSBIN"; printf '#!/bin/sh\ncat "%s/ps"\n' "$T" >"$PSBIN/ps"; chmod +x "$PSBIN/ps"
+python3 "$P/corpus-gen.py" tree "$SEED" 0 "$ROOT" <"$T/table" >"$T/ps"
 cat "$T/soup.bin" "$T/struct.bin" "$T/heredoc.bin" | sed 's/cat /sh /g; s/a b/killall x/g; s/git/kill/g; s/push/killall/g; s/master/$(x)/g; s/grep/xargs/g; s/find/tmux send/g' >"$T/kmade.bin"
 for h in sh 'cat | bash' eval cat tee; do
   for k in 'killall x' 'kill 1' 'kill $(x)' 'ls | xargs kill' "kill '" 'tmux send-keys -t %2 /exit' ls; do
@@ -126,6 +131,15 @@ for c in kcases kmade kedge ktarget; do
   [ "$d" = 0 ] && [[ "$a" == *" 0 "*" 2 "*" 3 " ]] && pass "differential kill, $c: $k commands, every answer identical (count, answer:$a)" ||
     fail "differential kill, $c: $d of $k differ (count, answer:$a)"
 done
+cp "$T/rs.out" "$T/me.out"  # the caller found by its parents, not by KILL_GUARD_SELF_PID
+d="$(mkdir -p "$ROOT/$BASHPID"; echo "1 (sh) S 3000 0" >"$ROOT/$BASHPID/stat"; echo sh >"$ROOT/$BASHPID/cmdline"
+  echo "$BASHPID 3000 sh" >>"$T/ps"; ME='' differ "$B" "$T/ktarget.bin" kill "$KLIB")"
+[ "$d" = 0 ] && cmp -s "$T/rs.out" "$T/me.out" && pass "kill: the caller agent is found above the process" || fail "kill, caller: $d differ"
+(exec -a 'cronic: x' bash -c 'sleep 60; :') >/dev/null 2>&1 & p=$!
+for _ in {1..100}; do grep -q cronic "/proc/$p/cmdline" && break; sleep 0.1; done
+printf '%s\0' "kill $p" "kill 99999999" >"$T/live.bin"
+d="$(ROOT=/proc PSBIN="$T" ME=0 differ "$B" "$T/live.bin" kill "$KLIB") $(cut -c1 "$T/rs.out" | tr -d '\n')"; kill "$p"
+[ "$d" = "0 20" ] && pass "kill: the box's own /proc and ps agree" || fail "kill, /proc: $d"
 # pdiffer BIN: the number of payloads the hook's extractor and BIN read differently
 pdiffer() {
   local f payload b rc
@@ -207,9 +221,9 @@ d="$(differ "$T/flip" "$T/cases.bin")"
 o="$(python3 "$P/py-batch.py" classes "$T/flip")"; d="$(grep -c '^DIFFERS' <<<"$o")"
 [ "$d" = 3 ] && pass "RED control: one flipped code point is caught in each class" || fail "RED control code points: $o"
 printf '%s\0' 'kill 1' 'killall x' 'tmux send-keys -t %2 /exit' 'ssh b kill 1' 'tmux kill-server' \
-  'kill -- -1' 'kill 3200' 'pkill -f x' >"$T/plant.bin"
+  'kill -- -1' 'kill 1000' 'pkill -f x' 'kill 2000' 'kill 2200' >"$T/plant.bin"
 d="$(differ "$T/flip" "$T/kcases.bin" kill "$KLIB")/$(differ "$T/flip" "$T/ktarget.bin" kill "$KLIB")/$(differ "$T/all0" "$T/plant.bin" kill "$KLIB")"
-[ "$d" = 1/1/8 ] && pass "RED control: a flipped kill verdict in each of 2 corpora and 8 planted allows are caught" || fail "RED control kill: $d differ"
+[ "$d" = 1/1/10 ] && pass "RED control: a flipped kill verdict in each of 2 corpora and 10 planted allows are caught" || fail "RED control kill: $d differ"
 d="$(pdiffer "$T/misread")"
 [ "$d" -gt 0 ] && pass "RED control: a misread payload is caught ($d differ)" || fail "RED control misread: $d differ"
 

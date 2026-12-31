@@ -43,8 +43,13 @@ class Wrap(set):
     search = finditer = text
 
 
-def left(*_):  # literal(): the process table
-    raise Left
+def ascii_only(names):  # ps prints any other character by the locale
+    def judged(args):
+        if re.search("[^ -~]", " ".join([w for w in args.split(" ") if w][:2])):
+            raise Left
+        return names(args)
+
+    return judged
 
 
 class Patterns:  # pkill() searches "tmux" first, with the pattern it was given
@@ -67,7 +72,7 @@ def verdicts(lib, var="_FORCE_PUSH_GUARD_PY"):
     exec(compile(src, lib, "exec"), g)  # noqa: S102 -- the guard library itself, from the tree
     if var == "_KILL_TARGET_GUARD_PY":
         g["WRAP"] = g["RAW_EXIT"] = g["TMUX_WORD"] = Wrap(g["WRAP"])
-        g.update(literal=left, re=Patterns)
+        g.update(names=ascii_only(g["names"]), re=Patterns)
     data = sys.stdin.buffer.read().decode("utf-8", "replace")
     cmds = data.split("\0")
     if cmds and cmds[-1] == "":

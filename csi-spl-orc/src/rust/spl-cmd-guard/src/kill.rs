@@ -1,12 +1,14 @@
 //! The kill-target matcher: a port of `_KILL_TARGET_GUARD_PY` in
 //! `csi-spl-orc/src/bash/features/spawn-agents/lib/kill-target-guard.inc.sh`,
 //! same walk, same reason text. What it does not judge is `Stop::Python`, never an
-//! allow: a command word in `LEFT`, a literal pid (it needs the process table) and
-//! a `pkill` pattern with a regex operator other than `|` and a leading `^`.
+//! allow: a command word in `LEFT`, a `pkill` pattern with a regex operator other
+//! than `|` and a leading `^`, and a literal pid whose process it cannot read.
 
 use crate::guard::{self, SHELLS};
 use crate::lexer;
-use crate::pytext::{base, is_assignment, is_space};
+use crate::pytext::{base, is_assignment, is_digits, is_space};
+use std::io::ErrorKind::NotFound;
+use std::{os::unix::process::parent_id, path::Path};
 
 const KILLS: [&str; 3] = ["kill", "pkill", "killall"];
 const WRAP: [&str; 22] = [
@@ -19,7 +21,7 @@ const RULE: &str =
 
 /// The shell's own last background job and the shell itself.
 const OWN: [&str; 4] = ["$!", "${!}", "$$", "${$}"];
-/// The process names no `pkill` pattern may match, in Python's order.
+/// The process names no `pkill` pattern may match, in Python's order: 5 protected, then the agents.
 const NAMES: &str = "tmux cron systemd sshd init agy claude gemini grok qwen vibe";
 /// `pkill` short options that take a value, and long ones that take none.
 const PKILL_ARG: &str = "gGOPstuUFrnc";
@@ -39,24 +41,25 @@ fn refuse(why: &str) -> R {
 }
 
 /// The first stop on the walk wins, as Python's first `raise` does.
-pub fn check_command(cmd: &str) -> R {
-    check(cmd, 0)
+/// `proc` is the root of the process table: /proc, or a test's made tree.
+pub fn check_command(cmd: &str, proc: &Path) -> R {
+    check(cmd, 0, proc)
 }
 
-fn check(cmd: &str, depth: usize) -> R {
+fn check(cmd: &str, depth: usize, proc: &Path) -> R {
     if depth > 8 {
         return Err(Stop::Refuse("the command nests too deep to read (fail closed)".into()));
     }
     if !cmd.contains("kill") && !cmd.contains("send") {
         return Ok(());
     }
-    let cmd = &guard::heredocs(cmd, |c| check(c, depth + 1))?;
+    let cmd = &guard::heredocs(cmd, |c| check(c, depth + 1, proc))?;
     let tmux = cmd.contains("tmux") && cmd.contains("send");
     let left = if tmux { Err(Stop::Python) } else { Ok(()) };
     match lexer::tokens(&cmd.replace(['`', '\n'], " ; ").replace("$(", " ; ( ")) {
         Ok(toks) => toks
             .split(|t| guard::is_separator(t))
-            .try_for_each(|seg| segment(seg, depth))?,
+            .try_for_each(|seg| segment(seg, depth, proc))?,
         Err(e) if after(cmd, &KILLS).any(|r| r.is_empty() || r.starts_with(is_space)) => {
             let why = format!("cannot tokenize a command that runs kill ({e}); fail closed");
             return Err(Stop::Refuse(why));
@@ -83,7 +86,7 @@ fn computed(rest: &str) -> bool {
     args.next().is_some_and(|a| a.contains("$(") || a.contains('`'))
 }
 
-fn segment(toks: &[String], depth: usize) -> R {
+fn segment(toks: &[String], depth: usize, proc: &Path) -> R {
     let mut i = 0;
     while let Some(t) = toks.get(i) {
         i += 1;
@@ -92,20 +95,20 @@ fn segment(toks: &[String], depth: usize) -> R {
             continue;
         }
         if WRAP.contains(&b) {
-            i = guard::skip_wrapper(b, toks, i, |c| check(c, depth + 1))?;
+            i = guard::skip_wrapper(b, toks, i, |c| check(c, depth + 1, proc))?;
             continue;
         }
         return match b {
             "xargs" if rest.iter().any(|w| KILLS.contains(&base(w))) => {
                 refuse("xargs ... kill: the targets are computed")
             }
-            "kill" => kill(rest),
+            "kill" => kill(rest, proc),
             "pkill" => pkill(rest),
             "killall" => refuse("killall matches by name across every seat"),
             _ if LEFT.split(' ').any(|w| w == b) => Err(Stop::Python),
             _ if SHELLS.contains(&b) => {
                 let c = rest.windows(2).find(|w| guard::is_dash_c(&w[0]));
-                c.map_or(Ok(()), |w| check(&w[1], depth + 1))
+                c.map_or(Ok(()), |w| check(&w[1], depth + 1, proc))
             }
             _ => Ok(()),
         };
@@ -113,7 +116,7 @@ fn segment(toks: &[String], depth: usize) -> R {
     Ok(())
 }
 
-fn kill(args: &[String]) -> R {
+fn kill(args: &[String], proc: &Path) -> R {
     let (mut targets, mut i, mut sig) = (Vec::new(), 0, false);
     while let Some(a) = args.get(i).map(String::as_str) {
         i += 1;
@@ -129,10 +132,10 @@ fn kill(args: &[String]) -> R {
             _ => targets.push(a),
         }
     }
-    targets.into_iter().try_for_each(target)
+    targets.into_iter().try_for_each(|t| target(t, proc))
 }
 
-fn target(t: &str) -> R {
+fn target(t: &str, proc: &Path) -> R {
     if OWN.contains(&t) || t.starts_with('%') {
         return Ok(());
     }
@@ -151,8 +154,95 @@ fn target(t: &str) -> R {
         "" => refuse("kill 0 signals the caller's whole process group"),
         _ if t.starts_with('-') => refuse(&format!("kill {t} signals a process group")),
         "1" => refuse("kill 1 targets init"),
-        _ => Err(Stop::Python),
+        n => literal(n, proc),
     }
+}
+
+/// A pid no process has is allowed, and so is the caller agent with all below it.
+fn literal(n: &str, proc: &Path) -> R {
+    // the listing is what `ps` reads: /proc/<id> of a mere thread opens, unlisted
+    let ids = std::fs::read_dir(proc).and_then(|d| d.map(|e| Ok(e?.file_name())).collect::<Result<Vec<_>, _>>());
+    let ids = ids.map_err(|_| Stop::Python)?;
+    if !ids.iter().any(|d| d == n) {
+        let mounted = ids.iter().any(|d| d.to_str().is_some_and(is_digits));
+        return if mounted { Ok(()) } else { Err(Stop::Python) };
+    }
+    let pid = n.parse().map_err(|_| Stop::Python)?;
+    let Some((_, args)) = process(pid, proc)? else {
+        return Ok(());
+    };
+    if let Some(me) = self_pid(proc)?
+        && climb(pid, proc, |p, _| Ok(p == me))?.is_some()
+    {
+        return Ok(());
+    }
+    let (first, agent) = names(&args)?;
+    if NAMES.split(' ').take(5).any(|p| first.starts_with(p)) {
+        return refuse(&format!("kill {n} targets {first}"));
+    }
+    agent.map_or(Ok(()), |who| {
+        refuse(&format!("kill {n} targets another agent's {who} process"))
+    })
+}
+
+/// The parent and the command line of a process, as `ps` prints it; None: it is gone.
+fn process(pid: u32, proc: &Path) -> Result<Option<(u32, String)>, Stop> {
+    let read = |f| match std::fs::read(proc.join(pid.to_string()).join(f)) {
+        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
+        Err(e) if e.kind() == NotFound => Ok(None),
+        Err(_) => Err(Stop::Python),
+    };
+    let (Some(stat), Some(cmdline)) = (read("stat")?, read("cmdline")?) else {
+        return Ok(None);
+    };
+    let (head, tail) = stat.rsplit_once(')').ok_or(Stop::Python)?;
+    let ppid = tail.split_whitespace().nth(1).and_then(|p| p.parse().ok());
+    let args = match head.split_once('(') {
+        Some((_, comm)) if cmdline.is_empty() => format!("[{comm}]"), // a kernel thread, a zombie
+        _ => cmdline.replace(['\0', '\n'], " "),
+    };
+    Ok(Some((ppid.ok_or(Stop::Python)?, args)))
+}
+
+/// The first of `pid` and its parents that `is` holds for.
+fn climb(mut pid: u32, proc: &Path, is: impl Fn(u32, &str) -> Result<bool, Stop>) -> Result<Option<u32>, Stop> {
+    let mut seen = Vec::new();
+    while pid > 0 && !seen.contains(&pid) {
+        let Some((ppid, args)) = process(pid, proc)? else {
+            break;
+        };
+        if is(pid, &args)? {
+            return Ok(Some(pid));
+        }
+        seen.push(pid);
+        pid = ppid;
+    }
+    Ok(None)
+}
+
+/// The caller agent: KILL_GUARD_SELF_PID (tests), else the nearest agent above this process.
+fn self_pid(proc: &Path) -> Result<Option<u32>, Stop> {
+    let v = std::env::var("KILL_GUARD_SELF_PID").unwrap_or_default();
+    if is_digits(&v) {
+        return v.parse().map(Some).map_err(|_| Stop::Python);
+    }
+    climb(parent_id(), proc, |p, args| Ok(p > 1 && names(args)?.1.is_some()))
+}
+
+/// The program's name, and the agent it is. How `ps` prints a character outside
+/// printable ASCII hangs on the locale: Python judges.
+fn names(args: &str) -> Result<(String, Option<String>), Stop> {
+    let mut words = args.split(' ').filter(|w| !w.is_empty()).take(2);
+    if !words.clone().all(|w| w.bytes().all(|c| c.is_ascii_graphic())) {
+        return Err(Stop::Python);
+    }
+    let first = base(words.next().unwrap_or("").trim_end_matches(':')).to_ascii_lowercase();
+    let second = base(words.next().unwrap_or("")).to_ascii_lowercase();
+    let version = |v: &str| v.bytes().all(|c| c.is_ascii_digit() || c == b'.');
+    let runs = first == "node" || first == "bun" || first.strip_prefix("python").is_some_and(version);
+    let agent = |w: &String| NAMES.split(' ').skip(5).any(|a| a == w);
+    let who = if runs { second } else { first.clone() };
+    Ok((first, Some(who).filter(agent)))
 }
 
 fn pkill(args: &[String]) -> R {
@@ -228,7 +318,8 @@ mod tests {
     #[test]
     fn targets() {
         for (want, cmd) in TARGETS.lines().filter_map(|l| l.split_once(' ')) {
-            let got = check_command(cmd).map_or_else(|e| if matches!(e, Stop::Python) { "3" } else { "2" }, |_| "0");
+            let got = check_command(cmd, Path::new("/no/table"))
+                .map_or_else(|e| if matches!(e, Stop::Python) { "3" } else { "2" }, |_| "0");
             assert_eq!(got, want, "{cmd}");
         }
     }

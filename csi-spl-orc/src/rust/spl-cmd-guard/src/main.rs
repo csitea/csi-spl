@@ -17,6 +17,7 @@
 //!   spl-cmd-guard batch heredoc   the same, from the heredoc-collision matcher
 //!   spl-cmd-guard batch kill    the same, from the kill-target matcher; a third
 //!       line, "3", is "Python judges" (never an allow)
+//!   spl-cmd-guard batch kill <root>   a made process table in place of /proc
 //!   spl-cmd-guard --version | --self-test
 //!   any other call: rc 64
 #![forbid(unsafe_code)]
@@ -82,7 +83,7 @@ fn check(cmd: &str) -> u8 {
     }
 }
 
-fn batch(judge: fn(&str) -> Result<(), kill::Stop>) -> u8 {
+fn batch(judge: impl Fn(&str) -> Result<(), kill::Stop>) -> u8 {
     let mut raw = Vec::new();
     if std::io::stdin().read_to_end(&mut raw).is_err() {
         return 3;
@@ -135,7 +136,8 @@ fn main() -> ExitCode {
         ["check", cmd] => check(cmd),
         ["batch"] => batch(|c| guard::check_command(c).map_err(kill::Stop::Refuse)),
         ["batch", "heredoc"] => batch(|c| heredoc::check_command(c).map_err(kill::Stop::Refuse)),
-        ["batch", "kill"] => batch(kill::check_command),
+        ["batch", "kill"] => batch(|c| kill::check_command(c, "/proc".as_ref())),
+        ["batch", "kill", root] => batch(|c| kill::check_command(c, root.as_ref())),
         ["--self-test"] => self_test(),
         ["--version"] => {
             let commit = option_env!("SPL_CMD_GUARD_COMMIT").unwrap_or("unknown");

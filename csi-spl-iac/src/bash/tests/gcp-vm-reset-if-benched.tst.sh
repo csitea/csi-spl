@@ -20,6 +20,14 @@
 #      lists sat as the only GCP VM and ships the switch off.
 #  10. CONTROL: a copy of the action without the ssh probe resets the box
 #      that answers ssh (case 5 fails without the guard).
+#  11. the stamp cannot be written (SPL-8108: a read-only state dir, one that
+#      cannot be made), two ticks: no reset, one FATAL line and rc 1 each.
+#  12. a disk full only at the write (/dev/full): the same, and the stamp of
+#      an earlier reset is kept.
+#  13. gcloud refuses, or no service account key: the earlier stamp is kept,
+#      no cooldown starts, the next tick asks again.
+#  14. the rename to the stamp fails after a reset that worked: FATAL, rc 1,
+#      and the next tick is in the cooldown all the same.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -64,7 +72,7 @@ bench() {
 
 do_log() { echo "$*"; }
 do_require_bin() { return 0; }
-do_gcp_pin_account() { export GCP_ACCOUNT="sa@test-all.iam.gserviceaccount.com"; }
+do_gcp_pin_account() { [[ -z "${STUB_NO_KEY:-}" ]] || return 1; export GCP_ACCOUNT="sa@test-all.iam.gserviceaccount.com"; }
 # shellcheck disable=SC1091
 source "$PROJ_PATH/lib/bash/funcs/satellite.func.sh"
 # shellcheck disable=SC1091
@@ -110,7 +118,7 @@ bench pcbox 300; run DRY_RUN=0
 
 # 7
 bench vmbox 30; run
-[[ $rc == 0 && $(resets) == 0 && "$out" == *"DRY_RUN would run: gcloud compute instances reset test-vm --zone=europe-north1-a --project=test-all"* && ! -e "$T/state/vmbox.reset" && ! -s "$ALERTS" ]] \
+[[ $rc == 0 && $(resets) == 0 && "$out" == *"DRY_RUN would run: gcloud compute instances reset test-vm --zone=europe-north1-a --project=test-all"* && ! -e "$T/state" && ! -s "$ALERTS" ]] \
   && pass "7. DRY_RUN default: prints the command only" || fail "7. dry run (rc=$rc, out=$out, calls=$(cat "$CALLS"))"
 sed 's/enabled: true/enabled: false/' "$T/cnf.yaml" >"$T/off.yaml"
 run DRY_RUN=0 SATELLITE_CNF_FILE="$T/off.yaml"
@@ -141,6 +149,41 @@ if grep -q '^  if false; then$' "$T/noguard.sh"; then
 else
   fail "10. CONTROL: the ssh probe line was not found to remove"
 fi
+
+# 11. SPL-8108: no reset whose stamp cannot be kept
+bench vmbox 30
+rm -rf "$T/state"; mkdir "$T/state"; chmod 555 "$T/state"
+for tick in "1 $NOW $T/state" "2 $(( NOW + 300 )) $T/state" "3 $NOW $T/cnf.yaml/state"; do
+  read -r i at dir <<<"$tick"
+  run DRY_RUN=0 VM_RESET_NOW="$at" VM_RESET_STATE_DIR="$dir"
+  [[ $rc == 1 && $(resets) == 0 && "$(grep -c '^FATAL' <<<"$out")" == 1 ]] \
+    && pass "11. run $i, the stamp cannot be written: no reset, one FATAL" || fail "11. run $i (rc=$rc, resets=$(resets), out=$out)"
+done
+chmod 755 "$T/state"
+
+# 12
+old="$(( NOW - 7200 )) earlier"
+echo "$old" >"$T/state/vmbox.reset"; ln -s /dev/full "$T/state/vmbox.reset.next"
+run DRY_RUN=0
+[[ $rc == 1 && $(resets) == 0 && "$(grep -c '^FATAL' <<<"$out")" == 1 && "$(cat "$T/state/vmbox.reset")" == "$old" ]] \
+  && pass "12. the disk is full at the write: no reset, the earlier stamp is kept" || fail "12. full disk (rc=$rc, resets=$(resets), out=$out)"
+
+# 13
+rm -f "$T/state/vmbox.reset.next"
+for want in 1 1 0; do # gcloud refuses twice (the second tick asks again), then no key
+  if [[ $want == 1 ]]; then run DRY_RUN=0 STUB_GCLOUD_ERR="ERROR: backend error"; else run DRY_RUN=0 STUB_NO_KEY=1; fi
+  [[ $rc == 1 && $(resets) == "$want" && "$(wc -l <"$ALERTS")" == 1 && "$(ls "$T/state")" == vmbox.reset && "$(cat "$T/state/vmbox.reset")" == "$old" ]] \
+    && pass "13. refused (gcloud asked $want times): no cooldown, the earlier stamp is kept" || fail "13. refused (rc=$rc, out=$out, state=$(ls "$T/state"))"
+done
+
+# 14
+rm -f "$T/state/vmbox.reset"; mkdir "$T/state/vmbox.reset"
+run DRY_RUN=0
+[[ $rc == 1 && $(resets) == 1 && "$(grep -c '^FATAL' <<<"$out")" == 1 && "$(wc -l <"$ALERTS")" == 1 ]] \
+  && pass "14. the rename fails after the reset: FATAL" || fail "14. rename (rc=$rc, out=$out)"
+run DRY_RUN=0 VM_RESET_NOW=$(( NOW + 300 ))
+[[ $rc == 0 && $(resets) == 0 && "$out" == *"< cooldown_min 60 min"* ]] \
+  && pass "14. the next tick is in the cooldown" || fail "14. next tick (rc=$rc, resets=$(resets), out=$out)"
 
 echo "---"
 [[ $fails == 0 ]] && echo "ALL PASS" || echo "$fails FAILED"

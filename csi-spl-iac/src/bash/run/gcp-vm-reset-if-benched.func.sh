@@ -14,6 +14,13 @@
 # @description      60): the stamp <state dir>/<box>.reset
 # @description   4. its ssh probe fails (ssh <ssh_dest> true, BatchMode, with
 # @description      ssh_timeout_s): a box that answers is busy, not frozen
+# @description No reset without its stamp (SPL-8108): the stamp is first written
+# @description to <box>.reset.next, before gcloud is asked. A write that fails
+# @description (full disk, wrong owner) is one FATAL line, rc 1 and no reset.
+# @description A reset that worked renames it to <box>.reset; a refused one
+# @description removes it, so <box>.reset still means "a reset was done" and an
+# @description earlier stamp is kept. A .next left behind (the run was killed, or
+# @description the rename failed) counts for the cooldown: the reset may be done.
 # @description The reset runs as the VM project's SA (do_gcp_pin_account with
 # @description PROJ_ID = the box's step gcp_project, its key in a throwaway
 # @description CLOUDSDK_CONFIG), never the owner account, never
@@ -83,7 +90,7 @@ _vm_reset_cnf() {
 
 # _vm_reset_judge CNF BOX BENCHED_S NOW STATE DRY: the four conditions, then the reset.
 _vm_reset_judge() {
-  local cnf="$1" box="$2" benched="$3" now="$4" state="$5" dry="$6" step dest last=0
+  local cnf="$1" box="$2" benched="$3" now="$4" state="$5" dry="$6" step dest last=0 f at stamp=""
   step="$(yq -r ".env.box.vm_reset.boxes.\"$box\".step // \"\"" "$cnf" 2>/dev/null)"
   if [[ -z "$step" ]]; then
     do_log "SKIP $box benched ${benched}s: not a GCP VM (no env.box.vm_reset.boxes.$box)"
@@ -93,10 +100,13 @@ _vm_reset_judge() {
     do_log "SKIP $box benched ${benched}s < bench_min $(( VR_BENCH_S / 60 )) min"
     return 0
   fi
-  [[ -s "$state/$box.reset" ]] && read -r last _ <"$state/$box.reset"
-  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  for f in "$state/$box.reset" "$state/$box.reset.next"; do
+    at=0
+    [[ -f "$f" && -s "$f" ]] && read -r at _ <"$f"
+    [[ "$at" =~ ^[0-9]+$ ]] && (( at > last )) && { last="$at"; stamp="$f"; }
+  done
   if (( now - last < VR_COOLDOWN_S )); then
-    do_log "SKIP $box reset $(( now - last ))s ago (stamp $state/$box.reset) < cooldown_min $(( VR_COOLDOWN_S / 60 )) min"
+    do_log "SKIP $box reset $(( now - last ))s ago (stamp $stamp) < cooldown_min $(( VR_COOLDOWN_S / 60 )) min"
     return 0
   fi
   dest="$(yq -r ".env.box.vm_reset.boxes.\"$box\".ssh_dest // \"\"" "$cnf" 2>/dev/null)"
@@ -112,7 +122,7 @@ _vm_reset_judge() {
 # _vm_reset_run CNF BOX STEP BENCHED_S NOW STATE DRY: gcloud compute instances
 # reset as the VM project's SA; the stamp, the log line and the alert.
 _vm_reset_run() {
-  local cnf="$1" box="$2" step="$3" benched="$4" now="$5" state="$6" dry="$7" vm zone proj out rc k v
+  local cnf="$1" box="$2" step="$3" benched="$4" now="$5" state="$6" dry="$7" vm zone proj out rc k v next bad=0
   for k in vm_name gcp_zone gcp_project; do
     v="$(yq -r ".env.steps.\"$step\".$k // \"\"" "$cnf" 2>/dev/null)"
     [[ "$v" =~ ^[a-z][a-z0-9-]*$ ]] || { do_log "FATAL steps.$step.$k must be a GCP name, got: '$v'"; return 1; }
@@ -123,15 +133,23 @@ _vm_reset_run() {
     return 0
   fi
   mkdir -p "$state" || { do_log "FATAL cannot create $state"; return 1; }
+  next="$state/$box.reset.next"
+  if ! { printf '%s %s\n' "$now" "$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" >"$next"; } 2>/dev/null; then
+    rm -f "$next" 2>/dev/null
+    do_log "FATAL cannot write the stamp $next: $box is not reset"
+    return 1
+  fi
   out="$( unset ACCOUNT GCP_ACCOUNT; export PROJ_ID="$proj"
     do_gcp_pin_account >/dev/null 2>&1 || exit 3
     gcloud compute instances reset "$vm" --zone="$zone" --project="$proj" --account="$GCP_ACCOUNT" --quiet 2>&1 )"
   rc=$?
   if (( rc == 0 )); then
-    printf '%s %s\n' "$now" "$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" >"$state/$box.reset"
+    mv -fT "$next" "$state/$box.reset" 2>/dev/null \
+      || { do_log "FATAL $box was reset but $next cannot be renamed to $state/$box.reset"; bad=1; }
     _vm_reset_alert "Box $box: GCP VM $proj/$zone/$vm reset after $(( benched / 60 )) min benched and a failed ssh probe (SPL-8043; next reset no sooner than $(( VR_COOLDOWN_S / 60 )) min)"
-    return 0
+    return "$bad"
   fi
+  rm -f "$next"
   if (( rc == 3 )); then
     _vm_reset_alert "Box $box: GCP VM $proj/$zone/$vm NOT reset: no service account key for $proj on this machine (do_gcp_pin_account)"
   elif grep -qiE 'compute\.instances\.reset|permission|forbidden|403' <<<"$out"; then

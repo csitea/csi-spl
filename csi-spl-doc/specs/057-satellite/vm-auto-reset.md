@@ -21,7 +21,12 @@ four hold:
 2. it has been benched for `bench_min` minutes or more (20).
 3. this machine has not reset it in the last `cooldown_min` minutes (60).
    The stamp is `<state dir>/<box>.reset`, under
-   `$XDG_STATE_HOME/csi-spl/vm-reset`.
+   `$XDG_STATE_HOME/csi-spl/vm-reset`. It is written as `<box>.reset.next`
+   before the reset is asked for: if that write fails (full disk, wrong
+   owner), there is no reset, one FATAL line and a non-zero exit (SPL-8108).
+   A reset that worked renames it to `<box>.reset`; a refused one removes it,
+   so no cooldown starts and an earlier stamp is kept. A `.next` left behind
+   by a killed run or a failed rename counts for the cooldown too.
 4. its ssh probe fails (`ssh <ssh_dest> true` with BatchMode and
    `ssh_timeout_s`). A box that answers is busy, not frozen; this also keeps
    a hub stall, which benches boxes that are fine, from resetting anything.
@@ -63,7 +68,8 @@ install the row: `cd csi-spl-orc && BOX_CRONS_ONLY=gcp-vm-reset DRY_RUN=0 ./run 
   alert; within 60 min of a reset, none; after 61 min, a reset again; ssh
   answers, none; a box that is not a VM, none; the default dry run prints the
   command only, and so does `enabled: false`; a permission refusal names the
-  role; the prd cnf ships with the switch off. Its red control: without the
+  role; the prd cnf ships with the switch off; a stamp that cannot be written, no
+  reset; a refusal, no cooldown. Its red control: without the
   ssh probe, the busy box is reset.
 - `csi-spl-orc/src/bash/tests/gcp-vm-reset-cron.tst.sh` covers the cron
   script: the switch is off, the switch is on, a failure, a worktree, the

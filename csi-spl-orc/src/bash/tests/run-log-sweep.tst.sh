@@ -20,7 +20,9 @@
 #      depend on the box's default root; with it present the row adds
 #      BOX_SWEEP_SEAT_SCRATCH=1 (SPL-8954, SPL-9347); a second install keeps
 #      the line's BOX_SWEEP_RUNLOG_APPLY, so it never turns the deletion on
-#      (SPL-10245; red on origin/master: 0 became 1)
+#      (SPL-10245; red on origin/master: 0 became 1); a crontab that cannot be
+#      read stops the install, the remove and the dry run with nothing written
+#      (red before: rc 0, the crontab replaced by the one line with 1)
 #   6. every agent user (SPL-7110: sat's agent user's 12.3 GB were never
 #      pruned): BOX_SWEEP_RUNLOG_USERS="<me> agenta" sweeps agenta's
 #      <home>/var/log AS agenta (fake sudo, fake getent), removes its aged log,
@@ -148,6 +150,31 @@ is5 "the env var 0 beats a line with 1" "$(again "$(row 1)" BOX_SWEEP_CRON_RUNLO
 is5 "two tagged lines, 0 first: one line with 0" "$(again "$(row 0)$(row 1)")" 0 "$kept"
 is5 "a value that is no 1 (the sweep only plans) becomes 0" "$(again "$(row off)")" 0 "$kept"
 is5 "two tagged lines, 0 last: one line with 0" "$(again "$(row 1)$(row 0)")" 0 "$kept"
+
+# 5. `crontab -l` exits $1 with $2 on stderr, then VAR=value: out5 and rc5 of the action over a crontab with two lines
+bad() {
+  printf '#!/bin/sh\nif [ "$1" = -l ]; then echo "%s" >&2; exit %s; else cp "$1" %q; fi\n' "$2" "$1" "$CT" >"$T/bad-crontab"; chmod +x "$T/bad-crontab"
+  printf '%b' "0 8 * * * other\n$(row 0)" >"$CT"; cp "$CT" "$T/ct5"; shift 2
+  out5="$(SNIPPET='do_box_disk_sweep_install_cron' in_orc DRY_RUN=0 BOX_SWEEP_CRONTAB="$T/bad-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/cronlog" \
+    BOX_SWEEP_ALLOW_WORKTREE=1 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/no-seat-scratch" "$@" 2>&1)"; rc5=$?
+}
+stops5() {
+  local name="$1"; shift; bad "$@"
+  [ "$rc5" = 1 ] && cmp -s "$CT" "$T/ct5" && [ "$out5" = "FATAL cannot read the crontab (exit $1: $2) - nothing changed" ] \
+    && pass "5. $name: stops, nothing written" || fail "5. $name (rc $rc5: $out5)"
+}
+deny="crontab: permission denied"
+stops5 "an unreadable crontab" 2 "$deny"
+stops5 "an unreadable crontab, the env var set" 2 "$deny" BOX_SWEEP_CRON_RUNLOG_APPLY=0
+stops5 "an unreadable crontab, a remove" 2 "$deny" BOX_SWEEP_CRON_ACTION=remove
+stops5 "an unreadable crontab, a dry run" 2 "$deny" DRY_RUN=1
+stops5 "exit 1 with another reason" 1 "$deny"
+stops5 "no crontab for x, but not exit 1" 2 "no crontab for x"
+for m in "no crontab for x" "crontab: no crontab for x"; do
+  bad 1 "$m"
+  [ "$rc5" = 0 ] && grep -qx "INFO runlogs apply=1: $none" <<<"$out5" && [ "$(grep -c 'BOX_SWEEP_RUNLOG_APPLY=1 .* # csi-spl:box-disk-sweep$' "$CT")" = 1 ] \
+    && pass "5. a user with no crontab yet ($m) gets the line with 1" || fail "5. $m (rc $rc5: $out5)"
+done
 
 # 6. every agent user, each as that user
 me="$(id -un)" SL="$T/sudo6.log"

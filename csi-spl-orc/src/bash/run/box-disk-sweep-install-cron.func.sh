@@ -13,6 +13,8 @@
 # @description touched; idempotent (the line is replaced in place). From a
 # @description linked worktree the install is refused (its path vanishes).
 # @description A BOX_SWEEP_JOURNAL_MAX already on the tagged line is kept.
+# @description A crontab that cannot be read stops the install, the remove and
+# @description the dry run (FATAL, nothing written); a user with none yet goes on.
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_SWEEP_CRON_ACTION (optional) - install (default) | remove
 # @param BOX_SWEEP_CRON_MINUTE (optional) - 0..59, default 41
@@ -33,6 +35,7 @@ do_box_disk_sweep_install_cron() {
   local logdir="${BOX_SWEEP_CRON_LOG_DIR:-}" tag="csi-spl:box-disk-sweep" script want jm="" l
   local ss="${BOX_SWEEP_CRON_SEAT_SCRATCH:-}" sl="" ssr="${BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT:-/mnt/data/tmp}"
   local hs="${BOX_SWEEP_CRON_HOME_SCRATCH:-}" hl=1 rll="" why="set by BOX_SWEEP_CRON_RUNLOG_APPLY"
+  local cur err errf rc=0
   if [[ -z "$logdir" ]]; then
     declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
     spl_var_app_subdir logdir box-disk-sweep || { do_log "FATAL cannot derive the box disk sweep log dir (no tree for spl_run_paths): set BOX_SWEEP_CRON_LOG_DIR"; return 1; }
@@ -46,13 +49,20 @@ do_box_disk_sweep_install_cron() {
   [[ "$min" =~ ^[0-9]+$ ]] && (( min <= 59 )) || { do_log "FATAL BOX_SWEEP_CRON_MINUTE must be 0..59, got: '$min'"; return 1; }
   script="$PROJ_PATH/src/bash/scripts/box-disk-sweep.sh"
   [[ "$act" == install ]] && { cron_refuse_linked_worktree "$dry" "${BOX_SWEEP_ALLOW_WORKTREE:-0}" || return 1; }
+  # a failed read is not an empty crontab: going on would lose the line's settings and every other job
+  errf="$(mktemp)" || { do_log "FATAL cannot make a temp file - nothing changed"; return 1; }
+  cur="$($ct -l 2>"$errf")" || rc=$?
+  err="$(<"$errf")"; rm -f "$errf"
+  if [[ "$rc" != 0 ]] && ! [[ "$rc" == 1 && -z "$cur" && "$err" =~ ^(crontab:\ )?no\ crontab\ for\ [^[:space:]]+$ ]]; then
+    do_log "FATAL cannot read the crontab (exit $rc: ${err//$'\n'/ }) - nothing changed"; return 1
+  fi
   while IFS= read -r l; do
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]](BOX_SWEEP_JOURNAL_MAX=[0-9]+[KMGT]?)[[:space:]] ]] && jm="${BASH_REMATCH[1]} "
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]](BOX_SWEEP_SEAT_SCRATCH=[01])[[:space:]] ]] && sl="${BASH_REMATCH[1]} "
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]]BOX_SWEEP_HOME_SCRATCH=([01])[[:space:]] ]] && hl="${BASH_REMATCH[1]}"
     # box-disk-sweep.sh deletes only at 1, so any other value is a 0; one 0 wins over a second line's 1
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]]BOX_SWEEP_RUNLOG_APPLY=([^[:space:]]+)[[:space:]] && "$rll" != 0 ]] && { rll=0; [[ "${BASH_REMATCH[1]}" == 1 ]] && rll=1; }
-  done < <($ct -l 2>/dev/null)
+  done <<<"$cur"
   if [[ -z "$ss" && -z "$sl" ]]; then
     # no root dir: the step would exit 2 on every tick, so it stays off
     if [[ -d "$ssr" ]]; then ss=1; else do_log "INFO seat scratch stays off: no scratch root dir $ssr on this box"; fi

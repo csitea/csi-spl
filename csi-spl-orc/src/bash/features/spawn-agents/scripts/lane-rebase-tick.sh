@@ -199,22 +199,33 @@ panes_now() {
 # whose cwd is DIR or under it, or whose environment names ID as
 # SPOOL_AGENT_ID under the spool root ROOT (or none). The user that runs it
 # reads only its own processes; self-contained, so the owner runs it too.
+# A process that ended (or was between two programs) before it was judged has
+# no environment left to read: it says nothing about its root, so everything
+# is read again (its child may live on); after 3 reads it counts (SPL-9808: a
+# real seat's process of the same id, another root, read as alive).
 procs_of() {
-  local d="$1" id="$2" root="$3" self="$4" e p q s
-  { find /proc -mindepth 2 -maxdepth 2 -name cwd -printf '%h\t%l\n' 2>/dev/null |
-      awk -F'\t' -v d="$d" '$2 == d || index($2, d "/") == 1 { print $1 }'
-    grep -s -a -z -l -x -- "SPOOL_AGENT_ID=$id" /proc/[0-9]*/environ 2>/dev/null | while IFS= read -r e; do
-      grep -s -a -z -q -x -- "SPOOL_ROOT=$root" "$e" || ! grep -s -a -z -q '^SPOOL_ROOT=' "$e" || continue
-      printf '%s\n' "${e%/environ}"
-    done; } | while IFS= read -r p; do
-    p="${p#/proc/}"; q="$p"
-    while [[ "$q" =~ ^[0-9]+$ ]] && [ "$q" -gt 1 ]; do
-      [ "$q" != "$self" ] || continue 2
-      s="$(cat "/proc/$q/stat" 2>/dev/null)" || break
-      read -r _ q _ <<<"${s##*) }"
-    done
-    echo "$p"
+  local d="$1" id="$2" root="$3" self="$4" e p q s n out v
+  for n in 1 2 3; do
+    out="$({ find /proc -mindepth 2 -maxdepth 2 -name cwd -printf '%h\t%l\n' 2>/dev/null |
+        awk -F'\t' -v d="$d" '$2 == d || index($2, d "/") == 1 { print $1 }'
+      grep -s -a -z -l -x -- "SPOOL_AGENT_ID=$id" /proc/[0-9]*/environ 2>/dev/null | while IFS= read -r e; do
+        # one read, so the root is this same process's, never half of it
+        v=(); { mapfile -d '' -t v <"$e"; } 2>/dev/null
+        s=""; for q in "${v[@]}"; do case "$q" in SPOOL_ROOT=*) s="$q"; [ "$q" != "SPOOL_ROOT=$root" ] || break ;; esac; done
+        [ -z "$s" ] || [ "$s" = "SPOOL_ROOT=$root" ] || continue
+        printf '%s\n' "${e%/environ}"
+      done; } | while IFS= read -r p; do
+      p="${p#/proc/}"; q="$p"
+      while [[ "$q" =~ ^[0-9]+$ ]] && [ "$q" -gt 1 ]; do
+        [ "$q" != "$self" ] || continue 2
+        s="$(cat "/proc/$q/stat" 2>/dev/null)" || break
+        read -r _ q _ <<<"${s##*) }"
+      done
+      if grep -s -q -a . "/proc/$p/environ" 2>/dev/null; then echo "$p"; else echo "$p unread"; fi
+    done)"
+    [[ "$out" == *unread* ]] || break
   done
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 
 # alive ID RUNDIR -> rc 0 its agent may be alive (read now: the registry, the

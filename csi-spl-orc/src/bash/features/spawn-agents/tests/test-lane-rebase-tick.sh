@@ -499,6 +499,44 @@ eq "the lane is where it was, again" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)
 out="$(PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 3900)) bash "$R" 2>&1)"
 hasnt "nor is that PERM remembered (rc, not text: R7 r10 N2)" "remembered" "$out"
 has "the next tick moves it" "REBASED c-095 ${h95:0:10}.." "$out"
+# SPL-9808: a process with the lane's id under another spool root that ends
+# right after the id search has no environment left to say so: it is not the
+# lane's agent. The grep stub starts one per search, lets the search find it
+# and ends it before it answers: the first $T_TMP/ends searches, no later one.
+EB="$T_TMP/endbin"; mkdir -p "$EB"
+cat >"$EB/grep" <<EOF
+#!/usr/bin/env bash
+G=$(command -v grep)
+case " \$* " in *" -l -x -- SPOOL_AGENT_ID=c-095.fx "*)
+  echo x >>"$T_TMP/searches"
+  if [ "\$(wc -l <"$T_TMP/searches")" -le "\$(cat "$T_TMP/ends")" ]; then
+    SPOOL_AGENT_ID=c-095.fx SPOOL_ROOT="$T_TMP/other-root" sleep 300 & p=\$!
+    until \$G -qsaz "^SPOOL_ROOT=$T_TMP/other-root" "/proc/\$p/environ"; do :; done
+    found="\$(\$G "\$@" "/proc/\$p/environ")"; kill "\$p"; wait "\$p" 2>/dev/null
+    printf '%s\\n' "\$found"; exit 0
+  fi ;;
+esac
+exec \$G "\$@"
+EOF
+chmod +x "$EB/grep"
+trunk_on() {  # TEXT: the trunk moves on, c-095 is behind it
+  commit "$T_TMP/seed" f.txt "$1" && g -C "$T_TMP/seed" push -q origin master && git -C "$W/c-095" fetch -q --all
+  h95="$(git -C "$W/c-095" rev-parse HEAD)"; : >"$T_TMP/searches"
+}
+ends_tick() { PATH="$EB:$PATH" LANE_REBASE_EVERY_MIN=1 LANE_REBASE_NOW="$1" bash "$R" 2>&1; }
+trunk_on five; echo 1 >"$T_TMP/ends"
+out="$(ends_tick $((t0 + 3960)))"
+has "another root's process that ends while it is read is not the lane's agent (SPL-9808)" "REBASED c-095 ${h95:0:10}.." "$out"
+trunk_on six; echo 99 >"$T_TMP/ends"
+out="$(ends_tick $((t0 + 4020)))"
+has "one that ends in every read counts alive: never a guess" "SKIP c-095 its agent is alive" "$out"
+eq "after 3 reads" 3 "$(grep -c x "$T_TMP/searches")"
+SPOOL_AGENT_ID=c-095.fx SPOOL_ROOT="$SPOOL_ROOT" sleep 300 & P4=$!
+echo 1 >"$T_TMP/ends"; : >"$T_TMP/searches"
+out="$(ends_tick $((t0 + 4080)))"
+kill "$P4"; wait "$P4" 2>/dev/null
+has "a live agent beside one that ends is still seen" "SKIP c-095 its agent is alive" "$out"
+eq "the lane is where it was, both times" "$h95" "$(git -C "$W/c-095" rev-parse HEAD)"
 # R7 W2: two live lanes conflict with one keyed branch: one hub read of its
 # key per tick, not one per lane
 cat >"$T_TMP/count-status.sh" <<EOF2
@@ -517,7 +555,7 @@ g -C "$T_TMP/peer" fetch -q origin && g -C "$T_TMP/peer" checkout -qb review/c-0
   g -C "$T_TMP/peer" push -q origin review/c-068-k
 for id in c-066 c-067; do git -C "$W/$id" fetch -q --all; done
 out="$(LANE_REBASE_PANES="%066 %067" LANE_REBASE_LIVE_IDS="c-066 c-067 c-068:SPL-68" LI_HUB_STATUS_CMD="$T_TMP/count-status.sh" \
-  LANE_REBASE_NOW=$((t0 + 4200)) bash "$R" 2>&1)"
+  LANE_REBASE_NOW=$((t0 + 4500)) bash "$R" 2>&1)"
 has "the first live lane is told" "c-066 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
 has "and the second" "c-067 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
 eq "one hub read of the key in the tick (R7 W2)" 1 "$(grep -c '^SPL-68$' "$T_TMP/reads")"

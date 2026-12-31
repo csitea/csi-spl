@@ -181,8 +181,15 @@ lift (SPL-9542), and of no other live cordon somebody else set.
 A placer on another box sees it through the hub: this box's `BOX-0` row
 carries it as `cordon=<box>:<until>`, and `do_spl_box_pick` there skips the
 box until that `until` is past (SPL-8136). The row is written by the 5 min
-box-stats cron and by every lane map run here, so the guard's new cordon, or
-its UNDO, can reach the other boxes up to about 5 minutes late. A cordon set
+box-stats cron and by every lane map run here. The guard also publishes it at
+once, through `spl_box_cordon_publish`, when it newly sets its cordon or lifts
+it (SPL-8684: on one box, 2026-12-30 and -31, the row followed a SHED after 24 s at
+the median and 248 s at most, n=22). A renewal is not published: the
+box-stats tick carries its new `until`, which stays ahead because
+`cordon_min` (10) is twice that tick. The publish is best effort, at most
+`CPU_GUARD_PUBLISH_MAX_S` (20) seconds, one line in the guard's log, and it
+never builds the spool binary; when it fails, that tick tells the others
+(`cpu-guard.tst.sh` case 17). A cordon set
 or lifted by hand (`do_spl_box_cordon` with `DRY_RUN=0`, for this box or
 another) writes the row at once and says so in one line, `published at
 <UTC>` or `NOT published now (<why>)` (SPL-8586: a placer on another box

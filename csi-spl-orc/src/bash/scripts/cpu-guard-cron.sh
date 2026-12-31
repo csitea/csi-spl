@@ -26,6 +26,9 @@
 #      by the band's chain below (SPL-8465). It removes the switch, lifts its
 #      own cordon (never one set by anyone else) and sends one note. While it
 #      counts the box stays shed and its cordon is renewed.
+#   5. a cordon it newly set or lifted (never a renewal, never one it kept) is
+#      told to the other boxes at once: ONE spl_box_cordon_publish of this
+#      box's BOX-0 row, one log line, best effort (SPL-8684, publish below).
 #
 # The band, first one set wins (the box id is spl_box_name):
 #   CPU_GUARD_HIGH_PCT         the env (a test, or a hand run)
@@ -48,6 +51,8 @@
 # CPU_GUARD_CORDON_DIR (<spool root>/dispatch/cordon); CPU_GUARD_ALERT_TO
 # (orchestrator); CPU_GUARD_ALERT_FROM (else SPOOL_AGENT_ID, else LEASE_ORCH);
 # CPU_GUARD_ALERT_SEND_BIN (spool-send.sh; "none" sends nothing);
+# CPU_GUARD_PUBLISH_BIN (a stub for the BOX-0 publish; "none" publishes nothing),
+# CPU_GUARD_PUBLISH_MAX_S (20: its time limit, s);
 # DRY_RUN (0 here: the cron is the guard; 1 says WOULD and changes nothing,
 # the sample included); CPU_GUARD_YQ_DIRS (the dirs yq is looked for in when
 # it is not on PATH, default /usr/local/bin /usr/bin /snap/bin
@@ -159,6 +164,30 @@ note() {
   else say "WARN the note failed to send via $send"; fi
 }
 
+# publish: this box's BOX-0 row now, through spl_box_cordon_publish, when
+# cordon_on or cordon_off changed the cordon (CHANGED=1). A child with a time
+# limit, so a slow hub or a missing file is one log line and never the tick's
+# end; its output goes to a file and the cron lock (fd 9) is closed in it, so
+# nothing it leaves behind holds this tick or skips the next. It takes the
+# spool binary that is there: no go build on a box over its band.
+# shellcheck disable=SC2016 # the child's own $
+PUBLISH='O="$(cd "$1" && pwd)" || exit 1
+  export PATH="$PATH:/usr/local/bin:/usr/bin:/bin" PROJ_PATH="$O" APP_PATH="${O%/*}" LANE_TIMEOUT="${LANE_TIMEOUT:-8}"
+  do_log() { printf "%s\n" "$*"; }
+  for f in "$O"/lib/bash/funcs/*.func.sh "$O"/src/bash/run/{spl-desk-up,spl-lane-map}.func.sh; do source "$f"; done
+  spl_host_spool() { SPL_SPOOL="$SPL_STATE_DIR/bin/spool"; [[ -x "$SPL_SPOOL" ]]; }
+  spl_box_cordon_publish'
+publish() {
+  local max="${CPU_GUARD_PUBLISH_MAX_S:-20}" o="$DIR/publish.out" l="" x rc=0
+  local -a cmd=(bash -c "$PUBLISH" _ "$HERE/../../..")
+  [ "$CHANGED" = 1 ] && [ "${CPU_GUARD_PUBLISH_BIN:-}" != none ] || return 0
+  [ -z "${CPU_GUARD_PUBLISH_BIN:-}" ] || cmd=(bash "$CPU_GUARD_PUBLISH_BIN")
+  SPOOL_ROOT="$SPOOL_ROOT" timeout -k 2 "$max" "${cmd[@]}" >"$o" 2>/dev/null </dev/null 9>&- || rc=$?
+  while IFS= read -r x; do l="$x"; done <"$o"
+  if [ "$rc" = 0 ]; then say "INFO ${l:-no BOX-0 publish: no fleet hub is set or read here}"
+  else say "WARN the cordon change was not published (rc $rc, limit $max s): the other boxes read it at the next box-stats tick"; fi
+}
+
 # cordon_on: the box's cordon file, by=cpu-guard, until now + C_MIN min;
 # a live cordon someone else set is left as it is, but for a spawn-wait one
 # (the placer lifts that, SPL-9542): the guard's replaces it. One past its until= (or
@@ -166,20 +195,22 @@ note() {
 # (spl_box_cordon_active), so it is replaced (SPL-8340: an expired one kept
 # the guard's own cordon off for good).
 cordon_on() {
-  local f="$CORDON_DIR/$BOX" l="" u
+  local f="$CORDON_DIR/$BOX" l="" u live=0
   [ -f "$f" ] && { IFS= read -r l <"$f" || true; }
+  u="${l#until=}"; u="${u%% *}"
+  [[ "$l" == until=* && "$u" =~ ^[0-9]{1,12}$ ]] && ((10#$u > EPOCHSECONDS)) && live=1
   case "$l" in
-    "" | *" by=cpu-guard "* | *" reason=spawn-wait") ;;
+    "" | *" reason=spawn-wait") live=0 ;;
+    *" by=cpu-guard "*) ;;
     *)
-      u="${l#until=}"; u="${u%% *}"
-      if [[ "$l" == until=* && "$u" =~ ^[0-9]{1,12}$ ]] && ((10#$u > EPOCHSECONDS)); then
+      if ((live)); then
         say "INFO $f is someone else's cordon: kept"; return 0
       fi
       say "INFO $f is someone else's cordon, expired or without until= ($l): replaced" ;;
   esac
   [ -d "$CORDON_DIR" ] || mkdir -p "$CORDON_DIR" || return 0
   printf 'until=%s at=%(%Y-%m-%dT%H:%M:%SZ)T by=cpu-guard min=%s\n' "$((EPOCHSECONDS + C_MIN * 60))" -1 "$C_MIN" >"$f.tmp" &&
-    mv -f "$f.tmp" "$f"
+    mv -f "$f.tmp" "$f" && { ((live)) || CHANGED=1; }  # live: its own, renewed
 }
 
 # cordon_off: lifts the cordon only when this guard set it.
@@ -187,7 +218,7 @@ cordon_off() {
   local f="$CORDON_DIR/$BOX" l=""
   [ -f "$f" ] || return 0
   IFS= read -r l <"$f" || true
-  case "$l" in *" by=cpu-guard "*) rm -f "$f" ;; *) say "INFO $f is someone else's cordon: kept" ;; esac
+  case "$l" in *" by=cpu-guard "*) rm -f "$f" && CHANGED=1 ;; *) say "INFO $f is someone else's cordon: kept" ;; esac
 }
 
 shed_on() {  # PCT HIGH
@@ -203,9 +234,11 @@ undo() {  # WHY
   if [ "$DRY" = 1 ]; then say "WOULD UNDO $1"; return 0; fi
   rm -f "$SHED" "$UNDER"; cordon_off
   say "UNDO $1"
+  publish
   note "cpu-guard UNDO on $BOX: $1; the shed crons run again, the guard's cordon is lifted"
 }
 
+CHANGED=0
 [ -d "$DIR" ] || mkdir -p "$DIR" || { say "FATAL cannot create $DIR"; exit 2; }
 BOX="$(box)"
 read -r _cpu u n s i w q sq st _rest <"${CPU_GUARD_STAT:-/proc/stat}" || { say "FATAL no cpu line in ${CPU_GUARD_STAT:-/proc/stat}"; exit 2; }
@@ -257,11 +290,13 @@ if ((pct > high)); then
   if ((shed)); then
     [ "$DRY" = 1 ] || cordon_on
     say "SHED $BOX us+sy ${pct}% > ${high}% ($src): still shed"
+    publish
     exit 0
   fi
   if [ "$DRY" = 1 ]; then say "WOULD SHED $BOX us+sy ${pct}% > ${high}% ($src): ${C_JOBS:-<no job>}"; exit 0; fi
   shed_on "$pct" "$high"; cordon_on
   say "SHED $BOX us+sy ${pct}% > ${high}% ($src): ${C_JOBS:-<no job>} skip until under ${low}%; cordoned"
+  publish
   note "cpu-guard SHED on $BOX: us+sy ${pct}% over its band high ${high}% ($src). Shed every-minute crons: ${C_JOBS:-none listed}; box cordoned. Undone below ${low}%."
   exit 0
 fi
@@ -272,9 +307,10 @@ if ((shed && pct < low)); then
   if ((n >= undo_after)); then undo "us+sy ${pct}% < ${low}% (high ${high}% - ${hyst}), $n ticks in a row"; exit 0; fi
   [ "$DRY" = 1 ] || { printf '%s\n' "$n" >"$UNDER"; cordon_on; }
   say "SHED $BOX us+sy ${pct}% under ${low}% $n/$undo_after: still shed"
+  publish
   exit 0
 fi
 under_reset
-((shed)) && { [ "$DRY" = 1 ] || cordon_on; say "SHED $BOX us+sy ${pct}% not under ${low}% yet: still shed"; exit 0; }
+((shed)) && { [ "$DRY" = 1 ] || cordon_on; say "SHED $BOX us+sy ${pct}% not under ${low}% yet: still shed"; publish; exit 0; }
 say "OK $BOX us+sy ${pct}% <= ${high}% ($src)"
 exit 0

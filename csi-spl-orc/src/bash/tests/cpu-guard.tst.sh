@@ -51,6 +51,11 @@
 #      all) > cnf hysteresis_pct / undo_after_samples > 10 / 3. A box with its
 #      own 5 / 2 at high 62 releases under 57 after 2 ticks; a box without
 #      keeps 52 after 3; a bad box.env gap exits 2
+#  17. SPL-8684: a cordon the guard newly set or lifted is published once, at
+#      once (a stub counts): the SHED and the UNDO, a spawn-wait or an expired
+#      one replaced; never a renewal, someone else's kept, a dry run. A publish
+#      that fails or hangs: exit 0, the cordon file is there. No stub: the real
+#      spl_box_cordon_publish, on cron's PATH, puts cordon= in the BOX-0 row
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -78,6 +83,8 @@ cat >"$T/send.sh" <<'EOF'
 printf '%s\n' "$*" >>"$SEND_LOG"
 EOF
 : >"$T/send.log"
+printf '#!/usr/bin/env bash\necho "$SPOOL_DESK_BOX" >>%q\necho told\n' "$T/pub.log" >"$T/pub.sh"; : >"$T/pub.log"
+pubs() { grep -cx "$1" "$T/pub.log"; }
 
 # tick NAME USER% SYS% [env...]: one guard tick of box NAME after a minute at
 # USER% user and SYS% system; the stat file only grows, as /proc/stat does
@@ -91,7 +98,7 @@ tick() {
   env SPOOL_ROOT="$T/spool-$b" CPU_GUARD_DIR="$T/g-$b" CPU_GUARD_STAT="$T/$b.stat" \
     CPU_GUARD_CNF_DIR="$cnf" CPU_GUARD_ENV=prd CPU_GUARD_CORDON_DIR="$T/cordon" \
     SPOOL_BOX_ENV="$T/$b.box.env" SPOOL_DESK_BOX="$b" CPU_GUARD_ALERT_SEND_BIN="$T/send.sh" \
-    CPU_GUARD_ALERT_FROM=c-999 SEND_LOG="$T/send.log" CPU_GUARD_MIN_GAP_S=0 "$@" bash "$G" 2>&1
+    CPU_GUARD_ALERT_FROM=c-999 SEND_LOG="$T/send.log" CPU_GUARD_MIN_GAP_S=0 CPU_GUARD_PUBLISH_BIN="$T/pub.sh" "$@" bash "$G" 2>&1
 }
 notes() { local n=0 l; while IFS= read -r l; do [[ "$l" == *"--task cpu-guard-$1 "* ]] && n=$((n + 1)); done <"$T/send.log"; echo "$n"; }
 
@@ -427,6 +434,37 @@ B=b16x; printf 'SPOOL_BOX_CPU_HIGH_PCT=62\nSPOOL_BOX_CPU_HYSTERESIS_PCT=x\n' >"$
 tick $B 10 10 >/dev/null; out="$(tick $B 60 10)"; rc=$?
 [[ $rc == 2 && "$out" == *"FATAL"*"hysteresis='x' (box.env)"* && ! -e "$T/g-$B/shed" ]] &&
   pass "16 a bad box.env gap is refused, exit 2" || fail "16 bad box.env gap (rc $rc): $out"
+
+# --- 17: the other boxes are told at once (SPL-8684) ---------------------------
+B=b17a; H=(CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=2)
+tick $B 10 10 "${H[@]}" >/dev/null; tick $B 80 15 "${H[@]}" DRY_RUN=1 >/dev/null; n0="$(pubs $B)"
+tick $B 80 15 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"; n1="$(pubs $B)"
+tick $B 80 15 "${H[@]}" >/dev/null; tick $B 50 25 "${H[@]}" >/dev/null; tick $B 10 10 "${H[@]}" >/dev/null; n2="$(pubs $B)"
+out="$(tick $B 10 10 "${H[@]}")"
+[[ "$n0 $n1 $n2 $(pubs $B)" == "0 1 1 2" && "$out" == *UNDO*"INFO told"* ]] &&
+  pass "17 published once by the SHED, once by the UNDO; not by a dry run nor by 4 renewals" || fail "17 counts $n0 $n1 $n2 $(pubs $B), want 0 1 1 2: $out"
+H=(CPU_GUARD_HIGH_PCT=80 CPU_GUARD_UNDO_AFTER=1)
+[[ "$(pubs boxb) $(pubs boxv) $(pubs boxw) $(pubs boxx)" == "0 0 1 2" ]] &&
+  pass "17 someone else's live cordon kept (6, 15): none; a spawn-wait or an expired one replaced: one" ||
+  fail "17 boxb/boxv/boxw/boxx: $(pubs boxb) $(pubs boxv) $(pubs boxw) $(pubs boxx), want 0 0 1 2"
+printf 'exit 1\n' >"$T/pubfail.sh"; printf 'sleep 60\n' >"$T/pubhang.sh"
+for k in fail hang; do
+  B=b17$k; tick $B 10 10 "${H[@]}" >/dev/null; t0=$EPOCHSECONDS
+  out="$(tick $B 80 15 "${H[@]}" CPU_GUARD_PUBLISH_BIN="$T/pub$k.sh" CPU_GUARD_PUBLISH_MAX_S=1)"; rc=$?
+  [[ $rc == 0 && -e "$T/cordon/$B" && "$(notes $B)" == 1 && "$(grep -c 'was not published' <<<"$out")" == 1 ]] && ((EPOCHSECONDS - t0 < 30)) &&
+    pass "17 a publish that ${k}s: exit 0, the cordon and the note are there, one WARN line" || fail "17 publish ${k}s (rc $rc): $out"
+done
+printf '#!/usr/bin/env bash\ncase " $* " in *" --agent "*) echo "$*" >>%q ;; esac\necho "{\\"fleet\\":\\"main\\",\\"lanes\\":[]}"\n' "$T/hub.log" >"$T/hub.sh"; chmod +x "$T/hub.sh"; : >"$T/hub.log"
+B=b17r; H+=(CPU_GUARD_PUBLISH_BIN= CPU_GUARD_CORDON_DIR="$T/spool-$B/dispatch/cordon" PATH=/usr/bin:/bin LANE_FLEET=main LANE_HUB_CMD="$T/hub.sh"
+  LANE_CI_CMD="echo 0" LANE_QUOTA_CMD=echo LANE_PANES_CMD="echo 0 c-999")
+tick $B 10 10 "${H[@]}" >/dev/null; out="$(tick $B 80 15 "${H[@]}")"; out2="$(tick $B 10 10 "${H[@]}")"
+mapfile -t L <"$T/hub.log"
+[[ ${#L[@]} == 2 && "${L[0]}" == *"--agent BOX-0 --box $B "*" cordon=$B:"* && "${L[1]}" != *cordon=* &&
+   "$out" == *"$B's BOX-0 row published at"* && "$out2" == *"published at"* ]] &&
+  pass "17 the real publish on cron's PATH: cordon= in the BOX-0 row at the SHED, gone at the UNDO" || fail "17 real publish: $out / $out2 / ${L[*]:-no put}"
+out="$(tick b17n 10 10 CPU_GUARD_HIGH_PCT=80; tick b17n 80 15 CPU_GUARD_HIGH_PCT=80 CPU_GUARD_PUBLISH_BIN= LANE_FLEET=)"; rc=$?
+[[ $rc == 0 && "$out" == *"no BOX-0 publish: no fleet hub"* && -e "$T/cordon/b17n" ]] &&
+  pass "17 no fleet: exit 0, the cordon is there" || fail "17 no fleet (rc $rc): $out"
 
 [[ $fails -eq 0 ]] && echo "PASS: all cpu-guard.tst.sh assertions" || echo "FAIL: $fails cpu-guard.tst.sh assertion(s)"
 exit $((fails > 0))

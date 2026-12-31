@@ -52,7 +52,7 @@ while (( $# )); do
   case "$1" in
     -o) out="$2"; shift 2;;
     -K) hdrfile="$2"; shift 2;;
-    --data) data="$2"; shift 2;;
+    --data-binary) data="$(cat)"; shift 2;;
     -X) method="$2"; shift 2;;
     -m|-w|-H) shift 2;;
     -sS) shift;;

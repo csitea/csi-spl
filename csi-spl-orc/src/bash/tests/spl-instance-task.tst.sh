@@ -39,7 +39,7 @@ echo "curl-argv $*" >>"$STUB_LOG"
 out="" m=GET data="" url=""
 while (( $# )); do
   case "$1" in
-    -o) out="$2"; shift ;; -X) m="$2"; shift ;; --data) data="$2"; shift ;;
+    -o) out="$2"; shift ;; -X) m="$2"; shift ;; --data-binary) data="$(cat)"; shift ;;
     -m|-w|-K|-H) shift ;; -*) ;; *) url="$1" ;;
   esac; shift
 done

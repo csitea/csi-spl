@@ -122,7 +122,7 @@ printf '#!/bin/sh\ncase "$*" in *print-identity-token*|*print-access-token*) ech
 # proof the figures did reach the hub), $STUB_BODY to curl's -o, $STUB_CODE out
 cat >"$T/fs/stub/curl" <<'EOF'
 #!/usr/bin/env bash
-out=""; while (($#)); do case "$1" in -o) out="$2"; shift ;; --data) printf '%s\n' "$2" >>"$HUB_LOG" ;; esac; shift; done
+out=""; while (($#)); do case "$1" in -o) out="$2"; shift ;; --data-binary) printf '%s\n' "$(cat)" >>"$HUB_LOG" ;; esac; shift; done
 printf '%s' "$STUB_BODY" >"$out"; printf '%s' "$STUB_CODE"
 EOF
 chmod +x "$T/fs/stub/gcloud" "$T/fs/stub/curl"

@@ -16,26 +16,34 @@ func TestClusterShareSeats(t *testing.T) {
 	ctx, now := context.Background(), gateNow
 	type uses = map[string]ClusterShareUse
 	pending := ClusterShareUse{PendingPct: 10} // 1.6 of the box's 16 cores
-	seat := func(st Store, ws, box string) error {
+	seat := func(_ *testing.T, st Store, ws, box string) error {
 		return st.SetRoster(ctx, ws, box, []string{"c-301"}, now)
 	}
 	for _, c := range []struct {
 		name          string
 		opFirst       bool // the operator seats the agent, not the workspace
-		change        func(st Store, ws, box string) error
+		change        func(t *testing.T, st Store, ws, box string) error
 		before, after func(op, ws string) uses
 	}{
 		{"an agent the operator and a workspace seat is the workspace's", true, seat,
 			func(op, _ string) uses { return uses{op: pending} },
 			func(_, ws string) uses { return uses{ws: pending} }},
 		{"a seat of a revoked pin is nobody's", false,
-			func(st Store, ws, box string) error {
+			func(_ *testing.T, st Store, ws, box string) error {
 				return st.RevokePin(ctx, ws, box, now.Add(time.Second), now)
 			},
 			func(_, ws string) uses { return uses{ws: pending} },
 			func(_, _ string) uses { return uses{} }},
+		{"a seat on another machine with a listed box's name is nobody's", false,
+			func(t *testing.T, st Store, ws, box string) error {
+				dedicate(t, st, ws, box)
+				_, _, err := st.(FleetDeskBoxes).PutFleetDeskBox(ctx, box, "HUM-1")
+				return err
+			},
+			func(_, ws string) uses { return uses{ws: pending} },
+			func(_, _ string) uses { return uses{} }},
 		{"a seat of an archived workspace is nobody's", false,
-			func(st Store, ws, _ string) error {
+			func(_ *testing.T, st Store, ws, _ string) error {
 				return st.(OperatorWorkspaces).SetWorkspaceState(ctx, ws, true, true, now)
 			},
 			func(_, ws string) uses { return uses{ws: pending} },
@@ -71,9 +79,9 @@ func TestClusterShareSeats(t *testing.T) {
 				if c.opFirst {
 					first = op
 				}
-				must(seat(st, first, box))
+				must(seat(t, st, first, box))
 				check("before", c.before(op, ws))
-				must(c.change(st, ws, box))
+				must(c.change(t, st, ws, box))
 				check("after", c.after(op, ws))
 			})
 		}

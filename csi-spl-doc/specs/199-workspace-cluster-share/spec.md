@@ -114,14 +114,14 @@ Code-audit notes of v0.2 that still hold:
 
 A box $b$ belongs to the **shared cluster pool** $\mathcal{P}$ at time $t$ if and only if ALL of the following hold:
 1. **Enrolled as shared/fleet**: $b$ is listed in `fleet_desk_boxes` (`rdb 0230`), OR holds a live (non-revoked) pin in the operator workspace whose `pins.box_mode` is `'fleet'`, `'shared'`, or `NULL` (`rdb 0170`/`0243`).
-2. **Not dedicated**: $b$ does **not** hold a live pin with `pins.box_mode = 'dedicated'` in any workspace (spec 108 / 181).
+2. **Not dedicated**: $b$ holds no live pin with `pins.box_mode = 'dedicated'` (spec 108 / 181) in the operator workspace and, when it is not listed in `fleet_desk_boxes`, none in any other workspace either. A box id is unique per workspace only, so a `'dedicated'` pin of another workspace under a listed box's id is another machine with the same name: it does not take the listed box out, and the seats of that pin count in no workspace.
 3. **Live hardware sample**: $b$ has reported a `box_stats` row within `sample_max_age_s` (default `900s`, matching `BOX_PICK_SINCE=15m` at `spl-box-pick.func.sh:105`).
 
 **How a box joins and leaves the pool**:
 - **Join**: An operator pins the new box in the operator workspace, registers it with `FLEET_DESK_CMD=add BOX_ID=<box> DRY_RUN=0 ./run -a do_spl_fleet_desk_box` (spec 158), and starts its `box-stats` cron (`do_post_box_stats`). On its first `box_stats_put`, the box's `cpus` and `mem_total_kb` enter $\mathcal{P}$'s denominator on the next tick — zero code or schedule edits.
 - **Leave / Drain / Offline**: Removing the box via `FLEET_DESK_CMD=remove`, revoking its operator pin, or stopping its `box-stats` ticks for `> sample_max_age_s` removes it from $\mathcal{P}$'s denominator automatically.
 - **Cordoned / Degraded boxes**: A box that is cordoned (`do_spl_box_cordon`) or degraded (`spl-box-health.func.sh`) still has live lanes and still reports stats; its lanes' CPU/RAM stays in their workspaces' numerators, while `do_spl_box_pick` withholds *new* placements from it. Its capacity stays in $\mathcal{P}$ until it leaves or goes silent past `sample_max_age_s` (a 5-min uplink blip never halves the cluster).
-- **Dedicated boxes (108 / 181)**: Excluded from **both** $\mathcal{P}$'s denominator and every workspace's numerator. A workspace with a private VM runs freely there regardless of its shared-cluster schedule.
+- **Dedicated boxes (108 / 181)**: Excluded from **both** $\mathcal{P}$'s denominator and every workspace's numerator. A workspace with a private VM runs freely there regardless of its shared-cluster schedule, also when the VM carries a listed box's name: `SetRoster` looks at the workspace's own pin first (§3.2).
 
 ### 2.2 Per-Workspace Min/Max Schedule
 

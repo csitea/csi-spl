@@ -60,14 +60,14 @@ func (s *Memory) sharePoolLocked(ctx context.Context, op string, since, now time
 	if err != nil {
 		return nil, err
 	}
-	in, dedicated := map[string]bool{}, map[string]bool{}
+	in, shared, dedicated := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, b := range listed {
-		in[b.BoxID] = true
+		in[b.BoxID], shared[b.BoxID] = true, true
 	}
 	for key, p := range s.pins {
 		if !p.revoked {
 			in[key[1]] = in[key[1]] || key[0] == op
-			dedicated[key[1]] = dedicated[key[1]] || p.mode == BoxModeDedicated
+			dedicated[key[1]] = dedicated[key[1]] || p.mode == BoxModeDedicated && (key[0] == op || !shared[key[1]])
 		}
 	}
 	stats, err := s.ListBoxStats(ctx, op, "", since)
@@ -85,7 +85,7 @@ func (s *Memory) shareSeatsLocked(op string, now time.Time) []shareLane {
 	var out []shareLane
 	for key, agents := range s.roster {
 		p, t := s.pins[key], s.tenants[key[0]]
-		if p == nil || p.revoked || !t.ArchivedAt.IsZero() || !boxLive(s.boxes[key], now) {
+		if p == nil || p.revoked || p.mode == BoxModeDedicated || !t.ArchivedAt.IsZero() || !boxLive(s.boxes[key], now) {
 			continue
 		}
 		for _, a := range agents {

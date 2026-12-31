@@ -7,11 +7,13 @@ import (
 )
 
 // Spec 199 2.1 (SPL-7152): a revoked pin neither shares a box nor takes it out
-// of the pool, and a sample ahead of now is not read. Each case has a base box
+// of the pool, a box the operator lists leaves it only by the operator's own
+// dedicated pin, and a sample ahead of now is not read. Each case has a base box
 // of 16 CPUs where the workspace uses 4 cores, so its CPU % tells how many
 // CPUs the pool has.
 func TestClusterSharePool(t *testing.T) {
 	const live, dedicated, revoked, revokedDedicated = "live", "dedicated", "revoked", "revoked dedicated"
+	const listed, listedDedicated = "listed", "listed dedicated" // the operator's pin, and the box in fleet_desk_boxes
 	type sample struct {
 		at   time.Duration // from now
 		cpus int
@@ -27,6 +29,8 @@ func TestClusterSharePool(t *testing.T) {
 		{"a live dedicated pin beside a revoked one takes it out", live, revokedDedicated, dedicated, fresh, 16},
 		{"a revoked operator pin leaves the box out", revoked, "", "", fresh, 16},
 		{"a live pin of another workspace does not bring it back", revoked, live, "", fresh, 16},
+		{"another workspace's machine with a listed box's name leaves the box in", listed, dedicated, "", fresh, 32},
+		{"the operator's own dedicated pin takes a listed box out", listedDedicated, "", "", fresh, 16},
 		{"only a sample ahead of now: out", live, "", "", []sample{{time.Microsecond, 16}}, 16},
 		{"the good sample before one ahead of now", live, "", "", []sample{{-time.Minute, 16}, {time.Microsecond, 48}}, 32},
 		{"a sample at now counts", live, "", "", []sample{{-time.Minute, 48}, {0, 16}}, 32},
@@ -49,7 +53,11 @@ func TestClusterSharePool(t *testing.T) {
 						return
 					}
 					must(st.PutPin(ctx, ws, box, pubkey(), false, now, now))
-					if kind == dedicated || kind == revokedDedicated {
+					if kind == listed || kind == listedDedicated {
+						_, _, err := st.(FleetDeskBoxes).PutFleetDeskBox(ctx, box, "HUM-1")
+						must(err)
+					}
+					if kind == dedicated || kind == revokedDedicated || kind == listedDedicated {
 						dedicate(t, st, ws, box)
 					}
 					if kind == revoked || kind == revokedDedicated {

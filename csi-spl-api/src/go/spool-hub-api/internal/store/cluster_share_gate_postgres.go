@@ -19,21 +19,24 @@ func (s *Postgres) hasClusterShare(ctx context.Context, q catalogQuerier) bool {
 
 const (
 	// sharePoolSQL is the pool of spec 199 2.1: $1 the operator workspace, $2
-	// to $3 the age a sample may have.
+	// to $3 the age a sample may have. A box id is a workspace's own, so another
+	// workspace's dedicated pin does not take out a box the operator lists.
 	sharePoolSQL = `SELECT DISTINCT ON (b.box) b.box, b.cpus, b.cpu_pct, b.load1, b.mem_total_kb, b.mem_avail_kb, b.swap_used_kb
 		FROM box_stats b WHERE b.tenant_id = $1 AND b.at BETWEEN $2 AND $3
 			AND (EXISTS (SELECT 1 FROM fleet_desk_boxes f WHERE f.box_id = b.box)
 				OR EXISTS (SELECT 1 FROM pins p WHERE p.tenant_id = $1 AND p.box_id = b.box AND p.revoked_at IS NULL))
-			AND NOT EXISTS (SELECT 1 FROM pins p WHERE p.box_id = b.box AND p.revoked_at IS NULL AND p.box_mode = 'dedicated')
+			AND NOT EXISTS (SELECT 1 FROM pins p WHERE p.box_id = b.box AND p.revoked_at IS NULL AND p.box_mode = 'dedicated'
+				AND (p.tenant_id = $1 OR NOT EXISTS (SELECT 1 FROM fleet_desk_boxes f WHERE f.box_id = b.box)))
 		ORDER BY b.box, b.at DESC, b.id DESC`
 	shareLanesSQL = `SELECT agent_box, agent_id, COALESCE(work_tenant, ''), scope, state, updated_at
 		FROM fleet_lanes WHERE tenant_id = $1 AND fleet = $2 AND state <> 'done'`
 	// shareSeatsSQL: the operator's own seat last, so an agent another
-	// workspace seats too is that workspace's.
+	// workspace seats too is that workspace's. A dedicated pin's seat is on
+	// another machine that carries the name (as in SeatsOfBox).
 	shareSeatsSQL = `SELECT r.box_id, r.agent_id, r.tenant_id, COALESCE(a.seated_at, 'epoch')
 		FROM roster r JOIN boxes b USING (tenant_id, box_id) JOIN pins p USING (tenant_id, box_id) JOIN tenants t USING (tenant_id)
 			LEFT JOIN agent_seats a USING (tenant_id, box_id, agent_id)
-		WHERE r.box_id = ANY($1) AND b.last_hello_at >= $2 AND p.revoked_at IS NULL AND t.archived_at IS NULL
+		WHERE r.box_id = ANY($1) AND b.last_hello_at >= $2 AND p.revoked_at IS NULL AND p.box_mode IS DISTINCT FROM 'dedicated' AND t.archived_at IS NULL
 		ORDER BY r.tenant_id = $3, r.tenant_id COLLATE "C"`
 	// shareEstimateSQL: $1 the pool, $2 and $3 shareEstimateParts, $4 the role
 	// seats. ANY(ARRAY[..]) and not =, so that only the index on (box, at)

@@ -19,6 +19,9 @@
 #      /home/* guess (a home under /mnt/data/home); an agent home this user
 #      cannot read FAILS loudly (exit != 0, 'unreadable', no upload), while a
 #      source that is really absent is skipped
+#   8. SPL-10306: a source is packed as whoever can read more of it; files
+#      left out as unreadable are named per source and over the limit end in a
+#      WARN and exit 4 after the upload, which the cron wrapper reports by a note
 #   5. the key scan: a planted archive (key material, or an excluded name)
 #      refuses the upload with exit 3, names the member, never prints the key;
 #      bytes after tar's end marker never make a good archive "unreadable"
@@ -230,6 +233,64 @@ bk7; rc=$?
 [[ $rc -eq 0 ]] && grep -q "INFO $M/agentx/.claude/projects is not on this box: skipped" "$T/out" && grep -q "packed $T/spool7 as" "$T/out" \
   && pass "7. CONTROL: a home that is really absent is skipped, the rest packs (exit 0)" || fail "7. absent: rc=$rc $(cat "$T/out")"
 rm -f "$T/stub/getent" "$T/stub/sudo"
+
+# 8 -------------------------------------------------------------------------
+# "otheru" owns the top folder of $O (stat stub) and can read 1 of its 5 files
+# (sudo stub: 4 of them are 000 while the command runs)
+O="$T/o8"; mkdir -p "$O"
+for i in 1 2 3 '4 a b' $'5\nx'; do echo "f$i" >"$O/f$i"; done
+printf '#!/bin/bash\n[[ "$1 $2 $3" == "-c %%U %s" ]] && { echo otheru; exit 0; }\nexec %s "$@"\n' "$O" "$(command -v stat)" >"$T/stub/stat"
+cat >"$T/stub/sudo" <<STUBEOF
+#!/bin/bash
+[ "\$1 \$2 \$3" = "-n -u otheru" ] || exit 1
+shift 3; chmod 000 "$O"/f[2-5]*; "\$@"; r=\$?; chmod 644 "$O"/f[2-5]*; exit \$r
+STUBEOF
+printf '#!/bin/sh\necho "nice $*" >>"$NICE_LOG"\nshift 2\nexec "$@"\n' >"$T/stub/nice"
+printf '#!/bin/sh\necho 10\n' >"$T/stub/nproc"
+chmod +x "$T/stub/"*
+bk8() { : >"$T/nice.log"; run_bk NICE_LOG="$T/nice.log" SPOOL_ROOT="$T/spool8" SPOOL_AGENT_USER=agentx "$@"; }
+n8() { zstd -dcq "$1" | tar -tif - | grep -c "${O#/}/f"; }
+bk8 BOX_STATE_SOURCES="$O" BOX_STATE_KEEP="$T/o8.tar.zst"; rc=$?
+[[ $rc -eq 0 && "$(n8 "$T/o8.tar.zst")" == 5 ]] && grep -q "packed $O as $(id -un) " "$T/out" && grep -q "^OK .* $O=0 (limit 3" "$T/out" \
+  && pass "8. the owner reads 1 of 5 files, this user all 5: all 5 are in the archive" || fail "8. reader: rc=$rc $(cat "$T/out")"
+grep -q '^nice -n 19 bash .*box-state-pack.sh tar' "$T/nice.log" && grep -q '^nice -n 19 zstd .*-T2 ' "$T/nice.log" \
+  && pass "8. ...the pack runs at nice 19, zstd on a quarter of the CPUs (10 -> 2)" || fail "8. nice: $(cat "$T/nice.log")"
+sed -i 's/chmod 000 .*f\[2-5\]\*; "/"/' "$T/stub/sudo"
+bk8 BOX_STATE_SOURCES="$O"; rc=$?
+[[ $rc -eq 0 ]] && grep -q "packed $O as otheru " "$T/out" && pass "8. CONTROL: both read the same: the owner, as before" || fail "8. equal: rc=$rc $(cat "$T/out")"
+printf '%s\n' "$pem_head" >"$O/f1"; bk8 BOX_STATE_SOURCES="$O" BOX_STATE_KEEP="$T/o8k.tar.zst"
+[[ "$(n8 "$T/o8k.tar.zst")" == 4 ]] && grep -q 'dropped: key=1$' "$T/out" && pass "8. a planted key is still left out" || fail "8. key: $(cat "$T/out")"
+rm -f "$T/stub/stat" "$T/stub/sudo"
+# two unreadable files (one with a newline in its name), a dangling link, and
+# the agent user's own 0600 file and 0700 folder in the spool root (find stub:
+# a 000 entry named agent* reads as agentx's)
+U="$T/spool8"; mkdir -p "$U/agentdir"; echo ok >"$U/ok"; ln -s /nonexistent "$U/dangling"
+for f in u1 $'u2\nx' agentfile; do echo x >"$U/$f"; chmod 000 "$U/$f"; done; chmod 000 "$U/agentdir"
+printf '#!/bin/bash\n%s "$@" | sed -zE "s,^f 0 [^ ]+ (.*/agent),f 600 agentx \\1,; s,^d 0 [^ ]+ (.*/agent),d 2700 agentx \\1,"\n' "$(command -v find)" >"$T/stub/find"; chmod +x "$T/stub/find"
+bk8 BOX_STATE_SOURCES="$S/spool $U" BOX_STATE_UNREADABLE_MAX=1 DRY_RUN=0; rc=$?
+[[ $rc -eq 4 ]] && grep -q '^curl .*ifGenerationMatch=0' "$T/calls.log" \
+  && grep -q "^WARN dev: box1 state -> gs://.* $S/spool=0 $U=2 (limit 1 in all); agent-only in the spool root, not in the copy: 2 " "$T/out" \
+  && pass "8. two unreadable files over the limit: uploaded, a WARN result per source, exit 4; the agent's own counted apart" || fail "8. over: rc=$rc $(cat "$T/out")"
+grep -q 'dropped: agent-only=2 link=1 unreadable=2$' "$T/out" && pass "8. ...a newline in a name is one drop, a dangling link is no unreadable file" || fail "8. drops: $(cat "$T/out")"
+bk8 BOX_STATE_SOURCES="$U" BOX_STATE_UNREADABLE_MAX=2; rc=$?
+[[ $rc -eq 0 ]] && grep -q "^OK dev DRY_RUN: .* $U=2 (limit 2" "$T/out" && pass "8. CONTROL: at the limit the run is OK, the number still named" || fail "8. at limit: rc=$rc $(cat "$T/out")"
+bk8 BOX_STATE_SOURCES="$U" BOX_STATE_UNREADABLE_MAX=2 SPOOL_ROOT="$T/elsewhere"; rc=$?
+[[ $rc -eq 4 ]] && grep -q " $U=4 (limit 2" "$T/out" && pass "8. CONTROL: outside the spool root the agent's files count as unreadable" || fail "8. elsewhere: rc=$rc $(cat "$T/out")"
+bk8 BOX_STATE_UNREADABLE_MAX=many; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'FATAL BOX_STATE_UNREADABLE_MAX' "$T/out" && pass "8. a limit that is no number is refused" || fail "8. limit: rc=$rc $(cat "$T/out")"
+chmod -R u+rwX "$U"; rm -f "$T/stub/find" "$T/stub/nice" "$T/stub/nproc"
+# the cron wrapper, copied beside a stub ./run that exits RUN_RC
+mkdir -p "$T/orc/src/bash/scripts" "$U/dispatch"; cp "$PROJ_ROOT/src/bash/scripts/box-state-backup-cron.sh" "$T/orc/src/bash/scripts/"
+echo LEASE_ORCH=c-001 >"$U/dispatch/lease.conf"
+printf '#!/bin/sh\nexit "$RUN_RC"\n' >"$T/orc/run"; printf '#!/bin/sh\necho "$*" >>"$NOTES"\nexit "${SEND_RC:-0}"\n' >"$T/orc/send"; chmod +x "$T/orc/run"
+cron8() { : >"$T/notes"; env NOTES="$T/notes" SPOOL_ROOT="$U" BOX_STATE_TOOLS=tar BOX_STATE_ALERT_SEND_BIN="$T/orc/send" "$@" bash "$T/orc/src/bash/scripts/box-state-backup-cron.sh" >"$T/out" 2>&1; }
+cron8 RUN_RC=4; rc=$?
+[[ $rc -eq 4 && "$(wc -l <"$T/notes")" == 1 ]] && grep -q -- '--from c-001 --to orchestrator .*rc=4: uploaded, but INCOMPLETE' "$T/notes" \
+  && pass "8. the cron wrapper sends the orchestrator one note on exit 4 and keeps the code" || fail "8. cron 4: rc=$rc $(cat "$T/notes" "$T/out")"
+cron8 RUN_RC=1 SEND_RC=1; rc=$?
+[[ $rc -eq 1 ]] && grep -q 'rc=1: FAILED' "$T/notes" && grep -q 'WARN the note .* was not sent' "$T/out" && pass "8. ...a note that cannot be sent is said in the log" || fail "8. cron 1: rc=$rc $(cat "$T/notes" "$T/out")"
+cron8 RUN_RC=0; rc=$?
+[[ $rc -eq 0 && ! -s "$T/notes" ]] && pass "8. CONTROL: a good night sends nothing" || fail "8. cron 0: rc=$rc $(cat "$T/notes")"
 
 echo "spl-box-state-backup: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

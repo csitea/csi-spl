@@ -20,7 +20,12 @@
 # @description material: the scan, not the pack's filter, is the verdict.
 # @description
 # @description Each source is read as its OWNER (sudo -n -u <owner> when that
-# @description is another user): the agent user's transcript dirs are 0700.
+# @description is another user): the agent user's transcript dirs are 0700; as
+# @description this user when it can read more of the source's files. The result
+# @description line names the unreadable files and folders per source; more than
+# @description BOX_STATE_UNREADABLE_MAX in all: a WARN result and exit 4, after
+# @description the upload. The agent user's own 0600 files and 0700 folders in
+# @description the spool root are counted apart (agent-only), never in that limit.
 # @description The object: <box>/<YYYY-MM-DD>/<box>-<YYYYMMDDTHHMMSSZ>.tar.zst.
 # @description The upload runs as the env's project SA impersonating the
 # @description write-only box writer SA (056: objectCreator only, no key).
@@ -36,6 +41,8 @@
 # @param   default the getent passwd homes of this user, the agent user and root
 # @param BOX_STATE_ALLOW_0600 (optional) - path globs of 0600 files that may go,
 # @param   default "*/.claude/projects/*" (the transcripts, key-filtered)
+# @param BOX_STATE_UNREADABLE_MAX (optional) - unreadable files and folders a
+# @param   good run may leave out, all sources together; default 3
 # @param BOX_STATE_KEEP (optional) - a path: keep the archive there (tests, drills)
 # @example ENV=prd ./run -a do_spl_box_state_backup
 # @example ENV=prd DRY_RUN=0 ./run -a do_spl_box_state_backup
@@ -47,7 +54,8 @@ do_spl_box_state_backup() {
   do_require_bin tar find || return 1
   spl_box_state_tools zstd || return 1
 
-  local box stamp day obj work arch size rc=0
+  local box stamp day obj work arch size left lvl=OK rc=0
+  [[ "${BOX_STATE_UNREADABLE_MAX:=3}" =~ ^(0|[1-9][0-9]{0,5})$ ]] || { do_log "FATAL BOX_STATE_UNREADABLE_MAX must be a number, got: '$BOX_STATE_UNREADABLE_MAX'"; return 1; }
   box="$(spl_box_state_box)" || return 1
   stamp="${BOX_STATE_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
   [[ "$stamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || { do_log "FATAL BOX_STATE_STAMP must be YYYYMMDDTHHMMSSZ, got: '$stamp'"; return 1; }
@@ -74,11 +82,12 @@ do_spl_box_state_backup() {
     return 3
   fi
   size="$(stat -c %s "$arch")"
+  left="$(spl_box_state_left "$work")" || lvl=WARN
   [[ -z "${BOX_STATE_KEEP:-}" ]] || install -m 600 "$arch" "$BOX_STATE_KEEP" || { rm -rf "$work"; return 1; }
 
   if (( dry )); then
-    do_log "OK $ENV DRY_RUN: $box state packed and scanned clean ($size bytes, $day); would upload gs://$bucket/$obj as $writer. DRY_RUN=0 uploads it."
-    rm -rf "$work"; return 0
+    do_log "$lvl $ENV DRY_RUN: $box state packed and scanned clean ($size bytes, $day); would upload gs://$bucket/$obj as $writer. DRY_RUN=0 uploads it. $left"
+    rm -rf "$work"; [[ $lvl == OK ]] || return 4; return 0
   fi
   do_require_bin gcloud curl jq python3 || { rm -rf "$work"; return 1; }
   do_gcp_pin_account "$SPL_CNF" || { rm -rf "$work"; return 1; }
@@ -86,7 +95,33 @@ do_spl_box_state_backup() {
   spl_box_state_put "$arch" "$bucket" "$obj" "$writer" "$size" "$work" || rc=$?
   rm -rf "$work"
   (( rc == 0 )) || return 1
-  do_log "OK $ENV: $box state -> gs://$bucket/$obj ($size bytes)"
+  do_log "$lvl $ENV: $box state -> gs://$bucket/$obj ($size bytes). $left"
+  [[ $lvl == OK ]] || return 4
+}
+
+# spl_box_state_left <work dir> -> what the pack left out for want of a right,
+# per source, from its left.tsv (<unreadable> <agent-only> <source>); rc 1 over
+# BOX_STATE_UNREADABLE_MAX
+spl_box_state_left() {
+  local un ag src sum=0 agent=0 out=""
+  [[ -f "$1/left.tsv" ]] || return 0
+  while IFS=$'\t' read -r un ag src; do
+    sum=$((sum + un)) agent=$((agent + ag)) out+=" $src=$un"
+  done <"$1/left.tsv"
+  printf 'unreadable, not in the copy:%s (limit %s in all)' "$out" "$BOX_STATE_UNREADABLE_MAX"
+  (( agent == 0 )) || printf '; agent-only in the spool root, not in the copy: %s (outside the limit)' "$agent"
+  (( sum <= BOX_STATE_UNREADABLE_MAX ))
+}
+
+# spl_box_state_as <user> <box-state-pack.sh args...> -> the pack script run as
+# that user (sudo -n when it is another one), at nice 19
+spl_box_state_as() {
+  local u="$1"; shift
+  local -a pre=()
+  [[ "$u" == "$(id -un)" ]] || pre=(sudo -n -u "$u")
+  "${pre[@]}" env BOX_STATE_HOMES="${BOX_STATE_HOMES:-}" BOX_STATE_ALLOW_0600="${BOX_STATE_ALLOW_0600:-*/.claude/projects/*}" \
+    BOX_STATE_AGENT="$(spl_box_state_agent)" BOX_STATE_SPOOL="$(readlink -f "${SPOOL_ROOT:-/var/spool-hub}")" \
+    nice -n 19 bash "$PROJ_PATH/src/bash/scripts/box-state-pack.sh" "$@"
 }
 
 # spl_box_state_put <file> <bucket> <object> <writer SA> <size> <work dir>
@@ -186,15 +221,22 @@ spl_box_state_hidden() {
   [[ "$p" != "$1" && ! ( -r "$p" && -x "$p" ) ]]
 }
 
-# spl_box_state_reader <dir> <hint user> -> the user to pack <dir> as, or 1
+# spl_box_state_reader <dir> <hint user> [<skip path>...] -> the user to pack
+# <dir> as: its owner, or this user when it can read more of the files; or 1
 # with a FATAL: a source no one we can be can read never packs as empty
 spl_box_state_reader() {
-  local src="$1" hint="$2" me owner
+  local src="$1" hint="$2" me owner mine theirs
+  shift 2
   me="$(id -un)"
   if [[ -d "$src" && -r "$src" && -x "$src" ]]; then
     owner="$(stat -c %U "$src")"
     [[ "$owner" == "$me" ]] && { printf '%s' "$me"; return 0; }
-    sudo -n -u "$owner" true 2>/dev/null && { printf '%s' "$owner"; return 0; }
+    if sudo -n -u "$owner" true 2>/dev/null; then
+      mine="$(spl_box_state_as "$me" count "$src" "$@" 2>/dev/null)"
+      theirs="$(spl_box_state_as "$owner" count "$src" "$@" 2>/dev/null)"
+      (( ${mine:-0} > ${theirs:-0} )) && owner="$me"
+      printf '%s' "$owner"; return 0
+    fi
     do_log "WARN $src belongs to $owner and sudo -n -u $owner is refused: packed as $me (its unreadable files are dropped)" >&2
     printf '%s' "$me"; return 0
   fi
@@ -212,9 +254,7 @@ spl_box_state_reader() {
 # source, each read as its owner; the DROP lines are counted, not printed
 # one by one (a name can say more than it should)
 spl_box_state_pack() {
-  local arch="$1" work="$2" pack src hint owner me i=0 n drops skip root rrc unreadable=0
-  pack="$PROJ_PATH/src/bash/scripts/box-state-pack.sh"
-  me="$(id -un)"
+  local arch="$1" work="$2" src hint owner i=0 n drops skip root rrc unreadable=0 cpus
   # the state root is proven here: a failed spl_box_state_sources in the
   # < <(...) below would only read as fewer sources
   if [[ -z "${BOX_STATE_SOURCES:-}" || -z "${BOX_STATE_SKIP+x}" ]]; then
@@ -225,17 +265,12 @@ spl_box_state_pack() {
   read -r -a skips <<<"$skip"
   : >"$work/all.tar"
   while IFS=$'\t' read -r src hint; do
-    owner="$(spl_box_state_reader "$src" "$hint")"; rrc=$?
+    owner="$(spl_box_state_reader "$src" "$hint" "${skips[@]}")"; rrc=$?
     if (( rrc == 1 )); then do_log "INFO $src is not on this box: skipped"; continue; fi
     if (( rrc )); then unreadable=$((unreadable + 1)); continue; fi
     i=$((i + 1))
-    if [[ "$owner" == "$me" ]]; then
-      bash "$pack" tar "$src" "${skips[@]}" >"$work/part$i.tar" 2>"$work/drop$i"
-    else
-      # shellcheck disable=SC2024 # the redirect is OURS on purpose: the owner reads, this user writes the part
-      sudo -n -u "$owner" env BOX_STATE_HOMES="${BOX_STATE_HOMES:-}" \
-        BOX_STATE_ALLOW_0600="${BOX_STATE_ALLOW_0600:-*/.claude/projects/*}" bash "$pack" tar "$src" "${skips[@]}" >"$work/part$i.tar" 2>"$work/drop$i"
-    fi
+    spl_box_state_as "$owner" tar "$src" "${skips[@]}" >"$work/part$i.tar" 2>"$work/drop$i"
+    awk -v s="$src" '/^DROP /{c[$NF]++} END{printf "%d\t%d\t%s\n", c["unreadable"], c["agent-only"], s}' "$work/drop$i" >>"$work/left.tsv"
     [[ -s "$work/part$i.tar" ]] || { do_log "INFO $src: nothing to pack"; continue; }
     if [[ -s "$work/all.tar" ]]; then
       tar -Af "$work/all.tar" "$work/part$i.tar" || { do_log "FATAL cannot append $src to the archive"; return 1; }
@@ -244,12 +279,13 @@ spl_box_state_pack() {
       mv -f "$work/part$i.tar" "$work/all.tar"
     fi
     n="$(tar -tf "$work/all.tar" 2>/dev/null | wc -l)"
-    drops="$(awk '{print $NF}' "$work/drop$i" | sort | uniq -c | awk '{printf "%s%s=%s", (NR>1?" ":""), $2, $1}')"
+    drops="$(awk '/^DROP /{print $NF}' "$work/drop$i" | sort | uniq -c | awk '{printf "%s%s=%s", (NR>1?" ":""), $2, $1}')"
     do_log "INFO packed $src as $owner (archive now $n entries)${drops:+; dropped: $drops}"
   done < <(spl_box_state_sources)
   (( unreadable == 0 )) || { do_log "FATAL $unreadable source(s) unreadable (above): nothing packed is uploaded"; return 1; }
   [[ -s "$work/all.tar" ]] || { do_log "FATAL nothing to pack: no source dir exists on this box"; return 1; }
-  zstd -q -T0 -10 -o "$arch" "$work/all.tar" || { do_log "FATAL zstd failed"; return 1; }
+  cpus="$(nproc 2>/dev/null)"; cpus=$(( ${cpus:-1} / 4 ))
+  nice -n 19 zstd -q "-T$(( cpus > 0 ? cpus : 1 ))" -10 -o "$arch" "$work/all.tar" || { do_log "FATAL zstd failed"; return 1; }
   rm -f "$work/all.tar"
 }
 

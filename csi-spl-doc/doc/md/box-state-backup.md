@@ -38,10 +38,10 @@ The following are **never** included in the backup:
   - The tenants store (`~/.spool-hub/tenants`)
   - NetVisor and bank credential files (matched by name)
 - **`0600` files under home dot-directories**: Unless explicitly allow-listed (e.g., `*/.claude/projects/*` for transcripts).
-- **Unreadable files**: Any file that the backup process cannot read.
+- **Unreadable files**: Each source is read as the owner of its top folder, or as the user who runs the job when that user can read more of its files. A file or folder that user cannot read stays out, and the result line names their number per source. Over `BOX_STATE_UNREADABLE_MAX` (default 3, all sources together) the copy is still uploaded, but the run ends with a `WARN` result and exit code 4.
+- **The agent user's own files in the spool root** (mode `0600`, and its `0700` folders): counted on their own as `agent-only`, outside that limit, until the owner decides whether they may leave the box.
 
 The backup is scanned for excluded paths and key material before upload. If any are found, the upload is **refused**.
-
 
 <a id="ws-doc-73c601fc-18df-46dd-98ef-ca764a1c3d81"></a>
 ## 3. Where and How Long
@@ -77,8 +77,9 @@ The backup is scanned for excluded paths and key material before upload. If any 
 - **Frequency**: Nightly (run by `box-state-backup-cron.sh`)
 - **Cron job**: Installed as `# csi-spl:box-cron:box-state-backup` in the box user's crontab
 - **Environment**: Defaults to `prd`; can be overridden with `BOX_STATE_ENV`
+- **Load**: Packing runs at `nice` 19 and the compression uses a quarter of the CPUs (at least 1)
+- **When it goes wrong**: The run logs to `box-state/backup.log`; any exit code but 0 also sends one spool note to the orchestrator
 - **Dry run**: Defaults to `DRY_RUN=1` (pack and scan only). Set `DRY_RUN=0` to upload.
-
 
 <a id="ws-doc-60642e9b-93dc-4d9d-afb5-a4dc8b163393"></a>
 ## 5. Restore a Lost Box

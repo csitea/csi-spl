@@ -18,7 +18,14 @@
 #                a PEM private key, a root_private_key / private_key_id value,
 #                a GitHub, Slack, Anthropic or Google API token. A word such
 #                as "private_key" in a transcript is not material.
-#       A file this user cannot read is a `DROP <path> unreadable`.
+#       A file or folder this user cannot read is a `DROP <path> unreadable`,
+#       or `agent-only` when it is the agent user's own 0600 file or 0700
+#       folder in the spool root (BOX_STATE_AGENT, BOX_STATE_SPOOL: whether
+#       those may leave the box is the owner's to decide). A link whose target
+#       cannot be read is `link`; a file gone since the listing is no drop.
+#       <path> is shell-quoted: one line per file, whatever its name.
+#   box-state-pack.sh count <src dir> [<skip path>...]
+#       the number of files the path rules keep AND this user can read
 #   box-state-pack.sh scan <archive.tar.zst>
 #       exit 0: no member name is excluded and no member holds key material;
 #       exit 3: `HIT <member> name|cred|0600|key` per offending member (the member's
@@ -66,24 +73,34 @@ secret_0600() {
   return 1
 }
 
-usage() { echo "usage: box-state-pack.sh tar <src dir> [<skip path>...] | scan <archive.tar.zst> | key-re" >&2; exit 2; }
+usage() { echo "usage: box-state-pack.sh tar <src dir> [<skip path>...] | count <src dir> [<skip path>...] | scan <archive.tar.zst> | key-re" >&2; exit 2; }
+
+# drop <path> <reason> -> the DROP line on stderr
+drop() { printf 'DROP %q %s\n' "$1" "$2" >&2; }
 
 # pack_list <src> <skip...> -> NUL-separated readable files, path-filtered; DROP lines on stderr
 pack_list() {
-  local src="$1" f rel s
+  local src="$1" f rel s y m u
   shift
   local -a skips=("$@")
   while IFS= read -r -d '' f; do
+    y="${f%% *}" f="${f#* }"; m="${f%% *}" f="${f#* }"; u="${f%% *}" f="${f#* }"
     rel="${f#/}"
     for s in "${skips[@]}"; do
       [[ -n "$s" && ( "$f" == "$s" || "$f" == "$s"/* ) ]] && continue 2
     done
-    if [[ "$rel" =~ $BOX_STATE_NAME_RE ]]; then echo "DROP $f path" >&2; continue; fi
-    if [[ "${rel,,}" =~ $BOX_STATE_CRED_RE ]]; then echo "DROP $f cred" >&2; continue; fi
-    if [[ ! -L "$f" ]] && secret_0600 "$f" "$(stat -c %a "$f")"; then echo "DROP $f 0600" >&2; continue; fi
-    [[ -r "$f" ]] || { echo "DROP $f unreadable" >&2; continue; }
+    if [[ "$rel" =~ $BOX_STATE_NAME_RE ]]; then drop "$f" path; continue; fi
+    if [[ "${rel,,}" =~ $BOX_STATE_CRED_RE ]]; then drop "$f" cred; continue; fi
+    if [[ "$y" == f ]] && secret_0600 "$f" "$m"; then drop "$f" 0600; continue; fi
+    if [[ "$y" == d || ! -r "$f" ]]; then
+      if [[ "$y" == l ]]; then drop "$f" link
+      elif [[ ! -e "$f" ]]; then :
+      elif [[ -n "${BOX_STATE_SPOOL:-}" && "$f" == "$BOX_STATE_SPOOL"/* && "$u" == "${BOX_STATE_AGENT:-}" && "$y${m: -3}" =~ ^(f600|d700)$ ]]; then drop "$f" agent-only
+      else drop "$f" unreadable; fi
+      continue
+    fi
     printf '%s\0' "$f"
-  done < <(find "$src" \( -type f -o -type l \) -print0 2>/dev/null)
+  done < <(find "$src" \( -type f -o -type l -o -type d ! \( -readable -executable \) \) -printf '%y %m %u %p\0' 2>/dev/null)
 }
 
 # key_filter -> stdin NUL list minus the files holding key material; DROP lines on stderr
@@ -95,7 +112,7 @@ key_filter() {
     xargs -0 -r grep -lZaE -e "$BOX_STATE_KEY_RE" -- <"$all" >"$hits" 2>/dev/null
   fi
   if [[ -s "$hits" ]]; then
-    while IFS= read -r -d '' f; do echo "DROP $f key" >&2; done <"$hits"
+    while IFS= read -r -d '' f; do drop "$f" key; done <"$hits"
     # keep the NUL list order, minus the hits
     python3 -c 'import sys
 a=open(sys.argv[1],"rb").read().split(b"\0"); h=set(open(sys.argv[2],"rb").read().split(b"\0"))
@@ -111,6 +128,11 @@ case "${1:-}" in
     [[ $# -ge 2 && -d "$2" ]] || usage
     src="$(cd "$2" && pwd -P)"; shift 2
     pack_list "$src" "$@" | key_filter | tar -cf - --null --no-recursion --ignore-failed-read -T - 2>/dev/null
+    ;;
+  count)
+    [[ $# -ge 2 && -d "$2" ]] || usage
+    src="$(cd "$2" && pwd -P)"; shift 2
+    pack_list "$src" "$@" 2>/dev/null | tr -cd '\0' | wc -c
     ;;
   scan)
     [[ $# -eq 2 && -f "$2" ]] || usage

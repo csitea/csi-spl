@@ -229,6 +229,21 @@ spl_spawn_q_box_pin_ok() {  # ID
   return 1
 }
 
+# SPL-10169 (spec 157 4.25): a brief with a "Box-only: <box>" line is queued
+# only with a slug hand-pinned to that box, the one thing the placer reads the
+# box from. One FATAL line says how to fix it; nothing is written before it.
+spl_spawn_q_box_only_ok() {  # ID PLACEMENT
+  # shellcheck disable=SC2034 # read or set by spl_spawn_place_pin_r, kept off the caller
+  local REPLY PIN_SLUG PIN_KNOWN only fix SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" SPAWN_PLACE_ONLY_BOX=""
+  spl_spawn_place_box_only_r "${2#*:}"; only="$REPLY"
+  spl_spawn_place_pin_r "${2#*:}"
+  [[ -n "$only" && "$only" != "$REPLY" ]] || return 0
+  if [[ "$only" == *[\ ?]* ]]; then fix='keep one line "Box-only: <box>" with one box id'
+  else fix="queue it as SPAWN_PLACE=${2%%:*}:hand-$only-$PIN_SLUG, or correct the line"; fi
+  do_log "FATAL ask ${1:0:8} not queued: its brief says \"Box-only: $only\", but SPAWN_PLACE=$2 pins ${REPLY:-none}: $fix (SPL-10169)" >&2
+  return 1
+}
+
 # SPL-8307: SPAWN_TAKEOVER_OF=<ID>[@<box>] records which lane a takeover
 # lane takes over, as a `Takeover-Of:` line of its brief (the brief is the one
 # record that travels with the lane, to lifetime/brief.md on any box). The
@@ -455,6 +470,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     local unpin; unpin="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_pin_unknown "$place")" &&
       { do_log "FATAL SPAWN_PLACE=$place refused: its hand pin $unpin (SPL-7944)" >&2; return 1; }
     local brief; brief="$(SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" spl_spawn_place_brief "${place#*:}")"
+    spl_spawn_q_box_only_ok "$id" "$place" || return 1  # SPL-10169
     [[ -z "$brief" ]] || LI_REFUSED="ask not queued" li_brief_epic_spec "$brief" >/dev/null || return 1
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_header "$brief" || return 1  # spec 193 O3
     [[ -z "$brief" ]] || spl_spawn_q_enqueue_review_line "$place" "$brief" || return 1  # SPL-8443

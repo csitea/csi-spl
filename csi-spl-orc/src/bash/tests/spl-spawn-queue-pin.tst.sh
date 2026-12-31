@@ -12,6 +12,10 @@
 #          (RED on origin/master fa841e1e1e: SPAWN_BOX was never read, each
 #          queued OK); CONTROLS: SPAWN_BOX equal to the dashed pin and
 #          SPAWN_BOX=local on this box's pin queue; unset is case P4.
+#          SPL-10169 (spec 157 4.25): a brief with "Box-only: <box>" is refused
+#          at enqueue without the hand pin to that box, and with it starts no
+#          launch in a whole tick while that box has no BOX line (both RED on
+#          origin/master 5f75277999); its BOX line back, it starts there once.
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -381,6 +385,27 @@ for c in "lab-deb-box|claude:hand-lab-deb-box-qto-gap" "local|claude:hand-box-de
     fail "SPL-9234 match $want $place: rc=$rc $out | $(hubrow "$Q")"
   HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$Q" --by c-001@box-desk --reason "placed: c-499@box-desk" >/dev/null 2>&1
 done
+
+# SPL-10169: a brief that names its only box
+BO=f1f1f1f1-0000-4000-8000-000000010169
+put "$BO" c-002@box-desk dispatch-10169 "SPAWN REQUEST for one box only"
+bonly() { printf 'brief text\n%s\n%s\n' "$1" "$ES" >"$T/briefs/bo.md"; out="$(on pc do_spl_spawn_enqueue ASK_ID="$BO" SPAWN_CLASS=bug SPAWN_PLACE="$2" 2>&1)"; rc=$?; }  # LINES PLACEMENT
+for c in "Box-only: sat|claude:bo|pins none: queue it as SPAWN_PLACE=claude:hand-sat-bo" "Box-only: sat|claude:hand-box-b-bo|pins box-b: queue it as SPAWN_PLACE=claude:hand-sat-bo" \
+         $'Box-only: sat\nBox-only: box-b|claude:hand-sat-bo|pins sat: keep one line'; do
+  IFS='|' read -r -d '' line place why <<<"$c"; why="${why%$'\n'}"
+  bonly "$line" "$place"
+  [[ $rc != 0 && "$(jq -r .state <<<"$(hubrow "$BO")")" == open && "$(grep -c FATAL <<<"$out")" == 1 ]] && grep -qF "$why" <<<"$out" &&
+    pass "SPL-10169: '${line//$'\n'/ + }' with $place is refused at enqueue ($why)" || fail "SPL-10169 refusal '$line' $place: rc=$rc $out"
+done
+bonly "Box-only: Sat (the key is there)" claude:hand-sat-bo
+[[ $rc == 0 && "$(jq -r .state <<<"$(hubrow "$BO")")" == queued ]] && pass "SPL-10169: CONTROL with its own pin it is queued, capitals or not" || fail "SPL-10169 match: rc=$rc $out"
+rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
+out="$(on pc do_spl_spawn_place "PICK_BOXES=BOX box-b  load5 1.0  cpus 16  6%  under  band 50..85 (box)" 2>&1)"
+[[ "$(jq -r .state <<<"$(hubrow "$BO")")" == queued && ! -s "$T/launch.log" ]] && grep -q "pinned to sat: no reply from sat" <<<"$out" &&
+  pass "SPL-10169: sat has no BOX line: a whole tick starts no launch, the row waits" || fail "SPL-10169 dark: $out | $(cat "$T/launch.log")"
+out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-509 2>&1; on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" 2>&1)"
+[[ "$(jq -r .reason <<<"$(hubrow "$BO")")" == placed:\ c-509@* && "$(cat "$T/launch.log")" == *"bo SPAWN_BOX=sat" && "$(wc -l <"$T/launch.log")" == 1 ]] &&
+  pass "SPL-10169: sat is back: the row starts there once" || fail "SPL-10169 back: $out | $(cat "$T/launch.log")"
 
 # 12b. SPL-4009: a row pinned to a full box blocks nothing -----------------------
 # The head pinned to sat past its overflow mark leaves this tick's line: the

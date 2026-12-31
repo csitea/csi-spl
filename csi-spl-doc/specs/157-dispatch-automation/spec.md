@@ -1283,6 +1283,19 @@ Measured 2026-12-27T11:30Z to 12-29T04:19Z (n = 363 picks, tree `690ad394c3`): o
 - **Not covered**: a row pinned to a box, and a home placer, which judges its rows as pinned to its own box: neither chooses between boxes.
 - **Test**: `spl-box-pick-gate-line.tst.sh`.
 
+### 4.25 A queue row that names its only box is never moved to another one (SPL-10169)
+
+HUM-10, 2026-12-30 (msg `9995129b`): work that may run on one box only waits when that box is offline and is not transferred. The brief says it with one line, `Box-only: <box>`, for any kind of row.
+
+- **The line**: at the start of a line, one full box id (`hand-<box>-` uses the same), capitals or not; text after a space is a note. Two lines that name different boxes, or a line with no box id, match no box.
+- **At the enqueue** (`spl_spawn_q_box_only_ok`): the slug must be hand-pinned to that box, else one FATAL line with the slug to use, and nothing is queued. A brief that is not on the enqueuing box is not checked there.
+- **In the placer**: it starts there or waits. No fall-over of a review seat (`spl_spawn_place_pin_stays`), no standing review seat, and a vendor that is out changes the vendor, never the box. While the box has no BOX line in the box pick, also when the pick gave no answer, nothing is launched (`spl_spawn_place_box_only_why`), at the pin hold and again at the last look. The WAIT line is `pinned to <box>: no reply from <box>: ...`. A box that is cordoned, DEGRADED or full holds the row as any pinned one. A line changed after the enqueue so that it names another box holds the row too, until line and slug agree.
+- **A priority 1 row of this kind on a box that is off holds no lower row**: that WAIT line is of the silent box class, which `spl_spawn_q_p1_stuck` reads as "cannot start", from the tick after the first hold on.
+- **`Box: <box> ONLY` is unchanged**: it stops the fall-over, but it is accepted without a pin, and a row pinned to a box with no BOX line is still tried there. Hundreds of briefs carry it, so it did not get the stricter rule.
+- **Not covered**: a lane started by hand with `spawn-window.sh`, which reads only `Box: <box> ONLY`. A brief may carry both lines.
+- **Not built yet, SPL-10170**: when such a row waits because its box is off, one message in the row's discussion that tags HUM-10, sent from the box that holds the dispatch lease, with a marker per row and outage; the row runs once when the box is back.
+- **Tests**: `spl-spawn-queue-pin.tst.sh` (the enqueue, a whole tick), `spl-spawn-place-pin-p1.tst.sh` case 11.
+
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence
 
 To prevent automation overreach and protect operational safety, the operational boundaries between scripts and models are strictly partitioned:

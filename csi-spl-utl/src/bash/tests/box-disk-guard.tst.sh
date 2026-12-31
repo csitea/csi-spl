@@ -11,7 +11,9 @@
 #      byte for byte the orc installer's prefix (SPL-2672), DESK_CRON_TRUNK honoured;
 #      the SPL-2053 box-disk-sweep line reads "installed" as is, its unlocked
 #      disk-headroom line "differs";
-#      remove restores the crontab byte for byte; through the ./run harness.
+#      remove restores the crontab byte for byte; through the ./run harness;
+#      the disk-growth line names its zone: run as cron runs it, on a box in
+#      three zones, it starts the job once a day, in the UTC hour 03 (SPL-8009).
 #   2. inventory: a dir row gives size, file count and oldest date; a glob row
 #      with no match is "absent"; no file name ever reaches the table;
 #      DRY_RUN=1 writes no record, DISK_INV_GROWTH=1 one line per row, once
@@ -64,8 +66,29 @@ out="$(inst DRY_RUN=0)"; rc=$?
 [ "$rc" = 0 ] && for t in disk-headroom box-disk-sweep disk-growth; do [ "$(grep -c " # csi-spl:$t\$" "$CT")" = 1 ] || rc=9; done
 [ "$rc" = 0 ] && cmp -s <(head -n 3 "$CT") "$T/crontab.orig" && [ -d "$T/var/box-disk-sweep" ] \
   && pass "1. DRY_RUN=0 adds ONE line per tag, every other line kept (the -other tag too)" || fail "1. install (rc $rc): $out / $(cat "$CT")"
-grep -q "^23 3 \* \* \* cd $T/src-desk-cron/csi-spl-utl && DRY_RUN=0 ./run -a do_box_disk_inventory >> $T/var/box-disk-sweep/growth.cron.out 2>&1 # csi-spl:disk-growth\$" "$CT" \
-  && pass "1. the growth line calls the csi-spl-utl action daily, never a raw script" || fail "1. growth line: $(cat "$CT")"
+gl="$(grep ' # csi-spl:disk-growth$' "$CT")"
+[ "$gl" = "23 * * * * [ \"\$(TZ=UTC date +\\%H)\" = 03 ] && cd $T/src-desk-cron/csi-spl-utl && DRY_RUN=0 ./run -a do_box_disk_inventory >> $T/var/box-disk-sweep/growth.cron.out 2>&1 # csi-spl:disk-growth" ] \
+  && pass "1. the growth line names its zone (UTC) and calls the csi-spl-utl action, never a raw script" || fail "1. growth line: $gl"
+# the line as cron runs it: minute and hour matched on the box's wall clock, \%
+# read as %, /bin/sh; every minute of 2026-10-25 UTC (the EU clocks go back)
+mkdir -p "$T/clock"
+printf '#!/bin/sh\nexec %s -d "@$FAKE_NOW" "$@"\n' "$(command -v date)" >"$T/clock/date"
+printf '#!/bin/sh\necho "$FAKE_NOW" >>"$GROWTH_RAN"\n' >"$T/src-desk-cron/csi-spl-utl/run"
+chmod +x "$T/clock/date"
+gmin="$(cut -d' ' -f1 <<<"$gl")"; ghour="$(cut -d' ' -f2 <<<"$gl")"
+gcmd="$(cut -d' ' -f6- <<<"$gl")"; gcmd="${gcmd//\\%/%}"
+day0="$(date -u -d '2026-10-25 00:00' +%s)"
+for z in Europe/Helsinki America/New_York Asia/Kolkata; do
+  ranf="$T/growth.ran.${z//\//-}"
+  for ((m = 0; m < 1440; m++)); do
+    now=$((day0 + m * 60)); TZ="$z" printf -v hm '%(%-H %-M)T' "$now"
+    [ "${hm#* }" = "$gmin" ] || continue
+    [ "$ghour" = '*' ] || [ "${hm% *}" = "$ghour" ] || continue
+    env TZ="$z" PATH="$T/clock:$PATH" FAKE_NOW="$now" GROWTH_RAN="$ranf" /bin/sh -c "$gcmd"
+  done
+  ran="$(while read -r e; do date -u -d "@$e" +%H; done 2>/dev/null <"$ranf" | paste -sd' ')"
+  [ "$ran" = 03 ] && pass "1. box zone $z: the growth job starts once a day, in the UTC hour 03" || fail "1. box zone $z: growth ran in the UTC hours '$ran', want 03"
+done
 cp "$CT" "$T/crontab.once"; inst DRY_RUN=0 >/dev/null
 cmp -s "$CT" "$T/crontab.once" && pass "1. a second install changes no byte" || fail "1. reinstall: $(cat "$CT")"
 out="$(inst DISK_GUARD_CHECK=true)"; rc=$?

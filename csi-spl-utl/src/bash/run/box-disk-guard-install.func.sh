@@ -14,7 +14,11 @@
 # @description   box-disk-sweep - csi-spl-orc box-disk-sweep.sh every 15 min
 # @description                    (11-59/15), gated and locked (SPL-2053)
 # @description   disk-growth    - this module's do_box_disk_inventory once a day
-# @description                    (03:23), appending the growth record
+# @description                    in the UTC hour 03, whatever the box's zone:
+# @description                    cron has no zone of its own, so the line ticks
+# @description                    hourly and starts the job only when
+# @description                    `TZ=UTC date` reads 03 (spec 207 rule 5,
+# @description                    SPL-8009); it appends the growth record
 # @description The box-disk-sweep line is byte for byte the one SPL-2053
 # @description hand-installed; the SPL-2053 disk-headroom line (no lock) reads
 # @description "differs" until an install replaces it.
@@ -60,7 +64,7 @@ disk_guard_lines() {
   printf '%s\n' \
     "7-59/15 * * * * $(spl_desk_cron_update_pre "$desk" "$trunk")DRY_RUN=0 $(spl_cron_no_stack_pre "$desk/$app-orc" "$var/disk-headroom/cron.lock")$desk/$app-orc/src/bash/scripts/check-disk-headroom.sh >> $var/disk-headroom/cron.out 2>&1 # $app:disk-headroom" \
     "11-59/15 * * * * DRY_RUN=0 ${jm}BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=$var/box-disk-sweep/box-disk-sweep.lock bash $src/$app-orc/src/bash/scripts/box-disk-sweep.sh >> $var/box-disk-sweep/box-disk-sweep.log 2>&1 # $app:box-disk-sweep" \
-    "23 3 * * * cd $desk/$app-utl && DRY_RUN=0 ./run -a do_box_disk_inventory >> $var/box-disk-sweep/growth.cron.out 2>&1 # $app:disk-growth"
+    "23 * * * * [ \"\$(TZ=UTC date +\\%H)\" = 03 ] && cd $desk/$app-utl && DRY_RUN=0 ./run -a do_box_disk_inventory >> $var/box-disk-sweep/growth.cron.out 2>&1 # $app:disk-growth"
 }
 
 # disk_guard_compare <crontab> - prints installed / missing / differs per line;

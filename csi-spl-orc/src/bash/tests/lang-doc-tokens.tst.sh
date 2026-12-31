@@ -7,7 +7,8 @@
 #      what markdown-it draws with the options of md() of the web app. In each
 #      case the texts joined give the input back byte for byte.
 #   2. TIME: 480,000 characters per hostile text, one per rule of the reader,
-#      each in at most MAX_CPU_S seconds of CPU.
+#      each in at most MAX_CPU_S seconds of CPU (the old code: 14 to 20 s for
+#      the backtick runs; here most take under 1 s, none over 3).
 # LANG_DOC_TOKENS_PY=<file> reads the table through another reader with the same
 # doc_tokens: the red control.
 #------------------------------------------------------------------------------
@@ -24,6 +25,12 @@ spec = importlib.util.spec_from_file_location("reader", sys.argv[1])
 reader = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reader)
 MAX_CPU_S = 10  # for each text by itself
+
+
+def link(text, target=None):
+    return ("link", text, text if target is None else target)
+
+
 def code(text):
     return ("code", text, "")
 
@@ -32,22 +39,47 @@ def hold(text, kind="placeholder"):
     return (kind, text, "")
 
 
+REFS = "\n\n[a]: /u1\n[b]: /u2"
+DEFS = [link("[a]: /u1", "/u1"), link("[b]: /u2", "/u2")]
 # (name, text, its tokens but the prose)
 CASES = [
     ("= a placeholder", "GET {doc} now", [hold("{doc}")]),
-    ("a fence with a fence indented in it", "```\na\n    ```\nrm one\n```\nz `b`", [code("```\na\n    ```\nrm one\n```")]),
-    ("= a fence closed at 3 spaces", "```\na\n   ```\nrm `b`", [code("```\na\n   ```")]),
-    ("a fence with CRLF", "```\r\nrm a\r\n```\r\nT `b`\r\n", [code("```\r\nrm a\r\n```")]),
-    ("a fence with a blank line in a list", "- a\n\n  ```\n  b\n\n  c\n  ```\n  `d`", [code("```\n  b\n\n  c\n  ```")]),
-    ("= a fence the list ends", "- ```\n  b\n\nc `d`", [code("```\n  b\n")]),
-    ("a fence in a quote", "> ```\n> b\n> ```\n> `d`", [code("```\n> b\n> ```")]),
+    ("a reference", "[guide][a] x" + REFS, [link("][a]", "/u1"), *DEFS]),
+    ("= the other one", "[guide][b] x" + REFS, [link("][b]", "/u2"), *DEFS]),
+    ("a reference by its label", "[A] [b][] x" + REFS, [link("[A]", "/u1"), link("[b][]", "/u2"), *DEFS]),
+    ("= a reference to nothing", "[guide][c] [c] x" + REFS, DEFS),
+    ("a definition over two lines, in a quote", "> [a]:\n> /u1", [link("[a]:\n> /u1", "/u1")]),
+    ("a target with two levels", "[a](x_(b(c))/d) c", [link("](x_(b(c))/d)", "x_(b(c))/d")]),
+    ("a target with a pair in a pair", "[a](u(b(c))d) x", [link("](u(b(c))d)", "u(b(c))d")]),
+    ("= a target left open", "[a](x_(b(c)/d c", []),
+    ("a fence with a fence indented in it", "```\na\n    ```\nrm one\n```\nz `b`", [code("```\na\n    ```\nrm one\n```"), code("`b`")]),
+    ("= a fence closed at 3 spaces", "```\na\n   ```\nrm `b`", [code("```\na\n   ```"), code("`b`")]),
+    ("a code span behind an escaped tick", "\\`a `b` x", [code("`b`")]),
+    ("= a code span over it", "`\\` `b` x", [code("`\\`"), code("`b`")]),
+    ("a fence with CRLF", "```\r\nrm a\r\n```\r\nT `b`\r\n", [code("```\r\nrm a\r\n```"), code("`b`")]),
+    ("a tick per list item", "- a ` b\n- c ` d", []),
+    ("= a span in one item", "- a ` b\n  c ` d", [code("` b\n  c `")]),
+    ("a fence with a blank line in a list", "- a\n\n  ```\n  b\n\n  c\n  ```\n  `d`", [code("```\n  b\n\n  c\n  ```"), code("`d`")]),
+    ("= a fence the list ends", "- ```\n  b\n\nc `d`", [code("```\n  b\n"), code("`d`")]),
+    ("a fence in a quote", "> ```\n> b\n> ```\n> `d`", [code("```\n> b\n> ```"), code("`d`")]),
+    ("a target between spaces", "[a]( u1 ) c", [link("]( u1 )", "u1")]),
+    ("a title is prose", '[a](u1 "ti") c', [link("](u1", "u1")]),
+    ("html <code> and <pre>: not covered, prose", "<code>rm a</code> <pre>rm b</pre>", []),
+    ("= an escaped one", "\\[x]: /u", []),
     ("an unclosed fence", "a\n\n```\nb\n\n`c`", [code("```\nb\n\n`c`")]),
-    ("a fence with a longer one in it", "~~~\na\n~~~~ b\nc\n~~~~~\n`d`", [code("~~~\na\n~~~~ b\nc\n~~~~~")]),
+    ("a fence with a longer one in it", "~~~\na\n~~~~ b\nc\n~~~~~\n`d`", [code("~~~\na\n~~~~ b\nc\n~~~~~"), code("`d`")]),
     ("= a fence longer than it", "~~~~~~\na\n~~~~~\nb\n~~~~~~", [code("~~~~~~\na\n~~~~~\nb\n~~~~~~")]),
     ("indented code", "t\n\n    rm `a`\n\nx", [code("rm `a`")]),
+    ("= an indented line of a paragraph", "t\n    rm `a`", [code("`a`")]),
+    ("a picture in a link", "[![a](p.png)](u1)", [link("](p.png)", "p.png"), link("](u1)", "u1")]),
 ]
 N = 480000
-TIMED = {u: u * (N // len(u)) for u in ("{", "> ", "- ", "    x\n", "~~~\n")}
+TIMED = {u: u * (N // len(u)) for u in (
+    "[a](", "[a](()", '[a](u "', "[a]: u\n", '[a]: u "\n', "![", "[a][",
+    "{", "> ", "- ", "    x\n", "~~~\n", "\\`", "&a")}
+TIMED["rising ticks"] = "".join("`" * i + "a" for i in range(1, 980))
+TIMED["falling ticks"] = "".join("`" * i + "a" for i in range(980, 0, -1))
+TIMED["nested labels"] = "[a]: u\n\n" + "[" * (N // 2) + "]" * (N // 2)
 for name, text, want in CASES:
     got = reader.doc_tokens(text)
     ok = "".join(t for _, t, _ in got) == text and [t for t in got if t[0] != "prose"] == want

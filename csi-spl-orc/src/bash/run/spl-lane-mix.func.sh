@@ -71,7 +71,7 @@
 # @description all"): a review seat never gets mistral, as main or backup: a
 # @description LANE_MIX_KIND review, code_review or reviews, or a brief
 # @description (LANE_MIX_BRIEF) whose Kind: is one of them, or whose slug ends
-# @description -reviewer, -review or a panel seat (spl_lane_mix_review_target);
+# @description -reviewer, -review, -r7 or a panel seat (spl_lane_mix_review_target);
 # @description its weight goes to the heir. cnf
 # @description env.box.agent_split.mistral_review_allowed (default false) lifts
 # @description it, on a new owner order only. Docs-writing lanes are no review.
@@ -327,7 +327,10 @@ _spl_lane_mix_review_kind() {
 # spl_lane_mix_review_target <brief-file> <kind> -> why the lane is a review
 # seat, else nothing: the kind (LANE_MIX_KIND or the brief's Kind:) is
 # review, reviews or code_review; or the brief's file name, the placement
-# slug, ends -reviewer or -review (the R7 and round reviewer seats), or is a
+# slug, ends -reviewer or -review (the R7 and round reviewer seats) or -r7
+# (an R7 seat: -tests-r7, -code-r7, -delta-r7, -r2-r7; the -r7 of the revrow
+# pick's seatrow, spl_spawn_place_review_row_jq; SPL-9118), but not
+# -takeover-r7 or -land[N]-r7 (a coding takeover, a land), or is a
 # panel seat: -panel or -panel-seat, alone, numbered (-panel-seat-3) or with
 # a vendor and an optional suffix (-panel-seat-mistral-2, -panel-agy). A
 # coding lane whose slug only holds the words (-panel-seat-no-ui-swap) is
@@ -342,6 +345,7 @@ spl_lane_mix_review_target() {
   [[ -n "$1" ]] || return 0
   s="$(basename "$1" .md)"
   [[ "$s" == *-reviewer || "$s" == *-review ]] && { echo "review seat $s"; return 0; }
+  [[ "$s" == *-r7 && ! "$s" =~ -(takeover|land[0-9]*)-r7$ ]] && { echo "review seat $s"; return 0; }
   [[ "$s" =~ $rx ]] || return 0
   [[ "$2" =~ ^(tests|simple_coding|complex_coding)$ ]] && return 0
   [[ -z "$2" && -n "$(spl_lane_mix_ui_target "$1" "")" ]] && return 0

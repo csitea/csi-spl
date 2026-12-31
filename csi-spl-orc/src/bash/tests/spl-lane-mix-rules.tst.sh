@@ -569,6 +569,17 @@ printf '# x\nKind: complex_coding\n' >"$T/rb/c9-spl1-claude-waiver-reviewer.md"
 MIX_BODY='spl_lane_mix_review_target "$T/rb/c9-blog-share-panel.md" simple_coding; echo "--"; spl_lane_mix_review_target "$T/rb/c9-file-tree-left-panel.md" ""; echo "--"; spl_lane_mix_review_target "$T/rb/c9-costs-panel-mistral.md" specs_and_docs; echo "--"; spl_lane_mix_review_target "$T/rb/c9-spl1-claude-waiver-reviewer.md" complex_coding' mix T="$T"
 [[ "$(cat "$T/out")" == $'--\n--\npanel seat c9-costs-panel-mistral\n--\nreview seat c9-spl1-claude-waiver-reviewer' ]] \
   && pass "20. a -panel slug of a coding kind, or of no kind naming csi-spl-wui/, is no review; a docs panel and a coding-kind -reviewer are" || fail "20. panel slug kinds: $(cat "$T/out")"
+# SPL-9118: an R7 seat slug (-r7, -tests-r7, -code-r7, -delta-r7, -r2-r7) is a
+# review seat for the vendor fall-over; a takeover (-takeover-r7), a land
+# (-land-r7) and an author slug with r7 mid-word are not.
+r7_yes=(c9-spl9075-r2-tests-r7 c9-x-r7 c9-x-code-r7 c9-x-delta-r7 c9-x-r2-r7)
+r7_no=(c9-x-takeover-r7 c9-x-land-r7 c9-x-land2-r7 c9-r7fix-guard c9-xr7 c9-x-r7b)
+MIX_BODY='for s in '"${r7_yes[*]} ${r7_no[*]}"'; do printf "# x\nKind: specs_and_docs\n" >"$T/rb/$s.md"; echo "$s=$(spl_lane_mix_review_target "$T/rb/$s.md" specs_and_docs)"; done' mix T="$T"
+want=""; for s in "${r7_yes[@]}"; do want+="$s=review seat $s"$'\n'; done
+for s in "${r7_no[@]}"; do want+="$s="$'\n'; done
+[[ "$(cat "$T/out")" == "${want%$'\n'}" ]] \
+  && pass "20. an R7 seat slug (-r7, -tests-r7, -code-r7, -delta-r7, -r2-r7) of Kind specs_and_docs is a review seat; -takeover-r7, -land-r7 and r7 mid-word are not" \
+  || fail "20. r7 slugs: $(cat "$T/out")"
 mix LANE_MIX_KIND=review LANE_MIX_CNF="$REAL_CNF" LANE_MIX_INSTANCE=0
 [[ "$(pick)" != mistral ]] && grep -q 'mistral sits on no review' "$T/out" \
   && [[ "$(yq -r '.env.box.agent_split.mistral_review_allowed' "$REAL_CNF")" == false ]] \

@@ -112,7 +112,7 @@ func (r *trRig) check(t *testing.T, id string) {
 	root := rootItem(t, r.e, r.tid, docTreeAPI+"/"+id, r.editor.hum)
 	itemRev := dtNum(root, "rev")
 	for _, it := range dtList(r.want(t, r.editor, 200, http.MethodGet, "/"+id+"/subtree", nil), "items") {
-		itemRev = max(itemRev, dtNum(it, "rev"))
+		itemRev += dtNum(it, "rev")
 	}
 	r.want(t, r.agent, 200, http.MethodPatch, "/"+r.src+"/translations/fi", map[string]any{"check_run": "run-1",
 		"check_rev": dtNum(r.want(t, r.editor, 200, http.MethodGet, "/"+id, nil), "rev"), "check_item_rev": itemRev})
@@ -164,8 +164,6 @@ func TestDocTranslationReadFlow(t *testing.T) {
 		t.Fatalf("the source without a locale: %v", src)
 	}
 	r.want(t, r.editor, 200, http.MethodPatch, "/"+r.src+"/items/"+dtStr(src, "id"), map[string]any{"field": "body", "value": "new", "rev": dtNum(src, "rev")})
-	// The second item edit passes the highest item rev the copy recorded.
-	r.want(t, r.editor, 200, http.MethodPatch, "/"+r.src+"/items/"+dtStr(src, "id"), map[string]any{"field": "body", "value": "newer", "rev": dtNum(src, "rev") + 1})
 	if h = r.want(t, r.reader, 200, http.MethodGet, fi, nil); h["stale"] != true {
 		t.Fatalf("after a source edit %v", h)
 	}

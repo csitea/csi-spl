@@ -96,11 +96,18 @@ func scanDocTranslation(row pgx.Row) (DocTranslation, error) {
 
 var docTranslationMadeBy = map[string]bool{"gct": true, "agent": true, "human": true}
 
+// docItemRevSumSQL is the sum of document d's item revs: what source_item_rev
+// and check_item_rev hold (SPL-7156). A text edit raises only its own item's
+// rev, so the highest one misses an edit of any other item. The sum can fall
+// or stay only when an item goes, and every op that adds, moves, deletes or
+// restores items raises d.rev, which is always compared with it.
+const docItemRevSumSQL = `(SELECT COALESCE(sum(i.rev), 0)::bigint FROM workspace_doc_item i WHERE i.doc_id = d.id)`
+
 // docTranslationSource is what a create reads of the source, under its lock.
 type docTranslationSource struct {
-	lang            string
-	locales         []string
-	rev, maxItemRev int64
+	lang         string
+	locales      []string
+	rev, itemRev int64
 }
 
 // DocTranslationCreate makes the translation of n.Source into n.Lang (spec
@@ -138,7 +145,7 @@ func (s *Postgres) DocTranslationCreate(ctx context.Context, tenant string, n Do
 		out, err = scanDocTranslation(tx.QueryRow(ctx, `INSERT INTO workspace_doc_translation
 			(tenant_id, source_doc_id, lang, doc_id, source_rev, source_item_rev, made_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+docTranslationCols,
-			tenant, n.Source, n.Lang, doc, src.rev, src.maxItemRev, n.MadeBy))
+			tenant, n.Source, n.Lang, doc, src.rev, src.itemRev, n.MadeBy))
 		return err
 	})
 	return out, docTranslationErr(err)
@@ -158,10 +165,10 @@ func docTranslationReadSource(ctx context.Context, tx pgx.Tx, n DocTranslationNe
 	}
 	var src docTranslationSource
 	err := tx.QueryRow(ctx, `SELECT COALESCE(d.lang, t.default_locale, $2), t.doc_locales, d.rev,
-			(SELECT COALESCE(max(i.rev), 0) FROM workspace_doc_item i WHERE i.doc_id = d.id)
+			`+docItemRevSumSQL+`
 		FROM workspace_doc d JOIN tenants t ON t.tenant_id = d.tenant_id
 		WHERE d.id = $1 FOR KEY SHARE OF d`, n.Source, def).
-		Scan(&src.lang, &src.locales, &src.rev, &src.maxItemRev)
+		Scan(&src.lang, &src.locales, &src.rev, &src.itemRev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return docTranslationSource{}, ErrDocNotFound
 	}
@@ -296,7 +303,7 @@ func (s *Postgres) docTranslationUpdate(ctx context.Context, tenant, source, lan
 // DocTranslationSetState publishes (published) or unpublishes (draft) the
 // translation (section 6.2). Publish is ErrDocTranslationCheckStale unless a
 // check ran and read the translation as it is now: check_rev equal to its
-// doc rev and check_item_rev to its highest item rev (Q3 = E).
+// doc rev and check_item_rev to the sum of its item revs (Q3 = E).
 func (s *Postgres) DocTranslationSetState(ctx context.Context, tenant, source, lang, state string) (DocTranslation, error) {
 	if state != "draft" && state != "published" {
 		return DocTranslation{}, ErrDocTranslationField
@@ -307,7 +314,7 @@ func (s *Postgres) DocTranslationSetState(ctx context.Context, tenant, source, l
 		}
 		var fresh bool
 		err := tx.QueryRow(ctx, `SELECT t.check_run <> '' AND t.check_rev = d.rev
-				AND t.check_item_rev = (SELECT COALESCE(max(i.rev), 0) FROM workspace_doc_item i WHERE i.doc_id = d.id)
+				AND t.check_item_rev = `+docItemRevSumSQL+`
 			FROM workspace_doc_translation t JOIN workspace_doc d ON d.id = t.doc_id
 			WHERE t.source_doc_id = $1 AND t.lang = $2 FOR UPDATE OF t`, source, lang).Scan(&fresh)
 		switch {
@@ -324,7 +331,7 @@ func (s *Postgres) DocTranslationSetState(ctx context.Context, tenant, source, l
 }
 
 // DocTranslationRecordCheck records a passed GCT check (section 6.2, row
-// T2): its run id and the translation's doc rev and highest item rev it read.
+// T2): its run id and the translation's doc rev and sum of item revs it read.
 func (s *Postgres) DocTranslationRecordCheck(ctx context.Context, tenant, source, lang, run string, rev, itemRev int64) (DocTranslation, error) {
 	run = strings.TrimSpace(run)
 	if run == "" || len(run) > 200 || rev < 0 || itemRev < 0 {

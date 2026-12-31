@@ -109,8 +109,7 @@ func TestDocTranslationCreateAndRead(t *testing.T) {
 		t.Fatalf("created %+v", tr)
 	}
 	var srcRev, srcItemRev int64
-	if err := pg.queryRowTenant(ctx, tid, `SELECT d.rev, (SELECT max(rev) FROM workspace_doc_item WHERE doc_id = d.id)
-		FROM workspace_doc d WHERE d.id = $1`, []any{src}, &srcRev, &srcItemRev); err != nil {
+	if err := pg.queryRowTenant(ctx, tid, trItemRevs, []any{src}, &srcRev, &srcItemRev); err != nil {
 		t.Fatal(err)
 	}
 	if tr.SourceRev != srcRev || tr.SourceItemRev != srcItemRev {
@@ -387,8 +386,7 @@ func TestDocTranslationStateCheckConfirm(t *testing.T) {
 	}
 	revs := func() (int64, int64) {
 		var r, ir int64
-		if err := pg.queryRowTenant(ctx, tid, `SELECT d.rev, (SELECT max(rev) FROM workspace_doc_item WHERE doc_id = d.id)
-			FROM workspace_doc d WHERE d.id = $1`, []any{tr.DocID}, &r, &ir); err != nil {
+		if err := pg.queryRowTenant(ctx, tid, trItemRevs, []any{tr.DocID}, &r, &ir); err != nil {
 			t.Fatal(err)
 		}
 		return r, ir
@@ -442,5 +440,96 @@ func TestDocTranslationStateCheckConfirm(t *testing.T) {
 	got, err = pg.DocTranslationConfirm(ctx, tid, src, "fi", false)
 	if err != nil || got.ConfirmedBy != "" || got.ConfirmedAt != nil {
 		t.Fatalf("clear confirm: %+v %v", got, err)
+	}
+}
+
+// trItemRevs is the item number a check sends: the sum of the document's
+// item revs, as spl-lang-review-gct.func.sh computes it.
+const trItemRevs = `SELECT d.rev, (SELECT sum(rev)::bigint FROM workspace_doc_item WHERE doc_id = d.id) FROM workspace_doc d WHERE d.id = $1`
+
+// TestDocTranslationSeesEveryEdit (SPL-7156): with items at revs 9, 2, 1, 1
+// (Start, End, the root, Child), each change of the source marks its
+// translation stale, and each change of the translation after its check
+// refuses the publish. Before each change, with nothing edited, neither does.
+func TestDocTranslationSeesEveryEdit(t *testing.T) {
+	pg, tid := wsDocPG(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(doc string, it DocItem, value string, rev int64) {
+		t.Helper()
+		_, err := pg.DocItemUpdateField(ctx, tid, doc, it.ID, "body", value, rev)
+		must(err)
+	}
+	del := func(doc string, it DocItem) {
+		t.Helper()
+		_, err := pg.DocItemDeleteSubtree(ctx, tid, doc, 0, it.ID, "t")
+		must(err)
+	}
+	// it: the root, Start (rev 9), Child, End (rev 2).
+	for _, c := range []struct {
+		name   string
+		change func(doc string, it []DocItem)
+	}{
+		{"edit of a low rev", func(doc string, it []DocItem) { edit(doc, it[3], "x", 2) }},
+		{"edit of the highest rev", func(doc string, it []DocItem) { edit(doc, it[1], "x", 9) }},
+		{"edit and its undo", func(doc string, it []DocItem) { edit(doc, it[3], "x", 2); edit(doc, it[3], it[3].Body, 3) }},
+		{"delete, then edits that restore the sum", func(doc string, it []DocItem) { del(doc, it[3]); edit(doc, it[2], "x", 1); edit(doc, it[2], "y", 2) }},
+		{"add", func(doc string, it []DocItem) {
+			_, err := pg.DocItemAdd(ctx, tid, DocItemAddReq{DocID: doc, Anchor: it[0].ID, Where: DocChild, Title: "New", Actor: "t"})
+			must(err)
+		}},
+		{"move", func(doc string, it []DocItem) {
+			_, err := pg.DocItemMove(ctx, tid, DocItemMoveReq{DocID: doc, ItemID: it[3].ID, Parent: it[0].ID, Ord: 1, Actor: "t"})
+			must(err)
+		}},
+		// Rows written before SPL-7156 hold the highest item rev.
+		{"a row that holds the highest rev", func(string, []DocItem) {
+			trExec(t, pg, tid, `UPDATE workspace_doc_translation SET source_item_rev = 9, check_item_rev = 9`)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := trSource(t, pg, tid)
+			revs := func(doc string) []DocItem {
+				trExec(t, pg, tid, `UPDATE workspace_doc_item SET rev = CASE WHEN ord = 1 THEN 9 ELSE 2 END WHERE doc_id = $1
+					AND parent_id = (SELECT id FROM workspace_doc_item WHERE doc_id = $1 AND parent_id IS NULL)`, doc)
+				it, err := pg.DocSubtree(ctx, tid, doc, "")
+				must(err)
+				if len(it) != 4 || it[1].Rev != 9 || it[3].Rev != 2 {
+					t.Fatalf("items %+v, want 4 with revs 1, 9, 1, 2", it)
+				}
+				return it
+			}
+			srcItems := revs(src)
+			tr, err := pg.DocTranslationCreate(ctx, tid, DocTranslationNew{Source: src, Lang: "fi", MadeBy: "gct", Actor: "t"})
+			must(err)
+			items := revs(tr.DocID)
+			stale := func() bool {
+				l, err := pg.DocLangsOf(ctx, tid, src, "en", nil)
+				if err != nil || len(l.Rows) != 1 {
+					t.Fatalf("langs %+v %v", l, err)
+				}
+				return l.Rows[0].Stale
+			}
+			var r, ir int64
+			must(pg.queryRowTenant(ctx, tid, trItemRevs, []any{tr.DocID}, &r, &ir))
+			_, err = pg.DocTranslationRecordCheck(ctx, tid, src, "fi", "run", r, ir)
+			must(err)
+			if _, err := pg.DocTranslationSetState(ctx, tid, src, "fi", "published"); err != nil || stale() {
+				t.Fatalf("nothing edited: publish %v, stale %v; want published, not stale", err, stale())
+			}
+			c.change(src, srcItems)
+			if !stale() {
+				t.Error("SOURCE changed: stale false, want true")
+			}
+			c.change(tr.DocID, items)
+			if _, err := pg.DocTranslationSetState(ctx, tid, src, "fi", "published"); !errors.Is(err, ErrDocTranslationCheckStale) {
+				t.Errorf("TRANSLATION changed since its check: publish %v, want check stale", err)
+			}
+		})
 	}
 }

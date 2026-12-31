@@ -184,12 +184,12 @@ CREATE TABLE workspace_doc_translation (
     lang            text        NOT NULL,
     doc_id          uuid        NOT NULL,
     source_rev      bigint      NOT NULL,  -- source workspace_doc.rev when made
-    source_item_rev bigint      NOT NULL,  -- highest source item rev when made
+    source_item_rev bigint      NOT NULL,  -- sum of the source item revs when made
     made_by         text        NOT NULL CHECK (made_by IN ('gct', 'agent', 'human')),
     state           text        NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'published')),
     check_run       text        NOT NULL DEFAULT '',  -- the gct run id, section 6.2
     check_rev       bigint      NOT NULL DEFAULT 0,   -- translation doc rev the check read
-    check_item_rev  bigint      NOT NULL DEFAULT 0,   -- its highest item rev the check read
+    check_item_rev  bigint      NOT NULL DEFAULT 0,   -- sum of its item revs the check read
     confirmed_by    text        NOT NULL DEFAULT '',  -- 'HUM-<n>'; '' = not confirmed
     confirmed_at    timestamptz NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
@@ -403,8 +403,8 @@ each section to the source language and compares it with the source as the
 action compares keys today (exact after normalisation: `match` or
 `differs`; a changed placeholder or code block is a failure), writes the
 report to `LANG_GCT_OUT_DIR/<run id>.json` and, only when no row failed,
-records the run id with the translation's `rev` and highest item `rev` it
-read (`check_run`, `check_rev`, `check_item_rev`). This check applies to
+records the run id with the translation's `rev` and the sum of its item
+`rev`s it read (`check_run`, `check_rev`, `check_item_rev`). This check applies to
 every translation, whoever wrote it.
 
 | state | who sees it | mark |
@@ -430,10 +430,17 @@ every translation, whoever wrote it.
 
 ### 6.3 Staleness
 
-- A translation records the source `rev` and highest item `rev` it was made
-  from (`source_rev`, `source_item_rev`). The head reports `stale: true`
-  when the source has moved past either (structural ops bump the doc rev,
-  text edits only the item rev: spec 113 section 5 says why both count).
+- A translation records the source `rev` and the sum of the source's item
+  `rev`s it was made from (`source_rev`, `source_item_rev`). The head
+  reports `stale: true` when the source has moved past either (structural
+  ops bump the doc rev, text edits only the item rev: spec 113 section 5
+  says why both count).
+- `source_item_rev` and `check_item_rev` hold the sum of the item revs, the hidden root's included, not
+  the highest one (SPL-7156): an edit of any other item leaves the highest
+  as it was. The sum alone would miss a deleted section made up for by
+  edits; the doc rev, always compared with it, covers that. A row that still
+  holds a highest rev reads as stale and needs a new check. An edit of the
+  root's attrs (`topic_id`, `assets`, `goal`) counts as an edit too.
 - The WUI shows a stale translation with a note ("the original changed
   after this translation") and a link to the source.
 - `do_spl_doctree_translate` on an existing translation re-translates only

@@ -387,7 +387,7 @@ def doc_report(args, t, rows):
     report = {"v": 1, "engine": "gct", "kind": "doc", "run_id": run_id}
     report.update(created_at=f"{now:%Y-%m-%dT%H:%M:%SZ}", project=args.project)
     report.update({k: t[k] for k in ("doc_id", "source_doc_id", "lang", "rev")})
-    report.update(item_rev=max(i["rev"] for i in t["items"]), rows=rows)
+    report.update(item_rev=sum(i["rev"] for i in t["items"]), rows=rows)
     report.update(summary=dict(count, rows=len(rows), failed=failed))
     data = json.dumps(report, ensure_ascii=False, indent=1).encode()
     for r in rows:  # no text of the document: it may be private

@@ -176,7 +176,7 @@ const docReadableSQL = `(coalesce((SELECT workspace_doc_acl_effect(d.tenant_id, 
 const docTranslationRowsSQL = `SELECT x.source_doc_id::text, x.lang, x.doc_id::text, x.source_rev, x.source_item_rev, x.made_by, x.state,
 		x.check_run, x.check_rev, x.check_item_rev, x.confirmed_by, x.confirmed_at, x.created_at, x.updated_at,
 		tr.title, x.lang = ANY(t.doc_locales),
-		d.rev > x.source_rev OR (SELECT coalesce(max(i.rev), 0) FROM workspace_doc_item i WHERE i.doc_id = d.id) > x.source_item_rev
+		d.rev > x.source_rev OR ` + docItemRevSumSQL + ` > x.source_item_rev
 	FROM workspace_doc_translation x JOIN workspace_doc d ON d.id = x.source_doc_id
 		JOIN workspace_doc tr ON tr.id = x.doc_id JOIN tenants t ON t.tenant_id = x.tenant_id
 	WHERE x.tenant_id = $1 `

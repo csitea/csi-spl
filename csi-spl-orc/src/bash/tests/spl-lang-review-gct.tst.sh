@@ -314,7 +314,7 @@ quiet() {  # <what>: no word of the document, no token in the output
 }
 start_server DOC_API=ok; doc
 eq "14. a clean translation, an empty, a code-only and a long section in it" "0 " "$(gdoc)"; quiet "14. ... clean"
-eq "14. ... a row per section and the title, the revs read, mode 0600" "6 7 9 600" "$(jq -r '"\(.rows | length) \(.rev) \(.item_rev)"' "$(rep)") $(stat -c %a "$(rep)")"
+eq "14. ... a row per section and the title, the revs read, mode 0600" "6 7 17 600" "$(jq -r '"\(.rows | length) \(.rev) \(.item_rev)"' "$(rep)") $(stat -c %a "$(rep)")"
 grep -qE 'SECRET|ls -l' "$T/api.log" && fail "14. ... no code is sent" || pass "14. ... no code is sent"
 eq "14. ... pieces of at most 4000 characters, none of the 904 tokens cut" "true 904" "$(jq -s 'all(.[].body.contents[]; length <= 4000)' "$T/api.log") $(grep -oE '<span translate=..no..>\{[0-9]+\}</span>' "$T/api.log" | wc -l)"
 eq "14. ... the default folder is the box's state" "0 no report 1" "$(gdoc LANG_GCT_OUT_DIR= SPL_VAR_APP_DIR="$T/var") $(ls "$T/var/doc-lang-review" | wc -l)"
@@ -386,7 +386,7 @@ rec() {  # [VAR=value]... -> "<exit code and marks>|<the change asked of the hub
   local got; : >"$HUB/calls"; got="$(gdoc AGENT_ID=c-900 "$@")"; echo "$got|$(grep -vE '^(head|read) ' "$HUB/calls")"
 }
 start_server DOC_API=ok; doc; got="$(rec DRY_RUN=0)"
-eq "15. a passed check is recorded, the root's item rev included" "0 |translation-set $DS fi check=$(jq -r .run_id "$(rep)"):7:9" "$got"; quiet "15. ... recorded"
+eq "15. a passed check is recorded, the root's item rev included" "0 |translation-set $DS fi check=$(jq -r .run_id "$(rep)"):7:17" "$got"; quiet "15. ... recorded"
 eq "15. a dry run is the default, records nothing" "0 |" "$(rec)"
 eq "15. DRY_RUN=1 records nothing" "0 |" "$(rec DRY_RUN=1)"
 eq "15. DRY_RUN=yes is refused" "2 no report|" "$(rec DRY_RUN=yes)"

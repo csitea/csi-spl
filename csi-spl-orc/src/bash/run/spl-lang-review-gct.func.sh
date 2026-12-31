@@ -113,7 +113,7 @@ spl_lgct_doc_record() {
   local dir="$1" run same='[.t, .s | {doc_id, source_doc_id, lang, title, rev, items}]' check
   run="$(sed -n 's/^LANG_GCT run_id=\([^ ]*\) .*/\1/p' "$dir/o")"
   check="$(jq -er --arg run "$run" 'select($run != "") | .t
-    | "\(.source_doc_id) \(.lang) check=\($run):\(.rev):\([.items[].rev] | max)"' "$dir/doc")" ||
+    | "\(.source_doc_id) \(.lang) check=\($run):\(.rev):\([.items[].rev] | add // 0)"' "$dir/doc")" ||
     { do_log "FATAL lang-review-gct: no run id or revs to record"; return 3; }
   mkdir "$dir/now" && spl_lgct_doc_read "$dir/now" || { do_log "FAIL lang-review-gct: checked, not recorded: the second read failed"; return 3; }
   [[ "$(jq -cS "$same" "$dir/doc")" == "$(jq -cS "$same" "$dir/now/doc")" ]] ||

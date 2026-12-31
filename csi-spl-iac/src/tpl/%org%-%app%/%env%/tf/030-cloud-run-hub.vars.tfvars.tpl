@@ -164,6 +164,11 @@ media_signed_url_host        = {{ ((hub.get("media") or {}).get("signed_url_host
 {%- set _ = bl_ents.append(e["tenant"] ~ ":" ~ e["box"] ~ ":" ~ e["lock_pubkey"]) %}
 {%- endfor %}
 {%- set _ = run_env.update({"SPOOL_HUB_BOX_LOCKS_EXPECTED": bl_ents | join(",")}) %}
+{#- spec 199 3.2 (row B1b, SPL-7152): cnf cluster_share reaches the hub as
+    SPOOL_HUB_CLUSTER_SHARE_*, the switch "true" or "false" (no key = "false") #}
+{%- set cs = cluster_share if cluster_share is defined else {} %}
+{%- set cs_lane = cs.get("lane_estimate", {}) %}
+{%- set _ = run_env.update({"SPOOL_HUB_CLUSTER_SHARE_ENABLED": ((cs.get("enabled", false) | string | lower) == "true") | string | lower, "SPOOL_HUB_CLUSTER_SHARE_SAMPLE_MAX_AGE_S": cs.get("sample_max_age_s", "") | string, "SPOOL_HUB_CLUSTER_SHARE_WAITING_MAX_AGE_S": cs.get("waiting_max_age_s", "") | string, "SPOOL_HUB_CLUSTER_SHARE_LANE_CPU_CORES": cs_lane.get("cpu_cores", "") | string, "SPOOL_HUB_CLUSTER_SHARE_LANE_RAM_MB": cs_lane.get("ram_mb", "") | string}) %}
 {#- spec 158 10.6 item 3 (row P2, SPL-5020): cnf hub.box_wui_pin_sweep reaches
     the hub as SPOOL_HUB_BOX_WUI_PIN_SWEEP, "true" or "false" (no key = "false") #}
 {%- set _ = run_env.update({"SPOOL_HUB_BOX_WUI_PIN_SWEEP": ((hub.get("box_wui_pin_sweep", false) | string | lower) == "true") | string | lower}) %}

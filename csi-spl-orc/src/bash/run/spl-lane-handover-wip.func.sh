@@ -22,6 +22,7 @@
 # @description      all refs/heads/wip/* (spec 102 5.4), unfinished work is not
 # @description      gated. A ref already there with the same tree is reused; one
 # @description      with another tree is refused (exit 4): the caller deletes it.
+# @description A no-push repo (SPL-7844, do_spl_lane_wip_push) is refused, exit 1.
 # @description stdout, last line: `OK HANDOVER-WIP <id> sha=<sha> ref=<ref> files=<n>`
 # @description (DRY_RUN: `PLAN HANDOVER-WIP ...`). Exit 0 ok, 1 failed, 3 scan
 # @description refused, 4 ref exists with another tree.
@@ -43,7 +44,8 @@ do_spl_lane_handover_wip() {
   if [[ -z "$wt" || ! -d "$wt" ]] || ! git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     do_log "FATAL HANDOVER-WIP $id: no git worktree (WIP_WORKTREE, agents/$id.json or the registry), got '$wt'"; return 1
   fi
-  local gd
+  local gd why
+  if why="$(spl_lane_wip_no_push_refused "$wt" "$remote")"; then do_log "FATAL HANDOVER-WIP $id: $why: nothing pushed"; return 1; fi
   gd="$(git -C "$wt" rev-parse --absolute-git-dir)" || return 1
   if [[ -d "$gd/rebase-merge" || -d "$gd/rebase-apply" || -f "$gd/MERGE_HEAD" ]]; then
     do_log "FATAL HANDOVER-WIP $id: $wt is mid-rebase or mid-merge: finish or abort it first (nothing pushed)"; return 1

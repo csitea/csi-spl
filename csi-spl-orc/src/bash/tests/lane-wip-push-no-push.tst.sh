@@ -10,8 +10,9 @@
 #   4. fail closed: no cnf, no list in it, an unreadable or a missing file
 #   5. the restart and rotation step, the watchdog fence, the task-cap sha read
 #   6. the shipped cnf parses
-#   7. preemption and a paused seat never call a skipped push saved
-# Red on master: 1, 2, 4, 5, 6 and 7 (the push is tried).
+#   7. one pattern matches every form a remote can have, and no other repo
+#   8. the other backup pushers refuse; preempt and pause never call it saved
+# Red on master: 1, 2, 4, 5, 6, 7 and 8 (the push is tried).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -123,13 +124,35 @@ out="$(SNIPPET='spl_lane_wip_no_push_patterns; echo "rc=$?"' IN_ORC_RUN=spl-lane
 grep -qxE 'rc=[03]' <<<"$out" && ! grep -q FATAL <<<"$out" \
   && pass "6. the shipped cnf parses, its file token expands" || fail "6. shipped cnf ($out)"
 
-# 7. the callers that close a lane once its work is saved
-printf 'example-frw\n' >"$F"; : >"$CL"
+# 7. every form of the remote, whichever form the list names (the dir is `work`)
+git "${G[@]}" init -q "$T/work"
+match() { # PATTERN: each `remote.<name>.<key>=<url>` line of stdin -> its rc
+  printf '%s\n' "$1" >"$F"
+  SNIPPET='while IFS="=" read -r k u; do git -C "$W" config "$k" "$u"; rc=0; spl_lane_wip_no_push_match "$W" || rc=$?; echo "$rc $k $u"; git -C "$W" config --unset "$k"; git -C "$W" config remote.origin.url /srv/mirror; done' \
+    IN_ORC_RUN=spl-lane-wip-push in_orc W="$T/work" WIP_NO_PUSH_CNF="$C" 2>&1
+}
+H=h.example.com bad=""
+for p in example-frw 'o/example-*' "*/example-frw.git" "git@$H:o/example-frw.git" "https://$H/o/example-frw"; do
+  out="$(printf 'remote.origin.%s\n' "url=https://$H/o/example-frw.git" "url=https://$H/o/Example-FRW/" "url=git@$H:o/example-frw.git" \
+    "url=$H:o/example-frw" "url=ssh://git@$H:22/o/example-frw" "pushurl=https://u@$H:8443/o/example-frw.git" | match "$p")"
+  [ "$(grep -c '^0 ' <<<"$out")" -eq 6 ] || bad+=" [$p: $out]"
+done
+[ -z "$bad" ] && pass "7. 5 spellings of the pattern match 6 forms of the remote, a push-only URL too" || fail "7.$bad"
+out="$(printf 'remote.origin.url=%s\n' "https://$H/o/example-frw2.git" "https://$H/o/my-example-frw" "https://$H/example-frw/other" | match example-frw)"
+[ "$(grep -c '^1 ' <<<"$out")" -eq 3 ] && pass "7. a longer name or the owner part is no match" || fail "7. over-match ($out)"
+
+# 8. the other pushers and the callers that close a lane once its work is saved
+printf 'example-frw\n' >"$F"; : >"$CL"; bad=""
+for a in do_spl_lane_save_wip do_spl_lane_handover_wip; do
+  out="$(SNIPPET=$a in_orc SPOOL_ROOT="$R" WIP_NO_PUSH_CNF="$C" ID=c-902 SAVE_NAME=SPL-1 SAVE_WORKTREE="$T/wt-example-frw" WIP_WORKTREE="$T/wt-example-frw" DRY_RUN=0 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "FATAL .*no-push pattern (SPL-7844)" <<<"$out" && [ ! -s "$CL" ] || bad+=" [$a rc $rc: $out]"
+done
+[ -z "$bad" ] && pass "8. save-wip and handover-wip refuse, no contact" || fail "8.$bad"
 out="$(SNIPPET='spl_lane_preempt_send() { echo "SENT $*"; }; spl_lane_preempt_pause ask12345 c-902 "{}"; echo "rc=$? $PREEMPT_WHY"' in_orc SPOOL_ROOT="$R" WIP_NO_PUSH_CNF="$C" WIP_WORKTREE="$T/wt-example-frw" 2>&1)"
-grep -q "^rc=1 its work cannot go to a wip ref: .*SPL-7844" <<<"$out" && ! grep -q SENT <<<"$out" && pass "7. preempt takes no such lane" || fail "7. preempt ($out)"
+grep -q "^rc=1 its work cannot go to a wip ref: .*SPL-7844" <<<"$out" && ! grep -q SENT <<<"$out" && pass "8. preempt takes no such lane" || fail "8. preempt ($out)"
 run ID=c-902 WIP_WORKTREE="$T/wt-example-frw" DRY_RUN=0 >"$T/skip.out"; printf '#!/bin/sh\ncat "%s"\n' "$T/skip.out" >"$T/run.sh"; chmod +x "$T/run.sh"
 out="$(SNIPPET='spl_archived_seat_worktree() { echo "$W"; }; spl_paused_seat_wip "$SPOOL_ROOT" c-902; echo "rc=$?"' in_orc W="$T/wt-example-frw" SPOOL_ROOT="$R" PAUSED_SEATS_RUN="$T/run.sh" 2>&1)"
-[ "$out" = rc=1 ] && pass "7. a paused seat gets no wip ref for a skipped push" || fail "7. paused ($out)"
+[ "$out" = rc=1 ] && pass "8. a paused seat gets no wip ref for a skipped push" || fail "8. paused ($out)"
 
 echo "lane-wip-push-no-push: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

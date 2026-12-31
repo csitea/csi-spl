@@ -22,7 +22,7 @@
 # @description A worktree whose repo is on the no-push list (SPL-7844: cnf
 # @description env.box.wip_push.no_push_repos plus the box-local file
 # @description no_push_repos_file; globs matched against the repo dir name and
-# @description the remote URL) is never pushed: SKIP, one log line, rc 0, no
+# @description every remote URL) is never pushed: SKIP, one log line, rc 0, no
 # @description remote contact. An unreadable list refuses every push, a missing
 # @description box-local file every repo but this one (fail closed, rc 1).
 # @description Exit 0 pushed, unchanged or a no-push repo, 1 refused or failed.
@@ -70,20 +70,27 @@ do_spl_lane_wip_push() {
 # pushed from this box (SPL-7844: a restart tried to push a customer repo's
 # lane, 2026-12-13), rc 1 when it may, rc 2 when that cannot be told (the
 # caller refuses: fail closed). Sets SPL_LANE_WIP_NO_PUSH_WHY for 0 and 2.
-# Each glob is matched against the repo dir name (WT's main checkout) and the
-# fetch URL of REMOTE. Local git reads only: no contact, no config write.
+# Each glob is matched, as spl_lane_wip_repo_norm writes it, against the repo
+# dir name (WT's main checkout) and the fetch and push URLs of every remote,
+# whole or from any "/" on. Local git reads only: no contact, no config write.
 # With no box-local list, only the repo this code sits in may be pushed.
 spl_lane_wip_no_push_match() {
-  local wt="$1" remote="${2:-origin}" common name url pat out missing=0 g=(git -c safe.directory='*')
+  local wt="$1" remote="${2:-origin}" common name u pat out missing=0 g=(git -c safe.directory='*')
   SPL_LANE_WIP_NO_PUSH_WHY="cannot read the no-push repo list"
   out="$(spl_lane_wip_no_push_patterns)" || { (( $? == 3 )) && missing=1 || return 2; }
   common="$("${g[@]}" -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 2
   name="${common%/.git}"; name="${name##*/}"; name="${name%.git}"
-  url="$("${g[@]}" -C "$wt" remote get-url "$remote" 2>/dev/null)" || url="$remote"
+  local -a urls=("$name" "$remote")
+  mapfile -t -O 2 urls < <("${g[@]}" -C "$wt" config --get-regexp '^remote\..*\.(url|pushurl)$' | cut -d' ' -f2-
+    "${g[@]}" -C "$wt" remote get-url --all "$remote" 2>/dev/null; "${g[@]}" -C "$wt" remote get-url --push --all "$remote" 2>/dev/null)
   while IFS= read -r pat; do
+    pat="$(spl_lane_wip_repo_norm "$pat")"
     [[ -n "$pat" ]] || continue
-    # shellcheck disable=SC2053 # globs on purpose
-    if [[ "$name" == $pat || "$url" == $pat ]]; then SPL_LANE_WIP_NO_PUSH_WHY="repo '$name' matches a no-push pattern"; return 0; fi
+    for u in "${urls[@]}"; do
+      u="$(spl_lane_wip_repo_norm "$u")"
+      # shellcheck disable=SC2053 # globs on purpose
+      if [[ "$u" == $pat || "$u" == */$pat ]]; then SPL_LANE_WIP_NO_PUSH_WHY="repo '$name' matches a no-push pattern"; return 0; fi
+    done
   done <<<"$out"
   (( missing )) || return 1
   [[ "$common" != "$("${g[@]}" -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]] || return 1
@@ -91,8 +98,15 @@ spl_lane_wip_no_push_match() {
   return 2
 }
 
-# spl_lane_wip_no_push_refused WT [REMOTE]: for the callers that need a
-# remote copy: rc 0 and the reason when WT must stay local.
+# spl_lane_wip_repo_norm URL|GLOB: one spelling for every form of a remote:
+# lower case, no scheme, user, port, trailing "/" or ".git"; host:path = host/path.
+spl_lane_wip_repo_norm() {
+  sed -E -e 's#^[a-z+]+://([^/@]*@)?([^/:]*)(:[0-9]+)?#\2#; t e' -e 's#^[^/@]*@##; s#^([^/:]+):/*#\1/#' -e ':e' \
+    -e 's#/+$##; s#\.git$##' <<<"${1,,}"
+}
+
+# spl_lane_wip_no_push_refused WT [REMOTE]: for the other backup pushers and the
+# callers that need a remote copy: rc 0 and the reason when WT must stay local.
 spl_lane_wip_no_push_refused() {
   local rc=0
   spl_lane_wip_no_push_match "$@" >/dev/null 2>&1 || rc=$?

@@ -365,16 +365,19 @@ after the agent is done.
   `env.box.wip_push.no_push_repos` plus the box-local `no_push_repos_file`
   (`${SPL_VAR_APP_DIR}/wip-no-push-repos.txt`, one glob per line, `#`
   comments; a customer repo's name goes only there, never in git).
-  - A glob is matched against the repo dir name and the remote's fetch URL.
+  - A glob is matched against the repo dir name and the fetch and push URLs of
+    every remote, in one spelling (no scheme, user, port, `.git`, case), so
+    `example-frw` matches the https, ssh and `host:path` forms alike.
   - A match: `SKIP WIP <id>: ... no-push`, rc 0, no commit, no contact with
     the remote.
   - It fails closed (FATAL, rc 1, nothing pushed): an unreadable cnf or file
     refuses every wip push; a **missing** file refuses every repo but csi-spl
     itself. A box whose lanes work in other repos writes the file, empty when
     nothing is flagged.
-  - The same check guards the restart and rotation step, the task cap, the
-    watchdog fence, the paused-seat snapshot and the priority-1 preemption
-    (such a lane is no victim).
+  - The same check guards every automatic backup: the restart and rotation
+    step, the task cap, the watchdog fence, the paused-seat snapshot, the
+    priority-1 preemption (such a lane is no victim), `do_spl_lane_save_wip`
+    and `do_spl_lane_handover_wip` (both refuse, so the lane is kept).
   - Test: `csi-spl-orc/src/bash/tests/lane-wip-push-no-push.tst.sh`.
 - **Never scratch** (SPL-2191, 2026-10-16): the temporary index is the
   lane's own index plus `git add -u`, never `git add -A`. A lane's untracked

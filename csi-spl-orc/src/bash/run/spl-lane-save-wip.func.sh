@@ -16,7 +16,7 @@
 # @description an image, a file over WIP_UNTRACKED_MAX_BYTES), since the ref is
 # @description public and gitleaks reads no picture; a hit of the pre-push lint's
 # @description secret scan (do_sec_scan SEC_SCAN=secrets) on the commits that
-# @description would leave, or a scan that could not run.
+# @description would leave, or a scan that could not run; a no-push repo (SPL-7844).
 # @description The push is plain, never forced, through the pre-push hook. OK is
 # @description printed only when git ls-remote answers the sha that was pushed.
 # @description A re-run with the same work pushes nothing and proves it again.
@@ -39,6 +39,7 @@ do_spl_lane_save_wip() {
     { do_log "FATAL SAVE-WIP $id: mid-rebase or mid-merge"; return 1; }
   [[ "${WIP_UNTRACKED_MAX_BYTES:-1048576}" =~ ^[0-9]+$ ]] ||
     { do_log "FATAL SAVE-WIP $id: WIP_UNTRACKED_MAX_BYTES must be a byte count, got '$WIP_UNTRACKED_MAX_BYTES'"; return 1; }
+  if why="$(spl_lane_wip_no_push_refused "$wt" "$remote")"; then do_log "FATAL SAVE-WIP $id: $why"; return 1; fi
   why="$(spl_lane_save_wip_unfit "$wt")"
   [[ -z "$why" ]] || { do_log "FATAL SAVE-WIP $id: untracked $why never goes to a public ref"; return 1; }
   if [[ "${DRY_RUN:-1}" != 0 ]]; then do_log "PLAN SAVE-WIP $id: would push its work to $remote $ref"; return 0; fi

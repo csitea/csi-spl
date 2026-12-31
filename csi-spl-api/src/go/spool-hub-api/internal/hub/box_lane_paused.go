@@ -2,11 +2,16 @@ package hub
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
@@ -75,7 +80,7 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 		}
 		lp, ok := seen[l.Topic]
 		if !ok {
-			if lp, err = s.laneTopicPause(ctx, sc, l.Topic); err != nil {
+			if lp, err = s.laneTopicPauseRead(ctx, sc, l.Topic); err != nil {
 				s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane topic pause read")
 				return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 			}
@@ -134,7 +139,7 @@ func (s *Server) laneTopicPausedState(ctx context.Context, sc *laneScope, topic 
 	if !uuidRe.MatchString(full) {
 		return laneTopicState{Topic: topic}, nil
 	}
-	lp, err := s.laneTopicPause(ctx, sc, full)
+	lp, err := s.laneTopicPauseRead(ctx, sc, full)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", sc.fleet).Msg("fleet topic pause read")
 		return laneTopicState{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
@@ -144,6 +149,36 @@ func (s *Server) laneTopicPausedState(ctx context.Context, sc *laneScope, topic 
 		st.TopicPausedAt, st.TopicPausedBy, st.TopicPauseReason = lp.p.PausedAt.UTC().Format(time.RFC3339), lp.p.PausedBy, lp.p.Reason
 	}
 	return st, nil
+}
+
+// laneTopicPauseRead is laneTopicPause, read once more when the database
+// connection broke while it ran (SPL-9388: prd 2026-12-24, `unexpected EOF`
+// as the instance dropped connections, and the box got 500).
+func (s *Server) laneTopicPauseRead(ctx context.Context, sc *laneScope, topic string) (lanePause, error) {
+	return retryPureReadOnBrokenConn(ctx, func() (lanePause, error) { return s.laneTopicPause(ctx, sc, topic) })
+}
+
+// retryPureReadOnBrokenConn runs read, and once more when its connection
+// broke (connBroke) and ctx has not ended. ONLY for a read with no side
+// effect: unlike retryRead (relay_loops.go) it retries an error that may have
+// reached the server, so a write passed here could run twice.
+func retryPureReadOnBrokenConn[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	v, err := read()
+	if err != nil && ctx.Err() == nil && connBroke(err) {
+		return read()
+	}
+	return v, err
+}
+
+// connBroke: err is the connection failing, not an answer of the database
+// (a SQL error) or the caller's context ending.
+func connBroke(err error) bool {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return pgconn.SafeToRetry(err) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
 // laneTopicPause is topic's pause, none for a live or unknown topic: in the

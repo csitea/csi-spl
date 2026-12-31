@@ -1426,7 +1426,8 @@ priority 1 row waiting it held 119 rows while the boxes stood at 12 % to
 - **What counts as priority 1** besides a priority-1 row and a `ci` row: a
   review seat, takeover, rewrite or LAND row of such an issue, by its issue
   key, the `spl<N>` in its slug or its discussion (`spl_spawn_q_p1_promote`);
-  `do_spl_spawn_queue` shows it as `1 (row: 3)`. So it holds lower rows as
+  `do_spl_spawn_queue` shows it as `1 (row: 3)`, and a `ci` row the same way
+  (`1 (row: -)` when it has no number of its own, SPL-9094). So it holds lower rows as
   any priority 1 row that can start does (PRIO-01 first, SPL-8310).
 - **A job that blocks a priority 1 job counts as priority 1** (SPL-9674;
   owner HUM-10, t1 `6d00fb7f`, 2026-12-26, msg `5eeda7af`: "On principle,

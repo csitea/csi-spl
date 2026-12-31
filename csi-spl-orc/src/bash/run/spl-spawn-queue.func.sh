@@ -47,6 +47,9 @@
 # @description (SPL-9515); it holds no row (SPL-9581: the owner withdrew that
 # @description rule). A review seat, takeover, rewrite or LAND row of such an
 # @description issue counts as priority 1: PRIO reads "1 (row: 3)".
+# @description A ci row counts as 1 in every rule (spl_spawn_place_prio_jq), so
+# @description its PRIO reads 1 too, "1 (row: 3)" when its own differs, "1
+# @description (row: -)" when it has none (SPL-9094); the json keeps the own.
 # @description A row a priority 1 row waits on (After:, directly or through a
 # @description chain) counts as priority 1 while it waits (SPL-9674): PRIO reads
 # @description "1 (row: 5)" and one COUNTS line says "<ask8> counts as 1: ask
@@ -82,12 +85,14 @@ do_spl_spawn_queue() {
   echo "PRIO-01: ${REPLY:-no priority-1 discussion has an unfinished issue}"
   # -c 1000: util-linux 2.39 column (ubuntu-latest) drops every column past
   # 80 characters when stdout is no tty, so a pipe or a CI log lost SUMMARY.
-  jq -r --argjson k "$(spl_spawn_q_blockers "$rows")" '
+  spl_spawn_q_place_load
+  jq -r --argjson k "$(spl_spawn_q_blockers "$rows")" "$(spl_spawn_q_eprio_jq)"'
+    def ranked: if eprio == 1 and .priority != 1 then . + {row_priority: .priority, priority: 1} else . end; # a ci row, SPL-9094
     def cut($n): if length > $n then .[0:$n-1] + "~" else . end;
     def dur: if . == null then "-" elif . < 3600 then "\(. / 60 | floor)m" elif . < 172800 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;
     def filed: if .filed_priority then "\(.filed_priority)>" else "" end;
     (["POS", "PRIO", "CLASS", "ASK", "FROM", "AGE", "IN LINE", "PLACEMENT", "TOPIC", "SUMMARY"] | @tsv),
-    (.[] | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
+    (.[] | ranked | [ (if .state == "acked" then "placing" else "\(.position)/\(.queue_len)" end),
              ((if has("row_priority") then "" else filed end) + (.priority // null | if type == "number" and . >= 1 and . <= 5 then tostring else "-" end)
               + (if has("row_priority") then " (row: \(filed)\(.row_priority // "-"))" else "" end)
               + (if (.blocks // 0) > 0 then " blocks: \(.blocks)" else "" end)),

@@ -21,7 +21,10 @@
 #      a filed 2 that cannot start is still seen behind an aged one that can;
 #      an aged row a priority 1 row waits on counts as 1. The bands take a row
 #      filed at 4 before one that aged to it
-#   6. the print: "4>3", the AGED line, "1 (row: 5>4)"; nothing is written
+#   6. the print: "4>3", the AGED line, "1 (row: 5>4)"; nothing is written.
+#      SPL-9094: a ci row reads 1, the priority every rule ranks it by, its own
+#      in "(row: 3)" / "(row: -)"; CONTROLS: a ci row filed at 1 reads a bare
+#      1, a row that is not ci keeps its own number
 #   7. the step: the env, the cnf, 48 by default, 0 = off, a bad value -> one
 #      WARN and 48; do_spl_lane_preempt reads the hub's own order
 # RED control: SRC_ROOT=<csi-spl-orc of an origin/master checkout>.
@@ -212,6 +215,15 @@ is "6 one AGED line" "$(grep -c '^AGED 1 row(s) moved up, one priority step per 
 printf '# Lane brief: p\nAfter: lane-cccccccc\n' >"$T/briefs/waits.md"
 q "$(row aaaaaaaa 1 1 '.placement = "claude:waits"')" "$(row cccccccc 5 50)"; view
 is "6 a row that also counts as 1" "$(grep -c '1 (row: 5>4)' "$T/out")" 1
+q "$(row c1000000 3 1 '.class = "ci"')" "$(row c2000000 null 1 '.class = "ci"')" "$(row c3000000 1 1 '.class = "ci"')" "$(row c4000000 3 1 '.class = "ci" | .blocks = 2')" "$(row f5000000 3 1)" "$(row f6000000 null 1)"; view
+# prio ASK: its PRIO cell (columns are 2 or more spaces apart)
+prio() { awk -F'  +' -v a="$1" '$4 == a { print $2 }' "$T/out"; }
+is "6 a ci row filed at 3 reads 1, its own beside it (SPL-9094)" "$(prio c1000000)" "1 (row: 3)"
+is "6 a ci row with no priority reads 1" "$(prio c2000000)" "1 (row: -)"
+is "6 CONTROL a ci row filed at 1 reads a bare 1" "$(prio c3000000)" "1"
+is "6 a ci row others wait on keeps blocks:" "$(prio c4000000)" "1 (row: 3) blocks: 2"
+is "6 CONTROL a feature row keeps its 3" "$(prio f5000000)" "3"
+is "6 CONTROL a feature row with no priority keeps its -" "$(prio f6000000)" "-"
 [[ ! -e "$T/wrote" ]] && pass "6 nothing was written to the hub" || fail "6 wrote: $(cat "$T/wrote")"
 
 # 7

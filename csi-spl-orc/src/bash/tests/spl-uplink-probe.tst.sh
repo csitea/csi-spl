@@ -22,6 +22,10 @@
 #  10. UPLINK_PROBE_CMD=dns (the spawn gate, SPL-4253): resolves -> `ok` rc 0,
 #      no answer -> `FAIL <host>` rc 1, a hanging lookup is cut at
 #      UPLINK_DNS_TIMEOUT_S, no host -> `unknown` rc 0; no sample is written
+#  11. packet loss (SPL-10307): a ping that loses 2 of 10 adds the columns 20
+#      and its slowest round trip; no ping, no target, no route: `-`; the
+#      report counts and names the loss, old 7-column lines beside new ones
+#      give the same windows, a gateway that never answers is "no answer"
 #   No real ping, DNS or TCP: every network call is a stub via env.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -48,7 +52,7 @@ UP=(UPLINK_ROUTE_CMD="$B/route" UPLINK_PING_CMD="$B/ping-up" UPLINK_GETENT_CMD="
 DOWN=(UPLINK_ROUTE_CMD="$B/route" UPLINK_PING_CMD="$B/ping-down" UPLINK_GETENT_CMD="$B/getent-down" UPLINK_TCP_CMD="$B/tcp-down")
 
 # probe [VAR=value]... - one do_spl_uplink_probe in a fresh orc shell
-probe() { SNIPPET='do_spl_uplink_probe' in_orc UPLINK_PROBE_DIR="$D" UPLINK_PROBE_BOX=bx UPLINK_HUB_HOST=hub.invalid "$@" 2>&1; }
+probe() { SNIPPET='do_spl_uplink_probe' in_orc UPLINK_PROBE_DIR="$D" UPLINK_PROBE_BOX=bx UPLINK_HUB_HOST=hub.invalid UPLINK_PING_TARGET=198.51.100.9 "$@" 2>&1; }
 last() { tail -n 1 "$D/bx.tsv" | cut -f2-3,5,7; }
 tab() { local IFS=$'\t'; echo "$*"; }
 
@@ -111,12 +115,12 @@ out="$(SNIPPET='do_spl_uplink_probe' in_orc UPLINK_PROBE_DIR="$F" UPLINK_PROBE_B
 [[ "$out" == *"2 samples, 0 outage windows"* && "$out" != *" .. "* ]] &&
   pass "5d. up control: an all-up file reports no window" || fail "5d. up control: $out"
 
-# 5e. gateway 100% loss with DNS and TCP fine (sat 2026-10-12T17:52:06Z)
+# 5e. gateway 100% loss with DNS and TCP fine (sat 2026-10-12T17:52:06Z), never an answer
 G="$T/gw"; mkdir -p "$G"
 { tab 2026-10-12T15:00:00Z 100 1 9 1 10 ens4; tab 2026-10-12T15:01:00Z 100 1 9 1 10 ens4; } >"$G/bx.tsv"
-gw_ok() { [[ "$1" == *"2 samples, 0 outage windows; gw_loss_100=2 samples"* && "$1" != *" .. "* ]]; }
+gw_ok() { [[ "$1" == *"2 samples, 0 outage windows; gateway: no answer"* && "$1" != *gw_loss_100* && "$1" != *" .. "* ]]; }
 out="$(SNIPPET='do_spl_uplink_probe' in_orc UPLINK_PROBE_DIR="$G" UPLINK_PROBE_BOX=bx "${REPORT[@]}" 2>&1)"
-gw_ok "$out" && pass "5e. gw 100% loss, dns ok, tcp ok: no outage window, gw_loss_100=2" || fail "5e. gw-only: $out"
+gw_ok "$out" && pass "5e. gw 100% loss, dns ok, tcp ok: no outage window, gateway: no answer" || fail "5e. gw-only: $out"
 BADGW="$T/badgw.func.sh"
 sed 's/down = (\$3 == "0"/down = ($2 == 100 || $3 == "0"/' "$FUNC" >"$BADGW"
 if cmp -s "$FUNC" "$BADGW"; then
@@ -183,6 +187,51 @@ out="$(probe UPLINK_PROBE_DIR="$N" UPLINK_PROBE_CMD=dns UPLINK_DNS_TIMEOUT_S=1 U
 out="$(SNIPPET='do_spl_cloud_cnf() { return 1; }; do_spl_uplink_probe' in_orc UPLINK_PROBE_CMD=dns UPLINK_GETENT_CMD="$B/getent-down" 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"uplink-dns unknown"* ]] &&
   pass "10d. dns: no hub host -> unknown, rc 0 (not a network fault)" || fail "10d. (rc $rc): $out"
+
+# 11. packet loss: the stub answers the gateway in full and loses 2 of 10 outside
+cat >"$B/ping-lossy" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *"-c 10 "*" 198.51.100.9") echo "10 packets transmitted, 8 received, 20% packet loss, time 1810ms"
+    echo "rtt min/avg/max/mdev = 11.102/20.500/48.913/9.001 ms" ;;
+  *) echo "3 packets transmitted, 3 received, 0% packet loss, time 2003ms" ;;
+esac
+EOF
+printf '#!/bin/sh\necho "ping: connect: Network is unreachable" >&2\nexit 2\n' >"$B/ping-noroute"
+printf '#!/bin/sh\ncase "$*" in *"-c 10 "*) exec sleep 60 ;; esac\n' >"$B/ping-hang"
+chmod +x "$B"/ping-*
+L="$T/loss"
+far() { tail -n 1 "$L/bx.tsv" | cut -f8-; }
+out="$(probe "${UP[@]}" UPLINK_PROBE_DIR="$L" UPLINK_PING_CMD="$B/ping-lossy" UPLINK_PROBE_NOW=$NOW)"; rc=$?
+[[ $rc -eq 0 && "$(far)" == "$(tab 20 48)" && "$(cut -f2-3,5,7 "$L/bx.tsv")" == "$(tab 0 1 1 wlan0)" ]] &&
+  pass "11a. 2 of 10 lost: columns 8 and 9 are 20 and 48, the first 7 as before" || fail "11a. (rc $rc): $out / $(cat "$L/bx.tsv" 2>&1)"
+for c in "$B/ping-missing" "$B/ping-noroute"; do
+  out="$(probe "${UP[@]}" UPLINK_PROBE_DIR="$L" UPLINK_PING_CMD="$c" UPLINK_PROBE_NOW=$NOW)"; rc=$?
+  [[ $rc -eq 0 && "$(far)" == "$(tab - -)" ]] && pass "11b. ${c##*/}: '-', rc 0" || fail "11b. ${c##*/} (rc $rc): $out / $(far)"
+done
+[[ "$(cut -f8- "$T/nohost/bx.tsv")" == "$(tab - -)" ]] && pass "11c. no target in the cnf: '-'" || fail "11c. $(cat "$T/nohost/bx.tsv")"
+t0=$SECONDS
+out="$(probe "${UP[@]}" UPLINK_PROBE_DIR="$L" UPLINK_PING_CMD="$B/ping-hang" UPLINK_PROBE_NOW=$NOW)"; rc=$?
+[[ $rc -eq 0 && "$(far)" == "$(tab - -)" && $((SECONDS - t0)) -lt 30 ]] &&
+  pass "11d. a hanging ping is cut, the sample is kept" || fail "11d. (rc $rc, $((SECONDS - t0)) s): $out / $(far)"
+out="$(SNIPPET='spl_uplink_targets' in_orc ENV=prd 2>&1)"
+[[ "$out" =~ ^[a-z0-9.-]+\ [0-9a-f.:]+$ ]] && pass "11e. the cnf names the hub host and the ping target" || fail "11e. targets: $out"
+
+# the 5b fixture, its lines from 15:03 on with the two new columns
+report_of() { SNIPPET='do_spl_uplink_probe' in_orc UPLINK_PROBE_DIR="$1" UPLINK_PROBE_BOX=bx "${REPORT[@]}" 2>&1; }
+M2="$T/mixed"; mkdir -p "$M2"
+awk -F'\t' -v OFS='\t' '
+  $1 ~ /15:03/ { print $0, 100, "-"; next } $1 ~ /15:04/ { print $0, 0, 21; next }
+  $1 ~ /15:05/ { print $0, 9, 700; next } $1 ~ /15:06/ { print $0, "-", "-"; next } { print }' "$F/bx.tsv" >"$M2/bx.tsv"
+old="$(report_of "$F")"; new="$(report_of "$M2")"
+[[ "$old" == *"2 outage windows"* && "$old" == "$(grep -v '^pkt_loss=' <<<"$new")" && "$old" != *pkt_loss* ]] &&
+  pass "11f. old and new lines together: the same report but for the loss line" || fail "11f. $old / $new"
+[[ "$new" == *"pkt_loss=2 of 3 measured samples (not down alone), worst 100% at 2026-10-12T15:03:00Z, slowest reply none"* ]] &&
+  pass "11g. the report counts the samples with loss and names the worst" || fail "11g. $new"
+{ tab 2026-10-12T15:00:00Z 0 1 5 1 30 wlan0 9 80; tab 2026-10-12T15:01:00Z 0 1 5 1 30 wlan0 20 48; } >"$M2/bx.tsv"
+out="$(report_of "$M2")"
+[[ "$out" == *"2 samples, 0 outage windows; gw_loss_100=0 samples"* && "$out" == *"pkt_loss=2 of 2 "*"worst 20% at 2026-10-12T15:01:00Z, slowest reply 48 ms"* ]] &&
+  pass "11h. loss alone is no outage; 20% is worse than 9%" || fail "11h. $out"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "spl-uplink-probe: all passed"; exit 0; fi

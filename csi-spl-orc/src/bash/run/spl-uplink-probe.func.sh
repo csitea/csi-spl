@@ -6,8 +6,16 @@
 # @description   1. ping -c 3 -W 1 -w 4 the default route's gateway -> loss %
 # @description   2. getent hosts <hub API host>, under timeout 5
 # @description   3. a TCP connect to <hub API host>:443, under timeout 5
+# @description   4. 10 pings, 0.2 s apart, to an address outside the home
+# @description      network (cnf env.box.uplink_probe.ping_target), beside
+# @description      step 1 and cut after 4 s (5 s when ping ignores that)
 # @description appended as one TSV line to <dir>/<box>.tsv:
 # @description   <ISO-UTC> gw_loss_pct dns_ok dns_ms tcp_ok tcp_ms iface
+# @description   loss_pct max_rtt_ms
+# @description loss_pct / max_rtt_ms (SPL-10307; lines from before have 7
+# @description columns) are the lost packets and the slowest round trip of
+# @description step 4, or `-` when nothing was measured (no target in the cnf,
+# @description ping missing or not permitted, no route) or nothing came back.
 # @description dns_ok / tcp_ok are 1 or 0, or `-` when the hub host is unknown
 # @description (the cnf could not be read: not a network fault). Samples older
 # @description than 7 days are dropped. It only measures: no network change.
@@ -24,8 +32,10 @@
 # @description failed, then the count and the longest window. Gateway loss
 # @description alone is NOT down (a cloud VM's virtual gateway may drop ICMP:
 # @description sat's first sample read 100% loss with DNS and TCP fine); it
-# @description is counted on its own, as gw_loss_100. This is what an
-# @description orchestrator reads.
+# @description is counted on its own, as gw_loss_100, and a gateway that never
+# @description answered in the window reads `gateway: no answer`. Lost packets
+# @description (pkt_loss) are not down either: their own line counts the samples
+# @description with loss and names the worst. This is what an orchestrator reads.
 # @description
 # @description UPLINK_PROBE_CMD=dns asks ONE question, for the spawn gate
 # @description (spawn-window.sh HUB DNS, SPL-4253): does this box resolve the
@@ -47,6 +57,7 @@
 # @param ENV (optional) - dev | prd, the hub to reach; default prd
 # @param UPLINK_HUB_HOST (optional) - the host to resolve and connect to,
 # @param   instead of the cnf's
+# @param UPLINK_PING_TARGET (optional) - the address of step 4, instead of the cnf's
 # @param UPLINK_PROBE_NOW (optional) - epoch seconds for "now" (tests)
 # @param UPLINK_ROUTE_CMD / UPLINK_PING_CMD / UPLINK_GETENT_CMD /
 # @param   UPLINK_TCP_CMD (optional) - replace `ip -4 route show default`,
@@ -97,14 +108,36 @@ spl_uplink_ms() { local t="${EPOCHREALTIME/[.,]/}"; printf '%s' "$((10#$t / 1000
 # spl_uplink_hub_host - the hub API host: UPLINK_HUB_HOST, else cnf
 # env.dns.api_fqdn of ENV (default prd). Empty when the cnf cannot be read.
 spl_uplink_hub_host() {
-  if [[ -n "${UPLINK_HUB_HOST:-}" ]]; then printf '%s' "$UPLINK_HUB_HOST"; return 0; fi
-  local e="${ENV:-prd}"
-  (
-    ENV="$e" do_spl_cloud_cnf >/dev/null 2>&1 || exit 0
-    h="$(yq -r '.env.dns.api_fqdn // ""' "$SPL_CNF" 2>/dev/null)" || exit 0
-    [[ "$h" =~ ^[A-Za-z0-9.-]+$ ]] && printf '%s' "$h"
-    exit 0
-  )
+  local h="${UPLINK_HUB_HOST:-}"
+  [[ -n "$h" ]] || read -r h _ <<<"$(spl_uplink_targets)"
+  [[ "$h" == - ]] || printf '%s' "$h"
+}
+
+# spl_uplink_targets - prints "<hub API host> <ping target>", from their env
+# vars, else from ONE read of the cnf of ENV (default prd); `-` = unknown
+spl_uplink_targets() {
+  local h="${UPLINK_HUB_HOST:-}" p="${UPLINK_PING_TARGET:-}" e="${ENV:-prd}" ch="" cp=""
+  if [[ -z "$h" || -z "$p" ]]; then
+    read -r ch cp <<<"$(
+      ENV="$e" do_spl_cloud_cnf >/dev/null 2>&1 || exit 0
+      yq -r '[.env.dns.api_fqdn // "-", .env.box.uplink_probe.ping_target // "-"] | join(" ")' "$SPL_CNF" 2>/dev/null
+    )"
+    [[ "$ch" =~ ^[A-Za-z0-9.-]+$ ]] || ch=-
+  fi
+  h="${h:-$ch}"; p="${p:-$cp}"
+  [[ "$p" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || p=-
+  printf '%s %s' "$h" "$p"
+}
+
+# spl_uplink_ping_far <target> - prints "<loss %> <slowest round trip ms>" of
+# 10 pings, `-` for what was not measured; 5 s at most. No ping -w: with it,
+# -c counts replies, and a packet still on its way reads as lost.
+spl_uplink_ping_far() {
+  local out="" loss=- rtt=-
+  [[ "$1" == - ]] || out="$(timeout -s INT -k 1 4 ${UPLINK_PING_CMD:-ping} -n -q -c 10 -i 0.2 -W 1 "$1" 2>&1)" || true
+  [[ "$out" =~ ([0-9]+)(\.[0-9]+)?%\ packet\ loss ]] && loss="${BASH_REMATCH[1]}"
+  [[ "$out" =~ \ =\ [0-9.]+/[0-9.]+/([0-9]+) ]] && rtt="${BASH_REMATCH[1]}"
+  printf '%s %s\n' "$loss" "$rtt"
 }
 
 # spl_uplink_dns_check - UPLINK_PROBE_CMD=dns: this box resolves the hub API
@@ -147,6 +180,7 @@ spl_uplink_gateway() {
 # spl_uplink_sample <file> - takes one sample and appends it; never fails
 spl_uplink_sample() {
   local file="$1" gw="" iface="" loss=100 out host dns_ok=- dns_ms=0 tcp_ok=- tcp_ms=0 t0 now ts
+  local target far far_loss=- far_rtt=-
   local -a getent tcp
   read -ra getent <<<"${UPLINK_GETENT_CMD:-getent}"
   read -ra tcp <<<"${UPLINK_TCP_CMD:-}"
@@ -154,12 +188,15 @@ spl_uplink_sample() {
   ((${#tcp[@]})) || tcp=(bash -c 'exec 3<>"/dev/tcp/$1/$2"' _)
   read -r gw iface <<<"$(spl_uplink_gateway)"
   [[ -n "$iface" ]] || iface=-
+  read -r host target <<<"$(spl_uplink_targets)"
+  exec {far}< <(spl_uplink_ping_far "$target") # beside the gateway ping: no time added
   if [[ -n "$gw" ]]; then
     out="$(${UPLINK_PING_CMD:-ping} -n -q -c 3 -W 1 -w 4 "$gw" 2>&1)" || true
     [[ "$out" =~ ([0-9]+)(\.[0-9]+)?%\ packet\ loss ]] && loss="${BASH_REMATCH[1]}"
   fi
-  host="$(spl_uplink_hub_host)"
-  if [[ -n "$host" ]]; then
+  read -r far_loss far_rtt <&"$far"
+  exec {far}<&-
+  if [[ "$host" != - ]]; then
     t0="$(spl_uplink_ms)"
     if timeout 5 "${getent[@]}" hosts "$host" >/dev/null 2>&1; then dns_ok=1; else dns_ok=0; fi
     dns_ms=$(( $(spl_uplink_ms) - t0 ))
@@ -172,10 +209,10 @@ spl_uplink_sample() {
   now="$(spl_uplink_now)"
   ts="$(spl_uplink_iso "$now")"
   mkdir -p "${file%/*}" 2>/dev/null || { do_log "WARN cannot create ${file%/*}: sample not kept"; return 0; }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ts" "$loss" "$dns_ok" "$dns_ms" "$tcp_ok" "$tcp_ms" "$iface" >>"$file" ||
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ts" "$loss" "$dns_ok" "$dns_ms" "$tcp_ok" "$tcp_ms" "$iface" "$far_loss" "$far_rtt" >>"$file" ||
     { do_log "WARN cannot append to $file"; return 0; }
   spl_uplink_trim "$file" "$(spl_uplink_iso $((now - 7 * 86400)))"
-  echo "uplink-probe $ts gw_loss=$loss% dns_ok=$dns_ok ${dns_ms}ms tcp_ok=$tcp_ok ${tcp_ms}ms iface=$iface"
+  echo "uplink-probe $ts gw_loss=$loss% dns_ok=$dns_ok ${dns_ms}ms tcp_ok=$tcp_ok ${tcp_ms}ms iface=$iface loss=$far_loss% max_rtt=${far_rtt}ms"
   return 0
 }
 
@@ -212,6 +249,10 @@ spl_uplink_report() {
     {
       samples++
       gw100 += ($2 == 100)
+      if (NF >= 9 && $8 ~ /^[0-9]+$/) {
+        measured++; lossy += ($8 > 0)
+        if ($8 > wl || ($8 > 0 && $8 == wl && $9 + 0 > wr + 0)) { wl = $8 + 0; wr = $9; wts = $1 }
+      }
       down = ($3 == "0" || $5 == "0")
       if (!down) { close_window(); next }
       if (!open) { open = 1; ws = $1; wn = 0; wg = 0; wd = 0; wt = 0 }
@@ -222,7 +263,13 @@ spl_uplink_report() {
       close_window()
       printf "uplink-probe %s: last %d h, %d samples, %d outage windows", box, hours, samples, n
       if (n) printf ", longest %d samples (%s .. %s)", longest, lws, lwe
-      printf "; gw_loss_100=%d samples (gateway ping only, not down alone)\n", gw100
+      if (samples && gw100 == samples) printf "; gateway: no answer (ping only, not down alone)\n"
+      else printf "; gw_loss_100=%d samples (gateway ping only, not down alone)\n", gw100
+      if (measured) {
+        printf "pkt_loss=%d of %d measured samples (not down alone)", lossy, measured
+        if (lossy) printf ", worst %d%% at %s, slowest reply %s", wl, wts, (wr == "-" ? "none" : wr " ms")
+        printf "\n"
+      }
       for (i = 1; i <= n; i++) print line[i]
     }' "$file"
 }

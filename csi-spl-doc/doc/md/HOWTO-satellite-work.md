@@ -199,6 +199,10 @@ crontab, finds it in that inbox or archive, and runs ITS OWN `spawn-window.sh`
   line. Before this, a 1-2 min DNS loss on the PC (2026-10-29, n=2) claimed an
   id and then failed at the lane issue step (exit 12) while the bench read the
   box healthy. Test: `features/spawn-agents/tests/test-spawn-hub-dns.sh`.
+- **Is the box's link losing packets (SPL-10307)**: `UPLINK_PROBE_CMD=report
+  ./run -a do_spl_uplink_probe` on that box; its `pkt_loss` line counts the
+  minutes with lost pings to cnf `env.box.uplink_probe.ping_target` and names
+  the worst. Loss alone is not an outage window.
 
 Install the receiver on each machine that should accept remote spawns:
 

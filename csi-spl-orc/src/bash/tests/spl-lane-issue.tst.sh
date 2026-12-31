@@ -705,6 +705,7 @@ case "$2" in
   "$r/commits/"*) for f in $GH_ON $GH_OFF $GH_SAME $GH_AHEAD; do [[ "$f" == "${2##*/}"* ]] && { echo "$f"; exit 0; }; done; echo 'HTTP 404' >&2; exit 1 ;;
   "$r/compare/master...$GH_SAME") echo identical ;;
   "$r/compare/master...$GH_AHEAD") echo ahead ;;
+  "$r/compare/work/02...$GH_OFF") echo behind ;;
   "$r/compare/master..."*) [[ " $GH_ON " == *" ${2##*...} "* ]] && echo behind || echo diverged ;;
   *) echo 'HTTP 404' >&2; exit 1 ;;
 esac
@@ -758,6 +759,10 @@ refused "landed_repos: RED CONTROL a box-side row's sha off the trunk is refused
 done_run LANE_LANDED_REPO=typo-hub LANE_LANDED_SHA="$GH_ON" LANE_LANDED_CNF="$T/lr/cust.yaml" SPOOL_LANDED_REPOS_FILE="$T/lr/box-landed.yaml" "${GH[@]}" DRY_RUN=0
 refused "landed_repos: an unknown name's refusal counts the box-side row" "(src_dir names: cust-rel far-rel lost-rel and 1 workspace repo(s))"
 ! grep -q far-hub "$T/o" && pass "landed_repos: ... without naming it" || fail "box row in unknown-name refusal: $(cat "$T/o")"
+sed 's/trunk: master/&, branches: [work\/02]/' "$T/lr/box-landed.yaml" >"$T/lr/box-gh-branch.yaml" && chmod 644 "$T/lr/box-gh-branch.yaml"
+done_run LANE_LANDED_REPO=far-hub LANE_LANDED_SHA="$GH_OFF" LANE_LANDED_CNF="$T/lr/cust.yaml" SPOOL_LANDED_REPOS_FILE="$T/lr/box-gh-branch.yaml" "${GH[@]}" DRY_RUN=0
+[[ $rc -eq 0 ]] && grep -q "landed in a workspace repo ${GH_OFF:0:12} on origin/work/02" "$T/o" && ! grep -q far-hub "$T/o" "$T/calls.log" &&
+  pass "branches: a GitHub-only row's branch counts too (SPL-10300)" || fail "gh branch (rc=$rc): $(cat "$T/o")"
 chmod 664 "$T/lr/box-landed.yaml"
 done_run LANE_LANDED_REPO=far-hub LANE_LANDED_SHA="$GH_ON" LANE_LANDED_CNF="$T/lr/cust.yaml" SPOOL_LANDED_REPOS_FILE="$T/lr/box-landed.yaml" "${GH[@]}" DRY_RUN=0
 refused "landed_repos: RED CONTROL a group-writable box-side file adds no row" "'far-hub' is no repo the cnf knows (src_dir names: cust-rel far-rel lost-rel)"
@@ -821,6 +826,45 @@ SNIPPET='spl_landed_repo_rows' in_orc SPOOL_TEST=1 LANE_LANDED_CNF="$T/lr/cust.y
 [[ "$(awk -F'\t' '$5 == "map" { print $1 "|" $3 "|" $4 }' "$T/o" | paste -sd,)" == "site-alpha|master|box-a,site-beta|-|box-a,site-delta|master|box-b" &&
    "$(awk -F'\t' '$5 == "cnf"' "$T/o" | wc -l)" == 3 ]] &&
   pass "box map: rows name = repo, trunk ('-' kept), box = desk_box; the cnf's rows unchanged" || fail "box map rows: $(cat "$T/o")"
+
+# SPL-10300: work that landed on a customer's long-lived work branch. The
+# repo's OWN row (box-side file or cnf) names the branches that count beside
+# the trunk; a lane never does. A box-side row may be a clone (src_dir).
+lg "$T/lr/push" push -q origin wip:work/02 wip:gone/01 2>/dev/null
+lg "$T/lr/push" checkout -q -b other master && lg "$T/lr/push" commit -q --allow-empty -m other && lg "$T/lr/push" push -q origin other 2>/dev/null
+OTHER="$(lg "$T/lr/push" rev-parse HEAD)"
+lg "$T/lr/wsa" fetch -q origin; lg "$T/lr/push" push -q origin :gone/01 2>/dev/null
+BF="$T/lr/box-branch.yaml"
+box_rows() { printf 'env:\n  box:\n    landed_repos:\n' >"$BF"; printf '      - {%s}\n' "$@" >>"$BF"; chmod 644 "$BF"; }
+br_run() { done_run LANE_LANDED_REPO=site-hidden LANE_LANDED_CNF="$T/lr/cust.yaml" SPOOL_LANDED_REPOS_FILE="$BF" DRY_RUN=0 "$@"; }
+R="name: site-hidden, src_dir: $T/lr/wsa, trunk: master"
+box_rows "$R, branches: [none/99, work/02]"
+br_run LANE_LANDED_SHA="$WIP"
+[[ $rc -eq 0 && "$(cut -f1,2,5 "$S/c-123/lifetime/issue-end" 2>/dev/null)" == "done"$'\t'"landed in a workspace repo ${WIP:0:12} on origin/work/02"$'\t'"$WIP" ]] &&
+  grep -q "^comment|.*landed in a workspace repo ${WIP:0:12} on origin/work/02 " "$T/calls.log" && grep -qx 'update|--ref|SPL-42|--status|done|' "$T/calls.log" &&
+  ! grep -qE "site-hidden|$T/lr/wsa" "$T/o" "$T/calls.log" &&
+  pass "branches: a sha on the row's 2nd branch (a slash in its name): done, the comment names the branch, never the repo" || fail "branches done (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
+br_run LANE_LANDED_SHA="$OTHER"
+refused "branches: a sha on a branch the row does not name is refused" "a workspace repo ${OTHER:0:12} is not on origin/master (a branch only?), nor on its row's origin/none/99, nor on its row's origin/work/02: not landed"
+br_run LANE_LANDED_SHA="$LANDED"
+[[ $rc -eq 0 ]] && grep -q "OK SPL-42 -> done: landed in a workspace repo ${LANDED:0:12} on origin/master" "$T/o" && pass "branches: a sha on the trunk still reads the trunk" || fail "branches trunk (rc=$rc): $(cat "$T/o")"
+lg "$T/lr/push" push -q origin "$LANDED:refs/heads/work/02" -f 2>/dev/null; br_run LANE_LANDED_SHA="$LANDED"
+[[ $rc -eq 0 ]] && grep -q 'on origin/master$' "$T/o" && pass "branches: a sha on the trunk and on the branch reads the trunk" || fail "branches both (rc=$rc): $(cat "$T/o")"
+box_rows "$R, branches: [gone/01]"; br_run LANE_LANDED_SHA="$WIP"
+lg "$T/lr/wsa" rev-parse -q --verify refs/remotes/origin/gone/01 >/dev/null && refused "branches: a branch gone on origin does not count, though the clone still has its old ref" "gone on origin?"
+box_rows "$R"; br_run LANE_LANDED_SHA="$WIP" LANE_LANDED_BRANCH=wip
+refused "branches: RED CONTROL the same sha with no branch in the row is refused" "is not on origin/master (a branch only?): not landed"
+box_rows "$R, branches: 'wip'"; br_run LANE_LANDED_SHA="$WIP"
+[[ $rc -eq 0 ]] && pass "branches: one name with no list is read too" || fail "branches scalar (rc=$rc): $(cat "$T/o")"
+chmod 664 "$BF"; br_run LANE_LANDED_SHA="$WIP"
+refused "branches: a group-writable box-side file adds no row and no branch" "'site-hidden' is no repo the cnf knows"
+box_rows "name: site-hidden, src_dir: $T/lr/ws-gone, trunk: master, box: box-b"; br_run LANE_LANDED_SHA="$WIP" SPOOL_BOX_TAG=box-a
+refused "branches: a box-side clone not on this box is refused, naming the boxes" "is not a git repo on this box (box-a); its clone is on box box-b: run it there"
+! grep -qE "site-hidden|ws-gone" "$T/o" && pass "branches: ... and names neither the repo nor its path" || fail "box clone named: $(cat "$T/o")"
+box_rows "$R, branches: [wip]"
+SNIPPET='spl_landed_repo_rows' in_orc SPOOL_TEST=1 SPOOL_ROOT="$S" LANE_LANDED_CNF="$T/lr/cust.yaml" SPOOL_LANDED_REPOS_FILE="$BF" >"$T/o" 2>&1
+[[ "$(awk -F'\t' '{ print NF }' "$T/o" | sort -u)" == 5 ]] && grep -qx "site-hidden"$'\t'"$T/lr/wsa"$'\t'"master"$'\t'"-"$'\t'"box" "$T/o" &&
+  pass "branches: the other readers still get 5 columns" || fail "rows columns: $(cat "$T/o")"
 
 # Kind: answer in the brief: the filed issue is labelled answer (the label made first).
 printf '# Brief: evaluate the runner\n\nKind: answer\n%s\n' "$ES" >"$T/answer.md"

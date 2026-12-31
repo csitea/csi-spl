@@ -1131,4 +1131,36 @@ Only the planned keys change; every other byte stays. A plan holding a key
 above the workspace's `last_number` is refused whole (exit 2, SPL-5073). Dry run unless
 `DRY_RUN=0`. Test: `csi-spl-orc/src/bash/tests/spl-issue-ref-rewrite.tst.sh`.
 
-<!-- version: 0.12.2 · updated: 2026-12-29 · last-edit: 2026-12-29T05:00:00Z -->
+## Done by a landing on a customer's work branch (SPL-10300)
+
+`LANE_ISSUE_OP=end LANE_ISSUE_STATUS=done LANE_LANDED_REPO=<name>
+LANE_LANDED_SHA=<sha>` (`do_spl_lane_issue`) takes a sha on the repo's
+`origin/<trunk>`. Customer work can land on a long-lived work branch, so the
+repo's OWN row may name more branches that count as landed:
+
+```yaml
+env:
+  box:
+    landed_repos:
+      - {name: <name>, src_dir: <absolute path of its clone on this box>, trunk: <trunk>, box: <box tag>, branches: [<work branch>]}
+```
+
+- The row is one of the box-side `$SPOOL_ROOT/landed-repos.yaml` (never in
+  git, so it may name a customer's repo) or of cnf `env.box.landed_repos`. The
+  workspace box map (`workspace-repos.tsv`) has no such field.
+- A box-side row is `github: <owner>/<repo>`, or `src_dir` for a git host that
+  is not GitHub. The box-side file must be owned by root or the spool root's
+  owner and not be group- or other-writable, else it adds no row.
+- The branch comes from the row only; a lane cannot pass one. The trunk is
+  read first, then the branches in order, each fetched by name: a branch gone
+  on origin does not count, though the clone may still hold its old ref.
+- The issue's comment names the branch (`landed in a workspace repo <sha> on
+  origin/<branch>`); for a box-side row never the repo.
+- No `branches`: a sha that is only on a branch is refused, as before. The
+  done-claim check and the **Live** proof read the trunk only.
+- The check runs where the clone is and its git host answers; a box that
+  cannot reach that host refuses (`cannot fetch`).
+
+Test: `csi-spl-orc/src/bash/tests/spl-lane-issue.tst.sh`.
+
+<!-- version: 0.12.3 · updated: 2026-12-31 · last-edit: 2026-12-31T19:36:00Z -->

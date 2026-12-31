@@ -93,6 +93,9 @@
 # @description     also come from the box-side SPOOL_LANDED_REPOS_FILE
 # @description     (default $SPOOL_ROOT/landed-repos.yaml, never in git,
 # @description     the cnf's shape): a repo whose name stays out of the tree.
+# @description     A landed_repos row may name more branches that count as
+# @description     landed (`branches: [<branch>, ...]`, SPL-10300: work on a
+# @description     customer's long-lived work branch); a lane never names one.
 # @description     Then: status done, a comment naming
 # @description     repo + sha, and lifetime/issue-end with both, which li_gate
 # @description     passes. Anything else is refused in one line, nothing changed.
@@ -1060,13 +1063,19 @@ spl_lane_issue_landed() {
 # not carry. That file is read only when spl_landed_repo_box_file_ok, and a
 # row of it never takes a name an earlier row has (one WARN, row dropped): a
 # lane must not point a known name at a repo it controls. Its rows keep src
-# box, so no message has to name them (SPL-5083). A test sandbox
+# box, so no message has to name them (SPL-5083); one with a src_dir is a clone
+# on this box, for a git host that is not GitHub (SPL-10300). A test sandbox
 # (SPOOL_TEST=1) reads LANE_LANDED_CNF and a set SPOOL_LANDED_REPOS_FILE only,
 # else no cnf: never the live clones. A cnf src_dir is ${SPL_ORG_DIR}/<repo>,
 # expanded here (spl_cnf_path_expand, SPL-5527: no literal path in the cnf).
 declare -F spl_cnf_path_expand >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-run-paths.func.sh"
-spl_landed_repo_rows() {
-  local d f bf
+spl_landed_repo_rows() { spl_landed_repo_rows_all | cut -f1-5; }
+
+# spl_landed_repo_rows_all -> the rows above plus a 6th field, the row's own
+# `branches` (space-separated, "-" = none; SPL-10300). Only
+# spl_landed_repo_branches reads it, so every other reader keeps its 5 columns.
+spl_landed_repo_rows_all() {
+  local d f bf br='([.branches] | flatten | map(select(. != null)) | join(" "))'
   local -a cnfs=()
   d="${APP_PATH:-$PROJ_PATH/..}/csi-spl-cnf/csi-spl"
   if [[ "${SPOOL_TEST:-}" == 1 ]]; then cnfs=("${LANE_LANDED_CNF:-}"); bf="${SPOOL_LANDED_REPOS_FILE:-}"
@@ -1076,19 +1085,30 @@ spl_landed_repo_rows() {
     for f in "${cnfs[@]}"; do
       [[ -r "$f" ]] || continue
       yq -r '.. | select(tag == "!!map" and has("src_dir")) |
-        [(.name // (.src_dir | split("/") | .[-1])), .src_dir, (.trunk // ""), (.box // ""), "cnf"] | @tsv' "$f" 2>/dev/null
+        [(.name // (.src_dir | split("/") | .[-1])), .src_dir, (.trunk // ""), (.box // ""), "cnf", '"$br"'] | @tsv' "$f" 2>/dev/null
       yq -r '.env.box.landed_repos[]? | select(has("github") and (has("src_dir") | not)) |
-        [(.name // ""), "gh:" + .github, (.trunk // ""), (.box // ""), "gh"] | @tsv' "$f" 2>/dev/null
+        [(.name // ""), "gh:" + .github, (.trunk // ""), (.box // ""), "gh", '"$br"'] | @tsv' "$f" 2>/dev/null
     done
     if [[ -n "$bf" && -r "$bf" ]] && spl_landed_repo_box_file_ok "$bf"; then
-      yq -r '.env.box.landed_repos[]? | select(has("github") and (has("src_dir") | not)) |
-        [(.name // ""), "gh:" + .github, (.trunk // ""), (.box // ""), "box"] | @tsv' "$bf" 2>/dev/null
+      yq -r '.env.box.landed_repos[]? | select(has("github") or has("src_dir")) |
+        [(.name // ""), (.src_dir // ("gh:" + .github)), (.trunk // ""), (.box // ""), "box", '"$br"'] | @tsv' "$bf" 2>/dev/null
     fi
   } | spl_cnf_path_expand | awk -F'\t' -v OFS='\t' '($2 ~ /^\// || ($5 ~ /^(gh|box)$/ && $2 ~ /^gh:[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/)) &&
     $1 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ && $1 !~ /\.\./ && $2 !~ /\.\./ {
     if ($5 == "box" && ($1 in seen)) { print "WARN a row of the box-side landed-repos file takes a name an earlier row has: dropped" > "/dev/stderr"; next }
     seen[$1] = 1
-    if ($3 == "") $3 = "-"; if ($4 == "") $4 = "-"; print }'
+    if ($3 == "") $3 = "-"; if ($4 == "") $4 = "-"; if ($6 == "") $6 = "-"; print }'
+}
+
+# spl_landed_repo_branches NAME CLONE -> the branches, one per line, that the
+# row of NAME with that CLONE says count as landed beside the trunk
+# (SPL-10300); none without the field. The row that wins the name is read (the
+# last, as in spl_landed_repo). A value that is no plain branch name is dropped.
+spl_landed_repo_branches() {
+  spl_landed_repo_rows_all 2>/dev/null |
+    awk -F'\t' -v n="$1" -v c="$2" '$1 == n { b = ($2 == c) ? $6 : "" } END { print b }' | tr ' ' '\n' |
+    grep -E '^[A-Za-z0-9][A-Za-z0-9._/-]*$' | grep -vF '..'
+  return 0
 }
 
 # spl_landed_repo_box_file_ok FILE: true when FILE is owned by root or by the
@@ -1136,7 +1156,7 @@ spl_landed_repo_shown() {
   else printf '%s' "$1"; fi
 }
 
-# spl_landed_repo_is_box_row CLONE: true when CLONE (gh:<owner>/<repo>) comes
+# spl_landed_repo_is_box_row CLONE: true when CLONE (gh:<owner>/<repo> or a path) comes
 # from the box-side landed-repos file, whose rows the tree must not name.
 spl_landed_repo_is_box_row() {
   spl_landed_repo_rows 2>/dev/null | awk -F'\t' -v c="$1" '$2 == c && $5 == "box" { f = 1 } END { exit !f }'
@@ -1177,7 +1197,7 @@ spl_landed_repo() {
   [[ -n "$hit" ]] || { do_log "FATAL LANE_LANDED_REPO '$name' is no repo the cnf knows (src_dir names:${known:- none}): refused, nothing changed" >&2; return 1; }
   IFS=$'\t' read -r p t b s <<<"$hit"
   [[ "$t" == - ]] && t=""
-  [[ "$s" == gh || "$s" == box ]] && { printf '%s\t%s\n' "$p" "$t"; return 0; }
+  [[ "$p" == gh:* ]] && { printf '%s\t%s\n' "$p" "$t"; return 0; }
   if [[ ! -d "$p/.git" ]]; then
     if [[ "$s" == map ]]; then
       do_log "FATAL the workspace box map's clone of that repo is not a git repo on this box ($(spl_landed_repo_box)); its desk is on box $b: run it there: refused, nothing changed" >&2
@@ -1185,6 +1205,10 @@ spl_landed_repo() {
     fi
     where="the cnf names no box for it (env.box.landed_repos[].box)"
     [[ "$b" != - ]] && where="its clone is on box $b: run it there"
+    if [[ "$s" == box ]]; then
+      do_log "FATAL the box-side landed-repos file's clone of that repo is not a git repo on this box ($(spl_landed_repo_box)); ${where/the cnf names/the row names}: refused, nothing changed" >&2
+      return 1
+    fi
     do_log "FATAL the cnf's clone of $name, $p, is not a git repo on this box ($(spl_landed_repo_box)); $where: refused, nothing changed" >&2
     return 1
   fi
@@ -1256,25 +1280,44 @@ spl_landed_repo_gh_on() {
   [[ "$(spl_landed_repo_gh "$1" "compare/$3...$2" .status)" =~ ^(behind|identical)$ ]]
 }
 
-# spl_lane_issue_on_trunk NAME CLONE SHA [TRUNK] -> "<full sha>\t<trunk>":
-# fetched first (spl_landed_repo_trunk), then an ancestor of origin/<trunk>;
+# spl_landed_repo_on CLONE FULL BRANCH: true when origin's BRANCH contains FULL
+# (a clone's origin/<BRANCH> as last fetched, or GitHub's).
+spl_landed_repo_on() {
+  if [[ "$1" == gh:* ]]; then spl_landed_repo_gh_on "${1#gh:}" "$2" "$3"
+  else spl_landed_repo_git "$1" merge-base --is-ancestor "$2" "refs/remotes/origin/$3" 2>/dev/null; fi
+}
+
+# spl_landed_repo_on_branch CLONE FULL BRANCH: spl_landed_repo_on for a branch
+# of the row. In a clone the branch is fetched by its own name first: a plain
+# fetch keeps the origin/<BRANCH> of a branch that is gone on origin.
+spl_landed_repo_on_branch() {
+  [[ "$1" == gh:* ]] ||
+    SLR_TIMEOUT="${LANE_LANDED_FETCH_TIMEOUT:-120}" spl_landed_repo_git "$1" fetch -q origin "+refs/heads/$3:refs/remotes/origin/$3" </dev/null >/dev/null 2>&1 ||
+    { do_log "WARN origin/$3, a branch the repo's row names, cannot be fetched (gone on origin?): it does not count" >&2; return 1; }
+  spl_landed_repo_on "$@"
+}
+
+# spl_lane_issue_on_trunk NAME CLONE SHA [TRUNK] -> "<full sha>\t<branch>":
+# fetched first (spl_landed_repo_trunk), then an ancestor of origin/<trunk>,
+# else of a branch the repo's own row names (spl_landed_repo_branches);
 # a GitHub-only row (CLONE gh:<owner>/<repo>) is read on GitHub instead.
 spl_lane_issue_on_trunk() {
-  local name="$1" c="$2" sha="$3" t full
+  local name="$1" c="$2" sha="$3" t full b more=""
   t="$(spl_landed_repo_trunk "$name" "$c" "${4:-}")" || return 1
   if [[ "$c" == gh:* ]]; then
     full="$(spl_landed_repo_gh_commit "${c#gh:}" "$sha")" ||
       { do_log "FATAL $sha is no commit of $(spl_landed_repo_gh_shown "$name" "${c#gh:}"): refused, nothing changed" >&2; return 1; }
-    spl_landed_repo_gh_on "${c#gh:}" "$full" "$t" ||
-      { do_log "FATAL $(spl_landed_repo_shown "$name" "$c") ${full:0:12} is not on origin/$t (a branch only?): not landed, refused, nothing changed" >&2; return 1; }
-    printf '%s\t%s\n' "$full" "$t"
-    return 0
+  else
+    full="$(spl_landed_repo_git "$c" rev-parse -q --verify "$sha^{commit}" 2>/dev/null)" ||
+      { do_log "FATAL $sha is no commit of $(spl_landed_repo_shown "$name" "$c"), even after a fetch: refused, nothing changed" >&2; return 1; }
   fi
-  full="$(spl_landed_repo_git "$c" rev-parse -q --verify "$sha^{commit}" 2>/dev/null)" ||
-    { do_log "FATAL $sha is no commit of $(spl_landed_repo_shown "$name" "$c"), even after a fetch: refused, nothing changed" >&2; return 1; }
-  spl_landed_repo_git "$c" merge-base --is-ancestor "$full" "refs/remotes/origin/$t" ||
-    { do_log "FATAL $(spl_landed_repo_shown "$name" "$c") ${full:0:12} is not on origin/$t (a branch only?): not landed, refused, nothing changed" >&2; return 1; }
-  printf '%s\t%s\n' "$full" "$t"
+  spl_landed_repo_on "$c" "$full" "$t" && { printf '%s\t%s\n' "$full" "$t"; return 0; }
+  while read -r b; do
+    spl_landed_repo_on_branch "$c" "$full" "$b" && { printf '%s\t%s\n' "$full" "$b"; return 0; }
+    more+=", nor on its row's origin/$b"
+  done < <(spl_landed_repo_branches "$name" "$c")
+  do_log "FATAL $(spl_landed_repo_shown "$name" "$c") ${full:0:12} is not on origin/$t (a branch only?)$more: not landed, refused, nothing changed" >&2
+  return 1
 }
 
 # spl_lane_issue_link TOPIC -> the topic's web link, from the desk cnf's WUI.

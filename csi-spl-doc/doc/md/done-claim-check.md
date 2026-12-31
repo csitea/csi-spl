@@ -204,7 +204,9 @@ proof (`LIVE_REPO`) and this check read its sha on GitHub instead (`gh api`
 commits and compare, "behind" or "identical" = on the trunk), from any box. A repo whose name must stay out of this tree is such a
 row in the box-side `$SPOOL_ROOT/landed-repos.yaml` (`SPOOL_LANDED_REPOS_FILE`,
 never in git, the cnf's `env.box.landed_repos` shape), read after the cnf.
-Only its GitHub-only rows count, and only when the file is owned by root or
+Its GitHub-only rows count, and since SPL-10300 a row with a `src_dir` (a
+clone on this box, for a git host that is not GitHub), read by this check as
+a cnf clone on its trunk only; and only when the file is owned by root or
 by the spool root's owner and is neither group- nor other-writable (the
 spool root is group-writable for every agent); else one WARN and no rows. A
 row of it never takes a name the cnf or the workspace box map already has

@@ -109,6 +109,7 @@ func cmdServe() int {
 	if err := expectBoxLocks(ctx, log, st, hc.BoxLocksExpected); err != nil {
 		return fail(err)
 	}
+	enforceClusterShare(ctx, log, st, hc)
 	bs, err := openBlobStore(ctx, cf, hc)
 	if err != nil {
 		return fail(err)

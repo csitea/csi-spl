@@ -65,12 +65,33 @@ type ClusterShareKnobs struct {
 	LaneCPUCores, LaneRAMMB     float64 // the lane estimate before any data exists
 }
 
-// shareGateConf switches clusterShareGate on in a store. NO production code sets
-// it yet (its switch is a later change of SPL-7152), only tests do: with nil
-// SetRoster sends no query of the gate and takes no lock.
+// shareGateConf switches clusterShareGate on in a store: with nil SetRoster
+// sends no query of the gate and takes no lock.
 type shareGateConf struct {
 	op    string // the operator workspace
 	knobs ClusterShareKnobs
+}
+
+// ClusterShareEnforcer is implemented by Memory and Postgres.
+type ClusterShareEnforcer interface {
+	// EnforceClusterShare switches the gate on (cnf cluster_share.enabled). Call
+	// it before the store serves: SetRoster reads the field with no lock.
+	EnforceClusterShare(operator string, k ClusterShareKnobs)
+}
+
+var (
+	_ ClusterShareEnforcer = (*Memory)(nil)
+	_ ClusterShareEnforcer = (*Postgres)(nil)
+)
+
+// EnforceClusterShare implements ClusterShareEnforcer.
+func (s *Memory) EnforceClusterShare(op string, k ClusterShareKnobs) {
+	s.shareGate = &shareGateConf{op, k}
+}
+
+// EnforceClusterShare implements ClusterShareEnforcer.
+func (s *Postgres) EnforceClusterShare(op string, k ClusterShareKnobs) {
+	s.shareGate = &shareGateConf{op, k}
 }
 
 // shareGateFailed: err is no answer of the gate but a read that failed, which

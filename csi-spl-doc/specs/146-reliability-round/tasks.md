@@ -48,7 +48,7 @@ Twelve checks are box crons: rows `rel-*` of `csi-spl-orc/cnf/box-crons/box-cron
 |---|---|---|---|---|
 | 01 | `do_os_systemd_unit_check` | `*/5 * * * *` | box cron `rel-systemd-unit` | note to orchestrator, throttled 30 min |
 | 02 | `do_os_reboot_required_check` | `7 4 * * *` (the 04 advisory window, box local time) | box cron `rel-reboot-required` | note per new pending state; never reboots |
-| 03 | `do_net_cert_expiry_check` | `13 6 * * *` | box cron `rel-cert-expiry` | note at <= 21 d, throttled 24 h; only the dispatch lease holder's machine sends it, the others name the holder (SPL-9635) |
+| 03 | `do_net_cert_expiry_check` | `13 6 * * *` | box cron `rel-cert-expiry` | note at <= 21 d, throttled 24 h; only the dispatch lease holder's machine sends it, the others name the holder; a lease nobody renewed for 180 s counts as none, then each machine sends (SPL-9635) |
 | 04 | `do_net_external_api_check` | `* * * * *` (the uplink probe's) | box cron `rel-external-api` | report only: TSV next to the uplink probe |
 | 05 | `do_fleet_tmux_health_guard` | `* * * * *` | box cron `rel-tmux-health` | note on HUNG / DOWN; never restarts tmux |
 | 06 | `do_fleet_orphan_process_reap` | `11,41 * * * *` | box cron `rel-orphan-process` | note, throttled 30 min; kills (SIGTERM by pid) only with `ORPHAN_PROCESS_KILL=1`, which the cron does not set (SPL-7680) |

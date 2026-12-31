@@ -28,8 +28,8 @@
 # @description stamp. ONE SENDER FOR THE FLEET (SPL-9635): only the machine of the
 # @description dispatch lease holder (<SPOOL_ROOT>/dispatch/lease) sends; any
 # @description other one prints an OK line that names the holder and writes no
-# @description stamp. No readable lease, or no box tag: it sends (a warning twice
-# @description is better than none).
+# @description stamp. No readable lease, one nobody renewed for LEASE_STALE s, or no
+# @description box tag: it sends (a warning twice is better than none).
 # @description Every alert goes through CERT_EXPIRY_SEND_CMD when set
 # @description (tests stub it); only the real run resolves spool-send.sh.
 # @description Exit 0 whatever the certificates say (cron-friendly); 1 only on
@@ -49,8 +49,9 @@
 # @param   default bash <repo>/csi-spl-orc/.../spawn-agents/scripts/spool-send.sh
 # @param CERT_EXPIRY_ALERT_TO / _FROM / _TASK (optional) - default orchestrator /
 # @param   $SPOOL_AGENT_ID or cert-expiry-check@<box> / cert-expiry
-# @param SPOOL_ROOT (optional) - holds dispatch/lease and box.env, default /var/spool-hub
-# @param SPOOL_BOX_TAG (optional) - this machine's tag, default from <SPOOL_ROOT>/box.env
+# @param SPOOL_ROOT (optional) - holds dispatch/ (the lease) and box.env, default /var/spool-hub
+# @param SPOOL_DESK_BOX / SPOOL_BOX_TAG (optional) - this machine's name, default from box.env
+# @param LEASE_STALE (optional) - seconds after which a lease is dead, default 180
 # @param DRY_RUN (optional) - 1 (default) plans the alerts; 0 sends them
 # @example ./run -a do_net_cert_expiry_check
 # @example CERT_EXPIRY_HOSTS="api.example.com" ./run -a do_net_cert_expiry_check
@@ -166,15 +167,31 @@ cert_expiry_clear() {
   return 0
 }
 
+# cert_expiry_box <spool root> - spl_box_name in lower case, less quotes and a
+# trailing comment; empty when only the hostname would name this machine
+cert_expiry_box() {
+  local v
+  v="$(hostname() { :; }; SPOOL_BOX_ENV="$1/box.env" spl_box_name)"
+  [[ "$v" =~ ^[[:space:]\"\']*([A-Za-z0-9][A-Za-z0-9-]*) ]] && v="${BASH_REMATCH[1]}" || v=""
+  printf '%s' "${v,,}"
+}
+
 # cert_expiry_other_holder - prints the dispatch lease holder and returns 0 when
-# it is on ANOTHER machine; returns 1 (this one sends) when it is here, has no
-# @box, or the lease or this machine's tag cannot be read
+# it is on ANOTHER machine and alive; returns 1 (this one sends) in any other case
+# or doubt. Off the holder's machine the lease's time is this machine's last read
+# of the hub (every 60 s), also while the holder is dead: the holder's silence is
+# in fleet.dispatch.age ("<holder> <s> <time>", "-" = over a day), so both count.
 cert_expiry_other_holder() {
-  local root="${SPOOL_ROOT:-/var/spool-hub}" holder="" box
-  { read -r holder _ <"$root/dispatch/lease"; } 2>/dev/null
-  box="${SPOOL_BOX_TAG:-$(sed -n 's/^SPOOL_BOX_TAG=//p' "$root/box.env" 2>/dev/null | tail -n 1)}"
-  [[ "$holder" =~ ^[A-Za-z][A-Za-z0-9-]*@[a-z0-9][a-z0-9-]*$ && -n "$box" ]] || return 1
-  [[ "${holder#*@}" != "$box" && "${holder#*@}" != none ]] || return 1
+  local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" stale="${LEASE_STALE:-180}"
+  local holder="" at="" who="" silent="" box hbox now="${EPOCHSECONDS:-$(date +%s)}"
+  { read -r holder at _ <"$dir/lease"; } 2>/dev/null || true
+  { read -r who silent _ <"$dir/fleet.dispatch.age"; } 2>/dev/null || true
+  box="$(cert_expiry_box "${dir%/dispatch}")"
+  [[ "${holder,,}" =~ ^[a-z][a-z0-9-]*@([a-z0-9][a-z0-9-]*)$ && -n "$box" ]] || return 1
+  hbox="${BASH_REMATCH[1]}"
+  [[ "$hbox" != "$box" && "$hbox" != none ]] || return 1
+  [[ "$at" =~ ^[0-9]{1,12}$ ]] && (( now - 10#$at <= stale )) || return 1
+  [[ "$who" != "$holder" ]] || { [[ "$silent" =~ ^[0-9]{1,12}$ ]] && (( 10#$silent <= stale )); } || return 1
   echo "$holder"
 }
 

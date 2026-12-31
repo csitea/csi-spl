@@ -27,6 +27,10 @@
 #      on this box, no @box, no lease, a broken lease, @none or no tag -> 1 note
 #  14. The lease moves here between two runs -> this box sends; an OK host
 #      clears its stamp on a box that does not hold the lease
+#  15. Every spelling of this box's own name, in box.env and in the environment
+#      -> 1 note (R1 W1)
+#  16. A dead lease of another box -> 1 note: old, no time, no number, or its
+#      holder silent on the hub (R1 W2); a live one -> 0, under set -euo pipefail
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -103,7 +107,7 @@ export PATH="$BIN:$PATH" SPOOL_ROOT="$T/spool" SPOOL_TEST=1
 export PROJ_PATH="$T/repo/csi-spl-utl" CERT_EXPIRY_STATE_DIR="$STATE"
 export CERT_EXPIRY_FETCH_CMD="$BIN/fetch" CERT_EXPIRY_SEND_CMD="$BIN/send"
 export CERT_EXPIRY_ALERT_FROM="cert-expiry-check@test"
-unset DRY_RUN CERT_EXPIRY_HOSTS CERT_EXPIRY_ENVS CERT_EXPIRY_CNF_DIR CERT_EXPIRY_THROTTLE_S SPOOL_AGENT_ID SPOOL_BOX_TAG
+unset DRY_RUN CERT_EXPIRY_HOSTS CERT_EXPIRY_ENVS CERT_EXPIRY_CNF_DIR CERT_EXPIRY_THROTTLE_S SPOOL_AGENT_ID SPOOL_BOX_TAG SPOOL_DESK_BOX SPOOL_BOX_ENV LEASE_STALE
 
 # shellcheck source=/dev/null
 run_check() { ( source "$FUNC_SH"; do_net_cert_expiry_check ) 2>&1; }
@@ -255,6 +259,7 @@ fi
 
 # 13 ------------------------------------------------------------------------
 mkcert five.example.test 5
+NOW=$(date +%s)
 # lease_run <lease text or -> <box tag or -> <host>: a real run on its own spool
 # root and state dir; sets out, n (notes sent)
 lease_run() {
@@ -262,11 +267,13 @@ lease_run() {
   rm -rf "$root"; mkdir -p "$root/dispatch"; : >"$SENT"
   [[ "$1" == - ]] || printf '%s\n' "$1" >"$root/dispatch/lease"
   [[ "$2" == - ]] || printf 'SPOOL_BOX_TAG=%s\n' "$2" >"$root/box.env"
+  [[ -z "${ENVF:-}" ]] || printf "$ENVF" >"$root/box.env"
+  [[ -z "${AGE:-}" ]] || printf '%s\n' "$AGE" >"$root/dispatch/fleet.dispatch.age"
   out=$(SPOOL_ROOT="$root" CERT_EXPIRY_STATE_DIR="$T/lease-state" DRY_RUN=0 CERT_EXPIRY_HOSTS="$3" run_check)
   n=$(sent_n)
 }
 STAMP5="$T/lease-state/five.example.test.stamp"
-lease_run "c-003@boxb 1798749773" boxa five.example.test
+lease_run "c-003@boxb $NOW" boxa five.example.test
 if [[ $n -eq 0 && ! -e "$STAMP5" ]] && grep -q "WARN cert-expiry five.example.test CRITICAL days=" <<<"$out" \
    && [[ $(grep -c "OK cert-expiry five.example.test CRITICAL: the dispatch holder c-003@boxb " <<<"$out") -eq 1 ]]; then
   pass "13. the lease on another box: 0 notes, no stamp, the holder named"
@@ -277,27 +284,58 @@ while IFS='|' read -r what lease tag; do
   rm -rf "$T/lease-state"
   lease_run "$lease" "$tag" five.example.test
   if [[ $n -eq 1 && -f "$STAMP5" ]]; then pass "13. $what: 1 note"; else fail "13. $what (sent=$n out=$out)"; fi
-done <<'EOF'
-the lease on this box|c-003@boxa 1798749773|boxa
-a holder with no @box|c-003 1798749773|boxa
+done <<EOF
+the lease on this box|c-003@boxa $NOW|boxa
+a holder with no @box|c-003 $NOW|boxa
 no lease file|-|boxa
 an empty lease||boxa
-a broken lease|@@ 1|boxa
-a lease held by no box|c-003@none 1798749773|boxa
-no box tag|c-003@boxb 1798749773|-
+a broken lease|@@ $NOW|boxa
+a lease held by no box|c-003@none $NOW|boxa
+no box tag|c-003@boxb $NOW|-
 EOF
 
 # 14 ------------------------------------------------------------------------
 rm -rf "$T/lease-state"
-lease_run "c-003@boxb 1" boxa five.example.test; n1=$n
-lease_run "c-003@boxa 2" boxa five.example.test; n2=$n
+lease_run "c-003@boxb $NOW" boxa five.example.test; n1=$n
+lease_run "c-003@boxa $NOW" boxa five.example.test; n2=$n
 mkcert five.example.test 63
-lease_run "c-003@boxb 3" boxa five.example.test
+lease_run "c-003@boxb $NOW" boxa five.example.test
 if [[ $n1 -eq 0 && $n2 -eq 1 && $n -eq 0 && ! -e "$STAMP5" ]] && grep -q "five.example.test OK" <<<"$out"; then
   pass "14. the lease moves here: 1 note; an OK host clears its stamp without the lease"
 else
   fail "14. the lease moves (n1=$n1 n2=$n2 n=$n out=$out)"
 fi
+
+# 15 ------------------------------------------------------------------------
+mkcert five.example.test 5
+# one <case> <want notes> <lease> <box tag>: lease_run on a fresh state dir
+one() {
+  rm -rf "$T/lease-state"; lease_run "$3" "$4" five.example.test
+  if [[ $n -eq $2 ]]; then pass "$1: $2 note(s)"; else fail "$1 (sent=$n want=$2 out=$out)"; fi
+}
+for v in '"boxa"' "'boxa'" BOXA 'boxa\r' 'boxa # this box' '"boxa" # this box'; do
+  ENVF="SPOOL_BOX_TAG=$v\n" one "15. box.env SPOOL_BOX_TAG=$v" 1 "c-003@boxa $NOW" -
+  SPOOL_BOX_TAG="$(printf "$v.")"; SPOOL_BOX_TAG="${SPOOL_BOX_TAG%.}"; export SPOOL_BOX_TAG
+  one "15. the environment, $v" 1 "c-003@boxa $NOW" -
+  unset SPOOL_BOX_TAG
+done
+ENVF='export SPOOL_BOX_TAG=boxa\n' one "15. box.env with export in front" 1 "c-003@boxa $NOW" -
+ENVF='SPOOL_BOX_TAG=other\nSPOOL_DESK_BOX=boxa\n' one "15. the desk box is the lease's name" 1 "c-003@boxa $NOW" -
+ENVF='SPOOL_BOX_TAG="BOXA"\n' one "15. another box's lease, own name quoted" 0 "c-003@boxb $NOW" -
+
+# 16 ------------------------------------------------------------------------
+one "16. a lease not renewed for 10 min" 1 "c-003@boxb $((NOW - 600))" boxa
+one "16. a lease with no time" 1 "c-003@boxb" boxa
+one "16. a lease whose time is no number" 1 "c-003@boxb soon" boxa
+one "16. a lease 100 s old" 0 "c-003@boxb $((NOW - 100))" boxa
+one "16. a lease ahead of this clock" 0 "c-003@boxb $((NOW + 600))" boxa
+AGE="c-003@boxb 900 $NOW" one "16. a fresh copy, the holder silent 900 s on the hub" 1 "c-003@boxb $NOW" boxa
+AGE="c-003@boxb - $NOW" one "16. a fresh copy, the holder silent over a day" 1 "c-003@boxb $NOW" boxa
+AGE="c-003@boxb 56 $NOW" one "16. a fresh copy, the holder renews" 0 "c-003@boxb $NOW" boxa
+AGE="c-002@boxc 900 $NOW" one "16. the silence of another holder" 0 "c-003@boxb $NOW" boxa
+# shellcheck source=/dev/null
+out=$(set -euo pipefail; source "$FUNC_SH"; export SPOOL_ROOT="$T/none"; rc=0; cert_expiry_other_holder || rc=$?; echo "rc=$rc") 2>&1
+if [[ "$out" == rc=1 ]]; then pass "16. no lease, no box.env under set -euo pipefail: rc 1"; else fail "16. set -euo pipefail ($out)"; fi
 
 echo "=========================================="
 echo "tls-cert-expiry: $fails failure(s)"

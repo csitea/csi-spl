@@ -372,8 +372,8 @@ the UI language never disagree.
 ### 6.1 Who makes them
 
 - **Machine draft** (Q2 = C), the way a new translation starts: a new box
-  action `do_spl_doctree_translate` (`DOC=<source id> LANG=<code>
-  ENV=<env>`) creates the translation (`spool doctree translation-add`,
+  action `do_spl_doctree_translate` (`DOC=<source id> DOC_LANG=<code>
+  ENV=<env>`; not `LANG`, the shell's own locale) creates the translation (`spool doctree translation-add`,
   `made_by = gct`), reads the source through `do_spl_desk_doctree`, sends
   each section's title and body to Google Cloud Translation v3 under the
   env's project service account (the identity path of

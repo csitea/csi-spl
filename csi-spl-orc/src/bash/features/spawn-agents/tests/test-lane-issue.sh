@@ -810,5 +810,33 @@ yg checkout -q m; printf 'A\n' >"$YW/y2.txt"; yc 'chore: the same file'; yg push
 yg checkout -q -B w "$YP"; yg rebase -q origin/master >/dev/null 2>&1
 printf 'A\nb\nc\n' >"$YW/y2.txt"; yg add y2.txt; GIT_EDITOR=true yg rebase --continue >/dev/null 2>&1
 yr 3 "Y16 a rebase whose conflict changed a hunk: refused"
+# SPL-10318: with a commit-graph file, as in every box's checkout, `git log
+# --topo-order --right-only A...B` lists A's commits too. Two commits are
+# pushed, the parent's time after the child's; master gets three more; the
+# rebase gives both the same time. Then master moves once more (the 5 minutes
+# to the next rebase): only then is HEAD's own list wrong as well, and the
+# --cherry-pick list, right with a commit-graph too, no longer hides it.
+yg checkout -q -B review/c-120-graph origin/master
+echo 1 >"$YW/g1.txt"; GIT_COMMITTER_DATE='2026-12-20T09:00:00Z' yc 'fix(orc, SPL-120): graph one'; YG1="$(yg rev-parse HEAD)"
+echo 2 >"$YW/g2.txt"; GIT_COMMITTER_DATE='2026-12-20T08:00:00Z' yc 'fix(orc, SPL-120): graph two'
+yg push -q origin review/c-120-graph 2>/dev/null; YP="$(yg rev-parse HEAD)"
+yg checkout -q m; for i in 1 2 3; do echo "$i" >"$YW/gm$i.txt"; yc "chore: master $i"; done
+yg push -q origin m:master 2>/dev/null
+rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
+ready c-120 c-003@sat result "READY SPL-120. Branch: review/c-120-graph, head $YP"
+yg checkout -q -B w "$YP"; GIT_COMMITTER_DATE='2026-12-20T10:00:00Z' yg rebase -q origin/master; YR="$(yg rev-parse HEAD)"
+yg commit-graph write --reachable 2>/dev/null
+yr 0 "Y17 a commit-graph, a plain rebase onto master's tip: exits"
+yg checkout -q m; echo 4 >"$YW/gm4.txt"; yc 'chore: master 4'; yg push -q origin m:master 2>/dev/null
+yg checkout -q w; yg commit-graph write --reachable 2>/dev/null
+check "Y17 setup: the clone has a commit-graph" test -s "$YW/.git/objects/info/commit-graph"
+eq "Y17 setup: both rebased commits have one time" 1 "$(yg log -2 --format=%ct | sort -u | wc -l)"
+yr 0 "Y17 ... and master moved again after the rebase: exits"
+echo 3 >"$YW/g2.txt"; yg add g2.txt; yg commit -q --amend --no-edit; yr 3 "Y18 ... one of the two changed: refused"
+yg reset -q --hard "$YR~2"; yg cherry-pick "$YP" "$YG1" >/dev/null; yr 3 "Y18 ... the two in the other order: refused"
+yg checkout -q m; yg cherry-pick "$YG1" >/dev/null; yg commit -q --amend -m 'chore: the same patch, closing no key'; yg push -q origin m:master 2>/dev/null
+yg checkout -q -B w "$YR"; yg rebase -q origin/master 2>/dev/null; yg commit-graph write --reachable 2>/dev/null
+eq "Y19 setup: the rebase dropped the commit master holds" 1 "$(yg rev-list --count origin/master..HEAD)"
+yr 0 "Y19 ... one of the two already on master: exits"
 unset LI_HUB_STATUS_CMD
 t_done

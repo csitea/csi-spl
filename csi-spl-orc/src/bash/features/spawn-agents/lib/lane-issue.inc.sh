@@ -736,11 +736,14 @@ li_shared_row() {
 
 # li_patch_ids WORKDIR REV-LIST-ARGS... -> the patch-id of each listed commit,
 # oldest first. rc 1: git failed, no commit, or one with no patch-id (a merge,
-# an empty commit): never a shorter list that could compare equal.
+# an empty commit): never a shorter list that could compare equal. No
+# --topo-order (SPL-10318): with a commit-graph file git then lists the left
+# side too. A branch with no merge is one chain, and git reaches a parent only
+# through its child, so the order is exact whatever the commit times are.
 li_patch_ids() {
   local w="$1" n ids; shift
   n="$(li_git "$w" rev-list --count --right-only "$@" 2>/dev/null)" && [ "${n:-0}" -gt 0 ] || return 1
-  ids="$(li_git "$w" log --right-only --reverse --topo-order --format='commit %H' -p --no-diff-merges \
+  ids="$(li_git "$w" log --right-only --reverse --format='commit %H' -p --no-diff-merges \
     --no-color --no-ext-diff --no-textconv --full-index --binary "$@" 2>/dev/null | git patch-id --verbatim | cut -d' ' -f1)"
   [ "$(grep -c . <<<"$ids")" = "$n" ] && printf '%s\n' "$ids"
 }

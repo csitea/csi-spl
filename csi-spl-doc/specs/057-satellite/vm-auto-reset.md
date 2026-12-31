@@ -60,6 +60,11 @@ To turn it on (the owner's go): set `env.box.vm_reset.enabled: true` in
 `prd.env.yaml`, land it, pull it into the home box's main checkout, then
 install the row: `cd csi-spl-orc && BOX_CRONS_ONLY=gcp-vm-reset DRY_RUN=0 ./run -a do_install_box_crons`.
 
+It is on since the owner's go 35c69c1f (t1 1dfda844, 2026-12-31, SPL-9639:
+"at most once an hour"), for sat only, from the home box. To switch it off
+again: set `enabled: false`, land it and pull it into the home box's main
+checkout; the next tick writes the SKIP line.
+
 ## 3. Tests
 
 - `csi-spl-iac/src/bash/tests/gcp-vm-reset-if-benched.tst.sh` covers these
@@ -68,7 +73,7 @@ install the row: `cd csi-spl-orc && BOX_CRONS_ONLY=gcp-vm-reset DRY_RUN=0 ./run 
   alert; within 60 min of a reset, none; after 61 min, a reset again; ssh
   answers, none; a box that is not a VM, none; the default dry run prints the
   command only, and so does `enabled: false`; a permission refusal names the
-  role; the prd cnf ships with the switch off; a stamp that cannot be written, no
+  role; the prd cnf ships with the switch on; a stamp that cannot be written, no
   reset; a refusal, no cooldown. Its red control: without the
   ssh probe, the busy box is reset.
 - `csi-spl-orc/src/bash/tests/gcp-vm-reset-cron.tst.sh` covers the cron

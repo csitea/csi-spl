@@ -17,7 +17,7 @@
 #   8. gcloud refuses for a missing permission: no stamp, the alert names
 #      roles/compute.instanceAdmin.v1.
 #   9. a bad DRY_RUN is refused (rc 2) before anything; the real prd cnf
-#      lists sat as the only GCP VM and ships the switch off.
+#      lists sat as the only GCP VM and ships the switch on (owner go 35c69c1f).
 #  10. CONTROL: a copy of the action without the ssh probe resets the box
 #      that answers ssh (case 5 fails without the guard).
 #  11. the stamp cannot be written (SPL-8108: a read-only state dir, one that
@@ -135,9 +135,9 @@ run DRY_RUN=yes
 [[ $rc == 2 && ! -s "$CALLS" ]] && pass "9. a bad DRY_RUN is refused" || fail "9. bad DRY_RUN (rc=$rc, out=$out)"
 PRD="$PROJ_PATH/../csi-spl-cnf/csi-spl/prd.env.yaml"
 [[ "$(yq -r '.env.box.vm_reset.boxes | keys | join(",")' "$PRD")" == sat \
-  && "$(yq -r '.env.box.vm_reset.enabled' "$PRD")" == false \
+  && "$(yq -r '.env.box.vm_reset.enabled' "$PRD")" == true \
   && "$(yq -r '.env.box.vm_reset.boxes.sat.step as $s | .env.steps[$s].vm_name' "$PRD")" == csi-spl-all-satellite ]] \
-  && pass "9. the prd cnf: sat is the only GCP VM, its step names the VM, the switch is off" || fail "9. prd cnf"
+  && pass "9. the prd cnf: sat is the only GCP VM, its step names the VM, the switch is on (owner go 35c69c1f, SPL-9639)" || fail "9. prd cnf"
 
 # 10. CONTROL: without the ssh guard the box that answers ssh is reset
 sed 's/if timeout "\$(( VR_SSH_S + 5 ))" ssh .*then$/if false; then/' "$PROJ_PATH/src/bash/run/gcp-vm-reset-if-benched.func.sh" >"$T/noguard.sh"

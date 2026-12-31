@@ -153,8 +153,9 @@ the satellite box on 22 December (07:09Z to 10:35Z) was noted as "swap full, IO
 blocked"; its log is gone, so whether a switch would have fired is not known. For the satellite box both cases need
 someone outside it: `do_gcp_vm_reset_if_benched`
 ([vm-auto-reset.md](../../specs/057-satellite/vm-auto-reset.md)) resets it from
-another box, and it is off (`env.box.vm_reset.enabled: false`) until the owner
-turns it on.
+another box. It is on (`env.box.vm_reset.enabled: true`, the owner's go
+35c69c1f, 2026-12-31, SPL-9639): the home box resets the satellite at most once
+an hour.
 
 ### 1.9 The hub connections of a pc box (SPL-7885)
 

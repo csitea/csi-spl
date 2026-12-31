@@ -80,7 +80,13 @@ queue stops the run before any change.
 The standing run is OFF by default. It rides the closer's 5-minute cron
 (`src/bash/scripts/issue-close-landed-cron.sh`, row `issue-close-landed`),
 after the closer, as the closer's desk, only on the box of the dispatch lease
-holder (a lease past its expiry names no holder). To turn it on, on that box:
+holder. The holder is read from `<spool root>/dispatch/lease`, `<id>@<box>
+<epoch>`: the epoch is the time of the last renewal, not an expiry, and a lease
+not renewed for `LEASE_STALE` (180) seconds names no holder. The cron asks
+`spool_notify_holder_var` (`spawn-agents/lib/spool-notify.inc.sh`) for it, so
+the rule has no copy of its own there; a reader that cannot be loaded is a red
+tick. Until SPL-9376 the cron read the epoch as an expiry, found no holder on
+any box and never swept. To turn it on, on that box:
 
 ```bash
 echo ISSUE_LANE_ORPHANS=1 | sudo tee -a /var/spool-hub/box.env

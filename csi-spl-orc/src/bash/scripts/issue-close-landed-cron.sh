@@ -72,7 +72,7 @@ root="${SPOOL_ROOT:-/var/spool-hub}"
 # box_env KEY -> the value of KEY in the box config (quotes dropped), or nothing.
 box_env() { sed -n "s/^$1=['\"]\{0,1\}\([A-Za-z0-9][A-Za-z0-9-]*\)['\"]\{0,1\}\r\{0,1\}\$/\1/p" "$root/box.env" 2>/dev/null | tail -n 1; }
 
-# lease_id FILE [KEY]: the agent id a lease mirror (`<id>@<box> <exp>`) or,
+# lease_id FILE [KEY]: the agent id a lease mirror (`<id>@<box> <renewed at>`) or,
 # with KEY, a lease.conf row names; nothing when it names none.
 lease_id() {
   local id
@@ -161,10 +161,16 @@ run_logged "" bash -c 'cd "$1" && shift && exec "$@"' _ "$ORC" env ENV="$env_nam
 # no issue gets two comments. Same desk as the closer.
 orph="${ISSUE_LANE_ORPHANS:-$(box_env ISSUE_LANE_ORPHANS)}"
 if [ "$orph" = 1 ]; then
-  read -r holder hexp _ <"$root/dispatch/lease" 2>/dev/null || holder=""
-  # R7 N3: an expired lease names no holder.
-  [[ "${hexp:-}" =~ ^[0-9]+$ ]] && (( hexp > $(date -u +%s) )) || holder=""
-  if [[ "$holder" == *@* ]] && [ "${holder#*@}" = "$(box_env SPOOL_BOX_TAG)" ]; then
+  # R7 N3: a stale lease names no holder. The one rule (field 2 is the last
+  # renewal, at most LEASE_STALE s old) is spool_notify_holder_var's (SPL-9376:
+  # read here as an expiry it dropped every holder). In a subshell: the lib
+  # leaves nothing behind in this cron.
+  if ! holder="$(SPOOL_ROOT="$root" SPOOL_FLEET_ROOT=""
+    # shellcheck source=../features/spawn-agents/lib/spool-notify.inc.sh disable=SC1091
+    . "$ORC/src/bash/features/spawn-agents/lib/spool-notify.inc.sh" && spool_notify_holder_var h && printf '%s' "$h")"; then
+    say "WARN lane-orphans: the dispatch lease cannot be read (spool-notify.inc.sh), not swept"
+    failed+=("lane-orphans (lease not read)"); rc=1
+  elif [[ "$holder" == *@* ]] && [ "${holder#*@}" = "$(box_env SPOOL_BOX_TAG)" ]; then
     # shellcheck disable=SC2016 # $1 and $@ expand in the inner bash
     run_logged "lane-orphans" bash -c 'cd "$1" && shift && exec "$@"' _ "$ORC" env SPOOL_ROOT="$root" ENV="$env_name" TENANT_ID="$tenant" \
       DESK_AGENT="${ISSUE_CLOSE_AGENT:-$SPL_RSP_AGENT}" DESK_BOX="${ISSUE_CLOSE_BOX:-${rsp:-box-rsp}}" DRY_RUN=0 \

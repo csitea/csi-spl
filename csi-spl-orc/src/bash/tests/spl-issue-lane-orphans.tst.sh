@@ -11,7 +11,7 @@
 # R7 W1: a lane map whose hub did not answer (this box's rows only) stops the
 # run; W2: a closing commit the closer's ledger already acted on (it closed
 # the issue once, a reopen came after) never sets it done again; N1: a failed
-# move posts no comment; N3: an expired lease names no holder for the cron.
+# move posts no comment; N3: a stale lease names no holder for the cron.
 # Red control: the selector with its live-lane guard removed ends the issue of
 # a live lane, and this file's own check of that case catches it.
 #------------------------------------------------------------------------------
@@ -213,12 +213,17 @@ fi
 # The closer's cron runs it only when ISSUE_LANE_ORPHANS=1 and the dispatch
 # holder is on this box. A fake orc tree whose ./run logs each action.
 F="$T/fake/x-y-orc"
-mkdir -p "$F/src/bash/scripts" "$F/lib/bash/funcs" "$T/root/dispatch"
+NL="src/bash/features/spawn-agents/lib/spool-notify.inc.sh"
+mkdir -p "$F/src/bash/scripts" "$F/lib/bash/funcs" "$T/root/dispatch" "$F/${NL%/*}"
+cp "$PROJ_ROOT/$NL" "$F/$NL"
 cp "$PROJ_ROOT/src/bash/scripts/issue-close-landed-cron.sh" "$F/src/bash/scripts/"
 cp "$PROJ_ROOT/lib/bash/funcs/spl-desk-agents.func.sh" "$F/lib/bash/funcs/"
 printf '#!/bin/sh\necho "$2 DRY_RUN=$DRY_RUN DESK=$DESK_AGENT@$DESK_BOX" >>"$CRON_LOG"\n' >"$F/run"
 chmod +x "$F/run"
-echo "c-002@box-a 9999999999" >"$T/root/dispatch/lease"
+# lease HOLDER AGE: the mirror as the lease loop writes it, renewed AGE s ago
+# (SPL-9376: a time in the future here hid that the cron read it as an expiry).
+lease() { printf '%s %s\n' "$1" "$(( $(date +%s) - $2 ))" >"$T/root/dispatch/lease"; }
+lease c-002@box-a 30
 cron() { : >"$T/cron.log"; CRON_LOG="$T/cron.log" SPOOL_ROOT="$T/root" ISSUE_CLOSE_STATE_DIR="$T/cs" "$@" \
   bash "$F/src/bash/scripts/issue-close-landed-cron.sh" >"$T/co" 2>&1; }
 printf 'SPOOL_BOX_TAG=box-a\n' >"$T/root/box.env"
@@ -230,15 +235,25 @@ cron env; rc=$?
 [[ $rc -eq 0 && "$(sed -n 2p "$T/cron.log")" == "do_spl_issue_lane_orphans DRY_RUN=0 DESK=c-684@box-rsp" ]] &&
   grep -q 'STOP issue-close-landed lane-orphans rc=0' "$T/co" &&
   pass "cron: ISSUE_LANE_ORPHANS=1 in box.env runs it after the closer, on the holder's box" || fail "cron on (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
-echo "c-002@box-b 9999999999" >"$T/root/dispatch/lease"
+lease c-002@box-b 30
 cron env; rc=$?
 [[ $rc -eq 0 && "$(grep -c . "$T/cron.log")" -eq 1 ]] && grep -q 'OK lane-orphans: the dispatch holder c-002@box-b is not on this box' "$T/co" &&
   pass "cron: switched on, but the holder is on another box: not run here" || fail "cron other box (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
 
-echo "c-002@box-a 1000" >"$T/root/dispatch/lease"
+# not_swept WHY: the cron ran only the closer and named no holder.
+not_swept() {
+  cron env; rc=$?
+  [[ $rc -eq 0 && "$(grep -c . "$T/cron.log")" -eq 1 ]] && grep -q 'OK lane-orphans: the dispatch holder <none> is not on this box' "$T/co" &&
+    pass "cron: $1 names no holder: not run" || fail "cron, $1 (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
+}
+lease c-002@box-a 600; not_swept "N3: a lease of this box renewed 600 s ago (stale)"
+echo "c-002@box-a" >"$T/root/dispatch/lease"; not_swept "a lease with no renewal time"
+rm -f "$T/root/dispatch/lease"; not_swept "a missing lease file"
+
+lease c-002@box-a 30; rm -f "$F/$NL"
 cron env; rc=$?
-[[ $rc -eq 0 && "$(grep -c . "$T/cron.log")" -eq 1 ]] && grep -q 'OK lane-orphans: the dispatch holder <none> is not on this box' "$T/co" &&
-  pass "cron N3: an expired lease naming this box names no holder: not run" || fail "cron expired (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
+[[ $rc -eq 1 && "$(grep -c . "$T/cron.log")" -eq 1 ]] && grep -q 'WARN lane-orphans: the dispatch lease cannot be read' "$T/co" &&
+  pass "cron: the lease reader is missing: a red tick that says so, not run" || fail "cron no reader (rc=$rc): $(cat "$T/cron.log") / $(cat "$T/co")"
 
 echo "--- $fails failure(s)"
 (( fails == 0 ))

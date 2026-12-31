@@ -726,7 +726,7 @@ is built from the commit. A missing key is red, not a skip.
 
 Alert: a red run, and the box cron `restore-drill-red-note`
 (`do_report_ci_red_note` with `CI_GATE_WORKFLOW=49_db-restore-drill.yml`,
-its own streak file, no lane notes): ONE blocker to the dispatch lease
+its own streak file and high-water mark, no lane notes): ONE blocker to the dispatch lease
 holder per red streak, one green line when it passes again, as a red wf 10
 job (spec 131 C2).
 

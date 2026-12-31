@@ -116,7 +116,11 @@ job's red streak. The action never reads a run older than one it already
 read (a run-id high-water mark, `CI_RED_NOTE_HWM`), so a re-run of the newest
 run, which drops it from the finished runs while it runs or when it ends
 cancelled, cannot re-open a closed streak from the older run below it
-(2026-10-28: run 40735010375 re-run, then notes from run 40731891879). A red that is still red on the next tick sends nothing. A job that turns green sends one `green` line on the same key. The
+(2026-10-28: run 40735010375 re-run, then notes from run 40731891879). A red that is still red on the next tick sends nothing. The
+open reds are in a file of the box, so after a lease move an open row may be of
+an older streak: a red whose last green run is the row's run or newer is a new
+red and is told (SPL-10271). A repeated note after a lease move is accepted, a
+lost one is not. A job that turns green sends one `green` line on the same key. The
 dispatcher routes the note to the lane that landed the suspect commit. The
 dispatch sweep cron runs the action every 10 min.
 The lane note (spec 133 action 7; SPL-8331) carries, next to the job, its

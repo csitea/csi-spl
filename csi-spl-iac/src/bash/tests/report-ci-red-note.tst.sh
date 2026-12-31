@@ -112,6 +112,10 @@
 #      pushes.log gets ONE lane note with the commit listed once (no duplicate)
 #  CONTROL j. the live lane's pushes.log removed: 0 lane notes, so 36 and 37
 #             FAIL without reading live pushes.log
+#  THE DRILL'S OWN MARK, A LEASE MOVE (SPL-10271)
+#  39, 40. a newer wf 10 run never hides a red drill, nor the other way round
+#  41. a box with the old files: no old red told, the next drill run is read
+#  42, 43. a red after a green another box saw is told; the same streak is not
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -768,6 +772,52 @@ t6 1001 "$H6" "$G6"
   && pass "CONTROL j. no live pushes.log: 0 lane notes, so 36 and 37 FAIL without reading live pushes.log" \
   || { fail "CONTROL j. got $(lanes) lane notes without live pushes.log: 36 and 37 prove less"; sed 's/^/    | /' "$CRN_SENT"; }
 rm -f "$T/spool/registry.tsv"
+
+# --- 39..43: the drill's own mark, and the open row a lease move left (SPL-10271)
+# cron <ci|drill> - one run through the drill's real cron script (a copy; the
+# ci-red-note-cron.sh next to it is a stub that runs the action), or the
+# action with its own default files, both under one XDG_STATE_HOME
+CS="$T/xdg/csi-spl"; DRILL="db restore drill"; mkdir -p "$T/cron"
+cp "${CRN_DRILL_CRON:-$PROJ_ROOT/../csi-spl-orc/src/bash/scripts/restore-drill-red-note-cron.sh}" "$T/cron/drill.sh"
+cat >"$T/cron/ci-red-note-cron.sh" <<'STUB'
+cd "$CRN_REPO" && PATH="$CRN_STUB:$PATH" bash -c 'do_log() { echo "$*"; }; source "$CRN_GATE"; source "$CRN_FUNC"; do_report_ci_red_note'
+STUB
+cron() {
+  local s=ci-red-note-cron.sh; [[ "$1" == drill ]] && s=drill.sh
+  env -u CI_RED_NOTE_STATE -u CI_RED_NOTE_HWM XDG_STATE_HOME="$T/xdg" CRN_REPO="$R" CRN_STUB="$T/stub" CRN_GATE="$GATE" CRN_FUNC="$FUNC" GH_STUB_DIR="$T/api" \
+    CI_RED_NOTE_TO=c-900@b1 CI_RED_NOTE_BOX=b1 CI_RED_NOTE_SEND="$T/stub/send" CI_RED_NOTE_LANES=0 CI_RED_REVERT=0 SPOOL_ROOT="$T/spool" bash "$T/cron/$s" >"$T/out" 2>&1
+}
+one() { jobs "$1" "$(job "${1}0" "$2" "$3")"; runs "$(row "$1" "$3" "${4:-10}" "$RED1")"; }
+wipe_xdg() { rm -rf "$T/xdg"; : >"$CRN_SENT"; }
+want() { # <label> <want sends>
+  [[ "$(sends)" == "$2" ]] && pass "$1: $2 blocker(s)" || { fail "$1: want $2 blocker(s), got $(sends)"; sed 's/^/    | /' "$CRN_SENT" "$T/out"; }
+}
+wipe_xdg; one 1100 "$DRILL" success; cron drill; one 1102 "$ORC" success; cron ci; one 1101 "$DRILL" failure; cron drill
+want "39. a red drill run older than the wf 10 run already read" 1
+wipe_xdg; one 1111 "$ORC" success; cron ci; one 1113 "$DRILL" success; cron drill; one 1112 "$ORC" failure; cron ci
+want "40. a red wf 10 run older than the drill run already read" 1
+# 41. the first run on a box with the old files: the shared mark stands for the drill
+wipe_xdg; mkdir -p "$CS"; echo 1122 >"$CS/ci-red-note.hwm"; : >"$CS/restore-drill-red-note.tsv"; one 1121 "$DRILL" failure
+cron drill; want "41a. the first run after the update, a red the shared mark had passed" 0
+one 1123 "$DRILL" failure; cron drill; cron drill; want "41b. the next drill run still red" 1
+for m in "" "not a run id"; do
+  wipe_xdg; mkdir -p "$CS"; [[ -n "$m" ]] && echo "$m" >"$CS/ci-red-note.hwm"; cron drill; want "41c. shared mark '$m' (none, or text): the red is read" 1
+done
+# 42. box b1 opens a row, the lease goes to b2 while the job is green and red
+# again (only b2 ticks as the holder), then comes back
+runs "$(row 961 failure 10 "$RED1")" "$(row 960 success 0 "$GREEN")"
+: >"$STATE"; : >"$T/hwm"; : >"$CRN_SENT"; tick
+jobs 965 "$(job 9650 "$ORC" success)"; jobs 966 "$(job 9660 "$ORC" failure)"
+runs "$(row 966 failure 30 "$RED2")" "$(row 965 success 20 "$RED2")" "$(row 961 failure 10 "$RED1")" "$(row 960 success 0 "$GREEN")"
+TO=c-900@b2 tick; want "42a. the first red, then a tick of a box that is not the holder" 1
+tick; tick; want "42b. the lease is back: the red after a newer green is told once" 2
+[[ "$(cut -f3 "$STATE")" == 966 ]] && pass "42c. one open row, of run 966" || fail "42c. the state: $(cat "$STATE")"
+# 43. an old row of the SAME streak: nothing, with or without a run id in it
+for m in 961 "" x; do
+  printf '%s\t%s\t%s\n' "$ORC" "${RED1:0:8}" "$m" >"$STATE"; : >"$T/hwm"; : >"$CRN_SENT"
+  runs "$(row 962 failure 20 "$RED2")" "$(row 961 failure 10 "$RED1")" "$(row 960 success 0 "$GREEN")"
+  tick; want "43. an old row (run '$m') of a red still open" 0
+done
 
 if [[ $fails -eq 0 ]]; then
   echo "PASS: all report-ci-red-note.tst.sh assertions"

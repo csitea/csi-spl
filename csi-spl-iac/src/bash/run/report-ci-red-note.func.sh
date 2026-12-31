@@ -46,6 +46,10 @@
 # @description closed (2026-10-28: run 40735010375 re-run, then notes from the
 # @description older 40731891879). An equal id is read: a finished re-run has
 # @description new verdicts.
+# @description AN OPEN ROW OF AN OLDER STREAK (SPL-10271): while another box
+# @description holds the lease this one closes no row, so a job may turn green
+# @description and red again behind it. A red whose last green run is the row's
+# @description run or a newer one is a new streak: the row goes, the note is sent.
 # @description THE REVERT BRANCH (spec 206 F5, row R07, SPL-7815): on the
 # @description holder's box, once per red streak, a job red for
 # @description cnf env.ops_alarms.ci_red_revert.after_min (45) with no fix on
@@ -136,6 +140,7 @@ do_report_ci_red_note() { (
     echo "OK ci-red-note: newest finished run $rid is older than run $mark already read; nothing sent"; return 0
   fi
   while IFS=$'\t' read -r jid v jname; do
+    [[ "$here" == 1 && "$v" == red ]] && _crn_drop_stale "$tmp" "$state" "$jname"
     if [[ "$here" == 1 && "$v" == red ]] && ! cut -f1 "$state" | grep -xF -- "$jname" >/dev/null; then
       _crn_open "$tmp" "$top" "$state" "$to" "$jname" && sent=$((sent + 1))
     elif [[ "$here" == 1 && "$v" == green ]] && cut -f1 "$state" | grep -xF -- "$jname" >/dev/null; then
@@ -213,6 +218,18 @@ _crn_streak() {
     esac
   done <"$tmp/done.tsv"
   [[ -n "$fr_rid" ]] && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$fr_rid" "$fr_sha" "$fr_t" "$fr_jid" "$lg_rid" "$lg_sha"
+}
+
+# _crn_drop_stale <tmp> <state> <job> - drop the red job's open row when it is
+# of an older streak: the job's last green run is the row's run or newer. A row
+# with no run id is kept: nothing says that it is old.
+_crn_drop_stale() {
+  local row lg
+  row=$(awk -F'\t' -v j="$3" '$1 == j { r = $3 } END { print r }' "$2")
+  [[ "$row" =~ ^[0-9]+$ ]] || return 0
+  lg=$(_crn_streak "$1" "$3" | cut -f5)
+  [[ "$lg" =~ ^[0-9]+$ ]] && (( lg >= row )) || return 0
+  awk -F'\t' -v j="$3" '$1 != j' "$2" >"$2.tmp" && mv "$2.tmp" "$2"
 }
 
 # _crn_open <tmp> <top> <state> <to> <job> - the job's streak: send the note

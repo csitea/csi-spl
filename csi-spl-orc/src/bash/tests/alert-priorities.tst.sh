@@ -68,10 +68,9 @@ bad="$(kinds "$REPO" | unknown)"
 echo 'DESK_ALERT_KIND=never-heard ./run -a do_spl_desk_post' >"$T/r/csi-spl-orc/src/k.sh"
 [[ "$(kinds "$T/r" | unknown)" == never-heard ]] && pass "4. RED CONTROL: an unknown kind is found" || fail "4. red control"
 
-# 5. LEFT, each with its reason: asks-tick and spawn-place are part 2b,
-# fleet_tokens.go is part 4, the delivery probe posts as a person through the
+# 5. LEFT, each with its reason: fleet_tokens.go is part 4, the delivery probe posts as a person through the
 # browser socket, which takes no kind (spec 175 section 3.5).
-LEFT=' spl-asks-tick.func.sh spl-spawn-place.func.sh fleet_tokens.go spl-workspace-delivery-probe.func.sh '
+LEFT=' fleet_tokens.go spl-workspace-delivery-probe.func.sh '
 callers() {  # < table rows -> "<kind> <file>", one per caller file
   local kind cell f
   while IFS='|' read -r _ kind _ _ _ cell _; do
@@ -129,6 +128,35 @@ PROJ_PATH="$T" spl_lane_alert_post_bg "$T/rec" 1 c-001 x lane-count-off; seen "i
 spl_box_quota_cnf() { :; }; spl_box_quota_unlimited() { [[ "$2" == grok ]]; }
 [[ "$(for v in 'agy 90' 'agy 95' 'agy 99' 'grok 99'; do spl_weekly_alert_kind $v; done | paste -sd' ')" == "weekly-limit weekly-limit weekly-limit-full weekly-limit" ]] &&
   pass "6. a weekly limit is full from 99 % on, never for a vendor without one" || fail "6. the weekly kinds"
+
+# part 2b: the real callers of spl_asks_alert_post, down to the desk post
+for f in ../features/spawn-agents/lib/spool-env.inc ../features/spawn-agents/lib/spool-asks.inc spl-spawn-queue.func spl-spawn-place.func spl-asks-tick.func; do
+  # shellcheck source=/dev/null
+  source "$RUN/$f.sh"
+done
+export SPOOL_ROOT="$T/spool" SPOOL_ASKS_DIR="$T/asks"; mkdir -p "$SPOOL_ROOT/dispatch" "$T/asks"
+do_spl_desk_post() { echo "${DESK_ALERT_KIND:-none} $DESK_BODY" >>"$SEEN"; echo post-1; }
+do_spl_desk_edit() { echo "${DESK_ALERT_KIND:-none} edit" >>"$T/edits"; }
+spl_role_seat() { echo "c-00$1"; }; spl_asks_orch_poster() { echo box-x; }
+spl_spawn_place_dispatch() { :; }; spl_spawn_q_send() { :; }
+# shellcheck disable=SC2034 # read by the sourced posters
+LANE_MODE=hub ASKS_BOX=box-x; unset ASKS_ALERT_CMD ASKS_HUB_CMD ASKS_OWNER
+first() { sed -i -nE 's/^([a-z0-9-]+) \*\*.*/\1/p' "$SEEN" 2>/dev/null; seen "$1" "$2"; }
+echo "c-002@box-x" >"$SPOOL_ROOT/dispatch/lease"
+orch_age() { echo "c-001@box-y $1 $(date +%s)" >"$SPOOL_ROOT/dispatch/fleet.orch.age"; }
+ask='[{"ask_id":"aaaaaaaa-1","state":"open","age_s":9000,"from":"c-009@box-x"}]'
+orch_age 900; spl_asks_orch_alert; spl_asks_fallback_alert c-001@box-y "$ask" ""
+first "asks-tick: both kinds in one tick" $'no-orchestrator\nasks-unanswered'
+orch_age 5; spl_asks_orch_alert; spl_asks_fallback_alert c-001@box-y '[]' ""
+[[ ! -e "$SEEN" && "$(wc -l <"$T/edits")" == 2 ]] && pass "6. asks-tick: both alerts clear by an edit, no new post" || fail "6. asks-tick clear" "$(cat "$SEEN" "$T/edits" 2>&1)"
+for k in p1-row-stuck review-seats-held; do spl_spawn_place_alarm_send c-001@box-y x "**x" "$k"; done
+first "spawn-place: the kind of each alarm" $'p1-row-stuck\nreview-seats-held'
+# shellcheck disable=SC2016 # expanded by the command itself
+printf '#!/usr/bin/env bash\necho "$DESK_ALERT_KIND $(cat)" >>"%s"\n' "$SEEN" >"$T/alert"; chmod +x "$T/alert"
+ASKS_ALERT_CMD="$T/alert" spl_asks_alert_post c-001 x asks-unanswered >/dev/null; seen "through ASKS_ALERT_CMD" "asks-unanswered x"
+LANE_MODE=journal spl_asks_alert_post c-001 x asks-unanswered >"$T/un"
+[[ ! -e "$SEEN" && "$(cat "$T/un")" == unposted ]] && pass "6. a machine with no hub posts nothing" || fail "6. no hub" "$(cat "$T/un")"
+spl_asks_alert_post c-001 x >/dev/null; seen "a post with no kind names none, not the stray one" "none x"
 
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

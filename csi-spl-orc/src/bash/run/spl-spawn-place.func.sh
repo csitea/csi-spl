@@ -1943,12 +1943,13 @@ spl_spawn_place_quota_other() {  # PLACEMENT WHY
 }
 
 # 2a. Sends the alarm TEXT as a blocker to the dispatch lease holder (none:
-# HOLDER) and POST to #alerts. 1 = neither channel took it.
-spl_spawn_place_alarm_send() {  # HOLDER TEXT POST
+# HOLDER) and POST to #alerts as an alert of KIND (spec 175 3.5). 1 = neither
+# channel took it.
+spl_spawn_place_alarm_send() {  # HOLDER TEXT POST KIND
   local to out ok=1
   to="$(spl_spawn_place_dispatch)"
   spl_spawn_q_send "$1" "${to:-$1}" blocker spawn-queue "$2" && ok=0
-  if out="$(spl_asks_alert_post "${1%@*}" "$3" 6>&-)"; then ok=0; else do_log "WARN the review-seat alarm did not post in #alerts: ${out:0:200}"; fi
+  if out="$(spl_asks_alert_post "${1%@*}" "$3" "$4" 6>&-)"; then ok=0; else do_log "WARN the review-seat alarm did not post in #alerts: ${out:0:200}"; fi
   (( ok == 0 )) || do_log "WARN the review-seat alarm reached nobody: retried next tick"
   return "$ok"
 }
@@ -2011,7 +2012,7 @@ spl_spawn_place_p1_alarm() {  # HOLDER MARKED_ROWS SEEN_FILE
   (( ${#fired[@]} > 0 )) || return 0
   what="**SPAWN QUEUE: ${#fired[@]} priority 1 row(s) cannot start and need somebody to act.**"
   spl_spawn_place_alarm_send "$1" "$what$lines"$'\n\n'"The queue: \`./run -a do_spl_spawn_queue\`." \
-    "$what$plines"$'\n\n'"The dispatch lease holder has the row and the whole cause in a blocker." || return 0
+    "$what$plines"$'\n\n'"The dispatch lease holder has the row and the whole cause in a blocker." p1-row-stuck || return 0
   printf '%s\n' "${fired[@]}" >>"$3"
   do_log "ALERT priority 1 row(s) cannot start:$(tr '\n' ' ' <<<"$lines")"
 }
@@ -2101,7 +2102,7 @@ spl_spawn_place_seat_alarm() {  # HOLDER MARKED_ROWS
   tail="A logged seat passes a weekly hold below env.box.quota.review_seat_max_pct, never at 100%, the lane-cap and free-capacity holds, and a CPU overflow hold only below its own mark (env.box.fleet_load.review_seat_overflow_pct, unset = none); no other hold is passed. The queue: \`./run -a do_spl_spawn_queue\`."
   text="**SPAWN QUEUE: ${#fired[@]} review seat(s) held past the time of their hold, and their authors wait on them.**"
   post="$text$plines"$'\n\n'"The dispatch lease holder has the seat and the hold in a blocker. $tail"
-  spl_spawn_place_alarm_send "$1" "$text$lines"$'\n\n'"$tail" "$post" || return 0
+  spl_spawn_place_alarm_send "$1" "$text$lines"$'\n\n'"$tail" "$post" review-seats-held || return 0
   printf '%s\n' "${fired[@]}" >>"$f"
   touch "$f.last"
   do_log "ALERT review seat(s) held:$(tr '\n' ' ' <<<"$lines")"

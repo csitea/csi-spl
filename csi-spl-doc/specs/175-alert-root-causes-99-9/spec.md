@@ -271,12 +271,11 @@ days cannot be read), grouped by the shape of their first line; one edited to
 Built in parts: (1) this table, the cnf and the shared path; (2) the callers
 name their kind; (3) the agent prompts, and a post with no kind gets the mark
 too; (4) the hub's own token notice; (5) `do_spl_alert_issue_tick`.
-**Live after part 2a:** every script of the table starts its new alert at the
+**Live after part 2b:** every script of the table starts its new alert at the
 kind's priority, and so does `spl-orch-watch` once a box has built it anew. Not
-yet: `spl-asks-tick.func.sh` and `spl-spawn-place.func.sh` (part 2b), the token
-notice (4), and `workspace-not-told`: the probe posts as a person through the
-browser socket, where the hub takes no `prio:N` claim, so that alert still starts
-at the channel's priority. On (5): the issue should start at its alert's
+yet: the token notice (4), and `workspace-not-told`: the probe posts as a person
+through the browser socket, where the hub takes no `prio:N` claim, so that alert
+still starts at the channel's priority. On (5): the issue should start at its alert's
 priority. Today it files every one at 1, so a self-healing lane map alert (4)
 competes with a stopped fleet, and it also finds its own issues by "priority 1",
 which has to change with it.

@@ -235,7 +235,7 @@ al() {  # ROWS [VAR=val...]: one alarm step; OUT = the vendors that are out, ROO
     spl_spawn_topic_paused() { [[ "$1" == "${PAUSED:-}" ]] || return 1; printf "HUM-1\t2026-01-15T10:00:00Z\t"; }
     spl_spawn_place_dispatch() { printf c-002@x; }
     spl_spawn_q_send() { printf "blocker %s\n" "$(tr "\\n" " " <<<"$5")" >>"$T/alarm"; }
-    spl_asks_alert_post() { printf "post %s\n" "$(tr "\\n" " " <<<"$2")" >>"$T/alarm"; }
+    spl_asks_alert_post() { printf "post [%s] %s\n" "${3:-none}" "$(tr "\\n" " " <<<"$2")" >>"$T/alarm"; }
     spl_spawn_q_p1_r "$ROWS" || :
     SPAWN_PLACE_BARRIER=5 spl_spawn_place_seat_alarm c-001@x "$ROWS"' >"$T/out" 2>"$T/err"
 }
@@ -259,7 +259,7 @@ al "$(rows "$(ar $A1 1 claude:weekly-disk-p1 40)" "$(seat 40)")"
 quiet "a priority 2 seat 40 min in line behind a priority 1 row that can start (its slug names two classes)"
 fresh; held $A1 "$CORD"; cord; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 16)")"
 fires "a priority 1 row pinned to a cordoned box, no seat behind it: one alarm names it and the cordon" \
-  "aaaaaaaa \(claude:hand-x-lane-p1\), 16 min in line, cannot start: box cordoned: pinned to x: box x is CORDONED" "aaaaaaaa, 16 min in line, cannot start: box cordoned; row: SPL-1 "
+  "aaaaaaaa \(claude:hand-x-lane-p1\), 16 min in line, cannot start: box cordoned: pinned to x: box x is CORDONED" "\[p1-row-stuck\] .*aaaaaaaa, 16 min in line, cannot start: box cordoned; row: SPL-1 "
 [[ "$(sed -n '/^post/p' "$T/alarm")" == post* && "$(sed -n '/^post/p' "$T/alarm")" != *@(hand-x|box x)* ]] && pass "10. ... its #alerts post carries neither the slug nor the box" || fail "10. post: $(cat "$T/alarm")"
 al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 17)")"
 [[ "$(said)" == 1 ]] && pass "10. CONTROL a second tick sends nothing new for the same ask" || fail "10. second: $(cat "$T/alarm")"
@@ -303,7 +303,7 @@ fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 16)")" "${WW[@]}"
 fires "a priority 1 row its work window holds: 15 min" "16 min in line, cannot start: work window feature" "cannot start: work window;"
 
 fresh; held $S2 "no reply from y since 10:00"; since 31; al "$(rows "$(seat 31)")"
-fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line, held 31 min: no reply from y" "31 min in line, held 31 min by: silent box;"
+fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line, held 31 min: no reply from y" "\[review-seats-held\] .*31 min in line, held 31 min by: silent box;"
 fresh; held $S2 "no reply from y since 10:00"; since 29; al "$(rows "$(seat 29)")"; quiet "CONTROL the same seat at 29 min"
 fresh; since 40; al "$(rows "$(seat 40)")" ROOM="agent windows 40 >= the ceiling 40"; quiet "a full fleet at 40 min"
 fresh; since 61; al "$(rows "$(seat 61)")" ROOM="agent windows 40 >= the ceiling 40"

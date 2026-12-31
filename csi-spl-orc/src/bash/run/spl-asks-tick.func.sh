@@ -59,7 +59,7 @@
 # @param ASKS_SEATS (optional) - more DO seats as <ID>@<box>, comma-separated, for the fallback (also lease.conf)
 # @param ASKS_SEAT_STALE (optional) - seconds after which this box's agent-run.tsv no longer proves a seat live, default 300
 # @param ASKS_SEATS_CMD (optional, tests) - replaces the live DO seat discovery: prints <ID>@<box> lines
-# @param ASKS_ALERT_CMD (optional) - replaces the #alerts post and its edit: ASK_ALERT_OP=post|clear, ASK_ALERT_MSG the post id, the text on stdin; post prints the msg id
+# @param ASKS_ALERT_CMD (optional) - replaces the #alerts post and its edit: ASK_ALERT_OP=post|clear, ASK_ALERT_MSG the post id, the text on stdin, DESK_ALERT_KIND the kind of a post; post prints the msg id
 # @param ASKS_SEND (optional, tests) - replaces spool-send.sh
 # @param ASKS_HOLDER (optional, tests) - the holder as <ID>@<box>, instead of lease.orch
 # @param ASKS_TICK_WAIT (optional) - seconds to wait for a tick already running (the lease loop's), default 60
@@ -395,7 +395,7 @@ spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
       + "Blocks: \([.[].from | split("@")[0]] | unique | join(", ")). "
       + "Do: wake a DO seat (\($seats)), or take it: `ASK_ID=\($o.ask_id[0:8]) ./run -a do_spl_ask_ack`."' <<<"$stuck" | tr -d '\n')"
   fi
-  spl_asks_alert fallback "$(( n > 0 ))" "$text" "${holder%@*}"
+  spl_asks_alert fallback "$(( n > 0 ))" "$text" "${holder%@*}" asks-unanswered
 }
 
 # SPL-7377: who says it. On 2026-12-06 the alert came 462 min late: only the
@@ -470,7 +470,7 @@ spl_asks_orch_alert() {
     fi
     text="**ALERT**$(spl_asks_alert_who): no live orchestrator on any box - ${h:-nobody} has held the orch lease silent $(( age / 60 )) min. Blocks: every ask to the orchestrator, spawns and lane placement. Do: $(spl_asks_orch_do "$h")$said"
   fi
-  spl_asks_alert orch "$active" "$text" "${by:-}"
+  spl_asks_alert orch "$active" "$text" "${by:-}" no-orchestrator
 }
 
 # The alert's "Do:": the restore runs on the box whose seat holds the orch
@@ -496,7 +496,8 @@ spl_asks_alert_who() { [[ "${ASKS_OWNER:-}" =~ ^HUM-[0-9]+$ ]] && printf ' @%s' 
 # nobody read, while the owner was away. Open ASKS_ORCH_PAGE_MIN (30) with no
 # seat of any vendor taking the role (the lease's claude -> grok -> agy
 # fallback), the owner gets ONE direct message (spl_asks_owner_page).
-spl_asks_alert() {  # CAUSE ACTIVE(0|1) TEXT AUTHOR
+# KIND (spec 175 3.5) goes with the post only: the edit and the page have none.
+spl_asks_alert() {  # CAUSE ACTIVE(0|1) TEXT AUTHOR KIND
   local f msg="" by="" old="" at=""
   f="$(spool_asks_dir)/.alert.$1" || return 0
   if [[ "$2" == 1 ]]; then
@@ -504,7 +505,7 @@ spl_asks_alert() {  # CAUSE ACTIVE(0|1) TEXT AUTHOR
       [[ "$1" == orch ]] && spl_asks_owner_page "$f"
       return 0
     fi
-    msg="$(spl_asks_alert_post "$4" "$3")" || msg=""
+    msg="$(spl_asks_alert_post "$4" "$3" "$5")" || msg=""
     if [[ -z "$msg" ]]; then do_log "WARN the $1 alert did not post; retried next tick"; return 0; fi
     printf '%s\n%s\n%s\n%s\n' "$msg" "$4" "$3" "$(date +%s)" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
     rm -f "$f.paged"
@@ -524,18 +525,19 @@ spl_asks_alert() {  # CAUSE ACTIVE(0|1) TEXT AUTHOR
 
 # The #alerts post (do_spl_desk_post, kind note: a blocker would become an
 # issue for the owner). Prints the post id; "unposted" when this machine has
-# no hub (a stub hub, or journal only), logged instead.
-spl_asks_alert_post() {  # AUTHOR TEXT
+# no hub (a stub hub, or journal only), logged instead. KIND is its
+# DESK_ALERT_KIND, never one left over from an outer call.
+spl_asks_alert_post() {  # AUTHOR TEXT KIND
   local out msg
   if [[ -n "${ASKS_ALERT_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    out="$(ASK_ALERT_OP=post ASK_ALERT_MSG='' $ASKS_ALERT_CMD <<<"$2")" || return 1
+    out="$(ASK_ALERT_OP=post ASK_ALERT_MSG='' DESK_ALERT_KIND="${3:-}" $ASKS_ALERT_CMD <<<"$2")" || return 1
   elif [[ -n "${ASKS_HUB_CMD:-}" || "${LANE_MODE:-}" != hub ]]; then
     do_log "ALERT (not posted, no hub on this machine): $2" >&2
     printf 'unposted'; return 0
   else
     out="$(ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$1" DESK_CHANNEL=alerts \
-      DESK_KIND=note DESK_BODY="$2" DRY_RUN=0 do_spl_desk_post 2>/dev/null)" || return 1
+      DESK_ALERT_KIND="${3:-}" DESK_KIND=note DESK_BODY="$2" DRY_RUN=0 do_spl_desk_post 2>/dev/null)" || return 1
   fi
   msg="$(grep '^{' <<<"$out" | tail -1 | jq -r '.send.msg_id // .msg_id // empty' 2>/dev/null)"
   [[ -n "$msg" ]] || msg="$(tail -1 <<<"$out")"

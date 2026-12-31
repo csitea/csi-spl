@@ -995,3 +995,20 @@ has run well for a day.
 - **Switch**: cnf `env.box.nowindow_alert.enabled`, for all boxes; `false`, or a checkout older than the key, is off: the row reads no process and sends nothing. On: set it to `true`, render with `do_tpl_gen` for dev and prd, land it; each box follows when its checkout has it, at the next tick. Off: the same way back to `false`. An alert that is open then stays in `alerts.tsv` and is closed after the next switch on.
 - **The first day**: `NOWIN_CMD=show` on each box first, that list is what will be told. Then one `ON` line per box, one note per program listed, a closing note when it is gone, and no second note for the same process. No `ON` line after 10 minutes: the row is not installed or the checkout is old. More than a few notes for one kind of program: switch off, the match is wrong.
 - **Test**: `csi-spl-orc/src/bash/tests/spl-nowindow-alert.tst.sh` (the timer: cases 12 to 15).
+
+## 13. A box kept out of a workspace has no desk there (SPL-7916)
+
+A box's `never_workspaces` ([spec 164](../164-channel-box-pin/spec.md) section 5.5) kept lanes out only. The fleet seat still enrolled the box's desk there. The three paths:
+
+| path | asks `never_workspaces` | why |
+|---|---|---|
+| the desk of the box: `do_spl_desk_fleet_seat`, `DESK_PIN_MODE=fleet`, the repairs of `do_spl_workspace_drift` | yes, `spl_desk_ws_never` / `spl_desk_never_pairs` | the only door: the other two need this desk's pin |
+| the hub's message fallback (`internal/hub/fallback.go`) | no | it picks among live box sessions of the workspace, and a box with no live pin gets none (`4401 unpinned_box`, `TestPinRevokeAndForce`) |
+| the copies of the role lease row (`spl_fleet_mirror_tenants`) | no | it lists the workspaces where this box's desk is pinned (`fleet-lease.tst.sh` case 16) |
+
+- **Listed**: no desk dir, no key, no enrolment, no role seat; one INFO line, exit 0. The drift check reports no missing pin for that box; a role seat that no box holds there is reported, not repaired here.
+- **Limits that do not read**: nothing new is enrolled or seated (exit 1), the drift rows are reported.
+- **A pin older than the limit** stays, and with it the fallback and the lease copies. It is revoked by hand (`do_spl_desk_pin`, `PIN_REVOKE=1`).
+- **Not asked**: the operator workspace, whose desk signs the enrolments, and a pin made by hand with the root key or a join token.
+
+Tests: `desk-fleet-seat.tst.sh` case 13, `workspace-drift.tst.sh` case 17.

@@ -39,6 +39,9 @@
 #      sole g-003@box-b (another box) or a sole a-001@box-a (this box, no
 #      c-001 row) missing #lobby is reported or repaired; both ids of a
 #      number missing it are both reported
+#  17. SPL-7916: a workspace a box's never_workspaces lists: its missing pin
+#      there is no drift, and this box does not seat a role agent in it; the
+#      operator workspace is exempt; limits that do not read repair no seat
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -330,6 +333,24 @@ drift DRY_RUN=0 TENANT_ID=op WORKSPACE_DRIFT_ROWS_FILE="$T/red" >"$T/o" 2>&1; rc
 rm -f "$T/sent.fail"
 [[ $rc -ne 0 ]] && grep -qxF 'WARN spool-send: (no error line)' "$T/o" &&
   pass "15. a send that fails with no stderr says so" || fail "15. silent fail: rc=$rc $(cat "$T/o")"
+
+# --- 17. never_workspaces (SPL-7916) ----------------------------------------------------
+# ws-x has no pin and no role seat anywhere; box-a (this box) never runs it
+{ cat "$T/green"; tab ws ws-x t t t; tab pin ws-x box-b; } >"$T/neverx"
+never() { printf 'env:\n  box:\n    pick:\n      per_box: %s\n' "$1" >"$T/limits.yaml"; reset
+  drift DRY_RUN=0 TENANT_ID="${2:-op}" BOX_PICK_CNF="$T/limits.yaml" SPL_PRIVATE_CNF="$T/none" SPL_PRIVATE_WARN=0 WORKSPACE_DRIFT_ROWS_FILE="$T/neverx" >"$T/o" 2>&1; }
+never '{box-a: {never_workspaces: [ws-x]}}'
+[[ ! -e "$T/repairs" ]] && ! grep -q '^| pin |' "$T/o" && grep -qxF '| seat | ws-x | c-001 | role seat in no roster row |' "$T/sent" &&
+  pass "17. a listed workspace: no pin row, nothing seated here, the missing role seat reported" || fail "17. listed: $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"
+never '{box-b: {never_workspaces: [ws-x]}}'
+grep -qxF 'fleet_seat TENANT_ID=op DRY_RUN=0' "$T/repairs" && grep -qxF 'desk_up ws-x box-a c-001 fleet op=op' "$T/repairs" &&
+  pass "17. CONTROL another box's list: this box repairs its pin and its seats" || fail "17. other box: $(cat "$T/o")"
+never '{box-a: {never_workspaces: [ws-x]}}' ws-x
+grep -q '^desk_up ws-x box-a c-001 ' "$T/repairs" && grep -q '^| pin | ws-x | box-a |' "$T/o" &&
+  pass "17. the operator workspace itself is exempt" || fail "17. operator: $(cat "$T/o")"
+never '{box-a: {never_workspaces: ws-x}}'
+[[ ! -e "$T/repairs" ]] && grep -qxF '| pin | ws-x | box-a | no live pin |' "$T/sent" &&
+  pass "17. limits that do not read: the rows are reported, nothing is repaired" || fail "17. unread: $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

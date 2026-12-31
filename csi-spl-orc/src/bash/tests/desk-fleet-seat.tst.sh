@@ -22,6 +22,10 @@
 #  12. SPL-6856: a role seat whose do_spl_desk_up fails on a late announce gets
 #      ONE more roster read (DESK_RECHECK_SECS): announced -> INFO, rc 0, no
 #      second do_spl_desk_up; still absent -> FAIL, rc 1
+#  13. SPL-7916: a workspace the box's never_workspaces lists gets no desk dir,
+#      no enrolment and no seat here, also by a hand DESK_PIN_MODE=fleet; a pin
+#      older than the limit is left as it is; limits that do not read enrol
+#      nothing, rc 1
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -207,6 +211,41 @@ out=$(seat FAKE_LIST='ws-new\n' LIVE="c-001 c-002" ROSTER_NEVER=c-002); rc=$?
    "$out" == *"FAIL fleet seat on box-desk"* && "$(grep -c '^c-002 20$' "$T/waits")" == 1 ]] &&
   pass "CONTROL a seat still absent on the second read (default 20 s) stays FAIL, rc 1" ||
   fail "never announced (rc=$rc): $out / $(tr '\n' ',' <"$T/waits")"
+
+# --- 13. SPL-7916: never_workspaces keeps the box's seat out of a workspace -------
+XD="$ST/desk/ws-x/box-desk"
+limits() { printf 'env:\n  box:\n    pick:\n      per_box: %s\n' "$1" >"$T/limits.yaml"; }
+LX=(BOX_PICK_CNF="$T/limits.yaml" FAKE_LIST='ws-x\nws-new\n')
+for live in c-001 c-077; do
+  reset; limits '{box-desk: {never_workspaces: [ws-x]}}'
+  out=$(seat "${LX[@]}" LIVE="$live"); rc=$?
+  [[ $rc -eq 0 && ! -e "$XD" && "$(calls)" != *"--tenant ws-x"* && "$out" == *"ws-x never runs on box-desk (its never_workspaces)"* ]] &&
+    pass "13. (live: $live) a workspace in the box's never_workspaces: no desk dir, no enrolment, rc 0" || fail "13. listed (live: $live, rc=$rc): $out / $(calls)"
+  [[ -s "$ND/pinned" && "$out" == *": 1 new workspace desk(s)"* ]] &&
+    pass "13. (live: $live) CONTROL the next workspace of the list is seated" || fail "13. next workspace (live: $live): $out"
+done
+reset; limits '{box-other: {never_workspaces: [ws-x]}, box-desk: {max_lanes: 3}}'
+out=$(seat "${LX[@]}" LIVE="c-001"); rc=$?
+[[ $rc -eq 0 && -s "$XD/pinned" ]] && pass "13. CONTROL another box's list, or a box with no list, keeps nothing out" || fail "13. other box (rc=$rc): $out"
+reset; limits '{box-desk: {never_workspaces: [ws-old]}}'
+out=$(seat BOX_PICK_CNF="$T/limits.yaml" FAKE_LIST='ws-old pinned\n' LIVE="c-001"); rc=$?
+[[ $rc -eq 0 && "$(cat "$ST/desk/ws-old/box-desk/pinned")" == old-pub && ! -e "$ST/desk/ws-old/box-desk/spool/c-001" ]] &&
+  pass "13. a pin older than the limit is left as it is: not removed, nothing seated" || fail "13. old pin (rc=$rc): $out"
+for bad in '{box-desk: {never_workspaces: ws-x}}' '[box-desk]'; do
+  reset; limits "$bad"
+  out=$(seat "${LX[@]}" LIVE="c-001"); rc=$?
+  [[ $rc -eq 1 && ! -e "$XD" && ! -e "$ND" && "$(calls)" != *fleet-enrol* && "$out" == *"limits of box-desk do not read"* ]] &&
+    pass "13. limits that do not read ($bad) enrol nothing, rc 1" || fail "13. unread limits $bad (rc=$rc): $out"
+done
+reset; limits '{box-desk: {never_workspaces: [ws-x]}}'
+out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" SPL_STATE_DIR="$ST" SPOOL_TEST=1 FAKE="$FAKE" CALLS="$CALLS" ENV=prd BOX_PICK_CNF="$T/limits.yaml" bash -c '
+  do_log() { echo "$*"; }
+  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+  SPL_SPOOL="$FAKE"
+  DESK_FLEET_OP_TENANT=t1 DESK_PIN_MODE=fleet spl_desk_pin "$1/desk/ws-x/box-desk" box-desk ws-x https://hub.example.com ""; echo "rc=$?"
+' _ "$ST" 2>&1 ) )
+[[ "$out" == *"ws-x never runs on box-desk"*"rc=1"* && ! -e "$XD/pinned" && "$(calls)" != *fleet-enrol* ]] &&
+  pass "13. a hand DESK_PIN_MODE=fleet of a listed workspace is refused before a key is made" || fail "13. hand enrol: $out / $(calls)"
 
 # --- 11. the cron step ------------------------------------------------------------
 CRON="$PROJ_ROOT/src/bash/scripts/desk-reconcile-cron.sh"

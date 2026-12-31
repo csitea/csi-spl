@@ -25,6 +25,10 @@
 # @description              repeats when it is new and again after
 # @description              WORKSPACE_DRIFT_REALERT seconds while it stays
 # @description              (memory: <spool root>/dispatch/workspace-drift.state)
+# @description A box whose never_workspaces lists a workspace (SPL-7916,
+# @description spl_desk_never_pairs) needs no pin there, and this box then seats
+# @description no role agent in it; limits that do not read repair neither. The
+# @description operator workspace (TENANT_ID) is exempt.
 # @description The check never flips fleet_seating (the backfill's job, row
 # @description T12) and never restarts or re-seats a desk on another box; the
 # @description channel repair is the dispatch subscribe spec 7.3 names, which
@@ -54,6 +58,7 @@
 # @example ENV=dev TENANT_ID=t1 DRY_RUN=0 ./run -a do_spl_workspace_drift
 #------------------------------------------------------------------------------
 declare -F spl_workspace_baseline >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-workspace-baseline.func.sh"
+declare -F spl_desk_never_pairs >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-desk-never-ws.func.sh"
 
 do_spl_workspace_drift() {
   declare -F spl_role_seat >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../features/spawn-agents/lib/spool-env.inc.sh"
@@ -228,9 +233,10 @@ spl_wsd_eval() {
   spl_workspace_baseline >"$tmp/baseline" || return 1
   : >"$tmp/dispatch"
   spl_wsd_dispatch "$tmp/dispatch" || { : >"$tmp/dispatch"; do_log "INFO item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is absent, failed or printed nothing" >&2; }
+  spl_desk_never_pairs "$WSD_BOX" >"$tmp/never"
   [[ -n "${rel// /}" ]] || do_log "WARN item spool_version (7.1.5) not checked: no .version or v-tag on origin/master" >&2
   awk -F'\t' -v OFS='\t' -v box="$WSD_BOX" -v ids="$(spl_wsd_role_seats | tr '\n' ' ')" -v here="$here" \
-    -v rel="$rel" -v skip="$skip" -v alias="$(spl_wsd_role_aliases | tr '\n' ' ')" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -v basef="$tmp/baseline" -f <(spl_wsd_eval_awk) "$facts" | sort
+    -v rel="$rel" -v skip="$skip" -v alias="$(spl_wsd_role_aliases | tr '\n' ' ')" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -v basef="$tmp/baseline" -v neverf="$tmp/never" -v op="${TENANT_ID:-}" -f <(spl_wsd_eval_awk) "$facts" | sort
 }
 
 spl_wsd_eval_awk() {
@@ -238,6 +244,8 @@ spl_wsd_eval_awk() {
 # out: one row, only for an item on the list; "box" in its <who acts> column
 # lets this box repair its own row, anything else is reported.
 function out(i, w, b, d, o) { if (i in on) print i, w, b, d, (who[i] == "box" ? o : 0) }
+# never: box b's never_workspaces lists workspace w, or ("*") does not read.
+function never(w, b) { return w != op && ((w " " b) in NV || ("* " b) in NV) }
 # covered: an alias row (a-001 for c-001) is that role seat only when its
 # (workspace, box) rosters another id of the same number that IS a member of
 # the channel (no nosub row); a sole alias missing it is reported (R7 W1).
@@ -250,6 +258,7 @@ BEGIN { nk = split("fleet_seating notice pin seat channel dispatch spool_version
     if (!(a[1] in chk)) print "baseline", "-", a[1], "item on spl_workspace_baseline with no check in do_spl_workspace_drift", 0 }
   n = split(ids, I, " "); split(rel, R, " "); for (k in R) okv[R[k]] = 1
   split(skip, S, " "); for (k in S) sk[S[k]] = 1; split(alias, AA, " "); for (k in AA) al[AA[k]] = 1; split(here, H, " "); for (k in H) hr[H[k]] = 1
+  while ((getline l < neverf) > 0) NV[l] = 1
   while ((getline l < dispf) > 0) { dchk = 1; dp[l] = 1 } }
 $1 == "ws" && !($2 in sk) { W[++nw] = $2; fl[$2] = $3; no[$2] = $4; wp[$2] = $5 }
 $1 == "fbox" { B[++nb] = $2 }
@@ -266,10 +275,10 @@ END {
     if ((w in HS) && (HS[w] == "failed" || HA[w] >= lim)) out("host", w, "-", "tenant_hosts " HS[w] " since " HA[w] " min", 0)
     if (fl[w] != "t") continue
     if (dchk && !(w in dp)) out("dispatch", w, "-", "not printed by do_spl_dispatch_tenants", 0)
-    for (j = 1; j <= nb; j++) if (!((w, B[j]) in P)) out("pin", w, B[j], "no live pin", B[j] == box ? 1 : 0)
+    for (j = 1; j <= nb; j++) if (!((w, B[j]) in P) && (w == op || !((w " " B[j]) in NV))) out("pin", w, B[j], "no live pin", B[j] == box && !never(w, box) ? 1 : 0)
     for (j = 1; j <= n; j++) { s = I[j]; sub(/^[a-z]-/, "", s)
       if ((w, s) in SN) continue
-      if (I[j] in hr) out("seat", w, I[j] "@" box, "role seat in no roster row", 1)
+      if ((I[j] in hr) && !never(w, box)) out("seat", w, I[j] "@" box, "role seat in no roster row", 1)
       else out("seat", w, I[j], "role seat in no roster row", 0) } }
   for (i = 1; i <= nr; i++) { split(NU[i], a, SUBSEP)
     if ((a[3] in al) && covered(a[1], a[2], a[3], a[4])) continue

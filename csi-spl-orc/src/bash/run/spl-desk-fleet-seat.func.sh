@@ -26,6 +26,10 @@
 # @description desk dir here is skipped with a WARN: a fresh key would replace
 # @description that pin under whoever serves it. Dry run unless DRY_RUN=0 (the
 # @description dry run still reads the list: a signed GET, nothing written).
+# @description A workspace this box's own never_workspaces lists (SPL-7916,
+# @description spl_desk_ws_never) is skipped with an INFO line; limits that do
+# @description not read enrol nothing, rc 1. A desk pinned before the limit is
+# @description left as it is: its pin is revoked by hand (do_spl_desk_pin).
 # @description A role seat whose do_spl_desk_up fails on a pinned desk gets one
 # @description more roster read (DESK_RECHECK_SECS), as do_spl_desk_up_all does: announced
 # @description then is an INFO line and counts as seated (its announce landed after
@@ -75,7 +79,7 @@ do_spl_desk_fleet_seat() {
 # spl_desk_fleet_seat_one <op> <ws> <flag> <box> <hub> <dry> [seat]...: one
 # listed workspace. 0 nothing to do, 2 seated (or would be, dry), 1 failed.
 spl_desk_fleet_seat_one() {
-  local op="$1" ws="$2" flag="$3" box="$4" hub="$5" dry="$6" d drc=0 mv s rc=2
+  local op="$1" ws="$2" flag="$3" box="$4" hub="$5" dry="$6" d drc=0 mv s rc=2 why nrc=0
   shift 6
   [[ "$ws" == "$op" ]] && return 0
   [[ "$ws" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "WARN the fleet list holds '$ws', not a workspace id: skipped"; return 0; }
@@ -92,6 +96,11 @@ spl_desk_fleet_seat_one() {
     do_log "WARN $box is pinned in $ws ($ENV) but has no pinned desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
     return 0
   fi
+  why="$(spl_desk_ws_never "$box" "$ws")" || nrc=$?
+  case $nrc in
+    0) do_log "INFO $why: not enrolled, nothing seated"; return 0 ;;
+    2) do_log "FAIL $why: not enrolled, nothing seated"; return 1 ;;
+  esac
   (( drc == 0 )) && do_log "INFO desk $box of $ws has a dir and no pin here (an earlier enrol failed): resuming it"
   if (( dry )); then
     do_log "INFO DRY_RUN would: make desk $box of $ws, enrol its key with spool fleet-enrol (no root key) and seat: ${*:-none (enrol only)}"
@@ -140,11 +149,13 @@ spl_desk_fleet_role_seats() {
 # workspace's desk (DESK_FLEET_OP_TENANT, same box id) on this box. No root key
 # and no join token are read or taken. Prints the box public key; logs to stderr.
 spl_desk_fleet_enrol() {
-  local d="$1" box="$2" ws="$3" hub="$4" op="${DESK_FLEET_OP_TENANT:-}" od pub out
+  local d="$1" box="$2" ws="$3" hub="$4" op="${DESK_FLEET_OP_TENANT:-}" od pub out why
   [[ -z "$5" && -z "${SPOOL_JOIN_TOKEN:-}" ]] ||
     { do_log "FATAL DESK_PIN_MODE=fleet takes no ROOT_KEY_JSON or SPOOL_JOIN_TOKEN: the fleet enrolment needs neither" >&2; return 1; }
   [[ -n "$op" && "$op" != "$ws" ]] ||
     { do_log "FATAL DESK_PIN_MODE=fleet needs DESK_FLEET_OP_TENANT, the operator workspace (not $ws)" >&2; return 1; }
+  why="$(spl_desk_ws_never "$box" "$ws")"
+  [[ -z "$why" ]] || { do_log "FATAL DESK_PIN_MODE=fleet: $why" >&2; return 1; }
   od="$(spl_desk_dir "$op" "$box")" && [[ -s "$od/pinned" && -s "$od/keys/box-$box.key" ]] ||
     { do_log "FATAL DESK_PIN_MODE=fleet: no pinned desk $box of $op here to sign the enrolment" >&2; return 1; }
   mkdir -p "$d/keys" && chmod go-rwx "$d" "$d/keys" || { do_log "FATAL cannot create $d/keys" >&2; return 1; }

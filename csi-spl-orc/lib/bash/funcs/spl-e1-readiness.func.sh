@@ -2,21 +2,20 @@
 # spl-e1-readiness.func.sh: the shared legs of do_spl_workspace_ready_e2e (spec 158 row E1): the operator
 # call, the engine, and the readiness reads its steps wait on.
 
-# spl_e1_op_call <state> <METHOD> <PATH> [JSON]: the operator route with the
-# admin's session (<state>/cookie-admin, never on argv); sets
-# SPL_HUB_OP_STATUS / SPL_HUB_OP_BODY as spl_hub_operator_call does
+# spl_e1_op_call <METHOD> <PATH> [JSON]: the operator route as dev's service
+# account (do_gcp_pin_account), a fresh id token per call; sets
+# SPL_HUB_OP_STATUS / SPL_HUB_OP_BODY as spl_hub_operator_call does, both empty
+# when no answer came back
 spl_e1_op_call() {
-  local st="$1" method="$2" path="$3" body="${4:-}" cfg="$1/op.cfg" out="$1/op.body" code rc=0
-  [[ -s "$st/cookie-admin" ]] || { do_log "FATAL no operator session ($st/cookie-admin)"; return 1; }
-  ( umask 077; printf 'header = "Cookie: %s"\n' "$(cat "$st/cookie-admin")" >"$cfg" )
-  local -a args=(-sS -m 30 -o "$out" -w '%{http_code}' -K "$cfg" -X "$method")
-  [[ -n "$body" ]] && args+=(-H 'Content-Type: application/json' --data "$body")
-  code="$(umask 077; curl "${args[@]}" "$SPL_HUB_URL$path" 2>/dev/null)" || rc=$?
-  rm -f "$cfg"
-  (( rc == 0 )) && [[ -n "$code" ]] || { rm -f "$out"; do_log "FATAL no HTTP response from $SPL_HUB_URL$path"; return 1; }
-  SPL_HUB_OP_STATUS="$code"
-  SPL_HUB_OP_BODY="$(cat "$out" 2>/dev/null)"
-  rm -f "$out"
+  SPL_HUB_OP_STATUS="" SPL_HUB_OP_BODY=""
+  spl_hub_operator_call "$@"
+}
+
+# spl_e1_op_said -> "status <code>[ (<the hub's error token>)]" of the last call
+spl_e1_op_said() {
+  local err
+  err="$(jq -r '.error? // "" | strings | select(test("^[a-z_]{1,40}$"))' <<<"$SPL_HUB_OP_BODY" 2>/dev/null)"
+  echo "status ${SPL_HUB_OP_STATUS:-none, no answer}${err:+ ($err)}"
 }
 
 # spl_e1_engine_env <state> <slug> <email> <mailbox>: the M3_* env of the engine
@@ -54,11 +53,14 @@ spl_e1_step() {
 }
 
 # spl_e1_ready <state>: one readiness read to <state>/ready.json; the first
-# time a step reads its good state is kept in <state>/seen.tsv (step, t)
+# time a step reads its good state is kept in <state>/seen.tsv (step, t).
+# SPL_E1_READ_ERR: what a failed read answered, "" after a good one
 spl_e1_ready() {
   local st="$1" slug step t
   slug="$(sed -n 's/^slug=//p' "$st/run.env")"
-  spl_e1_op_call "$st" GET "/v1/operator/workspaces/$slug/readiness" && [[ "$SPL_HUB_OP_STATUS" == 200 ]] || return 1
+  SPL_E1_READ_ERR=""
+  spl_e1_op_call GET "/v1/operator/workspaces/$slug/readiness" && [[ "$SPL_HUB_OP_STATUS" == 200 ]] ||
+    { SPL_E1_READ_ERR="the readiness read failed: $(spl_e1_op_said)"; return 1; }
   printf '%s\n' "$SPL_HUB_OP_BODY" >"$st/ready.json"
   t="$(spl_e1_t "$st")"
   while read -r step; do
@@ -69,19 +71,25 @@ spl_e1_ready() {
       (.step == "seats" and .state == "seated") or (.step == "first_answer" and .state == "answered")) | .step' "$st/ready.json")
 }
 
-# spl_e1_state <state> <step> -> "state; detail[; row]" of the last read
+# spl_e1_state <state> <step> -> "state; detail[; row]" of the last good read,
+# after why a later one failed
 spl_e1_state() {
+  [[ -z "${SPL_E1_READ_ERR:-}" ]] || printf '%s; before it: ' "$SPL_E1_READ_ERR"
   jq -r --arg s "$2" '[.steps[]? | select(.step == $s)][0] // {} |
     "\(.state // "unread"); \(.detail // "")\(if (.row // "") != "" then "; row \(.row)" else "" end)"' "$1/ready.json" 2>/dev/null || echo "unread"
 }
 
 # spl_e1_wait <state> <step> <budget s>: 0 once the step reads its good state
-# (seen.tsv), 1 when the budget ends first
+# (seen.tsv), 1 when the budget ends first or the hub refuses the service
+# account (401, 403: no later read would differ)
 spl_e1_wait() {
   local st="$1" step="$2" end
   end=$(( $(date +%s) + $3 ))
   while :; do
-    spl_e1_ready "$st" || do_log "WARN the readiness read failed (${SPL_HUB_OP_STATUS:-no answer}); read again"
+    if ! spl_e1_ready "$st"; then
+      [[ "$SPL_HUB_OP_STATUS" != 40[13] ]] || return 1
+      do_log "WARN $SPL_E1_READ_ERR; read again"
+    fi
     grep -q "^$step	" "$st/seen.tsv" && return 0
     (( $(date +%s) < end )) || return 1
     sleep "${E1_POLL:-20}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: do_spl_workspace_ready_e2e (spec 158 row E1), offline: the operator
-# route, the readiness route, the proxy, git and the engine are stubs.
+# Purpose: do_spl_workspace_ready_e2e (spec 158 row E1), offline: gcloud, curl
+# (the operator and readiness routes), the proxy, git and the engine are stubs.
 #   1. the happy path: U1..U6 PASS in order with their times; the create's
 #      root key is never kept; the slug is synthetic (rdy-<8 hex>); the
 #      invitee is a plus-address of the cnf mailbox; teardown deletes the
@@ -16,16 +16,19 @@
 #      engine's sign-in on the address fails -> U3; the accept, the docs read
 #      or the pin fails -> U2, U4, U5
 #   4. refusals before any call: ENV=prd, another box, DRY_RUN=1, a
-#      teardown with no run id, a bad run id, no E1_ADMIN_PW_FILE, one open
-#      to its group; the admin sign-in refused -> stop before U1, no create
+#      teardown with no run id, a bad run id; the dry run names no
+#      administrator and no password file
 #   6. the engine's U3 leg (workspace-ready-e2e.py signin-host) on a fake
 #      hub: the page on the address, then the sign-in at the API origin
 #      with Origin: <address>; CONTROL: CORS does not admit the address ->
 #      not ok; a page that hops to another host -> not ok
-#   5. the operator calls carry the admin's session, the password is in no
-#      output, state file or log; the real admin-login leg on the fake hub;
-#      the real operator call keeps the cookie off curl's arguments; the
-#      create's root key is in no jq argument
+#   5. the create and every readiness read carry the service account's Bearer,
+#      a fresh token per call, and no cookie; no password file is needed and an
+#      old E1_ADMIN_PW_FILE is never read; the token is in no output, state
+#      file or curl argument; the create's root key is in no jq argument;
+#      CONTROLS: 401, 403, 503 or no token at the create -> FAIL U1, one call;
+#      401 or 403 at a read -> FAIL at once; 503 at a read -> read again, FAIL
+#      when the budget ends
 #   7. the teardown's guards: another workspace's slug or none, a trunk that
 #      does not read, a failed delete, a host wf 40 has not removed: rc != 0,
 #      the overlay line kept; the host row is closed only with no placeholder;
@@ -48,9 +51,6 @@ env:
       SPOOL_HUB_MAIL_SMTP_HOST: smtp.example.com
   dns:
     api_fqdn: api.dev.example.com
-  box:
-    join_check_email: sys+admin@example.com
-    join_check_tenant: t1
 Y
 ( umask 077; echo 'adm-pw-s3cret' >"$T/pw-admin" )
 # fake_ready <n> <state dir>: the readiness body of the n-th read
@@ -91,24 +91,44 @@ SNIPPET='
   do_wait_tees() { echo "tees waited"; }  # run.sh main sets this EXIT trap
   trap do_wait_tees EXIT
   jq() { printf "%s\n" "$*" >>"$T/jq-argv.log"; command jq "$@"; }
-  spl_hub_operator_call() { echo "SA-CALL $*" >>"$STUB_LOG"; return 1; }
-  spl_e1_op_call() {
-    local st="$1"; shift
-    echo "hub $1 $2 ${3:-} cookie=$(cat "$st/cookie-admin")" >>"$STUB_LOG"
-    if [[ "$1" == POST ]]; then
-      SPL_HUB_OP_STATUS=201
-      SPL_HUB_OP_BODY="{\"root_private_key\":\"cm9vdC1zM2NyZXQ=\",\"invite\":{\"status\":\"invited\",\"mail\":\"${FAKE_MAIL:-sent}\"},\"box_wui_pin\":{\"status\":\"pinned\"}}"
-      return 0
+  # the real spl_e1_op_call and spl_hub_operator_call run on these two
+  gcloud() {
+    echo "gcloud $*" >>"$STUB_LOG"
+    [[ "${NO_TOKEN:-0}" == 0 ]] || return 1
+    local k; k=$(( $(cat "$T/tok" 2>/dev/null || echo 0) + 1 )); echo "$k" >"$T/tok"; echo "tok-$k-s3cret"
+  }
+  # CREATE_ST / READ_ST: what the hub answers; READ_ST from the READ_FROM-th read on, for READ_TIMES reads
+  curl() {
+    printf "%s\n" "$*" >>"$T/curl-argv.log"
+    local m="" b="" u="" hdr="" st=200 n
+    while (( $# )); do
+      case "$1" in
+        -K) hdr="$(cat "$2")"; shift ;;
+        -X) m="$2"; shift ;;
+        --data) b="$2"; shift ;;
+        -m | -o | -w | -H) shift ;;
+        http*) u="${1#https://api.dev.example.com}" ;;
+      esac
+      shift
+    done
+    if [[ "$m" == POST ]]; then st="${CREATE_ST:-201}"
+    else
+      n=$(( $(cat "$T/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$T/n"
+      (( n < ${READ_FROM:-1} || n >= ${READ_FROM:-1} + ${READ_TIMES:-9999} )) || st="${READ_ST:-200}"
     fi
-    local n; n=$(( $(cat "$T/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$T/n"
-    SPL_HUB_OP_STATUS=200; SPL_HUB_OP_BODY="$("$T/ready.sh" "$n" "$M3_STATE")"
+    echo "hub $m $u $b auth=$hdr st=$st" >>"$STUB_LOG"
+    case "$st" in
+      201) printf "%s" "{\"root_private_key\":\"cm9vdC1zM2NyZXQ=\",\"invite\":{\"status\":\"invited\",\"mail\":\"${FAKE_MAIL:-sent}\"},\"box_wui_pin\":{\"status\":\"pinned\"}}" ;;
+      200) "$T/ready.sh" "$n" "$M3_STATE" ;;
+      *) printf "%s" "{\"error\":\"refused_$m\",\"detail\":\"x\"}" | tr A-Z a-z ;;
+    esac
+    printf "%s" "$st"
   }
   python3() {
     [[ "$1" == *workspace-ready-e2e.py ]] || { command python3 "$@"; return; }
+    [[ -z "${E1_ADMIN_EMAIL:-}${E1_ADMIN_TENANT:-}" ]] || echo "ADMIN-ENV $2" >>"$STUB_LOG"
     echo "engine $2 $M3_TENANT $M3_HUMAN_EMAIL $E1_HOST_URL pass=$(stat -c %a "$M3_IMAP_PASS_FILE")" >>"$STUB_LOG"
     case "$2" in
-      admin-login) [[ "${ADMIN_RC:-0}" == 0 ]] || { echo "{\"ok\":false,\"login_status\":401}"; return 1; }
-        echo "spool_session=adm-cookie" >"$M3_STATE/cookie-admin"; echo "admin $E1_ADMIN_EMAIL $E1_ADMIN_TENANT $E1_ADMIN_PW_FILE" >>"$STUB_LOG"; echo "{\"ok\":true,\"login_status\":200}" ;;
       accept) ( umask 077; echo inv-pw-s3cret >"$M3_STATE/pw-invitee"; echo c >"$M3_STATE/cookie-api" )
         [[ "${BAD:-}" != accept ]] || { echo "{\"ok\":false}"; return 1; }
         echo "{\"ok\":true,\"mail_after_s\":12.5}" ;;
@@ -157,12 +177,12 @@ overlay() {  # the synthetic overlay: two other workspaces around the run's line
 # env --default-signal: a shell started with INT ignored (a background job, as CI starts each file) cannot trap it
 run_e1() {
   local c="$1"; shift
-  rm -f "$T/n" "$T/hn" "$T/calls.log" "$T/deleted"; : >"$T/calls.log"; mkdir -p "$T/rs-$c"
+  rm -f "$T/n" "$T/tok" "$T/hn" "$T/calls.log" "$T/deleted"; : >"$T/calls.log"; mkdir -p "$T/rs-$c"
   printf 'dev ws-hidden-03\ndev ws-hidden-07\nprd ws-hidden-07\n' >"$T/rs-$c/dispatched"
   in_orc SNIPPET="$SNIPPET" IN_ORC_RUN="spl-workspace-ready-e2e spl-m3-e2e spl-private-overlay-drop spl-box-update-install-cron" \
     CNF="$T/cnf.yaml" IAC_LIB="$IAC_LIB" T="$T" PRIVATE_OVERLAY_CRONTAB="$T/fake-crontab" \
     SPL_PRIVATE_CNF="$T/overlay.yaml" RESERVE_STATE_DIR="$T/rs-$c" SPL_STATE_DIR="$T/state-$c" \
-    E1_RUN_ID="r-$c" E1_POLL=0 E1_HOST_WAIT=3 E1_STEP_WAIT=3 E1_ANSWER_WAIT=180 E1_TEARDOWN_WAIT=3 E1_ADMIN_PW_FILE="$T/pw-admin" DRY_RUN=0 SPL_PRIVATE_MASTER_BOX=box-m "$@" \
+    E1_RUN_ID="r-$c" E1_POLL=0 E1_HOST_WAIT=3 E1_STEP_WAIT=3 E1_ANSWER_WAIT=180 E1_TEARDOWN_WAIT=3 DRY_RUN=0 SPL_PRIVATE_MASTER_BOX=box-m "$@" \
     env --default-signal=INT,TERM >"$T/out-$c" 2>&1
 }
 st_of() { echo "$T/state-$1/workspace-ready-e2e/r-$1"; }
@@ -183,7 +203,7 @@ grep -q 'within the 60 min target' "$T/out-ok" && grep -q 'answered 40s after th
   && pass "1. U3 against the 60 min target, U6's answer and seats times" || fail "1. times: $(cat "$T/out-ok")"
 ! grep -q root_private_key "$s/create.json" && ! grep -rqs 'cm9vdC1zM2NyZXQ=\|s3cret' "$s" "$T/out-ok" \
   && pass "1. the root key and the relay password are kept nowhere" || fail "1. a secret was kept: $(ls "$s")"
-jq -e '.id | test("^rdy-[0-9a-f]{8}$")' <<<"$(grep '^hub POST' "$T/calls.log" | cut -d' ' -f4- | sed 's/ cookie=.*//')" >/dev/null \
+jq -e '.id | test("^rdy-[0-9a-f]{8}$")' <<<"$(grep '^hub POST' "$T/calls.log" | cut -d' ' -f4- | sed 's/ auth=.*//')" >/dev/null \
   && grep -q "^engine accept $slug relay+rdy-r-ok@example.com https://$slug.dev.example.com pass=600" "$T/calls.log" \
   && pass "1. the create names the slug; the invitee is relay+rdy-r-ok@; the engine has a 0600 password file" || fail "1. create: $(cat "$T/calls.log")"
 grep -q "^proxy _spl_e1_delete_sql $slug keep$" "$T/calls.log" && grep -q "^proxy _spl_e1_host_sql $slug$" "$T/calls.log" \
@@ -260,47 +280,58 @@ for x in accept:U2 docs:U4 pin:U5; do
     && pass "3. CONTROL ${x%:*} fails: FAIL ${x#*:}, nothing after it" || fail "3. $c: rc=$rc $(cat "$T/out-$c")"
 done
 
-# --- 5. the admin's session, never its password ------------------------------------------
-grep -qx "admin sys+admin@example.com t1 $T/pw-admin" "$T/calls.log" 2>/dev/null || run_e1 ok5
-grep -qx "admin sys+admin@example.com t1 $T/pw-admin" "$T/calls.log" \
-  && [[ "$(grep -c '^hub ' "$T/calls.log")" -gt 1 && "$(grep '^hub ' "$T/calls.log" | grep -vc 'cookie=spool_session=adm-cookie$')" == 0 ]] \
-  && ! grep -q '^SA-CALL' "$T/calls.log" \
-  && pass "5. the cnf join-check admin signs in once; the create and every readiness read carry its session, none the SA" || fail "5. session: $(cat "$T/calls.log")"
-! grep -rqs 'adm-pw-s3cret' "$T"/out-* "$T"/calls.log "$T"/state-* && pass "5. the admin password is in no output, log or state file" || fail "5. the password leaked"
+# --- 5. dev's service account, never the test administrator ------------------------------
+hubs() { grep -c "^hub ${1:-}" "$T/calls.log"; }
+leaked() { grep -rlE 'tok-[0-9]+-s3cret|adm-pw-s3cret' "$T"/out-* "$T"/state-* "$T/curl-argv.log" "$T/jq-argv.log"; }
+printf 'env:\n  dns:\n    mapped_tenants: []\n' >"$T/trunk-cnf.yaml"; overlay
+run_e1 sa; rc=$?
+n5=$(hubs); fresh="$(grep '^hub ' "$T/calls.log" | grep -oE 'auth=header = "Authorization: Bearer tok-[0-9]+-s3cret" st=' | sort -u | wc -l)"
+[[ $rc == 0 && $n5 -gt 5 && "$(hubs POST)" == 1 && "$fresh" == "$n5" ]] && ! grep -qi 'cookie' "$T/calls.log" \
+  && pass "5. no password file: the run passes; the create and every readiness read carry the service account's Bearer, a fresh token each, no cookie" || fail "5. bearer: rc=$rc hub=$n5 fresh=$fresh $(cat "$T/out-sa" "$T/calls.log")"
+[[ "$(grep '^gcloud ' "$T/calls.log" | sort -u)" == 'gcloud auth print-identity-token --audiences=https://api.dev.example.com --account=sa@example.iam.gserviceaccount.com' ]] \
+  && pass "5. every token is minted as the pinned service account, for the hub's own address" || fail "5. mint: $(grep '^gcloud' "$T/calls.log" | sort -u)"
+( umask 077; mkfifo "$T/pw-fifo" )  # reading it would hang the run
+run_e1 oldpw E1_ADMIN_PW_FILE="$T/pw-admin"; rc=$?; run_e1 oldfifo E1_ADMIN_PW_FILE="$T/pw-fifo"; rc2=$?
+[[ $rc == 0 && $rc2 == 0 ]] && ! grep -qF "$T/pw-" "$T/out-oldpw" "$T/out-oldfifo" && ! grep -qE '^ADMIN-ENV|admin-login' "$T/calls.log" \
+  && pass "5. an old E1_ADMIN_PW_FILE in the environment: ignored, never read, not named" || fail "5. old pw: rc=$rc,$rc2 $(cat "$T/out-oldpw")"
+for x in 401 403 503; do
+  run_e1 "c$x" CREATE_ST=$x; rc=$?
+  [[ $rc != 0 && "$(hubs)" == 1 ]] && grep -q "^FAIL U1 .*status $x (refused_post), invite none" "$T/out-c$x" && ! grep -q '^engine ' "$T/calls.log" \
+    && pass "5. CONTROL $x at the create: FAIL U1 naming it, one call, no later leg" || fail "5. create $x: rc=$rc $(cat "$T/out-c$x" "$T/calls.log")"
+done
+run_e1 notok NO_TOKEN=1; rc=$?
+[[ $rc != 0 && "$(hubs)" == 0 ]] && grep -q '^FAIL U1 .*no answer from the operator route' "$T/out-notok" && ! grep -q '^engine ' "$T/calls.log" \
+  && pass "5. CONTROL no token is minted: FAIL U1, the hub is not called, no fall-back" || fail "5. notok: rc=$rc $(cat "$T/out-notok" "$T/calls.log")"
+for x in 401 403; do
+  run_e1 "r$x" READ_ST=$x READ_FROM=2 E1_HOST_WAIT=600; rc=$?
+  [[ $rc != 0 && "$(hubs GET)" == 2 ]] && grep -q "^FAIL U3 .*host: the readiness read failed: status $x (refused_get); before it: waiting; " "$T/out-r$x" \
+    && pass "5. CONTROL $x at a readiness read: FAIL at once, not read again" || fail "5. read $x: rc=$rc gets=$(hubs GET) $(tail -20 "$T/out-r$x")"
+done
+run_e1 r503 READ_ST=503 READ_FROM=2 READ_TIMES=2; rc=$?
+[[ $rc == 0 && "$(grep -c 'WARN the readiness read failed: status 503 (refused_get); read again' "$T/out-r503")" == 2 ]] \
+  && pass "5. 503 at two reads: read again, the run passes" || fail "5. r503: rc=$rc $(cat "$T/out-r503")"
+run_e1 r503on READ_ST=503 READ_FROM=2 E1_HOST_WAIT=1; rc=$?
+[[ $rc != 0 ]] && grep -q '^FAIL U3 .*the readiness read failed: status 503 (refused_get)' "$T/out-r503on" \
+  && pass "5. CONTROL 503 for the whole budget: FAIL U3 naming it" || fail "5. r503on: rc=$rc $(tail -5 "$T/out-r503on")"
+[[ -s "$T/curl-argv.log" && -z "$(leaked)" ]] && pass "5. the token and the old password are in no output, state file, curl or jq argument" || fail "5. leaked in: $(leaked)"
 grep -q 'try fromjson' "$T/jq-argv.log" && ! grep -q 'cm9vdC1zM2NyZXQ' "$T/jq-argv.log" \
   && pass "5. the create's root key is in no jq argument" || fail "5. the root key is on jq's command line"
-# the real operator call: the cookie in a 0600 config file, never an argument
-d5="$T/opcall"; mkdir -p "$d5"; ( umask 077; echo 'spool_session=adm-cookie' >"$d5/cookie-admin" )
-o5="$(in_orc IN_ORC_RUN=spl-workspace-ready-e2e ST="$d5" SPL_HUB_URL=https://api.dev.example.com SNIPPET='
-  curl() { printf "%s\n" "$*" >"$ST.argv"; stat -c %a "$ST/op.cfg" >"$ST.cfg"; cat "$ST/op.cfg" >>"$ST.cfg"; echo "{\"a\":1}" >"$ST/op.body"; printf 201; }
-  spl_e1_op_call "$ST" POST /v1/x "{}" && echo "$SPL_HUB_OP_STATUS $SPL_HUB_OP_BODY"' 2>&1)"
-[[ "$o5" == '201 {"a":1}' && "$(cat "$d5.cfg")" == $'600\nheader = "Cookie: spool_session=adm-cookie"' ]] \
-  && grep -q -- "-K $d5/op.cfg " "$d5.argv" && ! grep -q adm-cookie "$d5.argv" && [[ "$(ls "$d5")" == cookie-admin ]] \
-  && pass "5. the real operator call: the cookie only in a 0600 config file, both its files removed" || fail "5. op call: $o5 $(cat "$d5.argv" "$d5.cfg"; ls "$d5")"
 
 # --- 4. refusals before any call ------------------------------------------------------------
 refused() {  # <case> <needle> <label> [VAR=value]...
   local c="$1" n="$2" l="$3"; shift 3
   run_e1 "$c" "$@"; local rc=$?
-  [[ $rc != 0 && ! -s "$T/calls.log" ]] && grep -q "$n" "$T/out-$c" && ! grep -qF "$T/pw-" "$T/out-$c" && pass "4. $l: refused before any call" || fail "4. $l: rc=$rc $(cat "$T/out-$c" "$T/calls.log")"
+  [[ $rc != 0 && ! -s "$T/calls.log" ]] && grep -q "$n" "$T/out-$c" && pass "4. $l: refused before any call" || fail "4. $l: rc=$rc $(cat "$T/out-$c" "$T/calls.log")"
 }
 refused prd 'dev only' "ENV=prd" ENV=prd
 refused box 'does not hold the master private overlay' "another box" BOX=desk-b
 refused nomaster 'SPL_PRIVATE_MASTER_BOX is not set' "no master box named" SPL_PRIVATE_MASTER_BOX=
 refused tdid 'needs E1_RUN_ID' "a teardown with no run id" E1_CMD=teardown E1_RUN_ID=
 refused badid 'must be \[a-z0-9-\]' "a bad run id" E1_RUN_ID=Bad_Id
-refused nopw 'E1_ADMIN_PW_FILE is not set' "no E1_ADMIN_PW_FILE" E1_ADMIN_PW_FILE=
-cp "$T/pw-admin" "$T/pw-open"; chmod 640 "$T/pw-open"
-refused openpw 'open to its group or others (mode 640)' "a password file open to its group" E1_ADMIN_PW_FILE="$T/pw-open"
-refused gonepw 'is missing, empty, unreadable or a symlink' "a password file that is not there" E1_ADMIN_PW_FILE="$T/pw-gone"
-ln -s "$T/pw-admin" "$T/pw-link"
-refused linkpw 'is missing, empty, unreadable or a symlink' "a password file that is a symlink" E1_ADMIN_PW_FILE="$T/pw-link"
-run_e1 noadmin ADMIN_RC=1; rc=$?
-[[ $rc != 0 ]] && grep -q 'FATAL the operator admin did not sign in ({"ok":false,"login_status":401}): stop; no password reset' "$T/out-noadmin" \
-  && ! grep -q '^hub POST' "$T/calls.log" && pass "4. the admin sign-in refused: stops before U1, no create, no reset" || fail "4. noadmin: rc=$rc $(cat "$T/out-noadmin" "$T/calls.log")"
 run_e1 dry DRY_RUN=1; rc=$?
 [[ $rc == 0 && ! -s "$T/calls.log" ]] && grep -q 'OK DRY_RUN nothing was called' "$T/out-dry" \
-  && pass "4. DRY_RUN=1: says what it would do, calls nothing" || fail "4. dry: rc=$rc $(cat "$T/out-dry" "$T/calls.log")"
+  && grep -q "as dev's service account" "$T/out-dry" && ! grep -qiE 'admin|password|E1_ADMIN' "$T/out-dry" \
+  && pass "4. DRY_RUN=1: says what it would do, names no administrator and no password file, calls nothing" || fail "4. dry: rc=$rc $(cat "$T/out-dry" "$T/calls.log")"
 
 # --- 6. the engine's U3 leg on a fake hub -----------------------------------------------------
 cat >"$T/fakehub.py" <<'PY2'
@@ -324,7 +355,6 @@ class H(http.server.BaseHTTPRequestHandler):
         self.out(404, {})
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "{}")
-        if b.get("email") == "adm@example.com" and (b.get("password"), b.get("tenant")) != ("adm-pw-s3cret", "t1"): return self.out(401, {})
         if self.path == "/api/v1/auth/login": return self.out(200, {"hum": "HUM-9"}, hdrs=[("Set-Cookie", "spool_session=fake; Path=/")])
         self.out(404, {})
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
@@ -347,26 +377,6 @@ leg hop 1 "/hop"
 [[ $rc6 != 0 ]] && jq -e '(.ok | not) and (.no_hop | not)' <<<"$out6" >/dev/null \
   && pass "6. CONTROL the page hops to another host: not ok" || fail "6. hop: rc=$rc6 $out6"
 grep -q 'pw-x' <<<"$out6" && fail "6. the password reached the output" || pass "6. the password is not in the engine's output"
-
-# --- 5. (cont.) the engine's real admin-login on the fake hub ---------------------------------
-adm() {  # <case> <password file>: sets out5, rc5, d5
-  d5="$T/adm-$1"; mkdir -p "$d5"
-  coproc FH { exec python3 -u "$T/fakehub.py" 2>/dev/null; }
-  local pid=$FH_PID port; read -r port <&"${FH[0]}"
-  out5=$(M3_HUB_URL="http://127.0.0.1:$port" M3_AUTH_URL="http://127.0.0.1:$port" M3_TENANT=rdy-0a1b2c3d M3_STATE="$d5" M3_HUMAN_EMAIL=x@example.com \
-    E1_ADMIN_EMAIL=adm@example.com E1_ADMIN_TENANT=t1 E1_ADMIN_PW_FILE="$2" python3 -B "$PROJ_ROOT/src/bash/scripts/workspace-ready-e2e.py" admin-login 2>&1); rc5=$?
-  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-}
-adm ok "$T/pw-admin"
-[[ $rc5 == 0 && "$(jq -c . <<<"$out5")" == '{"login_status":200,"ok":true}' && "$(cat "$d5/cookie-admin")" == spool_session=fake* && "$(stat -c %a "$d5/cookie-admin")" == 600 ]] \
-  && ! grep -q s3cret <<<"$out5" && ! grep -rqs s3cret "$d5" \
-  && pass "5. real admin-login: signed in with the file's password, cookie-admin 0600, the password in neither its output nor its state dir" || fail "5. admin-login: rc=$rc5 ${out5//adm-pw-s3cret/LEAKED} $(ls -l "$d5")"
-( umask 077; echo wrong-pw >"$T/pw-wrong" ); adm wrong "$T/pw-wrong"
-[[ $rc5 != 0 && ! -e "$d5/cookie-admin" ]] && jq -e '.ok == false and .login_status == 401' <<<"$out5" >/dev/null \
-  && pass "5. CONTROL a wrong password: not ok, no cookie kept" || fail "5. admin-login wrong: rc=$rc5 $out5"
-adm gone "$T/pw-gone"
-[[ $rc5 != 0 ]] && jq -e '.ok == false' <<<"$out5" >/dev/null && ! grep -qF "$T/pw-" <<<"$out5" \
-  && pass "5. a password file that went away: not ok, its path is not in the output" || fail "5. admin-login gone: rc=$rc5 $out5"
 
 # --- 7. the teardown's guards --------------------------------------------------------------------
 rm -f "$T/trunk-after.yaml"

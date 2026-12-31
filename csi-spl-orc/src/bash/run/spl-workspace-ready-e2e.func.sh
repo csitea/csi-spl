@@ -4,13 +4,11 @@
 # @description to an answered post, with no agent step: U1..U6 of section
 # @description 10.1 in order, each step's time since the create printed and
 # @description kept in <state>/results.tsv (the commit body of the row).
-# @description   U1 POST /v1/operator/workspaces (the operator route, which
-# @description      admits only an admin session of the operator workspace:
-# @description      the cnf join-check admin, env.box.join_check_email in
-# @description      join_check_tenant, signed in once with the password in
-# @description      E1_ADMIN_PW_FILE; never printed, never reset) answers 201, invite.status invited, invite.mail
-# @description      neither not_sent, not_configured nor send_failed; the
-# @description      invitee is a fresh plus-address of the cnf relay mailbox
+# @description   U1 POST /v1/operator/workspaces (the operator route) as dev's
+# @description      service account, a fresh id token per call, answers 201,
+# @description      invite.status invited, invite.mail neither not_sent,
+# @description      not_configured nor send_failed; the invitee is a fresh
+# @description      plus-address of the cnf relay mailbox
 # @description   U2 the invite mail is read over IMAP and the invitee signs up
 # @description      and in with the workspace; readiness invite = accepted
 # @description   U3 readiness host = ready (wf 40, fed by the master box's
@@ -24,7 +22,10 @@
 # @description      post (R4); seats = seated, and when within 5 min (R1)
 # @description A step that does not reach its state in its budget FAILS with
 # @description the readiness step's state, detail and row (what the operator
-# @description page, row V2, shows) and the run stops there.
+# @description page, row V2, shows) and the run stops there; a readiness read
+# @description the hub refuses (401, 403) stops it at once.
+# @description Not proven here: that an administrator's browser session can
+# @description create a workspace.
 # @description The workspace is a synthetic hidden slug rdy-<8 hex>, never an
 # @description e2e* one (that would skip the reserve path), kept only in the
 # @description 0700 state dir. TEARDOWN (always, unless E1_KEEP=1): the
@@ -49,7 +50,6 @@
 # @param E1_ANSWER_WAIT (optional) - seconds U6 waits for the answer, default 180 (R4)
 # @param E1_TEARDOWN_WAIT (optional) - seconds the teardown waits for wf 40's remove, default 3600
 # @param E1_POLL (optional) - seconds between readiness reads, default 20
-# @param E1_ADMIN_PW_FILE (optional) - the join-check admin's password file (mode 600 or 400, no symlink), no default; needed with DRY_RUN=0 for E1_CMD=run
 # @param E1_KEEP (optional) - 1: no teardown (resume it with E1_CMD=teardown)
 # @param SPL_PRIVATE_MASTER_BOX (required) - the box id that holds the master private overlay; no default
 # @param DRY_RUN (optional) - 1 (default) or 0
@@ -72,12 +72,11 @@ do_spl_workspace_ready_e2e() {
   [[ -n "$rid" ]] || rid="$(date -u +%Y%m%dt%H%M%Sz)"
   [[ "$rid" =~ ^[a-z0-9-]{1,40}$ ]] || { do_log "FATAL E1_RUN_ID must be [a-z0-9-]{1,40}, got '$rid'"; return 1; }
   if (( dry )); then
-    do_log "INFO DRY_RUN would $cmd E1 run $rid on dev: create a synthetic hidden workspace through the operator route, then U1..U6 with the readiness route, then the teardown"
+    do_log "INFO DRY_RUN would $cmd E1 run $rid on dev: create a synthetic hidden workspace through the operator route as dev's service account, then U1..U6 with the readiness route, then the teardown"
     do_log "OK DRY_RUN nothing was called. Re-run with DRY_RUN=0"
     return 0
   fi
   do_spl_cloud_cnf || return 1
-  [[ "$cmd" == teardown ]] || spl_e1_admin_pw_ok || return 1
   local st="$SPL_STATE_DIR/workspace-ready-e2e/$rid"
   if [[ "$cmd" == teardown ]]; then
     [[ -s "$st/run.env" ]] || { do_log "FATAL no run $rid ($st/run.env)"; return 1; }
@@ -104,20 +103,6 @@ do_spl_workspace_ready_e2e() {
   return "$rc"
 }
 
-# spl_e1_admin_pw_ok: E1_ADMIN_PW_FILE is set, a readable non-empty file, no
-# symlink, closed to group and others; the cnf names the join-check admin. No
-# line names the path
-spl_e1_admin_pw_ok() {
-  local f="${E1_ADMIN_PW_FILE:-}"
-  [[ -n "$f" ]] || { do_log "FATAL E1_ADMIN_PW_FILE is not set: the operator route needs the join-check admin's session (no default path)"; return 1; }
-  [[ -f "$f" && -r "$f" && -s "$f" && ! -L "$f" ]] || { do_log "FATAL the file E1_ADMIN_PW_FILE names is missing, empty, unreadable or a symlink"; return 1; }
-  [[ "$(stat -c %a "$f")" =~ ^[46]00$ ]] || { do_log "FATAL the file E1_ADMIN_PW_FILE names is open to its group or others (mode $(stat -c %a "$f")): 600 or 400 only"; return 1; }
-  E1_ADMIN_EMAIL="$(yq -r '.env.box.join_check_email // ""' "$SPL_CNF")"
-  E1_ADMIN_TENANT="$(yq -r '.env.box.join_check_tenant // ""' "$SPL_CNF")"
-  [[ -n "$E1_ADMIN_EMAIL" && -n "$E1_ADMIN_TENANT" ]] || { do_log "FATAL cnf env.box.join_check_email / join_check_tenant is not set in $SPL_CNF"; return 1; }
-  export E1_ADMIN_EMAIL E1_ADMIN_TENANT E1_ADMIN_PW_FILE
-}
-
 # spl_e1_run <state> <run id>: U1..U6 in order; the first step that fails ends
 # the run (rc 1); the caller removes its secrets. <state>/run.env keeps the
 # slug, the invitee and t0.
@@ -131,8 +116,6 @@ spl_e1_run() {
   : >"$st/results.tsv"; : >"$st/seen.tsv"
   spl_e1_engine_env "$st" "$slug" "$email" "$user" || return 1
   do_log "INFO E1 run $rid on dev: hub $SPL_HUB_URL, the workspace and the invitee are in $st/run.env"
-  spl_e1_engine "$st" admin-login ||
-    { do_log "FATAL the operator admin did not sign in ($(jq -c . "$st/admin-login.json" 2>/dev/null)): stop; no password reset without the orchestrator"; return 1; }
   spl_e1_u1 "$st" "$slug" "$email" && spl_e1_u2 "$st" && spl_e1_u3 "$st" &&
     spl_e1_u4 "$st" && spl_e1_u5 "$st" && spl_e1_u6 "$st"
 }

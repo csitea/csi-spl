@@ -5,12 +5,12 @@
 spl_e1_u1() {
   local st="$1" body inv mail ev
   body="$(jq -cn --arg i "$2" --arg e "$3" '{id: $i, display_name: "Readiness check", first_admin_email: $e, first_admin_role: "admin"}')"
-  spl_e1_op_call "$st" POST /v1/operator/workspaces "$body" || { spl_e1_step "$st" U1 FAIL "no answer from the operator route"; return 1; }
+  spl_e1_op_call POST /v1/operator/workspaces "$body" || { spl_e1_step "$st" U1 FAIL "no answer from the operator route"; return 1; }
   # on stdin, never an argument: the answer holds the workspace's root key
   jq -Rs --argjson s "$SPL_HUB_OP_STATUS" 'rtrimstr("\n") as $b | {status: $s, body: ($b | try fromjson catch $b | if type == "object" then del(.root_private_key) else . end)}' <<<"$SPL_HUB_OP_BODY" >"$st/create.json"
   inv="$(jq -r '.body.invite.status // "none"' "$st/create.json")"
   mail="$(jq -r '.body.invite.mail // "none"' "$st/create.json")"
-  ev="status $SPL_HUB_OP_STATUS, invite $inv, mail $mail, box_wui_pin $(jq -r '.body.box_wui_pin.status // "none"' "$st/create.json")"
+  ev="$(spl_e1_op_said), invite $inv, mail $mail, box_wui_pin $(jq -r '.body.box_wui_pin.status // "none"' "$st/create.json")"
   [[ "$SPL_HUB_OP_STATUS" == 201 && "$inv" == invited && "$mail" != none && ! "$mail" =~ ^(not_sent|not_configured|send_failed)$ ]] ||
     { spl_e1_step "$st" U1 FAIL "$ev"; return 1; }
   spl_e1_step "$st" U1 PASS "$ev"

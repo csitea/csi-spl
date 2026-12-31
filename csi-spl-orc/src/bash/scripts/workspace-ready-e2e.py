@@ -6,11 +6,6 @@ its readiness (GET /v1/operator/workspaces/{id}/readiness) between the legs
 and times every step. Each subcommand prints ONE JSON line, with "ok", and
 exits 0 when ok, 1 when not:
 
-  admin-login  the operator's session for the create and the readiness
-               reads: ONE sign-in of E1_ADMIN_EMAIL with the password in
-               E1_ADMIN_PW_FILE into E1_ADMIN_TENANT (the operator
-               workspace); never a register, never a reset; the cookie goes
-               to <state>/cookie-admin (0600), the password nowhere
   accept       U2: the invite mail reaches the mailbox, its link names the
                workspace and the invitee; the invitee signs up (verify mail)
                and signs in WITH the workspace, which accepts the invite
@@ -31,7 +26,6 @@ Env: the M3_* names of m3-e2e.py (M3_HUB_URL = M3_AUTH_URL = the API origin,
      M3_TENANT, M3_STATE, M3_HUMAN_EMAIL = the invitee, M3_IMAP_*), plus
      INVITE_E2E_MAILDIR / INVITE_E2E_TIMEOUT of invite-e2e.py and
      E1_HOST_URL   https://<workspace>.<fqdn>, for signin-host
-     E1_ADMIN_EMAIL, E1_ADMIN_PW_FILE, E1_ADMIN_TENANT, for admin-login
 """
 
 import importlib.util
@@ -91,31 +85,6 @@ def login(ev):
     if isinstance(body, dict) and body.get("error"):
         ev["login_error"] = body.get("error")
     return cookie if st == 200 else ""
-
-
-def admin_login():
-    m3.need(
-        "M3_AUTH_URL",
-        "M3_STATE",
-        "E1_ADMIN_EMAIL",
-        "E1_ADMIN_PW_FILE",
-        "E1_ADMIN_TENANT",
-    )
-    try:
-        with open(os.environ["E1_ADMIN_PW_FILE"]) as f:
-            pw = f.read().strip()
-    except OSError as e:  # its text names the path, which no output may carry
-        return out(False, why="E1_ADMIN_PW_FILE: %s" % type(e).__name__)
-    body = {
-        "email": os.environ["E1_ADMIN_EMAIL"],
-        "password": pw,
-        "tenant": os.environ["E1_ADMIN_TENANT"],
-    }
-    st, hdrs, _ = m3.http("POST", m3.AUTH + "/api/v1/auth/login", body)
-    cookie = m3.session_cookie(hdrs) if st == 200 and hdrs else ""
-    if cookie:
-        m3.write_secret("cookie-admin", cookie)
-    return out(bool(cookie), login_status=st)
 
 
 def accept():
@@ -234,7 +203,6 @@ def post():
 
 
 CMDS = {
-    "admin-login": admin_login,
     "accept": accept,
     "signin-host": signin_host,
     "docs": docs,

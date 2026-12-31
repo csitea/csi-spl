@@ -587,7 +587,10 @@ route: U1..U6 in order, each with its time in the commit body. Its workspace is 
 non-`e2e*` hidden slug, or it would skip the reserve path; it deprovisions its host
 and its overlay line at the end. It needs the secret write, so it runs on the
 master box. Red control: the same run with the reserve cron off stops at U3 and V2
-names it.
+names it. The create and the readiness reads are signed by dev's service account,
+with a fresh token per call; a read the hub refuses (401, 403) ends the run at once.
+The test no longer proves that an administrator's browser session can create a
+workspace (SPL-9513).
 
 **V1 + V2, the operator page.** `GET /v1/operator/workspaces/{id}/readiness`
 answers each step's state and its detail: `invite` (not sent, sent, accepted),

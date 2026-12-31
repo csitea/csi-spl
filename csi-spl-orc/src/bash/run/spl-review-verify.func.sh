@@ -19,7 +19,12 @@
 # @description other boxes is never sent (logged SKIP once).
 # @description For each such line it runs do_spl_review_line_check: `line=ok`
 # @description only when that check exits 0, else `line=rc<n>` (its exit code,
-# @description review-go holds it as rc 8). `author-brief=` is the sha256 of
+# @description review-go holds it as rc 8). The check reads the sha in the
+# @description first repo that holds it: this checkout, then each clone on
+# @description this box that spl_landed_repo_rows names (SPL-10305; never
+# @description fetched). In none: line=rc1 and a third line `line-reason:
+# @description the sha is in no repository known on this box (<box>): not a
+# @description wrong line`. `author-brief=` is the sha256 of
 # @description the author brief the reviewer read: the reviewer brief's
 # @description `Author brief:` / `Author's brief:` line (a dispatch/briefs/
 # @description file), else the author's lifetime brief here, else `none`.
@@ -233,9 +238,33 @@ _spl_review_verify_one() {
   [[ "${branch:-}" =~ ^[A-Za-z0-9._/-]+$ ]] || branch=""
   [[ -n "$brief" ]] && abrief="$(_spl_review_verify_abrief "$brief" "${author:-}" "${abox:-}" "$here")"
   [[ -n "$abrief" ]] && hash="$(sha256sum "$abrief" | cut -d' ' -f1)"
-  REVIEW_LINE="$line" do_spl_review_line_check >/dev/null 2>&1 || lrc=$?
+  local repo RV_REASON=""
+  if repo="$(_spl_review_verify_repo "$sha")"; then
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$repo" \
+      REVIEW_LINE_REPO="$repo" REVIEW_LINE="$line" do_spl_review_line_check >/dev/null 2>&1 || lrc=$?
+  else
+    lrc=1 RV_REASON="the sha is in no repository known on this box ($here): not a wrong line"
+  fi
   lstate="rc$lrc"; (( lrc == 0 )) && lstate=ok
   _spl_review_verify_send "$mid" "$sha" "$lstate" "$hash" "$abrief" "$log" "$dry" "$author_arg" "$branch" "$task"
+}
+
+# _spl_review_verify_repo <sha>: the repo the line's sha is read in (SPL-10305):
+# REVIEW_LINE_REPO when set, else the first that holds <sha> as a commit of
+# this checkout, then every clone on this box that spl_landed_repo_rows names
+# (cnf landed_repos, the workspace box map; gh: rows have no clone here). Read
+# only, never fetched: live settings are applied from such a clone. rc 1 when
+# none holds it. A repo's name is never printed (a customer's row).
+_spl_review_verify_repo() {
+  local p
+  [[ -n "${REVIEW_LINE_REPO:-}" ]] && { printf '%s' "$REVIEW_LINE_REPO"; return 0; }
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
+  while IFS= read -r p; do
+    [[ "$p" == /* && -e "$p/.git" ]] || continue
+    git -c safe.directory="$p" -C "$p" cat-file -e "$1^{commit}" 2>/dev/null && { printf '%s' "$p"; return 0; }
+  done < <(git -C "${BASH_SOURCE[0]%/*}" rev-parse --show-toplevel 2>/dev/null
+    spl_landed_repo_rows 2>/dev/null | cut -f2)
+  return 1
 }
 
 # _spl_review_verify_docs <msg> <task> <from> <line> <log> <dry> <here>: a
@@ -282,6 +311,8 @@ _spl_review_verify_send() {
   body="$head"
   # a line of its own: a review-go without SPL-9193 refuses an unknown field in the first line
   [[ -n "${RV_LINE:-}" ]] && body+=$'\n'"review-line-sha256: $(printf '%s' "$RV_LINE" | sha256sum | cut -d' ' -f1)"
+  # the third line, after the hash review-go reads as the second (SPL-10305)
+  [[ -n "${RV_LINE:-}" && -n "${RV_REASON:-}" ]] && body+=$'\n'"line-reason: $RV_REASON"
   [[ -n "$5" ]] && body+=$'\n\n'"--- author brief (sha256 $4) ---"$'\n'"$(cat "$5")"
   if [[ "$7" == 1 ]]; then
     echo "PLAN NOTE to $LH from $seat: $head"

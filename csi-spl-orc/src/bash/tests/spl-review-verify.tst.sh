@@ -59,6 +59,11 @@
 #    15. the id used again (R7 W1): the note carries the author brief of the
 #        generation that sent the PASS, not of a newer retired one, nor of
 #        the live seat that has the id now
+#    16. the repo of the sha (SPL-10305): no REVIEW_LINE_REPO, the sha in a
+#        second repo that a landed_repos row names (a missing clone listed
+#        first) -> line=ok (RED before: this checkout only, rc1); the sha in
+#        no repo known here -> line=rc1 and a third line `line-reason:` that
+#        names no repo
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -464,6 +469,23 @@ for c in retired live; do
   if [[ $(notes) == 1 ]] && grep -qF "line=ok author-brief=$(hash_of "$S/c-222/lifetime/brief.md")" "$T/s/sent.log"; then
     pass "15. the id used again, the newer seat $c: the brief of the generation that sent the PASS"
   else fail "15. newer seat $c: sent=$(cut -c1-300 "$T/s/sent.log") out=$(tail -3 "$T/out" | cut -c1-300)"; fi
+done
+
+# --- 16. the repo of the sha ---------------------------------------------------
+printf 'env:\n  box:\n    landed_repos:\n      - name: gone\n        src_dir: %s\n      - name: second\n        src_dir: %s\n        trunk: master\n' \
+  "$T/no-such-clone" "$T/repo" >"$T/landed.yaml"
+for c in row none; do
+  reset
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+  cnf="$T/landed.yaml"; [[ "$c" == row ]] || cnf=/dev/null
+  run REVIEW_LINE_REPO= LANE_LANDED_CNF="$cnf"
+  first="$(sed -n 1p "$T/s/sent.log.body" 2>/dev/null)" third="$(sed -n 3p "$T/s/sent.log.body" 2>/dev/null)"
+  if [[ "$c" == row && $(notes) == 1 && "$first" == "review-verified: $M1 $SHA line=ok "* && "$third" != line-reason:* ]]; then
+    pass "16. the sha in a second repo of the landed rows (a missing clone before it): line=ok"
+  elif [[ "$c" == none && $(notes) == 1 && "$first" == "review-verified: $M1 $SHA line=rc1 "* &&
+    "$third" == "line-reason: the sha is in no repository known on this box (boxb): not a wrong line" ]] && ! grep -q 'second\|gone' "$T/s/sent.log.body"; then
+    pass "16. RED CONTROL the sha in no repo known here: line=rc1, its own line-reason, no repo named"
+  else fail "16. $c: body=$(head -3 "$T/s/sent.log.body" 2>/dev/null | cut -c1-200) out=$(tail -3 "$T/out" | cut -c1-300)"; fi
 done
 
 echo "spl-review-verify: ${fails} failure(s)"

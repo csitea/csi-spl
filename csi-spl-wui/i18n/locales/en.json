@@ -3753,6 +3753,7 @@
     "body_placeholder": "Paragraph text",
     "default_doc_title": "Untitled document",
     "read_only_prompt": "Prompt document: only a workspace admin can change it. You can read it.",
+    "not_translated": "This document is not translated yet. You are reading the original.",
     "heading_placeholder": "Heading {n}",
     "col_level": "Level",
     "col_meta": "Meta",

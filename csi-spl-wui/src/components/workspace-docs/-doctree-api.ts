@@ -14,6 +14,9 @@ export { DOC_MEDIA_DENY, DOC_MEDIA_MAX, DOC_MEDIA_TYPES, docMediaCheck, docMedia
 
 /* restricted_to_human (spec 125 B8): the one human who reads it, '' = the workspace's; only that human ever reads it non-empty */
 export type DocHead = { id: string, title: string, description?: string, rev: number, items: number, root: string, topic_id: string, updated_at: string, read_only?: boolean, restricted_to_human?: string }
+  & DocHeadLang
+/** its language side (spec 202 section 4.2): the source's id, the language served, fallback = the asked one has no text for this reader; an older hub sends none */
+type DocHeadLang = { source_doc_id?: string, lang?: string, fallback?: boolean }
 export type DocItem = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 export type DocChildren = { doc: string, rev: number, parent: string, path: number[], outline: string, items: DocItem[] }
 export type DocGrid = { doc: string, rev: number, total: number, items: DocItem[], facets?: Record<string, string[]> }
@@ -194,6 +197,19 @@ function docFolders(call: DocCall) {
   }
 }
 
+/** the head of the document to read in lang, the /<lang>/ prefix ('' = none): the translation served (its id is the one
+    to read) or, with fallback, the source; a language the workspace has not turned on reads the source too */
+const docHead = (call: DocCall) => async (doc: string, lang = ''): Promise<DocHead> => {
+  const path = `/${encodeURIComponent(doc)}`
+  if (!lang) return call('GET', path)
+  try {
+    return await call<DocHead>('GET', `${path}?locale=${encodeURIComponent(lang)}`)
+  } catch (e) {
+    if (!(e instanceof DocTreeError) || e.code !== 'locale_not_on') throw e
+    return { ...await call<DocHead>('GET', path), fallback: true }
+  }
+}
+
 export function useDocTree() {
   const api = useSpoolApi()
   const mock = () => (mockMod ??= import('./-doctree-mock').catch((e) => {
@@ -219,7 +235,7 @@ export function useDocTree() {
     removeDoc: (doc: string, rev: number) => call<{ rev: number, doc: string, deleted: boolean }>('DELETE', `/${enc(doc)}?rev=${rev}`),
     list: () => call<{ docs: DocHead[] }>('GET', '').then((r) => r.docs),
     ...docFolders(call),
-    head: (doc: string) => call<DocHead>('GET', `/${enc(doc)}`),
+    head: docHead(call),
     /** the lazy unit: one node's children ('' = the top level) */
     children: (doc: string, parent = '') => call<DocChildren>('GET', `/${enc(doc)}/children${parent ? '?parent=' + enc(parent) : ''}`),
     /** the item and everything under it, in document order; no item = the whole document (the doc view, print) */
@@ -292,7 +308,10 @@ export function moveTarget(kind: DocMoveKind, it: DocItem, prev: DocItem | undef
  */
 export type DocSession = {
   client: DocTreeClient
+  /** the document read and edited: the translation, when one is shown */
   doc: string
+  /** the source document (= doc when no translation is shown): links, tags, pictures and files are its own */
+  source: string
   rev: Ref<number>
   stale: Ref<boolean>
   error: Ref<string>
@@ -314,7 +333,7 @@ export function createDocSession(client: DocTreeClient, doc: string): DocSession
       return null
     }
   }
-  return { client, doc, rev, stale, error, run }
+  return { client, doc, source: doc, rev, stale, error, run }
 }
 
 export type DocMenuId = 'add_sibling' | 'add_child' | 'add_parent' | DocMoveKind | 'print' | 'delete'

@@ -3753,6 +3753,7 @@
     "body_placeholder": "Kappaleen teksti",
     "default_doc_title": "Nimetön dokumentti",
     "read_only_prompt": "Kehotedokumentti: vain työtilan ylläpitäjä voi muuttaa sitä. Voit lukea sen.",
+    "not_translated": "Tätä asiakirjaa ei ole vielä käännetty. Luet alkuperäistä tekstiä.",
     "heading_placeholder": "Otsikko {n}",
     "col_level": "Taso",
     "col_meta": "Metatiedot",

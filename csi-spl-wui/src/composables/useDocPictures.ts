@@ -83,7 +83,7 @@ async function upload(s: DocSession, busy: Ref<boolean>, file: File): Promise<st
   if (await refusedHead(s, file, 'image')) return ''
   busy.value = true
   try {
-    const up = await s.run(() => s.client.uploadImage(s.doc, file))
+    const up = await s.run(() => s.client.uploadImage(s.source, file))
     if (!up) {
       if (s.error.value === 'ws_doctree.err_failed') s.error.value = 'ws_doctree.err_image'
       return ''
@@ -112,7 +112,7 @@ async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promis
   let refused = ''
   busy.value = true
   try {
-    const up = await s.run(() => s.client.uploadMedia(s.doc, file, c.kind, c.type).catch((e) => {
+    const up = await s.run(() => s.client.uploadMedia(s.source, file, c.kind, c.type).catch((e) => {
       if (e instanceof DocTreeError) refused = MEDIA_REFUSED[e.code] || ''
       throw e
     }))
@@ -126,7 +126,7 @@ async function uploadFile(s: DocSession, busy: Ref<boolean>, file: File): Promis
 /** resolve each image's src once (the hub path is read with the session's credentials) */
 function resolveInto(imgUrl: Record<string, string>, s: DocSession, docs: DocItem[], attr: PicView['attr']) {
   for (const it of docs) {
-    for (const p of [attr(it, 'img_http_path'), ...imagePaths(it.body, s.doc)]) {
+    for (const p of [attr(it, 'img_http_path'), ...imagePaths(it.body, s.source)]) {
       if (p && !(p in imgUrl)) {
         imgUrl[p] = ''
         void s.client.imageSrc(p).then((u) => { imgUrl[p] = u })
@@ -217,7 +217,7 @@ export function useDocPictures(v: PicView) {
   }
 
   /** a figure's caption edited in place: the k-th picture's token rewritten */
-  const commitCaption = (it: DocItem, k: number, caption: string) => v.commit(it, 'body', setPicCaption(it.body, v.props.session.doc, k, caption))
+  const commitCaption = (it: DocItem, k: number, caption: string) => v.commit(it, 'body', setPicCaption(it.body, v.props.session.source, k, caption))
   /** a paragraph left: its text saved, then it reads again (rendered, never the old text first) unless
       the picker is about to insert into it or it was opened again meanwhile */
   function leavePara(it: DocItem, el: HTMLTextAreaElement) {

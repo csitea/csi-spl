@@ -74,7 +74,7 @@ export const DocFileCard = defineComponent({
       if (state.value === 'loading' || !p.session) return
       state.value = 'loading'
       try {
-        const r = await p.session.client.mediaUrl(p.session.doc, p.name)
+        const r = await p.session.client.mediaUrl(p.session.source, p.name)
         startDownload(r.url, fileCardSaveAs(p.caption, p.name, p.ext))
         state.value = 'idle'
       } catch (err) {

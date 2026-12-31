@@ -15,7 +15,7 @@ export type MockReply = { status: number, body: unknown }
 
 type Item = { id: string, parent: string, ord: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 /* locked (SPL-9823): locked to the mock's one reader, the hub's restricted_to_human */
-type Doc = { id: string, title: string, description: string, rev: number, root: string, items: Map<string, Item>, updated: string, tags?: string[], locked?: boolean }
+type Doc = { id: string, title: string, description: string, rev: number, root: string, items: Map<string, Item>, updated: string, tags?: string[], locked?: boolean, tr?: { source: string, lang: string, state: string } }
 type Wire = { id: string, parent: string, ord: number, outline: string, depth: number, title: string, body: string, attrs: Record<string, unknown>, rev: number }
 type Body = Record<string, unknown>
 
@@ -82,9 +82,10 @@ function subtree(d: Doc, id: string): Item[] {
    prompt_docs_admin_only, to a reader who is no admin. The mock's reader is an
    admin unless a test sets sessionStorage[MOCK_NOT_ADMIN] = '1' */
 export const MOCK_NOT_ADMIN = 'wsdoc-mock-not-admin'
-function mockNotAdmin(): boolean {
+const mockNotAdmin = () => flagged(MOCK_NOT_ADMIN, '1')
+function flagged(key: string, value: string): boolean {
   try {
-    return sessionStorage.getItem(MOCK_NOT_ADMIN) === '1'
+    return sessionStorage.getItem(key) === value
   } catch {
     return false
   }
@@ -98,6 +99,34 @@ function promptReadOnly(doc: string): boolean {
   if (!docs.has(doc) || !mockNotAdmin()) return false
   const p = folderPath(docIn.get(doc) ?? '')
   return p[0] === 'prompts' && p[1] === 'sys'
+}
+
+/* a document in several languages (spec 202, hub/wsdoc_translation.go): a translation is a
+   document of its own (tr), in no list, its items naming the source's in attrs.translation_of.
+   Every language is on unless a test sets sessionStorage['wsdoc-mock-locale-off'] = its code */
+const sources = () => [...docs.values()].filter((d) => !d.tr)
+/** the translation of source in lang the reader sees: a draft shows to its editors only */
+const inLang = (source: string, lang: string) => [...docs.values()].find((d) => d.tr?.source === source && d.tr.lang === lang && (d.tr.state === 'published' || !mockNotAdmin()))
+
+/** POST {doc}/translations: a draft, the source's structure with empty text */
+function translate(d: Doc, lang: string): MockReply {
+  const x = create('')
+  x.tr = { source: d.id, lang, state: 'draft' }
+  const ids = new Map([...d.items.keys()].map((id) => [id, id === d.root ? x.root : uuid()]))
+  for (const it of d.items.values()) {
+    const id = ids.get(it.id) ?? ''
+    x.items.set(id, { ...it, id, parent: ids.get(it.parent) ?? '', title: '', body: '', attrs: { ...it.attrs, translation_of: it.id }, rev: 1 })
+  }
+  return { status: 201, body: { doc_id: x.id, lang, state: 'draft' } }
+}
+
+/** a head in ?locale=: the translation's, else the source's with fallback */
+function headIn(d: Doc, lang: string): MockReply {
+  if (lang && flagged('wsdoc-mock-locale-off', lang)) return fail(400, 'locale_not_on', 'this workspace has not turned that document language on')
+  const source = d.tr?.source ?? d.id
+  const x = (lang && (inLang(source, lang) ?? docs.get(source))) || d
+  const is = x.tr?.lang ?? 'en'
+  return { status: 200, body: { ...head(x), ...(promptReadOnly(source) ? { read_only: true } : {}), source_doc_id: source, lang: is, fallback: Boolean(lang) && lang !== is } }
 }
 
 function head(d: Doc) {
@@ -121,7 +150,7 @@ function lockDoc(d: Doc, b: Body): MockReply {
    The mock keeps its own order, it only drops the oldest past the cap */
 const LIST_MAX = 200
 function listed(): Doc[] {
-  const all = [...docs.values()]
+  const all = sources()
   if (all.length <= LIST_MAX) return all
   const keep = new Set([...all].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, LIST_MAX))
   return all.filter((d) => keep.has(d))
@@ -324,7 +353,7 @@ function nodes(parent: string): MockReply {
   const count = (id: string) => [...folders.values()].filter((f) => f.parent === id).length + [...docIn.values()].filter((p) => p === id).length
   const fs = [...folders.values()].filter((f) => f.parent === parent).sort((a, b) => placeOf(a.id) - placeOf(b.id))
     .map((f) => ({ id: f.id, kind: 'folder', name: f.name, title: '', description: '', doc: '', child_count: count(f.id), restricted: false }))
-  const ds = [...docs.values()].filter((d) => (docIn.get(d.id) || '') === parent).sort((a, b) => placeOf(DOC_NODE + a.id) - placeOf(DOC_NODE + b.id))
+  const ds = sources().filter((d) => (docIn.get(d.id) || '') === parent).sort((a, b) => placeOf(DOC_NODE + a.id) - placeOf(DOC_NODE + b.id))
     .map((d) => ({ id: DOC_NODE + d.id, kind: 'doc', name: '', title: d.title, description: d.description, doc: d.id, child_count: 0, restricted: Boolean(d.locked) }))
   return { status: 200, body: { parent, nodes: [...fs, ...ds] } }
 }
@@ -577,7 +606,7 @@ function grid(d: Doc, q: URLSearchParams): MockReply {
 }
 
 function reads(d: Doc, sub: string, q: URLSearchParams): MockReply {
-  if (!sub) return { status: 200, body: promptReadOnly(d.id) ? { ...head(d), read_only: true } : head(d) }
+  if (!sub) return headIn(d, q.get('locale') || '')
   if (sub === 'children') {
     const parent = d.items.get(q.get('parent') || d.root)
     if (!parent) return GONE()
@@ -599,6 +628,8 @@ function reads(d: Doc, sub: string, q: URLSearchParams): MockReply {
  */
 export function mockDocTree(method: string, path: string, body: Body = {}): MockReply {
   seed()
+  /* test hook: the calls the page made, when a test keeps a list of them */
+  ;(globalThis as unknown as { __wsDocTreeCalls?: string[] }).__wsDocTreeCalls?.push(`${method} ${path}`)
   const r = route(method, path, body)
   if (method !== 'GET' && r.status < 300) save()
   return r
@@ -621,7 +652,7 @@ function route(method: string, path: string, body: Body): MockReply {
     if (!q) return fail(400, 'bad_query', 'q is 1..200 characters')
     const only = url.searchParams.get('doc') || ''
     const hits: { doc: string, item: string, title: string, rank: number }[] = []
-    for (const d of docs.values()) {
+    for (const d of sources()) {
       if (only && d.id !== only) continue
       for (const it of d.items.values()) {
         if (it.parent && (it.title.toLowerCase().includes(q) || it.body.toLowerCase().includes(q))) hits.push({ doc: d.id, item: it.id, title: it.title, rank: it.title.toLowerCase().includes(q) ? 1 : 0.5 })
@@ -644,6 +675,13 @@ function route(method: string, path: string, body: Body): MockReply {
   const d = docs.get(docId || '')
   if (!d) return GONE()
   if (sub === 'tags') return docTags(d, method, decodeURIComponent(id), body)
+  if (sub === 'translations' && method === 'POST') return translate(d, str(body.lang))
+  if (sub === 'translations' && method === 'PATCH') {
+    const x = inLang(d.id, id)
+    if (!x?.tr) return GONE()
+    x.tr.state = str(body.state)
+    return { status: 200, body: x.tr }
+  }
   if (method === 'GET') return reads(d, sub, url.searchParams)
   if (!sub && method === 'PATCH') return rename(d, body)
   if (sub === 'lock' && method === 'PUT') return lockDoc(d, body)
@@ -694,7 +732,7 @@ export function mockSearchDocs(q: string): Record<string, unknown>[] {
     return i < 0 ? [] : [[i, i + w.length]]
   })
   const out: Record<string, unknown>[] = []
-  for (const d of docs.values()) {
+  for (const d of sources()) {
     for (const it of d.items.values()) {
       const top = !it.parent
       const title = top ? d.title : it.title
@@ -709,7 +747,7 @@ export function mockSearchDocs(q: string): Record<string, unknown>[] {
 /** tag: on docs, as the hub's docLeaf: one hit per document carrying every tag (its root), the free words on its title */
 function mockTaggedDocs(tags: string[], words: string[]): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
-  for (const d of docs.values()) {
+  for (const d of sources()) {
     if (!tags.every((s) => s && (d.tags ?? []).includes(s))) continue
     if (!words.every((w) => d.title.toLowerCase().includes(w))) continue
     const top = d.items.get(d.root)

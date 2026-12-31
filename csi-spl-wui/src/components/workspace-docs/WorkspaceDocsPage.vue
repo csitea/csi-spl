@@ -65,7 +65,7 @@
            the tags arriving move nothing (SPL-7830's landing rule), and they
            show wherever the document is scrolled -->
       <div v-if="showTags && tagsOpen && session" id="ws-docs-tags" class="wsdocs-tags" data-test="ws-docs-tags-slot">
-        <DocTagsBar ref="tagsBar" :doc="session.doc" :client="client" @close="closeTags" />
+        <DocTagsBar ref="tagsBar" :doc="session.source" :client="client" @close="closeTags" />
       </div>
     </header>
     <!-- SPL-7178 (owner HUM-10, csitea ef232b15, msg 5de11ee4: "it should be
@@ -87,6 +87,8 @@
         <button type="button" class="btn" data-test="ws-docs-reload" @click="reopen">{{ t('ws_doctree.reload') }}</button>
       </div>
       <p v-else-if="session?.error.value" class="wsdocs-error" role="alert" data-test="ws-docs-error">{{ t(session.error.value) }}</p>
+      <!-- spec 202 section 5: no translation in the page's language, the source is shown -->
+      <p v-if="session && textLang && !phoneList" class="muted wsdocs-note" role="note" data-test="ws-docs-untranslated">{{ t('ws_doctree.not_translated') }}</p>
 
       <QtoFileTree
         v-if="phoneList && state === 'ready'"
@@ -105,11 +107,11 @@
         @title="(v) => { drillTitle = v }"
       />
       <template v-if="session && root && !phoneList">
-        <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :docs="docs" :background="docBg" :read-only="docReadOnly" :locked="docLockedNow" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
+        <WorkspaceDocView v-if="view === 'doc'" ref="docView" :key="'doc' + mount" :changed="changed" :session="session" :root="root" :title="docTitle" :text-lang="textLang" :docs="docs" :background="docBg" :read-only="docReadOnly" :locked="docLockedNow" @print="printBranch" @list="openList" @open="openAt" @renamed="renamed" />
         <WorkspaceGridView v-else :key="'grid' + mount" :session="session" :filter="String(route.query.q || '')" @print="printBranch" />
       </template>
     </div>
-    <WorkspaceDocPrint :title="docTitle" :items="printItems" :toc="!printPdf" :doc="session?.doc ?? ''" :srcs="printSrcs" :media="printMedia" />
+    <WorkspaceDocPrint :title="docTitle" :items="printItems" :toc="!printPdf" :doc="session?.source ?? ''" :srcs="printSrcs" :media="printMedia" />
     <WorkspaceDocNewDialog v-model:open="newOpen" :create="createDoc" />
     <WorkspaceDocBackgroundDialog v-model:open="bgOpen" :model-value="docBg" @update:model-value="pickBg" />
     <WorkspaceDocLock ref="lockDlg" :client="client" @done="onLocked" @failed="(key) => sayStatus(t(key))" />
@@ -137,6 +139,7 @@ import { createDocSession, DocTreeError, seedStarterDoc, useDocTree, useQtoFolde
 import { printImagePaths, printSettled, resolvePrintMedia, type PrintMedia } from './-doc-print-media'
 import { dotBlockCount } from '~/utils/dot-diagram'
 import { docFileItems } from './-doc-file-items'
+import { docLangOf } from './-doc-anchor'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useMobileStack } from '~/composables/useMobileStack'
 import { drillParent } from '~/utils/docs-drill-up.mjs'
@@ -182,8 +185,10 @@ const view = computed<View>(() => (route.query.view === 'grid' ? 'grid' : 'doc')
    in it and its title read "Untitled document" (prd csitea: 411 docs) */
 /* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
 /* locked (SPL-9823): the head's restricted_to_human, the open document is locked to the reader */
-const openHead = ref<{ id: string, title: string, readOnly?: boolean, locked?: boolean }>({ id: '', title: '' })
+/* textLang (spec 202): the source's language when it stands in for a missing translation, else '' */
+const openHead = ref<{ id: string, title: string, readOnly?: boolean, locked?: boolean, textLang?: string }>({ id: '', title: '' })
 const docTitle = computed(() => (openHead.value.id === docId.value ? openHead.value.title : ''))
+const textLang = computed(() => (openHead.value.id === docId.value && openHead.value.textLang) || '')
 /* SPL-10214: the browser tab's name */
 usePageName(() => docTitle.value || t('ws_doctree.title'))
 const docReadOnly = computed(() => openHead.value.id === docId.value && openHead.value.readOnly === true)
@@ -284,13 +289,27 @@ async function openDoc(id: string) {
   root.value = ''
   if (!id || phoneList.value) return
   const s = createDocSession(client, id)
-  const h = await s.run(() => client.head(id))
+  const lang = docLangOf(route.path)
+  const h = await s.run(() => client.head(id, lang))
   if (!h || id !== docId.value) return
+  s.doc = h.id
+  s.source = h.source_doc_id || id
+  if (lang && s.source !== id && !await toSource(id, s.source)) return
   s.rev.value = h.rev
-  openHead.value = { id, title: h.title, readOnly: h.read_only === true, locked: docLocked(h) }
+  openHead.value = { id: docId.value, title: h.title, readOnly: h.read_only === true, locked: docLocked(h), textLang: h.fallback ? h.lang : '' }
   root.value = h.root
   session.value = s
   mount.value++
+}
+
+/** spec 202 section 4.1: a translation's id never stays in the address: its source's takes
+    its place under the same prefix; false = the reader has moved on meanwhile */
+async function toSource(id: string, source: string): Promise<boolean> {
+  const at = router.currentRoute.value
+  if (at.path !== route.path || at.query.doc !== id) return false
+  opening.id = source /* this run opens it: the watch below starts no second one */
+  await router.replace({ path: at.path, query: { ...at.query, doc: source }, hash: at.hash })
+  return docId.value === source
 }
 
 /* SPL-7277 (owner HUM-10, csitea 9123e196): the route is the doc id's one source, so
@@ -310,14 +329,17 @@ async function pick(id: string) {
 
 /** the doc view renamed the open document: the tree and the print title show the new one, the view stays mounted */
 function renamed(title: string) {
-  retitle(docId.value, title)
+  if (translated()) openHead.value = { ...openHead.value, title }
+  else retitle(docId.value, title)
 }
+/** a translation is on screen: its title and rev are not the source's, which the list and the tree show */
+const translated = () => Boolean(session.value && session.value.doc !== session.value.source)
 
 /** a document renamed (the doc view, the list, the tree): the list and the open head take the hub's title.
     SPL-7215 W1: a document past the 200-doc list is not in it, so the list is read again: the
     rename made it the newest (updated_at), it joins the list and the tree's folders read again */
 function retitle(doc: string, title: string, rev?: number) {
-  if (openHead.value.id === doc) openHead.value = { ...openHead.value, title }
+  if (openHead.value.id === doc && !translated()) openHead.value = { ...openHead.value, title }
   if (!docs.value.some((d) => d.id === doc)) {
     void client.list().then((l) => { docs.value = l }).catch(() => undefined)
     return
@@ -457,9 +479,9 @@ async function printBranch(item: DocItem | null, o: { pdf?: boolean } = {}) {
   const r = await s.run(() => client.subtree(s.doc, item?.id))
   if (!r) return
   /* SPL-7692: the md page's pictures too (the assets route), as the read view shows them */
-  const paths = printImagePaths(r.items, s.doc)
+  const paths = printImagePaths(r.items, s.source)
   const [srcs, media] = await Promise.all([
-    Promise.all(paths.map(async (p) => [p, await client.imageSrc(p)])), resolvePrintMedia(client, s.doc, r.items)])
+    Promise.all(paths.map(async (p) => [p, await client.imageSrc(p)])), resolvePrintMedia(client, s.source, r.items)])
   afterPrint()
   printSrcs.value = Object.fromEntries(srcs)
   printMedia.value = media

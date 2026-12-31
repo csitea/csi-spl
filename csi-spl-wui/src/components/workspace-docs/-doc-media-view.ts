@@ -64,7 +64,7 @@ export const DocMediaFigure = defineComponent({
     async function issue() {
       clearTimeout(timer)
       try {
-        const r = await p.session.client.mediaUrl(p.session.doc, p.name)
+        const r = await p.session.client.mediaUrl(p.session.source, p.name)
         if (!alive) return
         resume = resumeOf(el.value) ?? resume
         src.value = r.url

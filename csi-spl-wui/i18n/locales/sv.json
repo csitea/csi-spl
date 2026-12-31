@@ -3753,6 +3753,7 @@
     "body_placeholder": "Stycketext",
     "default_doc_title": "Namnlöst dokument",
     "read_only_prompt": "Instruktionsdokument: bara en administratör för arbetsytan kan ändra det. Du kan läsa det.",
+    "not_translated": "Det här dokumentet är inte översatt ännu. Du läser originalet.",
     "heading_placeholder": "Rubrik {n}",
     "col_level": "Nivå",
     "col_meta": "Metadata",

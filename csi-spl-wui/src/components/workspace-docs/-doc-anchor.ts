@@ -14,6 +14,16 @@ const ID_SUFFIX = /~([0-9a-f]{8})$/i
 /** the canonical anchor of an item (form A), without the '#' */
 export const anchorOf = (id: string) => ANCHOR + id
 
+/** the item an anchor names: in a translation the source's item it renders
+    (attrs.translation_of), so one section link works in every language (spec 202 section 4.4) */
+export const sourceItem = (it: { id: string, attrs?: Record<string, unknown> }) => {
+  const of = it.attrs?.translation_of
+  return typeof of === 'string' && of ? of : it.id
+}
+
+/** the document language the page's address asks for: its /<lang>/ prefix, '' without one (spec 202 section 4.1) */
+export const docLangOf = (path: string) => /^\/([a-z]{2,3})\/workspace\/docs(?:\/|$)/.exec(path)?.[1] ?? ''
+
 /** the item a location hash names, else '' (no hash, or an unknown anchor):
     form A by its full id, form D by its id suffix when exactly one id has it */
 export function resolveAnchor(hash: string, ids: Iterable<string>): string {

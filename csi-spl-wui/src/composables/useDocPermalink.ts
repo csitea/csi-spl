@@ -5,7 +5,7 @@
  */
 import type { Router } from 'vue-router'
 import type { DocItem, DocSession } from '~/components/workspace-docs/-doctree-api'
-import { docLink } from '~/components/workspace-docs/-doc-anchor'
+import { docLink, sourceItem } from '~/components/workspace-docs/-doc-anchor'
 import { writeClipboard } from '~/utils/clipboard.mjs'
 
 /* a press on the '#' this long copies the section's link instead of following it */
@@ -20,12 +20,13 @@ type PermalinkView = {
 
 export function useDocPermalink({ props, router, say, goTo }: PermalinkView) {
   const { t } = useI18n({ useScope: 'global' })
+  const localePath = useLocalePath()
   let pressTimer: ReturnType<typeof setTimeout> | undefined
   let pressed = false
 
   /** the section's link on the clipboard: the stable id form, the file tree's docHref */
   async function copyLink(it: DocItem) {
-    const href = docLink((to) => router.resolve(to), location.origin, props.session.doc, it.id)
+    const href = docLink((to) => router.resolve(localePath(to)), location.origin, props.session.source, sourceItem(it))
     say(t(await writeClipboard(href) ? 'ws_doctree.doc_menu.link_copied' : 'common.copy_failed'))
   }
 

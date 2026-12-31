@@ -683,6 +683,7 @@ tests/e2e/qto-doc-background.test.mjs 10
 tests/e2e/qto-doc-export-pdf-markdown.test.mjs 16
 tests/e2e/qto-doc-export-pdf.test.mjs 11
 tests/e2e/qto-doc-lock.test.mjs 6
+tests/e2e/qto-doc-lang.test.mjs 35
 tests/e2e/qto-doc-mobile-layout.test.mjs 18
 tests/e2e/qto-doc-sheet.test.mjs 23
 tests/e2e/qto-doc-title.test.mjs 40

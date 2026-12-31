@@ -473,6 +473,7 @@ const menuItems = computed(() => {
 })
 let statusTimer: ReturnType<typeof setTimeout> | undefined
 const router = useRouter()
+const localePath = useLocalePath()
 
 /* SPL-9823: Lock to me / Unlock, before Delete, where the hub takes it */
 const access = useAccessStore()
@@ -497,7 +498,7 @@ function openMenu(key: string, x: number, y: number) {
 
 /** a document's own address, at a section when item is set: the page that opens it */
 function docHref(doc: string, item = ''): string {
-  return docLink((to) => router.resolve(to), location.origin, doc, item)
+  return docLink((to) => router.resolve(localePath(to)), location.origin, doc, item)
 }
 
 /** a short line under the tree (the copy's answer, a refused move), gone after 3 s */

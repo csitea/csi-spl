@@ -112,7 +112,7 @@ async function viewOp(v: ItemMenuView, t: Translate, id: string, it: DocItem): P
   }
   if (id !== 'export_md' && id !== 'export_csv') return false
   const name = props.title || t('ws_doctree.default_doc_title')
-  await exportBranch(id === 'export_md', it, { part: v.branchOf(it), name, doc: props.session.doc, figs: v.figs.value, t })
+  await exportBranch(id === 'export_md', it, { part: v.branchOf(it), name, doc: props.session.source, figs: v.figs.value, t })
   return true
 }
 

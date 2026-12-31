@@ -3753,6 +3753,7 @@
     "body_placeholder": "Pastraipos tekstas",
     "default_doc_title": "Dokumentas be pavadinimo",
     "read_only_prompt": "Užklausos dokumentas: jį keisti gali tik darbo srities administratorius. Galite jį skaityti.",
+    "not_translated": "Šis dokumentas dar neišverstas. Skaitote originalą.",
     "heading_placeholder": "Antraštė {n}",
     "col_level": "Lygis",
     "col_meta": "Metaduomenys",

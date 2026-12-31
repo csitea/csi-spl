@@ -3753,6 +3753,7 @@
     "body_placeholder": "טקסט של פסקה",
     "default_doc_title": "מסמך ללא כותרת",
     "read_only_prompt": "מסמך הנחיה: רק מנהל של סביבת העבודה יכול לשנות אותו. אפשר לקרוא אותו.",
+    "not_translated": "מסמך זה עדיין לא תורגם. מוצג המקור.",
     "heading_placeholder": "כותרת {n}",
     "col_level": "רמה",
     "col_meta": "מטא",

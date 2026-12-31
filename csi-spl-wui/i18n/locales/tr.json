@@ -3753,6 +3753,7 @@
     "body_placeholder": "Paragraf metni",
     "default_doc_title": "Başlıksız belge",
     "read_only_prompt": "İstem belgesi: yalnızca çalışma alanı yöneticisi değiştirebilir. Okuyabilirsiniz.",
+    "not_translated": "Bu belge henüz çevrilmedi. Orijinalini okuyorsunuz.",
     "heading_placeholder": "Başlık {n}",
     "col_level": "Seviye",
     "col_meta": "Meta veriler",

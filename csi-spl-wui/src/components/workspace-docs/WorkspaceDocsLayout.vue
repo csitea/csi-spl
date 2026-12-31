@@ -111,7 +111,7 @@ function renamedFromTree(doc: string, title: string, rev: number) {
   const p = page.value
   if (!p) return
   p.retitle(doc, title, rev)
-  if (doc === p.docId && p.session) p.session.rev.value = rev
+  if (p.session?.doc === doc) p.session.rev.value = rev
 }
 
 /** the tree's Delete: the list drops it; the open document gone, the first one left opens */

@@ -3753,6 +3753,7 @@
     "body_placeholder": "Rindkopas teksts",
     "default_doc_title": "Dokuments bez virsraksta",
     "read_only_prompt": "Uzvednes dokuments: to var mainīt tikai darbvietas administrators. Varat to lasīt.",
+    "not_translated": "Šis dokuments vēl nav iztulkots. Jūs lasāt oriģinālu.",
     "heading_placeholder": "Virsraksts {n}",
     "col_level": "Līmenis",
     "col_meta": "Metadati",

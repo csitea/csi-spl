@@ -6,7 +6,7 @@
  */
 import { nextTick, watch, type Ref, type ShallowRef } from 'vue'
 import type { DocItem } from '~/components/workspace-docs/-doctree-api'
-import { resolveAnchor } from '~/components/workspace-docs/-doc-anchor'
+import { resolveAnchor, sourceItem } from '~/components/workspace-docs/-doc-anchor'
 
 /* spec 138 G1: how long a deep link keeps its heading at the top while the layout above it grows */
 const SETTLE_MS = 2000
@@ -83,7 +83,7 @@ export function useDocLanding({ rootEl, barEl, items, anchor, say, narrow, tocOp
   /** the location's anchor on open: its section (spec 138 form A or D), else the top and one status line */
   function openAnchor() {
     if (location.hash.length < 2) return
-    const id = resolveAnchor(location.hash, items.value.map((it) => it.id))
+    const id = resolveAnchor(location.hash, items.value.map(sourceItem))
     if (id) return landOn(id)
     scroller().scrollTo({ top: 0 })
     say(t('ws_doctree.anchor_unknown'), false)

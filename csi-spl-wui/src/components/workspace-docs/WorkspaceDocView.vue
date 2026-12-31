@@ -72,7 +72,7 @@
       </button>
     </div>
     <div v-else class="wsdoc__cols">
-      <article class="wsdoc__doc" data-test="ws-doc-doc" @focusin="trackEdit" @focusout="editMode.setEditing(false)" @copy="scrollToNextStep" @click.capture="scrollToNextStep">
+      <article class="wsdoc__doc" data-test="ws-doc-doc" :lang="textLang || undefined" :dir="textDir" @focusin="trackEdit" @focusout="editMode.setEditing(false)" @copy="scrollToNextStep" @click.capture="scrollToNextStep">
         <!-- SPL-9823: a document locked to the reader shows a lock sign on its title line -->
         <span v-if="locked" class="wsdoc__lock" role="img" :aria-label="t('ws_doctree.lock.sign')" :title="t('ws_doctree.lock.sign')" data-test="ws-doc-lock-sign"><UiIcon name="lock" :size="18" /></span>
         <h2
@@ -167,7 +167,7 @@
               <MdRun v-if="r.kind === 'text'" :text="r.text" />
               <!-- a picture the md page brought in, its link as written (SPL-2201): shown, no figure number -->
               <figure v-else-if="r.kind === 'asset'" class="wsdoc__pic" data-test="ws-doc-asset">
-                <img v-if="imgUrl[assetRoute(session.doc, r.path)]" loading="lazy" data-test="ws-doc-asset-img" :src="imgUrl[assetRoute(session.doc, r.path)]" :alt="r.caption">
+                <img v-if="imgUrl[assetRoute(session.source, r.path)]" loading="lazy" data-test="ws-doc-asset-img" :src="imgUrl[assetRoute(session.source, r.path)]" :alt="r.caption">
                 <figcaption v-if="r.caption" class="wsdoc__figcap">{{ r.caption }}</figcaption>
               </figure>
               <!-- a video, audio file or picture of the media route: a signed URL from the hub, renewed while shown (spec 190 W2) -->
@@ -395,7 +395,7 @@ import { DocFileCard, type DocFileCardText } from './-doc-file-card'
 import { previewLinks } from './-doc-blocks'
 import { branchOf as branchIn } from './-doc-outline'
 import type { DocBg } from './-doc-background'
-import { anchorOf } from './-doc-anchor'
+import { anchorOf, sourceItem } from './-doc-anchor'
 import { onCodeTool, scrollToNextStep } from './-doc-next-step'
 import { useTapToEdit } from './-doc-tap-edit'
 import { useDocHeadBar } from './-doc-headbar'
@@ -409,9 +409,11 @@ import { useSearchContentMarks } from '~/composables/useSearchContentMarks'
 
 /* changed: the page counts a structural change made elsewhere (the tree's section drag, SPL-1892); each one reads the document again */
 /* readOnly (SPL-8920): the hub's head said read_only, a prompt doc this reader may not write */
-const props = defineProps<{ session: DocSession, root: string, title: string, docs: DocHead[], changed?: number, background?: DocBg, readOnly?: boolean, locked?: boolean }>()
+const props = defineProps<{ session: DocSession, root: string, title: string, textLang?: string, docs: DocHead[], changed?: number, background?: DocBg, readOnly?: boolean, locked?: boolean }>()
 const emit = defineEmits<{ print: [item: DocItem | null], list: [outline: string], open: [doc: string, item: string], renamed: [title: string] }>()
-const { t } = useI18n({ useScope: 'global' })
+const { t, locales } = useI18n({ useScope: 'global' })
+/* textLang (spec 202): the text's language when it is not the page's: its direction is its own too */
+const textDir = computed(() => (props.textLang ? locales.value.find((l) => l.code === props.textLang)?.dir ?? 'ltr' : undefined))
 
 /* below this width the contents are a drawer over the document, closed at first */
 const NARROW = 760
@@ -478,13 +480,13 @@ const byParent = computed(() => {
 const withPreamble = computed(() => (preamble.value ? [preamble.value, ...items.value] : items.value))
 
 /** every picture's figure number, counted through the whole document, the preamble's first (owner msg 3c874763) */
-const figs = computed(() => figureNumbers(withPreamble.value, props.session.doc))
+const figs = computed(() => figureNumbers(withPreamble.value, props.session.source))
 
 /** per item with text: its read view, text runs (markdown) and figures; a blank body has none and stays its textarea */
 const paras = computed(() => {
   const m = new Map<string, ParaRun[]>()
   for (const it of withPreamble.value) {
-    const runs = paraRuns(it.body, props.session.doc, figs.value.get(it.id)?.first ?? 1)
+    const runs = paraRuns(it.body, props.session.source, figs.value.get(it.id)?.first ?? 1)
     if (runs) m.set(it.id, runs)
   }
   return m
@@ -510,7 +512,7 @@ const shown = computed(() => (branchItem.value ? branchOf(branchItem.value) : it
 /** the sections drawn: the shown items, the preamble first when the whole document is shown */
 const docRows = computed(() => (branchItem.value || !preamble.value ? shown.value : [preamble.value, ...shown.value]))
 
-const anchor = anchorOf
+const anchor = (id: string) => anchorOf(sourceItem(byId.value.get(id) ?? { id }))
 /* Qto's lnkMayBe: the web links in a text, clickable under it (a quote's source line's are not) */
 const links = previewLinks
 const attr = (it: DocItem, k: string) => {
@@ -593,7 +595,7 @@ async function renameDoc() {
 async function exportDoc() {
   const x = await import('./-doctree-export')
   const figure = (n: number) => t('ws_doctree.figure', { n })
-  const md = x.branchToMarkdown(items.value, t('ws_doctree.untitled'), { doc: props.session.doc, figs: figs.value, figure }, preamble.value ?? undefined)
+  const md = x.branchToMarkdown(items.value, t('ws_doctree.untitled'), { doc: props.session.source, figs: figs.value, figure }, preamble.value ?? undefined)
   x.saveText(x.exportName(props.title || t('ws_doctree.default_doc_title'), '', 'md'), md, 'text/markdown;charset=utf-8')
 }
 

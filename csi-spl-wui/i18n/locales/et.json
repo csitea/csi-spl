@@ -3753,6 +3753,7 @@
     "body_placeholder": "Lõigu tekst",
     "default_doc_title": "Nimeta dokument",
     "read_only_prompt": "Viiba dokument: seda saab muuta ainult tööruumi administraator. Saate seda lugeda.",
+    "not_translated": "Seda dokumenti pole veel tõlgitud. Loete originaali.",
     "heading_placeholder": "Pealkiri {n}",
     "col_level": "Tase",
     "col_meta": "Metaandmed",

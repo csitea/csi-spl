@@ -19,6 +19,8 @@
 #  14. a git note on refs/notes/release-notes stands in for the message in CI,
 #      never in the pre-push part (only the message counts before the push)
 #  15. RELEASE_NOTE_BASE=switch checks every commit after the switch commit (CI)
+#  16. the git process count is the same for 5 and for 50 commits (SPL-10279)
+#  17. odd commits keep their verdict; 18. a git log that dies never passes
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -222,6 +224,37 @@ git -C "$T" commit -q --amend -m "fix: after the switch"$'\n\n'"$FULL"
 rc=0; out="$(RELEASE_NOTE_TREE="$T" RELEASE_NOTE_BASE=switch do_check_release_note 2>&1)" || rc=$?
 [[ "$rc" -eq 0 && "$(field commits)" == 1 ]] \
   && pass "15. control: with its note the range since the switch passes" || fail "15. switch control" "rc=$rc $out"
+
+# 16. a counting git first in PATH: reading a range costs no process per commit
+real="$(command -v git)"; mkdir "$G/bin"
+printf '#!/usr/bin/env bash\necho x >>"%s"\n[[ -z "${LOG_DIES:-}" || " $* " != *" log "* ]] || exit 128\nexec "%s" "$@"\n' "$G/calls" "$real" >"$G/bin/git"; chmod +x "$G/bin/git"
+for _ in $(seq 50); do git -C "$T" commit -q --allow-empty -m "fix: n"$'\n\n'"$FULL"; done
+counted() { : >"$G/calls"; PATH="$G/bin:$PATH" check "HEAD~$1"; calls="$(wc -l <"$G/calls")"; }
+counted 5; c5="$calls/$(field ok)"; counted 50; c50="$calls/$(field ok)"
+[[ "${c5%/*}" -gt 0 && "${c5%/*}" == "${c50%/*}" && "${c5#*/}" == 5 && "${c50#*/}" == 50 ]] \
+  && pass "16. ${c5%/*} git processes for 5 commits and for 50" || fail "16. git processes grow with the range" "calls/ok: 5 -> $c5, 50 -> $c50"
+
+# 17. verdict <want> <file or ''> <last paragraph>: one commit's kind and misses
+verdict() {
+  [[ -z "$2" ]] || { echo "$RANDOM$RANDOM" >"$T/$2"; git -C "$T" add -A; }
+  git -C "$T" commit -q --allow-empty -m "fix: v"$'\n\n'"$3"; is "$1" HEAD "'$2' $3"
+}
+is() { local got; got="$(_rn_commit "$T" "$2")"; [[ "$got" == "$1" ]] && pass "17. ${1//$'\t'/ }: ${3//$'\n'/ | }" || fail "17. $3" "want '$1' got '$got'"; }
+W=$'Lay-What: a\nLay-Why: b' miss="missing Lay-How Tech-What Tech-How Tech-Why"
+verdict skip a.sh $'release-note: SKIP\tx\nLay-Why: b'
+verdict doc " lead.md" "$W"
+verdict $'full\t'"$miss" "é.md" "$W"      # git quotes the name: not a plain .md
+verdict $'full\t'"$miss" "" "$W"          # no files
+verdict $'full\tmissing Tech-Why; empty Lay-How' a.sh "$(sed '/^Tech-Why/d; s/^Lay-How.*/Lay-How:\t/' <<<"$FULL")"
+verdict full a.sh $'\001dead beef 1 2\n\005\nd.md ünï\n'"$FULL"
+git -C "$T" notes --ref=release-notes add --allow-empty -m "" HEAD; is full HEAD "an empty note does not win"
+is $'full\tmissing '"$_RN_KEYS" base "a root commit"
+is $'full\tunreadable commit' no-such-sha "an unknown commit"
+
+# 18. git log dies: every commit it did not read is a miss
+export LOG_DIES=1; counted 5; unset LOG_DIES
+[[ "$rc" -eq 1 && "$(field commits)" == 5 && "$(field warn)" == 5 ]] && grep -q 'git read 0 of 5 commit' <<<"$out" \
+  && pass "18. a git log that dies refuses" || fail "18. git log dies" "rc=$rc $out"
 
 echo ""
 if [[ "$fails" -gt 0 ]]; then echo "check-release-note: $fails FAILED"; exit 1; fi

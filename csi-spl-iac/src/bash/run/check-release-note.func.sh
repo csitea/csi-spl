@@ -32,9 +32,9 @@
 # @description CI (workflow 10, job release-note) runs it with
 # @description RELEASE_NOTE_BASE=switch: every commit after the one that made the
 # @description part refuse (the commit that added _RN_SWITCH_MARK to this file).
-# @description No cache: it reads only the messages of the pushed commits (one
-# @description git call each, well under a second), and it is selected by the
-# @description range having commits, not by paths.
+# @description No cache: one git log reads the whole range and one awk judges it,
+# @description so the process count does not grow with the range (SPL-10279); it is
+# @description selected by the range having commits, not by paths.
 # @param RELEASE_NOTE_TREE (optional) - checkout root, default $APP_PATH
 # @param RELEASE_NOTE_BASE (optional) - range base, default $PRE_PUSH_BASE or origin/master; 'switch' = the commit that made the part refuse
 # @param RELEASE_NOTE_MODE (optional) - refuse (default, exit 1 when a commit lacks its note) or warn (exit 0, a measurement)
@@ -51,65 +51,67 @@ _RN_USE_NOTES=1
 # anchor of RELEASE_NOTE_BASE=switch. Keep the line; renaming it moves the anchor.
 _RN_SWITCH_MARK="release notes required"
 
-# The trailers of a message: '<Key>\t<value>' for each 'Key: value' line of its
-# LAST paragraph (trailing blank lines ignored). Parsed here rather than by
+# The verdicts of the commits on stdin (one per line, at least one), in order:
+# '<kind>\037<what is wrong, or empty>\037<sha>\037<subject, 72 bytes>'.
+# One git log and one awk for any number of commits. Each section starts with
+# \001..\005 in column 1; %w indents message and note lines by one blank and git
+# quotes control characters in file names, so no commit text passes for a mark.
+# Trailers: the 'Key: value' lines of the LAST paragraph. Parsed here rather than by
 # 'git interpret-trailers' so an EMPTY 'Lay-How:' is seen and reported as empty
 # instead of vanishing into "missing".
-_rn_trailers() {  # <message on stdin>
-  awk '
-    { lines[NR] = $0 }
-    END {
-      n = NR; while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--
+_rn_verdicts() {  # <tree>, shas on stdin
+  local notes=(--no-notes) nfmt=""
+  # a note on refs/notes/release-notes (the fix after the push) wins, unless
+  # this is the pre-push part (_RN_USE_NOTES=0): there only the message counts
+  [[ "$_RN_USE_NOTES" != 1 ]] || { notes=("--notes=$_RN_NOTES_REF"); nfmt='%w(0,1,1)%N%w(0,0,0)%n'; }
+  git -C "$1" log --stdin --no-walk=unsorted "${notes[@]}" --no-show-signature --no-color \
+    --root --name-only --no-renames --no-relative \
+    --format="%x01%H %P%n%x02%s%n%x03%n$nfmt%x04%n%w(0,1,1)%B%w(0,0,0)%n%x05" 2>/dev/null \
+  | LC_ALL=C awk -v keys="$_RN_KEYS" '
+    function trailers(lines, n,   s, i, k, v, any) {
+      split("", T); while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--
       s = n; while (s > 0 && lines[s] !~ /^[[:space:]]*$/) s--
       for (i = s + 1; i <= n; i++)
         if (match(lines[i], /^[A-Za-z][A-Za-z0-9-]*:/)) {
           k = substr(lines[i], 1, RLENGTH - 1); v = substr(lines[i], RLENGTH + 1)
           gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
-          printf "%s\t%s\n", k, v
+          sub(/\t.*/, "", v); k = tolower(k); any = 1; if (!(k in T)) T[k] = v
         }
-    }'
-}
-
-# The value of trailer <key> (case-insensitive) in a '<Key>\t<value>' list;
-# returns 1 when the key is absent.
-_rn_val() {  # <key> <trailers>
-  awk -F'\t' -v k="$1" 'tolower($1) == tolower(k) { print $2; f = 1; exit } END { exit !f }' <<<"$2"
+      return any
+    }
+    function judge(   kind, need, n, i, K, missing, empty) {
+      if (sha == "") return
+      if (!trailers(N, nn)) trailers(M, mn)
+      need = "Lay-Why"
+      if (merge) { kind = "merge"; need = "" }
+      else if (revert || index(M[1], "Revert \"") == 1) kind = "revert"
+      else if (tolower(T["release-note"]) == "skip") kind = "skip"
+      else if (files && !code) { kind = "doc"; need = "Lay-What Lay-Why" }
+      else { kind = "full"; need = keys }
+      n = split(need, K, " ")
+      for (i = 1; i <= n; i++)
+        if (!(tolower(K[i]) in T)) missing = missing " " K[i]
+        else if (T[tolower(K[i])] == "") empty = empty " " K[i]
+      printf "%s\037%s%s%s\037%s\037%s\n", kind, (missing ? "missing" missing : ""), \
+        (missing && empty ? "; " : ""), (empty ? "empty" empty : ""), sha, substr(subj, 1, 72)
+    }
+    /^\001/ { judge(); sha = substr($1, 2); merge = NF > 2; nn = mn = revert = files = code = 0; split("", N); split("", M); next }
+    /^\002/ { subj = substr($0, 2); next }
+    /^[\003\004\005]/ { part = substr($0, 1, 1); next }
+    part == "\005" { if ($0 != "") { files = 1; if ($0 !~ /\.md$/) code = 1 }; next }
+    { sub(/^ /, "") }
+    part == "\003" { N[++nn] = $0; next }
+    { M[++mn] = $0; if ($0 ~ /^This reverts commit [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/) revert = 1 }
+    END { judge() }'
 }
 
 # The verdict of one commit: prints '<kind>' and, when the note falls short,
 # '<kind>\t<what is wrong>'. kind = merge | revert | skip | doc | full.
 _rn_commit() {  # <tree> <sha>
-  local tree="$1" sha="$2" msg tr kind need k v missing="" empty="" files
-  if [[ "$(git -C "$tree" rev-list --parents -n1 "$sha" | wc -w)" -gt 2 ]]; then
-    echo merge; return 0
-  fi
-  msg="$(git -C "$tree" log -1 --format=%B "$sha")"
-  # a note on refs/notes/release-notes (the fix after the push) wins, unless
-  # this is the pre-push part (_RN_USE_NOTES=0): there only the message counts
-  if [[ "$_RN_USE_NOTES" != 1 ]] || ! tr="$(git -C "$tree" notes --ref="$_RN_NOTES_REF" show "$sha" 2>/dev/null | _rn_trailers)" || [[ -z "$tr" ]]; then
-    tr="$(_rn_trailers <<<"$msg")"
-  fi
-  if grep -qE '^This reverts commit [0-9a-f]{7,}' <<<"$msg" || [[ "$msg" == 'Revert "'* ]]; then
-    kind=revert need="Lay-Why"
-  elif [[ "$(_rn_val Release-Note "$tr" | tr '[:upper:]' '[:lower:]')" == skip ]]; then
-    kind=skip need="Lay-Why"
-  else
-    files="$(git -C "$tree" diff-tree --no-commit-id --name-only -r --root "$sha")"
-    if [[ -n "$files" ]] && ! grep -qvE '\.md$' <<<"$files"; then
-      kind=doc need="Lay-What Lay-Why"
-    else
-      kind=full need="$_RN_KEYS"
-    fi
-  fi
-  for k in $need; do
-    if ! v="$(_rn_val "$k" "$tr")"; then
-      missing+="${missing:+ }$k"
-    elif [[ -z "$v" ]]; then
-      empty+="${empty:+ }$k"
-    fi
-  done
-  if [[ -z "$missing$empty" ]]; then echo "$kind"; return 0; fi
-  printf '%s\t%s%s%s\n' "$kind" "${missing:+missing $missing}" "${missing:+${empty:+; }}" "${empty:+empty $empty}"
+  local kind="" why=""
+  IFS=$'\037' read -r kind why _ < <(_rn_verdicts "$1" <<<"$2")
+  [[ -n "$kind" ]] || { kind=full why="unreadable commit"; }  # never a pass
+  printf '%s\n' "$kind${why:+$'\t'$why}"
 }
 
 
@@ -129,8 +131,8 @@ _rn_template() {
 # line; sets _RN_COMMITS and _RN_WARN for the caller. Returns 1 when <mode> is
 # refuse and a commit lacks its note (or the base does not resolve), else 0.
 _rn_check() {  # <tree> <base> [refuse|warn]
-  local tree="$1" base="$2" mode="${3:-refuse}" sha out kind why subj bsha hsha lvl=WARN
-  local ok=0 doc=0 skip=0 revert=0 merge=0
+  local tree="$1" base="$2" mode="${3:-refuse}" shas sha kind why subj bsha hsha lvl=WARN
+  local ok=0 doc=0 skip=0 revert=0 merge=0 want=0
   [[ "$mode" == refuse ]] && lvl=FAIL
   _RN_COMMITS=0 _RN_WARN=0
   if ! bsha="$(git -C "$tree" rev-parse -q --verify --short "$base^{commit}" 2>/dev/null)"; then
@@ -140,22 +142,24 @@ _rn_check() {  # <tree> <base> [refuse|warn]
     return 0
   fi
   hsha="$(git -C "$tree" rev-parse --short HEAD 2>/dev/null || echo '?')"
-  while IFS= read -r sha; do
-    [[ -n "$sha" ]] || continue
-    out="$(_rn_commit "$tree" "$sha")"
-    kind="${out%%$'\t'*}"
+  shas="$(git -C "$tree" rev-list --reverse "$base..HEAD" 2>/dev/null)"
+  [[ -z "$shas" ]] || want="$(wc -l <<<"$shas")"
+  while IFS=$'\037' read -r kind why sha subj; do
     [[ "$kind" == merge ]] && { merge=$((merge + 1)); continue; }
     _RN_COMMITS=$((_RN_COMMITS + 1))
-    if [[ "$out" == *$'\t'* ]]; then
-      why="${out#*$'\t'}"; _RN_WARN=$((_RN_WARN + 1))
-      subj="$(git -C "$tree" log -1 --format=%s "$sha" | cut -c1-72)"
+    if [[ -n "$why" ]]; then
+      _RN_WARN=$((_RN_WARN + 1))
       do_log "$lvl release-note: ${sha:0:8} ($kind) $why -- $subj"
       continue
     fi
     case "$kind" in
       doc) doc=$((doc + 1)) ;; skip) skip=$((skip + 1)) ;; revert) revert=$((revert + 1)) ;; *) ok=$((ok + 1)) ;;
     esac
-  done < <(git -C "$tree" rev-list --reverse "$base..HEAD" 2>/dev/null)
+  done < <([[ -z "$shas" ]] || _rn_verdicts "$tree" <<<"$shas")
+  if [[ $((_RN_COMMITS + merge)) -ne "$want" ]]; then  # git log died: never a pass
+    do_log "$lvl release-note: git read $((_RN_COMMITS + merge)) of $want commit(s) -- the rest is not checked"
+    _RN_WARN=$((_RN_WARN + want - _RN_COMMITS - merge)) _RN_COMMITS=$((want - merge))
+  fi
   echo "RELEASE_NOTE_CHECK mode=$mode base=$bsha head=$hsha commits=$_RN_COMMITS ok=$ok doc=$doc skip=$skip revert=$revert merge=$merge warn=$_RN_WARN"
   [[ "$_RN_WARN" -gt 0 ]] || return 0
   if [[ "$mode" != refuse ]]; then

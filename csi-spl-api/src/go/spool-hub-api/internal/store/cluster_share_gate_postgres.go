@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,22 +19,58 @@ func (s *Postgres) hasClusterShare(ctx context.Context, q catalogQuerier) bool {
 	}, s.now())
 }
 
+// shareGateLockWait bounds the wait for the gate's lock (and for any other lock
+// its reads meet). Measured on Postgres 16, 10 boxes of 40 lanes and 3 days of
+// ticks: a seat takes 33 ms with the gate, 5 ms without, and the slowest of 20
+// callers at once waited 0.6 s.
+const shareGateLockWait = 2 * time.Second
+
 // clusterShareGate runs inside SetRoster's transaction after vendorCapGate and
-// before the replace (spec 199 3.2). Its lock comes BEFORE the measure is read
+// before the replace (spec 199 3.2), in a savepoint: when it cannot read, the
+// rollback undoes its settings and its lock, one line is logged and the agents
+// are admitted. The savepoint is named here and not pgx's own, which cannot be
+// rolled back after its release failed.
+func (s *Postgres) clusterShareGate(ctx context.Context, tx pgx.Tx, tenant, box string, agents []string, now time.Time) error {
+	if s.shareGate == nil || len(agents) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SAVEPOINT cluster_share_gate`); err != nil {
+		return err
+	}
+	err := s.clusterShareAsk(ctx, tx, tenant, box, agents, now)
+	if err == nil {
+		_, err = tx.Exec(ctx, `RELEASE SAVEPOINT cluster_share_gate`)
+	}
+	if !shareGateFailed(ctx, err) {
+		return err
+	}
+	if _, rerr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT cluster_share_gate`); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	logShareGateFailed(tenant, box, err)
+	return nil
+}
+
+// clusterShareAsk is the gate's work. Its lock comes BEFORE the measure is read
 // and lasts to the commit, so the next caller sees this one's seats. The
 // tenants row lock of botSeatGate is not enough: the workspaces of group G share
 // one limit, and each has its own row.
-func (s *Postgres) clusterShareGate(ctx context.Context, tx pgx.Tx, tenant, box string, agents []string, now time.Time) error {
-	if s.shareGate == nil || len(agents) == 0 || !s.hasClusterShare(ctx, tx) {
+func (s *Postgres) clusterShareAsk(ctx context.Context, tx pgx.Tx, tenant, box string, agents []string, now time.Time) error {
+	if !s.hasClusterShare(ctx, tx) {
 		return nil
 	}
 	var had []string
 	var dedicated bool
-	if err := tx.QueryRow(ctx, shareAskerSQL, tenant, box).Scan(&had, &dedicated); err != nil {
+	var wait string
+	if err := tx.QueryRow(ctx, shareAskerSQL, tenant, box).Scan(&had, &dedicated, &wait); err != nil {
 		return err
 	}
 	if len(newShareAgents(had, agents)) == 0 {
 		return nil
+	}
+	const setWait = `SELECT set_config('lock_timeout', $1, true)`
+	if _, err := tx.Exec(ctx, setWait, strconv.FormatInt(shareGateLockWait.Milliseconds(), 10)); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('cluster_share_gate'))`); err != nil {
 		return err
@@ -43,14 +81,20 @@ func (s *Postgres) clusterShareGate(ctx context.Context, tx pgx.Tx, tenant, box 
 	}
 	note, err := m.judge(tenant, box, dedicated, had, agents)
 	logShareNote(note)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, setWait, wait)
 	return err
 }
 
 const (
-	// shareAskerSQL: the box's roster before the replace, and whether the
-	// asker's OWN pin of it is dedicated. Read in the asker's scope.
+	// shareAskerSQL: the box's roster before the replace, whether the asker's
+	// OWN pin of it is dedicated, and the lock_timeout to put back. Read in the
+	// asker's scope.
 	shareAskerSQL = `SELECT ARRAY(SELECT agent_id FROM roster WHERE tenant_id = $1 AND box_id = $2),
-		EXISTS (SELECT 1 FROM pins WHERE tenant_id = $1 AND box_id = $2 AND revoked_at IS NULL AND box_mode = 'dedicated')`
+		EXISTS (SELECT 1 FROM pins WHERE tenant_id = $1 AND box_id = $2 AND revoked_at IS NULL AND box_mode = 'dedicated'),
+		current_setting('lock_timeout')`
 	// sharePoolSQL is the pool of spec 199 2.1: $1 the operator workspace, $2
 	// to $3 the age a sample may have. A box id is a workspace's own, so another
 	// workspace's dedicated pin does not take out a box the operator lists.

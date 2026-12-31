@@ -2,6 +2,8 @@ package store
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -69,6 +71,19 @@ type ClusterShareKnobs struct {
 type shareGateConf struct {
 	op    string // the operator workspace
 	knobs ClusterShareKnobs
+}
+
+// shareGateFailed: err is no answer of the gate but a read that failed, which
+// never refuses anybody (spec 199 3.2). A hold is an answer, and an ended ctx
+// ends the call.
+func shareGateFailed(ctx context.Context, err error) bool {
+	var over *ErrClusterShareExceeded
+	return err != nil && ctx.Err() == nil && !errors.As(err, &over)
+}
+
+// logShareGateFailed is the one line of a failed gate.
+func logShareGateFailed(tenant, box string, err error) {
+	slog.Warn("cluster.share.gate", "note", "not read, agents admitted", "tenant", tenant, "box", box, "err", err)
 }
 
 // logShareNote logs judge's note, one line, "" for none.

@@ -29,7 +29,10 @@ func (s *Memory) clusterShareGateLocked(ctx context.Context, tenant, box string,
 		return nil
 	}
 	m, err := s.clusterShareMeasureLocked(ctx, s.shareGate.op, s.shareGate.knobs, now)
-	if err != nil {
+	if shareGateFailed(ctx, err) {
+		logShareGateFailed(tenant, box, err)
+		return nil
+	} else if err != nil {
 		return err
 	}
 	p := s.pins[key]

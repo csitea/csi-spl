@@ -190,8 +190,8 @@ func TestClusterShareGateRace(t *testing.T) {
 }
 
 // TestClusterShareGateOff: without the field SetRoster sends what it sent
-// before the gate existed; with it and no rdb 0450, or for no new agent, it
-// takes no lock and no measure. After the gate the operator scope is off.
+// before the gate existed; with it and no rdb 0450 it adds the savepoint and
+// its release, for no new agent the asker's row too: no lock and no measure. After the gate the operator scope is off.
 func TestClusterShareGateOff(t *testing.T) {
 	pg, tr := tracedStore(t)
 	r, ctx := newGateRig(t, pg), context.Background()
@@ -220,7 +220,7 @@ func TestClusterShareGateOff(t *testing.T) {
 	off := sent("c-101", "")
 	pg.shareGate, pg.share.ok, pg.share.check = on, false, func(context.Context) (bool, error) { return false, nil }
 	noTable := sent("c-101 c-102", "")
-	if got, want := []int{off, noTable, roleOnly}, []int{gateOffSent, gateOffSent, gateOffSent + 1}; !reflect.DeepEqual(got, want) {
+	if got, want := []int{off, noTable, roleOnly}, []int{gateOffSent, gateOffSent + 2, gateOffSent + 3}; !reflect.DeepEqual(got, want) {
 		t.Errorf("sent %v, want %v", got, want)
 	}
 }

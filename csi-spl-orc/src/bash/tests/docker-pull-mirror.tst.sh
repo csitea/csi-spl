@@ -12,6 +12,8 @@
 #   6. the workflows that pull Docker Hub images on the runners go through it:
 #      any uncommented `docker pull ` line fails, an `inspect || docker pull`
 #      guard included (that form slipped past the old anchored regex)
+#   6a. every inline Dockerfile of 10_ci-quality.yml: each FROM image is pulled
+#      through the helper earlier in the same step (a copy without that call fails)
 #   6b. a ref that already names the mirror: pulled as is, 3 tries, no tag;
 #      the mirror down: Docker Hub once without the prefix, tagged back
 #   7. CONTROL: the stub records a pull it is given
@@ -83,6 +85,20 @@ for f in "$APP_ROOT/csi-spl-api/src/docker/hub.Dockerfile" "$APP_ROOT/csi-spl-wu
   bad=$(grep -E '^FROM ' "$f" | grep -vE '^FROM (--platform=[^ ]+ )?mirror\.gcr\.io/')
   [[ -z "$bad" ]] && pass "6. ${f##*/}: every FROM reads mirror.gcr.io" || fail "6. ${f##*/}: $bad"
 done
+
+# 6a
+inline_from() { # <workflow>: one line per inline FROM, "ok <image>" or "bare <image>"
+  awk '/^ *#/ { next }
+       /^      - / { split("", got) }
+       /docker-pull-mirror\.sh / { for (i = 1; i <= NF; i++) got[$i] = 1 }
+       /^ +FROM [^ ]+/ { print (($2 in got) ? "ok" : "bare"), $2 }' "$1"
+}
+seen=$(inline_from "$WF/10_ci-quality.yml")
+[[ -n "$seen" ]] && ! grep '^bare ' <<<"$seen" >/dev/null \
+  && pass "6a. every inline FROM is pulled through the helper first" || fail "6a. inline FROM: ${seen:-none found}"
+grep -v 'docker-pull-mirror\.sh debian:' "$WF/10_ci-quality.yml" >"$T/bare.yml"
+[[ "$(inline_from "$T/bare.yml")" == *'bare debian:13-slim'* ]] \
+  && pass "6a. CONTROL: the step without its helper call is found" || fail "6a. CONTROL: $(inline_from "$T/bare.yml")"
 
 # 6b
 ARGS=(mirror.gcr.io/library/caddy:2-alpine); run; rc=$?

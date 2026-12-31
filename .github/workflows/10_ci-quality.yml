@@ -1621,6 +1621,9 @@ jobs:
         if: matrix.shard == 1
         run: |
           set -euo pipefail
+          # Docker Hub can refuse a runner (run 53046641315); the build then
+          # finds the base image here and asks no registry for it.
+          bash csi-spl-orc/src/bash/scripts/docker-pull-mirror.sh debian:13-slim
           docker build -q -t spl-orc-sudo:ci - <<'DOCKERFILE'
           FROM debian:13-slim
           RUN apt-get update -qq \

@@ -64,6 +64,8 @@ type Postgres struct {
 	run seatsProbe
 	// caps: is rdb 0212 tenant_agent_caps there yet (agent_caps_postgres.go)
 	caps seatsProbe
+	// share: is rdb 0450 there yet (cluster_share_gate_postgres.go)
+	share seatsProbe
 	// lockTab: is rdb 0213 box_locks there yet; locks: the verified locks,
 	// 5 s (box_locks_postgres.go)
 	lockTab seatsProbe

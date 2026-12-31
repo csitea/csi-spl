@@ -772,5 +772,43 @@ rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
 ready c-120 c-003@sat result "READY SPL-120. Branch: review/c-120-no-such-branch, head ${YSHA:0:10}"
 gatew "$T_SCRIPTS" c-120
 eq "Y8 READY names a branch origin does not have: refused" 3 "$RC"
+# SPL-10266: the 5-minute rebase moves HEAD after the READY. Two commits are
+# pushed (YP), master moves on, then HEAD is each shape below.
+yr() {  # WANT-RC WHAT: the gate on HEAD as it is; a refusal names cause and command
+  gatew "$T_SCRIPTS" c-120; eq "$2" "$1" "$RC"
+  if [ "$1" = 0 ]; then has "$2 ... the line says so" "is a pure rebase of it" "$(cat "$T_TMP/e")"
+  else has "$2 ... names both shas and the command" "differs from the pushed ${YP:0:12} of your READY" "$(cat "$T_TMP/e")"
+    has "$2 ... HEAD in the range-diff" "${YP:0:12} $(yg rev-parse --short=12 HEAD);" "$(grep -F range-diff "$T_TMP/e")"; fi
+}
+yc() { yg add -A && yg commit -q -m "$1"; }  # MSG
+printf 'a\nb\nc\n' >"$YW/y2.txt"; yc 'fix(orc, SPL-120): two'
+printf '\0\1' >"$YW/y.bin"; yc 'fix(orc, SPL-120): a binary'
+yg push -q origin review/c-120-ready-exit 2>/dev/null; YP="$(yg rev-parse HEAD)"
+yg checkout -q -B m origin/master; echo m >"$YW/m.txt"; yc 'chore: master moves'
+yg push -q origin m:master 2>/dev/null; YM="$(yg rev-parse HEAD)"
+rm -f "$SPOOL_ROOT/c-120/outbox/"*.json
+ready c-120 c-003@sat result "READY SPL-120. Branch: review/c-120-ready-exit, head $YP"
+yg checkout -q -B w "$YP"; yg rebase -q "$YM"; YR="$(yg rev-parse HEAD)"
+yr 0 "Y9 READY, then a plain rebase onto a newer master: exits"
+echo dirty >"$YW/y1.txt"; gatew "$T_SCRIPTS" c-120
+eq "Y9 ... with a dirty tree: refused" 3 "$RC"; yg checkout -q -- y1.txt
+echo z >"$YW/z.txt"; yc 'fix(orc, SPL-120): more'; yr 3 "Y10 a rebase and one more commit: refused"
+yg reset -q --hard "$YR"; yg commit -q --allow-empty -m empty; yr 3 "Y10 ... an empty commit more: refused"
+yg reset -q --hard "$YR"; printf '\0\2' >"$YW/y.bin"; yg add y.bin; yg commit -q --amend --no-edit
+yr 3 "Y11 a rebase whose binary file changed: refused"
+yg reset -q --hard "$YR~1"; yr 3 "Y11 ... a rebase that lost a commit no master holds: refused"
+yg reset -q --hard "$YM"; yr 3 "Y12 HEAD on master, no commit of its own (an empty range): refused"
+yg reset -q --hard "$YP"; yg merge -q --no-edit "$YM"; yr 3 "Y13 master merged in, not rebased: refused"
+yg reset -q --hard "$YR"; yg remote set-head origin -d; yg update-ref -d refs/remotes/origin/master
+yr 3 "Y14 origin/master cannot be read: refused"; yg fetch -q origin
+yg checkout -q -B m "$YM"; yg cherry-pick "$YSHA" >/dev/null
+yg commit -q --amend -m 'chore: the same patch, closing no key'; yg push -q origin m:master 2>/dev/null
+yg checkout -q -B w "$YP"; yg rebase -q origin/master 2>/dev/null
+eq "Y15 setup: the rebase dropped the commit master holds" 2 "$(yg rev-list --count origin/master..HEAD)"
+yr 0 "Y15 a rebase that dropped a commit already on master: exits"
+yg checkout -q m; printf 'A\n' >"$YW/y2.txt"; yc 'chore: the same file'; yg push -q origin m:master 2>/dev/null
+yg checkout -q -B w "$YP"; yg rebase -q origin/master >/dev/null 2>&1
+printf 'A\nb\nc\n' >"$YW/y2.txt"; yg add y2.txt; GIT_EDITOR=true yg rebase --continue >/dev/null 2>&1
+yr 3 "Y16 a rebase whose conflict changed a hunk: refused"
 unset LI_HUB_STATUS_CMD
 t_done

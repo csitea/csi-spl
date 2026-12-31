@@ -285,13 +285,19 @@ ends the issue the lander still needs. After the end record and the hub read
 kind `result`, body opening `READY`): sent to a role seat or the lane's
 reporter, it names a `review/` or `wip/` branch that `git ls-remote origin`
 shows at a sha the READY names (7 or more hex), the worktree is clean and
-`HEAD` is that sha or behind it (nothing unpushed). Then the lane exits with
+`HEAD` is that sha, behind it (nothing unpushed) or a pure rebase of it
+(SPL-10266: the 5-minute rebase moves the local branch after the READY): the
+commits of both that are not on `origin/master` have the same patch-ids in the
+same order, less those whose patch the trunk already holds; a merge, an empty
+commit or an empty range never counts as equal. Then the lane exits with
 `issue gate: <KEY> READY <id8> to <holder>: <branch> at <sha12> is on origin,
 the worktree clean and nothing unpushed; the issue is left wip for the
 lander`, with no hub write and no end record. Anything else is refused as
 before: no READY, a READY sent as a note or to a peer, a branch or sha that is
-not on origin, a dirty tree, an unpushed commit (`li_ready_pushed`; test
-section Y of `test-lane-issue.sh`).
+not on origin, a dirty tree, an unpushed commit. When only `HEAD` is wrong, the
+refusal names `HEAD`, the pushed sha and the `git range-diff` that shows the
+difference (`li_ready_pushed`, `li_pure_rebase`; test section Y of
+`test-lane-issue.sh`).
 
 `ksr_gate` (`kill-your-self-report.sh --gate`) now lets that same READY stand
 in for ACCEPTED, so `/exit-clean` reaches `li_gate` (SPL-8535, owner 67117faf).

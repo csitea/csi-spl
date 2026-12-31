@@ -76,7 +76,7 @@
 #   - a READY that li_ready_pushed accepts (owner 67117faf): newest outbox
 #     kind=result body opening READY, to a role seat or the reporter, names
 #     a review/ or wip/ branch origin has at a sha the READY names (7+ hex),
-#     the worktree clean and HEAD at or behind that sha. stderr:
+#     the worktree clean and HEAD at, behind or a pure rebase of that sha. stderr:
 #     `exit gate: READY <id8> at <ts> on <branch>@<sha12>; no ACCEPTED
 #     needed (67117faf)`. A REJECT/SEND-BACK newer than any ACCEPTED still
 #     refuses first. Then li_gate runs as today.
@@ -280,6 +280,7 @@ ksr_ready_gate() {
     echo "exit gate: READY $(ksr_ready_fields); no ACCEPTED needed (67117faf)" >&2
     return 0
   fi
+  [ -z "${LI_READY_WHY:-}" ] || { echo "exit-clean refused: no ACCEPTED, and your READY does not count: $LI_READY_WHY" >&2; return 3; }
   echo "exit-clean refused: no ACCEPTED on your task from the dispatch holder or your spawner ($REP_TO) in $SPOOL_ROOT/$ID/{inbox,archive}; send your result and stay idle (nothing retired, closed or reported)" >&2
   return 3
 }

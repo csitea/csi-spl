@@ -234,6 +234,17 @@ echo y5 >"$YW/y5.txt"; yg add y5.txt && yg commit -q -m 'fix(orc, SPL-8535): mor
 eq "K6 the same READY, an unpushed commit on top: refused" 3 "$(gatew m-925 | cut -d'|' -f1)"
 yg reset -q --hard "$YSHA"
 
+# SPL-10266: the 5-minute rebase after the READY, no ACCEPTED.
+yg checkout -q master; yg commit -q --allow-empty -m 'chore: master moves'; yg push -q origin master 2>/dev/null
+yg checkout -q -B w "$YSHA"; yg rebase -q master
+g="$(gatew m-925)"
+eq "K6b the same READY, HEAD a pure rebase of its sha: runs" 0 "${g%%|*}"
+echo y6 >"$YW/y6.txt"; yg add y6.txt && yg commit -q -m 'fix(orc, SPL-8535): more, not pushed'
+g="$(gatew m-925)"
+eq "K6b ... and one more commit: refused" 3 "${g%%|*}"
+has "K6b ... names the cause" "your READY does not count: HEAD $(yg rev-parse --short=12 HEAD) differs from the pushed ${YSHA:0:12}" "$g"
+yg checkout -q review/m-920-ready-exit
+
 life m-926 c-928
 ready m-926 c-003@sat result "$READY_BODY"
 msg m-926 2026-12-19T04:00:00Z c-928 msg "REJECT: not landed, send it again"

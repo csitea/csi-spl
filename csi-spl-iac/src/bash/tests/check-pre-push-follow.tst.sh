@@ -34,9 +34,13 @@
 #    14. (tests R7 W2) _pp_orc_follow: a test file master adds while the loop
 #        runs, which the new base maps the change to, runs once on the new
 #        head. CONTROL: master adds a doc: no extra file
+#    15. (SPL-10281 landing) started by a push worker, fd 8 open on its state
+#        dir: the worker path passes and refuses as in case 9, that dir stays
+#        empty. This file is its own child (--fd8-child: only those two runs)
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PRE_PUSH_FOLLOW PRE_PUSH_FOLLOW_MAX PRE_PUSH_FOLLOW_RESTARTED 2>/dev/null || true
+exec 8<&-  # the push worker's fd 8 on its LIVE state dir: _spl_push_master_follow would write there (case 15)
 RUN_DIR=$(cd "$(dirname "$0")/../run" && pwd)
 fails=0
 eq() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 -- want '$2' got '$3'"; fails=$((fails + 1)); fi; }
@@ -83,6 +87,7 @@ on() { awk -v f="$1" '$1 == f { print $2 }' "$RUNS" | paste -sd, -; }
 cnt() { grep -c "^$1 " "$RUNS"; }
 st() { sed -n "s/^$1 //p" "$ST/ppw" 2>/dev/null | tail -n1; }
 
+if [ "${1:-}" != --fd8-child ]; then  # cases 1 to 8
 # 1. a doc lands after file 2
 fresh; h=$(head0); loop MOVE_AFTER=t2.tst.sh MOVE_PATH=csi-spl-doc/b.md MOVE_TEXT=x; rc=$?; h2=$(head0)
 eq "1. rc 0" 0 "$rc"
@@ -135,6 +140,8 @@ eq "7. a removed file is skipped: rc 0, t4 not run, t5 run" "0 0 1" "$rc $(cnt t
 fresh; h=$(head0); loop NO_WORKER=1 MOVE_AFTER=t2.tst.sh MOVE_PATH=csi-spl-doc/b.md MOVE_TEXT=x
 eq "8. no worker state dir: no rebase" "$h" "$(head0)"
 
+fi
+
 # 9. a start-over whose pass 2 does not rebase (R7 W1): the gate's own pieces
 # in do_check_pre_push's order, pass 2 through PRE_PUSH_FOLLOW_RESTART_CMD,
 # under the worker's real _spl_push_master_pregate
@@ -158,6 +165,7 @@ worker() {  # [env...] -> "<rc> <first status line>"
       echo "$rc $(head -n1 "$ST/status" 2>/dev/null | cut -c1-35)"' )
 }
 gate9() { fresh; land csi-spl-iac/src/bash/run/check-pre-push.func.sh gate2; rm -f "$ST/status" "$ROOT/passes"; }
+if [ "${1:-}" = --fd8-child ]; then gate9; worker; gate9; worker PASS2_RC=1; exit 0; fi
 gate9; got="$(worker)"; f="$(cat "$ST/followed" 2>/dev/null)"
 eq "9. start-over, pass 2 without a rebase, passed: pushed (rc 0, no status)" "0 " "$got"
 eq "9. ... followed holds <base> <head>, head = HEAD on origin/master" "$(git -C "$R" rev-parse origin/master) $(git -C "$R" rev-parse HEAD)" "$f"
@@ -222,6 +230,11 @@ orc14() {  # <master path to land after t2> -> "<runs of t6>"
 got="$(orc14 "$T/t6.tst.sh")"
 eq "14. master adds t6 mid-loop, the new plan maps it: run once on the new head" "$(git -C "$R" rev-parse --short HEAD)" "$got"
 eq "14. CONTROL: master adds a doc: no extra file" "" "$(orc14 csi-spl-doc/c.md)"
+
+# 15. fd 8 inherited from a push worker
+mkdir "$ROOT/live"; got="$(bash "$0" --fd8-child 8<"$ROOT/live" 2>/dev/null | paste -sd'|' -)"
+eq "15. fd 8 open on a push worker's state dir: passed, then REFUSED, as in case 9" "0 |1 REFUSED the pre-push gate failed on" "$got"
+eq "15. ... nothing written in that dir" "" "$(ls -A "$ROOT/live")"
 
 echo "-- check-pre-push-follow.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

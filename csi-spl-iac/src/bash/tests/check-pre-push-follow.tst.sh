@@ -17,6 +17,12 @@
 #     6. PRE_PUSH_FOLLOW_MAX=1: master moves twice, one rebase
 #     7. a test file the rebase removes is skipped, not an error
 #     8. without the push worker's state dir (the hook, a hand run) no rebase
+#     9. (R7 W1) pass 1 rebases onto a gate change and starts over; pass 2
+#        does not rebase and passes: the real _spl_push_master_pregate pushes
+#        the followed head. CONTROLS: pass 2 fails, and HEAD moved by hand
+#        between the passes, are both still REFUSED
+#    10. (R7 W3) a batch with 2 s left of a 600 s budget is cut at about 2 s;
+#        _pp_budget <fn> <left> takes the smaller of the two
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PRE_PUSH_FOLLOW PRE_PUSH_FOLLOW_MAX PRE_PUSH_FOLLOW_RESTARTED 2>/dev/null || true
@@ -117,6 +123,46 @@ eq "7. a removed file is skipped: rc 0, t4 not run, t5 run" "0 0 1" "$rc $(cnt t
 # 8. not the push worker
 fresh; h=$(head0); loop NO_WORKER=1 MOVE_AFTER=t2.tst.sh MOVE_PATH=csi-spl-doc/b.md MOVE_TEXT=x
 eq "8. no worker state dir: no rebase" "$h" "$(head0)"
+
+# 9. a start-over whose pass 2 does not rebase (R7 W1): the gate's own pieces
+# in do_check_pre_push's order, pass 2 through PRE_PUSH_FOLLOW_RESTART_CMD,
+# under the worker's real _spl_push_master_pregate
+PASS='. "$RUN_DIR/check-pre-push.func.sh"; do_log() { :; }
+  _PP_REF=master _PP_TOP="$R" _PP_LOG=/dev/null _PPW_BASE=origin/master _PPW_STATE="" _PPW_DONE="" _PPW_RC=0
+  _PP_FAILED=0 _PP_STOP="" _PP_PASS=/dev/null tkey="" parts="" base=origin/master SPL_PUSH_MASTER_STATE="$ST"
+  if [[ "${PRE_PUSH_FOLLOW_RESTARTED:-0}" == 1 && -n "${HAND_MOVE:-}" ]]; then git -C "$R" commit -q --allow-empty -m hand; fi
+  _ppw_start "$R"; r=0; _ppw_step "$R" origin/master || r=$?; (( r == 4 )) && _ppw_put restart x
+  _pp_follow_again "$R" origin/master >/dev/null; _ppw_finish "$R" >/dev/null && exit "$_PPW_RC"
+  [[ "${PRE_PUSH_FOLLOW_RESTARTED:-0}" == 1 ]] && exit "${PASS2_RC:-0}"; exit 0'
+printf '%s\n' "$PASS" >"$ROOT/pass.sh"
+worker() {  # [env...] -> "<rc> <first status line>"
+  ( cd "$R" && env "$@" R="$R" ST="$ST" RUN_DIR="$RUN_DIR" ROOT="$ROOT" PRE_PUSH_FOLLOW_RESTART_CMD="bash $ROOT/pass.sh" bash -c '
+      . "$RUN_DIR/../../../../csi-spl-orc/src/bash/run/spl-push-master.func.sh"
+      PUSH_STATE="$ST" out="$ROOT/push.out" PUSH_SLOT_REMOTE=""
+      _spl_push_master_pregate_run() { bash "$ROOT/pass.sh"; }
+      rc=0; _spl_push_master_pregate master "$(git rev-parse HEAD)" >/dev/null || rc=$?
+      echo "$rc $(head -n1 "$ST/status" 2>/dev/null | cut -c1-35)"' )
+}
+gate9() { fresh; land csi-spl-iac/src/bash/run/check-pre-push.func.sh gate2; rm -f "$ST/status"; }
+gate9; got="$(worker)"; f="$(cat "$ST/followed" 2>/dev/null)"
+eq "9. start-over, pass 2 without a rebase, passed: pushed (rc 0, no status)" "0 " "$got"
+eq "9. ... followed holds <base> <head>, head = HEAD on origin/master" "$(git -C "$R" rev-parse origin/master) $(git -C "$R" rev-parse HEAD)" "$f"
+gate9; eq "9. CONTROL: pass 2 fails: REFUSED" "1 REFUSED the pre-push gate failed on" "$(worker PASS2_RC=1)"
+gate9; eq "9. CONTROL: HEAD moved by hand between the passes: REFUSED" "1 REFUSED HEAD moved during the pre-p" "$(worker HAND_MOVE=1)"
+
+# 10. a batch keeps to the part's deadline (R7 W3)
+fresh; mkdir -p "$R/$T"; printf 'exec sleep 20\n' >"$R/$T/run-all-tests.sh"
+got="$( cd "$R" && RUN_DIR="$RUN_DIR" R="$R" bash -c '
+  . "$RUN_DIR/check-pre-push.func.sh"; do_log() { :; }
+  unset PRE_PUSH_ORC_FULL_TIMEOUT _PP_RUN_LEFT; export PRE_PUSH_PART_TIMEOUT=600; envv=(env)
+  b="$(_pp_budget _pp_part_orc 5) $(_pp_budget _pp_part_orc 600) $(_pp_budget _pp_part_orc 900) $(_pp_budget _pp_part_orc)"
+  _PPW_DEADLINE=$(( SECONDS + 2 )); t0=$SECONDS; rc=0
+  _pp_orc_batch "$R" csi-spl-orc/src/bash/tests/t1.tst.sh >/dev/null 2>&1 || rc=$?
+  echo "$b $rc $(( SECONDS - t0 ))"' )"
+read -r b1 b2 b3 b4 rc10 el10 <<<"$got"
+eq "10. _pp_budget: left 5, 600 (equal), 900 (larger), none -> 5 600 600 600" "5 600 600 600" "$b1 $b2 $b3 $b4"
+eq "10. a batch with 2 s left of 600 s is timed out (rc 124)" 124 "$rc10"
+eq "10. ... in under 8 s (the stub sleeps 20)" yes "$([ "${el10:-99}" -lt 8 ] && echo yes || echo no)"
 
 echo "-- check-pre-push-follow.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

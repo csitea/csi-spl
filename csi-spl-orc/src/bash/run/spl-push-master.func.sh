@@ -617,7 +617,7 @@ _spl_push_master_pregate() {
   _spl_push_master_pregate_run "$1" "$out" || rc=$?
   _spl_push_master_follow
   [[ -s "$out" ]] && cat "$out"
-  local fb fs; read -r fb fs <"$PUSH_STATE/followed" 2>/dev/null
+  local fb fs; read -r fb fs 2>/dev/null <"$PUSH_STATE/followed"
   if (( rc != 0 )) && [[ "$fb" == conflict ]]; then
     _spl_push_master_end "REFUSED rebase onto ${fs:0:12} conflicts, met by the gate between two test files (aborted; resolve by hand, SPL-10281)" "$out"; return 1
   fi
@@ -691,7 +691,7 @@ _spl_push_master_gate_or_carry() {
 # <head>", head = HEAD), else the two given
 _spl_push_master_followed() {
   local fb fs
-  read -r fb fs <"$PUSH_STATE/followed" 2>/dev/null
+  read -r fb fs 2>/dev/null <"$PUSH_STATE/followed"
   if [[ "$fb" != conflict && -n "$fs" && "$fs" == "$(git rev-parse HEAD 2>/dev/null)" ]]; then echo "$fs $fb"; else echo "$1 $2"; fi
 }
 

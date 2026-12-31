@@ -22,9 +22,11 @@ _pp_follow_after() {
 # <tree> <base> at the end of _pp_run_parts: B for whole parts. Each part that
 # finished on an older base than the last one runs again through _pp_run, so
 # its green is re-used only by the content cache or the carry rule; then E's
-# last line, the number of rebases and of repeated files.
+# last line, the number of rebases and of repeated files. A start-over (pass 2)
+# that began on the head pass 1 rebased onto writes it also with no rebase of
+# its own (R7 W1): the worker then pushes that head, not "HEAD moved".
 _pp_follow_again() {
-  _ppw_on && [[ -n "$(_ppw_get n)" ]] && ! _ppw_halt || return 0
+  _ppw_on && [[ -n "$(_ppw_get n)$(_ppw_get from)" ]] && ! _ppw_halt || return 0
   local mb e p failed rep
   mb="$(git -C "$1" merge-base HEAD "$2" 2>/dev/null)"
   for e in $_PPW_DONE; do
@@ -48,10 +50,15 @@ _ppw_end() {
   [[ -z "$c" ]] || printf 'conflict %s\n' "$c" >"$SPL_PUSH_MASTER_STATE/followed" 2>/dev/null
   [[ -n "$(_ppw_get restart)" ]]
 }
-# do_check_pre_push, before the parts: a land run keeps the follow state
+# <tree> do_check_pre_push, before the parts: a land run keeps the follow
+# state; a start-over notes "from" only when HEAD is still the head pass 1
+# left (PRE_PUSH_FOLLOW_FROM), so a HEAD moved by hand between them is refused
 _ppw_start() {
   [[ "$_PP_REF" != master ]] || _PPW_STATE="$(mktemp "${TMPDIR:-/tmp}/csi-spl-pre-push-follow.XXXXXX")"
-  rm -f "${SPL_PUSH_MASTER_STATE:-/nonexistent}/followed" 2>/dev/null; return 0
+  rm -f "${SPL_PUSH_MASTER_STATE:-/nonexistent}/followed" 2>/dev/null
+  [[ -n "$_PPW_STATE" && "${PRE_PUSH_FOLLOW_RESTARTED:-0}" == 1 && -n "${PRE_PUSH_FOLLOW_FROM:-}" \
+    && "$(git -C "$1" rev-parse HEAD 2>/dev/null)" == "$PRE_PUSH_FOLLOW_FROM" ]] && _ppw_put from "$PRE_PUSH_FOLLOW_FROM"
+  return 0
 }
 # <tree> do_check_pre_push, after the parts (its tree, base, parts, tkey):
 # rc 0 = the gate started over on the new code, once, and _PPW_RC is its rc;
@@ -61,7 +68,7 @@ _ppw_finish() {
     rm -f "$_PPW_STATE"
     do_log "INFO pre-push: the rebase changed the gate's own code: the gate starts over on it, once (SPL-10281)"
     # shellcheck disable=SC2086 # a command line
-    ( cd "$1/csi-spl-iac" && PRE_PUSH_FOLLOW_RESTARTED=1 PRE_PUSH_PASS="$_PP_PASS" ${PRE_PUSH_FOLLOW_RESTART_CMD:-./run -a do_check_pre_push} ) || _PPW_RC=$?
+    ( cd "$1/csi-spl-iac" && PRE_PUSH_FOLLOW_RESTARTED=1 PRE_PUSH_FOLLOW_FROM="$(git -C "$1" rev-parse HEAD)" PRE_PUSH_PASS="$_PP_PASS" ${PRE_PUSH_FOLLOW_RESTART_CMD:-./run -a do_check_pre_push} ) || _PPW_RC=$?
     return 0
   fi
   # shellcheck disable=SC2154 # tkey, parts and base are do_check_pre_push's locals

@@ -1502,10 +1502,12 @@ _pp_part_var() {  # <part-fn> -> the variable that sets this part's budget on th
 # the TIMED OUT note read. The note used to print the shared 300 s for every
 # part, so lanes whose api (900 s) or wui (420 s) budget ran out raised the
 # wrong number (c-448, c-464, c-465, 2026-10-07).
-_pp_budget() {  # <part-fn>
-  # never past what the run budget left at the part's start (SPL-7428)
+_pp_budget() {  # <part-fn> [<seconds left>]
+  # never past what the run budget left at the part's start (SPL-7428), nor
+  # past <seconds left> (a follow batch: the part's deadline, SPL-10281 W3)
   local b; b="$(_pp_budget_part "$1")" || return 1
   if [[ -n "${_PP_RUN_LEFT:-}" && "$_PP_RUN_LEFT" -gt 0 && "$_PP_RUN_LEFT" -lt "$b" ]]; then b="$_PP_RUN_LEFT"; fi
+  if [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] && (( $2 < b )); then b="$2"; fi
   echo "$b"
 }
 _pp_budget_part() {  # <part-fn> -> the part's own budget, before the run budget
@@ -1716,7 +1718,7 @@ _pp_orc_batch() {  # <tree> <repo-relative test files...>; reads _pp_part_orc's 
   local tree="$1" names="" f left=$(( ${_PPW_DEADLINE:-SECONDS + 600} - SECONDS )); shift
   for f; do names+="${names:+ }${f##*/}"; done
   (( left > 0 )) || return 124
-  ( cd "$tree" && timeout -k 10 "$(_pp_budget _pp_part_orc)" "${envv[@]}" ORC_TEST_ONLY="$names" bash "$tree/csi-spl-orc/src/bash/tests/run-all-tests.sh" )
+  ( cd "$tree" && timeout -k 10 "$(_pp_budget _pp_part_orc "$left")" "${envv[@]}" ORC_TEST_ONLY="$names" bash "$tree/csi-spl-orc/src/bash/tests/run-all-tests.sh" )
 }
 # The payment-vendor gate READS csi-spl-wui (it greps it) but LIVES in the api
 # suite, so a WUI-only change used to skip it and a vendor word ("stripe") in a
@@ -2816,7 +2818,7 @@ do_check_pre_push() {
 
   local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=()
   local _PP_FAILED=0 _PP_PREEXIST=0 _PPW_BASE="$base" _PPW_DONE="" _PPW_STATE="" _PPW_RC=0
-  _ppw_start; _pp_run_parts "$tree" "$base" "$only" "$changed"; _ppw_finish "$tree" && return "$_PPW_RC"
+  _ppw_start "$tree"; _pp_run_parts "$tree" "$base" "$only" "$changed"; _ppw_finish "$tree" && return "$_PPW_RC"
 
   if [[ "$_PP_FAILED" -gt 0 ]]; then
     do_log "FATAL pre-push: $_PP_FAILED part(s) FAILED -- do not push until green"

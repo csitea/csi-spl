@@ -2717,7 +2717,10 @@ in alphabetical order in some kind of a loop" (msg `8d01d30e`).
   carry, or a run). A file the new base maps the change to is added.
 - **A conflict** aborts the rebase and stops the run; the worker reports it
   as `REFUSED rebase onto <sha> conflicts`. A rebase that changes the gate's
-  own code starts the gate over, once. At most `PRE_PUSH_FOLLOW_MAX` (5)
+  own code starts the gate over, once; when that second pass passes, the
+  worker pushes the head it tested also when the pass rebased no more (it
+  began on the head the first pass left; a HEAD moved by hand in between is
+  still refused). At most `PRE_PUSH_FOLLOW_MAX` (5)
   rebases a run; then the run ends on the last base and the carried push does
   the rest. `PRE_PUSH_FOLLOW=0` is the undo.
 - **Who follows:** only the push worker's land run (`PRE_PUSH_REF=master`
@@ -2725,6 +2728,9 @@ in alphabetical order in some kind of a loop" (msg `8d01d30e`).
   train do not. The gate log has one `file:` line per file (ran or repeat,
   its master sha, rc, the batch's seconds) and a last `follow: done:
   rebases=<n> repeated-files=<m>` line.
+- **The deadline:** each batch runs under the smaller of the part's budget
+  and the time left until the part's deadline (`_pp_budget <fn> <left>`), so
+  no batch runs past it.
 - **Today:** the orc part. orc-features, wui, wui-e2e and iac still run whole.
   The code: `csi-spl-iac/src/bash/run/check-pre-push-follow.func.sh`; test:
   `check-pre-push-follow.tst.sh`.

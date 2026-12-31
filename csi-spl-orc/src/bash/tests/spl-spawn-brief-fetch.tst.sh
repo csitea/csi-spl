@@ -449,6 +449,11 @@ cmp -s "$A/not-here.md" "$B/not-here.md" && pass "14. a missing one is fetched" 
 printf '\nAsk-Topic: %s\n' "$DA" >>"$A/old-sum.md"; rm -f "$T/hub/fetch.log"; bf box-a >/dev/null; o2="$(bf box-a)"
 [[ "$(tail -1 "$A/old-sum.md")" == "Ask-Topic: $DA" && "$(n "$T/hub/fetch.log")" == 0 && -z "$o2" && "$(notes)" == 0 ]] &&
   pass "14. run again: nothing read, written or sent, the placer's key line stays" || fail "14. again: $(n "$T/hub/fetch.log") reads, $(notes) notes, $o2"
+# SPL-10083: the Workspace: line place adds for a topic of another workspace
+# is a placer's line too. RED without it: the brief is replaced.
+printf 'Workspace: acme\nIssue: SPL-9\n' >>"$A/old-sum.md"; rm -f "$T/hub/fetch.log"; o2="$(bf box-a)"
+[[ "$(tail -2 "$A/old-sum.md")" == $'Workspace: acme\nIssue: SPL-9' && "$(n "$T/hub/fetch.log")" == 0 && -z "$o2" ]] &&
+  pass "14. SPL-10083: a Workspace: line among the placer's lines: kept, nothing read" || fail "14. workspace line: $(n "$T/hub/fetch.log") reads, $o2 / $(tail -3 "$A/old-sum.md")"
 
 # 15.
 reset; : >"$T/send.log"; for i in 1 2 3 4; do row box-b "$(id "6$i")" "keep-$i" "$DA"; echo mine >"$A/keep-$i.md"; done

@@ -76,6 +76,11 @@
 # @description stopped (login-check's state dir, stopped.<id>) after a resume that
 # @description ran is tried again by each next tick (SPL-9904), until the resume
 # @description starts it or gives it up with one note.
+# @description Every tick, however it ends (skipped, refused, failed, a dry run),
+# @description looks once at the seats parked on Claude's account dialog
+# @description (SPL-8508, _ar_parked): the resume does it when it ran to its end,
+# @description else its AUTH_REPLICA_PARKED_ONLY=1 step alone, which stops and
+# @description restores no seat and never changes this tick's exit.
 # @description A tick the login check starts (SPL-10026, AUTH_REPLICA_DEAD_SHA)
 # @description fetches whatever every_min and the file's expiry say, while the
 # @description login here is still that one; the hub's same dead copy is not
@@ -116,14 +121,33 @@
 #------------------------------------------------------------------------------
 do_spl_auth_replicator() { _arn_locked _ar_run; }
 
-# _ar_run: one tick, then the resume still pending from an earlier one; the
-# tick's exit. The Auth Replicator tick lock (_arn_locked) goes around both.
+# _ar_run: one tick, then the resume still pending from an earlier one, then
+# the parked seats unless a resume looked at them; the tick's exit. The Auth Replicator tick lock (_arn_locked) goes around both.
 _ar_run() {
-  local rc AR_TRIED=0 AR_RAN=0
+  local rc AR_TRIED=0 AR_RAN=0 AR_LOOKED=0
   _ar_tick; rc=$?
   # a tick for a dead login starts no seat: the cron row's own tick retries
   ((AR_TRIED)) || [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ]] || _ar_retry
+  ((AR_LOOKED)) || _ar_parked
   return "$rc"
+}
+
+# _ar_parked: the seats parked on Claude's account dialog (SPL-8508), on a
+# tick whose resume did not run to its end (AR_LOOKED=0) or that had none. No
+# seat is stopped or restored. One line when a seat is parked or no pane can be
+# read, one WARN when the look itself fails, else silent. After a resume that
+# did not run it does not wait for login-check's lock a second time.
+_ar_parked() {
+  local out rc last lw="${AUTH_REPLICA_RESUME_LOCK_WAIT:-}"
+  [[ "${DRY_RUN:-1}" == [01] ]] || return 0
+  ((AR_TRIED || AR_RAN)) && lw=0
+  _ar_resume_load
+  out="$(AUTH_REPLICA_PARKED_ONLY=1 AUTH_REPLICA_CHANGED=0 AUTH_REPLICA_SINCE="" AUTH_REPLICA_RESUME_LOCK_WAIT="$lw" DRY_RUN="${DRY_RUN:-1}" \
+    ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1)"; rc=$?
+  last="$(tail -n 1 <<<"$out")"
+  if ((rc > 1)); then _ar_say "WARN the look at the parked seats failed (exit $rc): $last"; return 0; fi
+  [[ -n "$out" && ! "$last" =~ \ parked=0(\ |$) ]] || return 0
+  sed '$d; s/^/  /' <<<"$out"; _ar_say "$last"
 }
 
 # _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
@@ -233,12 +257,17 @@ _ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || ec
 # pending mark of a changed login. Seats restarted since <since> stay.
 _ar_resume() {
   local rc; AR_RAN=1
-  [[ -n "${AUTH_REPLICA_RESUME_CMD:-}" ]] || declare -F do_spl_auth_replica_resume >/dev/null ||
-    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-auth-replica-resume.func.sh"
+  _ar_resume_load
   AUTH_REPLICA_CHANGED="$1" AUTH_REPLICA_SINCE="${3:-}" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
   rc="${PIPESTATUS[0]}"; ((rc == 0)) || _ar_say "WARN the resume exited $rc"
+  ((rc > 1)) || AR_LOOKED=1
   [[ "$1" != 1 ]] || _ar_settle "$2" "$rc" "$3"
   return 0
+}
+
+_ar_resume_load() {
+  [[ -n "${AUTH_REPLICA_RESUME_CMD:-}" ]] || declare -F do_spl_auth_replica_resume >/dev/null ||
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-auth-replica-resume.func.sh"
 }
 
 # _ar_settle <state dir> <rc> <since>: the one owner of <state>/resume.pending.
@@ -304,7 +333,7 @@ _ar_checker() {
   if ((rc == 0)); then
     [[ ! "$n" =~ ^(0|1|75)$ ]] || _ar_note "$3" "$n" "$out"
     case "$n" in
-      0 | 1) _ar_say "checker: claude ran the resume, RESUME-DONE $n"; _ar_settle "$1" "$n" "$at"; return 0 ;;
+      0 | 1) AR_LOOKED=1; _ar_say "checker: claude ran the resume, RESUME-DONE $n"; _ar_settle "$1" "$n" "$at"; return 0 ;;
       75) _ar_settle "$1" 75 "$at"; return 0 ;;
     esac
   fi

@@ -41,6 +41,10 @@
 # @description trusted = answered; else no keys, the seat failed, and one
 # @description blocker per seat and claude pid (<state>/parked.<id>.<pid>),
 # @description not one per run. A dry run plans it, no keys.
+# @description AUTH_REPLICA_PARKED_ONLY=1 (SPL-8508, each replicator tick that ran no
+# @description resume to its end) is that step alone, under the same lock: no seat is
+# @description stopped or restored; its last line is "auth-replica-resume@<tag>:
+# @description parked seats only: seats=.. failed=.. parked=..".
 # @description A seat is marked (<state>/stopped.<id>) right before its stop
 # @description and unmarked once its restore starts it; a run cut off in
 # @description between (the checker claude at its time limit, the tick
@@ -67,6 +71,7 @@
 # @description stuck=.. stopped=.. restored=.. failed=.. parked=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
+# @param AUTH_REPLICA_PARKED_ONLY (optional) - 1: only look at the seats parked on the account dialog, nothing stopped or restored; default 0
 # @param AUTH_REPLICA_SINCE (optional) - epoch; with AUTH_REPLICA_CHANGED=1 a seat restarted or started at or after it already runs on the new login and is left alone (a retry goes on where the last one stopped)
 # @param AUTH_REPLICA_RESUME_LOCK_WAIT (optional) - s to wait for login-check's tick lock, default cnf env.box.auth_replicator.resume_lock_wait_s, else 60
 # @param AUTH_REPLICA_RESUME_TRIES (optional) - how often a stopped seat is started before it is given up with one note, default 3
@@ -86,6 +91,7 @@ do_spl_auth_replica_resume() {
   local dry="${DRY_RUN:-1}" changed="${AUTH_REPLICA_CHANGED:-0}" wait="${LOGIN_STOP_WAIT:-15}" seats stuck todo lw w sock n
   [[ "$dry" == 0 || "$dry" == 1 ]] || { _arr_norun "DRY_RUN must be 0 or 1, got: '$dry'"; return; }
   [[ "$changed" == 0 || "$changed" == 1 ]] || { _arr_norun "AUTH_REPLICA_CHANGED must be 0 or 1, got: '$changed'"; return; }
+  [[ "${AUTH_REPLICA_PARKED_ONLY:-0}" == [01] ]] || { _arr_norun "AUTH_REPLICA_PARKED_ONLY must be 0 or 1, got: '$AUTH_REPLICA_PARKED_ONLY'"; return; }
   [[ "${AUTH_REPLICA_SINCE:-}" =~ ^[0-9]{0,12}$ ]] || { _arr_norun "AUTH_REPLICA_SINCE must be an epoch, got: '$AUTH_REPLICA_SINCE'"; return; }
   [[ "$wait" =~ ^[0-9]+$ ]] || { _arr_norun "LOGIN_STOP_WAIT must be seconds, got: '$wait'"; return; }
   declare -F _lc_scan >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
@@ -107,6 +113,7 @@ do_spl_auth_replica_resume() {
   [[ -n "${SPOOL_AGENT_USER:-}" ]] || SPOOL_AGENT_USER="$(SPOOL_AGENT_USER=''; _spool_box_env_load; printf '%s' "${SPOOL_AGENT_USER:-}")"
   LC_NOTE=(); LC_WARN=(); LC_STOPPED=0; LC_RESTORED=0; LC_FAILED=0; ARR_DONE=" "; ARR_PARKED=0; ARR_ONCE=""
   w="$(_arr_no_panes)" || w=""
+  [[ "${AUTH_REPLICA_PARKED_ONLY:-0}" == 0 ]] || { _arr_only "$w"; return; }
   seats="$(_lc_agents)"; stuck="$(_lc_scan)"
   if [[ "$changed" == 1 ]]; then todo="$(awk 'NF >= 3 { print $1, $2, $3, "changed" }' <<<"$seats")"; else todo="$stuck"; fi
   _arr_stopped "$seats"
@@ -118,6 +125,18 @@ do_spl_auth_replica_resume() {
   _arr_parked "$seats"
   for n in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $n"; done
   echo "auth-replica-resume@${LC_TAG:-box}: changed=$changed seats=$(grep -c . <<<"$seats") stuck=$(grep -c . <<<"$stuck") stopped=$LC_STOPPED restored=$LC_RESTORED failed=$LC_FAILED parked=$ARR_PARKED$([[ "$dry" == 1 ]] && echo ' (DRY_RUN)')"
+  exec 8>&-
+  ((LC_FAILED == 0))
+}
+
+# _arr_only <why no pane can be read, or "">: AUTH_REPLICA_PARKED_ONLY=1, the
+# parked seats alone (SPL-8508). No pane at all = no seat can be parked: 0.
+_arr_only() {
+  local seats n
+  if [[ -n "$1" ]]; then exec 8>&-; echo "auth-replica-resume@${LC_TAG:-box}: no parked seat to look for: $1"; return 0; fi
+  seats="$(_lc_agents)"; _arr_parked "$seats"
+  for n in "${LC_NOTE[@]}" "${LC_WARN[@]}"; do echo "  $n"; done
+  echo "auth-replica-resume@${LC_TAG:-box}: parked seats only: seats=$(grep -c . <<<"$seats") failed=$LC_FAILED parked=$ARR_PARKED$([[ "$LC_DRY" == 1 ]] && echo ' (DRY_RUN)')"
   exec 8>&-
   ((LC_FAILED == 0))
 }

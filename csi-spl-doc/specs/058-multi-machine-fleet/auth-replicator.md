@@ -501,39 +501,28 @@ agent and which of these it was. No log line or message carries an address.
 
 **A seat parked on the dialog that this run did not resume** (SPL-8461: a
 hand restart, a login-check restore, a seat left alone by its cool-down) is
-picked up on every run of the action, `changed=0` included. The action runs
-only when a replicator tick reaches a resume: after a sync that installed the
-login (`_ar_resume 0`, or the checker's resume after a renewal), or when a
-resume is still pending from an earlier tick, or a seat is still marked stopped
-(`_ar_retry`, called by `_ar_run` after every tick that tried none). **The pass does NOT run** on a
-tick of `do_spl_auth_replicator`
-(`csi-spl-orc/src/bash/run/spl-auth-replicator.func.sh`) that returns from
-`_ar_tick` before its resume at `:147`, unless a resume is pending and the
-tick runs with `DRY_RUN=0`: with any other `DRY_RUN`, `_ar_retry` prints a
-`PLAN` line and returns before the resume (`:236` on origin/master
-915d3b9b5), so on a dry-run tick or a `DRY_RUN` refusal a pending resume
-does not run the pass either. The list:
+picked up on every run of the action, `changed=0` included, and on **every tick**
+of `do_spl_auth_replicator`, however the tick ends (SPL-8508): a skip inside
+`every_min`, a refused fetch (`own_copy`, the steady state of the publishing
+box, where the owner's own `/login` changes the account; `no_blob`,
+`untrusted`, `revoked`, `stale_key`), a failed fetch or sync, an early refusal,
+a dry run, a tick the login check started for a dead login. `_ar_run` does it
+after `_ar_tick` and `_ar_retry`:
 
-- a skip tick (`:121`): the cron ticks every 5 min and a fetch is due only
-  every cnf `every_min` (30) minutes, so most ticks skip;
-- a refused fetch (`:126`, `_ar_refused` `:347-356`): `own_copy`, `no_blob`,
-  `untrusted`, `revoked`, `stale_key`. `own_copy` is the steady state of the
-  publishing box, where the owner's own `/login` is what changes the account:
-  there the pass never runs on its own;
-- a failed fetch (`:126`, `_ar_refused` `:357`);
-- a failed sync, and a dry-run tick (`:139`);
-- an early refusal (`:111-123`: `DRY_RUN`, the agent user, the box tag, the
-  state directory, `every_min`, the temp directory) and a renewal token that
-  cannot be stripped (`:128`);
-- a renewal tick whose checker finds another checker running (`:241`): the
-  resume stays pending for the next tick.
+- a resume that ran to its end in this tick (exit 0 or 1, by the shell or the
+  checker claude) has looked already: no second look;
+- else `_ar_parked` runs the action with `AUTH_REPLICA_PARKED_ONLY=1`: this step
+  alone, under the same login-check lock. It stops and restores no seat and
+  starts no checker claude. After a resume that did not run (75) it does not
+  wait for the lock again; the next tick looks;
+- the tick's exit code stays its own. A look that fails is one WARN line; a
+  parked seat is the action's last line; no pane to read is one line; no seat
+  parked is no line. With `DRY_RUN=1` it only plans, and a `DRY_RUN` that is
+  neither 0 nor 1 skips it.
 
-A run of `do_spl_auth_replica_resume` that stops with exit 75 ("did NOT
-run", `_arr_norun` in `spl-auth-replica-resume.func.sh`) ends before
-`_arr_parked`, so it does not run the pass either.
-
-Running it on every tick is SPL-8508 (it changes `spl-auth-replicator.func.sh`,
-which c-356's SPL-8158 branch touches too).
+Two ticks have no look: one that finds the replicator's own lock busy
+(`_arn_locked`: the tick that holds it has its own), and one the cron's 240 s
+limit cuts off first. Test: case 18 of `spl-auth-replica.tst.sh`.
 
 Each running claude seat of the identity map
 whose screen shows either screen live (the same footer rule) gets the same rule:

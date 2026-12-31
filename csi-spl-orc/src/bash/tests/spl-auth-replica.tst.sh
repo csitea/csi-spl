@@ -100,6 +100,12 @@
 #      ago and the file's expiry is years away. Then the replicator alone: the
 #      hub's same dead copy, a login replaced meanwhile or a fetch just made =
 #      nothing installed, no seat restarted; the untrusted mark comes and goes
+#  18. SPL-8508: a seat parked on the account dialog is looked at on every tick:
+#      skipped, own_copy, a failed fetch, a failed sync, a dead login's own tick:
+#      answered (both accounts trusted) or reported once per seat and pid, the
+#      tick's exit kept, nothing stopped or restored; once a tick when the
+#      resume ran; a dry run plans; login-check's lock not to be had = one WARN; no seat,
+#      or a quoted dialog = no line. Red on master: 18a to 18h
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -129,6 +135,7 @@ echo "$dir" >"$T/lastdir"
 case "${HUB_MODE:-ok}:$op" in
   untrusted:*) echo "spool: hub refused: untrusted (this box is not trusted with the sign-in)" >&2; exit 1 ;;
   stale:*) echo "spool: hub refused: stale_key (re-seal pending)" >&2; exit 1 ;;
+  own:fetch) echo "spool: hub refused: own_copy (this box published the stored copy)" >&2; exit 1 ;;
   down:*) echo "spool: dial tcp: connection refused" >&2; exit 1 ;;
   ok:enroll) [[ -n "${ENROLL_FAIL:-}" ]] && { echo "spool: hub refused: $ENROLL_FAIL" >&2; exit 1; }
     echo "{\"state\":\"${ENROLL_STATE:-unchanged}\"}" ;;
@@ -353,7 +360,7 @@ got="$(fl 'SPOOL_FLEET_ENV=dev\nSPOOL_FLEET_TENANT=box-ws\n')|$(fl '')|$(fl 'SPO
 # shell resume are stubs that log to $T/ar.log. AR_RED=noalways replays the
 # sync without CRED_ALWAYS (master before this lane): 11a, 11c, 11d, 11g fail.
 printf '#!/usr/bin/env bash\necho "checker" >>%q\n[[ -f %q ]] && exit 1\n[[ -f %q ]] && cat %q >%q\necho "RESUME-DONE $(cat %q 2>/dev/null || echo 0)"\n' "$T/ar.log" "$T/checker.fail" "$T/later" "$T/later" "$T/st/resume.pending" "$T/checker.rc" >"$T/checker"
-printf '#!/usr/bin/env bash\necho "resume changed=$AUTH_REPLICA_CHANGED dry=$DRY_RUN" >>%q\necho "$AUTH_REPLICA_SINCE" >%q\nexit "$(cat %q 2>/dev/null || echo 0)"\n' "$T/ar.log" "$T/since" "$T/resume.rc" >"$T/resume"
+printf '#!/usr/bin/env bash\n[[ "${AUTH_REPLICA_PARKED_ONLY:-0}" == 0 ]] || { echo "parked dry=$DRY_RUN" >>%q; exit 0; }\necho "resume changed=$AUTH_REPLICA_CHANGED dry=$DRY_RUN" >>%q\necho "$AUTH_REPLICA_SINCE" >%q\nexit "$(cat %q 2>/dev/null || echo 0)"\n' "$T/parked.log" "$T/ar.log" "$T/since" "$T/resume.rc" >"$T/resume"
 chmod +x "$T/checker" "$T/resume"
 r11() { : >"$T/ar.log"; local sn=do_spl_auth_replicator
   [[ "${AR_RED:-}" == noalways ]] && sn='cs0() { CRED_ALWAYS=0 do_spl_agent_cred_sync; }; AUTH_REPLICA_SYNC_CMD=cs0 do_spl_auth_replicator'
@@ -610,8 +617,42 @@ reset; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$SH/.claude.json" 
 mkclaude "$HH" 1800000000000 u-1; o2="$(d17 AUTH_REPLICA_DEAD_SHA=aaaaaaaaaaaa)"; date +%s >"$T/st/replicator.last"; o3="$(d17)"; ALL+="$o1$o2$o3"
 [[ "$o1" == *"the hub still holds the login"*"nothing installed"* && -z "$l1$b1" && "$o2" == *"is no longer here"* && "$o3" == *"skip: the last fetch was"*" s ago"* ]] && grep -q 1800000000000 "$HH/.claude/.credentials.json" && [[ -z "$(ls -A "$T/shm")" ]] \
   && pass "17d the same dead copy, a login replaced meanwhile, a fetch just made: nothing installed, no seat restarted" || { fail "17d log=$l1 bak=$b1"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3"; }
-rm "$T/st/replicator.last"; r11 HUB_MODE=untrusted >/dev/null; [[ -e "$T/st/untrusted" ]]; a=$?; r11 HUB_MODE=down >/dev/null; [[ -e "$T/st/untrusted" ]]; b=$?; r11 >/dev/null; [[ ! -e "$T/st/untrusted" ]]; c=$?
+rm "$T/st/replicator.last"; r11 HUB_MODE=untrusted >/dev/null; [[ -e "$T/st/untrusted" ]] && a=0 || a=1; r11 HUB_MODE=down >/dev/null; [[ -e "$T/st/untrusted" ]] && b=0 || b=1; r11 >/dev/null; [[ ! -e "$T/st/untrusted" ]] && c=0 || c=1
 [[ $a$b$c == 000 ]] && pass "17e the untrusted mark: written on the hub's word, kept while it is silent, gone with the next fetch" || fail "17e untrusted mark $a$b$c"
+# 18 (SPL-8508): c-701 in pane %11, the real resume action on stub panes; the
+# cursor already stands on the wanted row, so the answer is one Enter.
+dlg18() { printf '  This session belongs to another account\n  Started as    %s\n  Logged in as  %s\n    Exit Claude Code\n    Change login\n    Copy to %s and continue\n  ❯ Continue, and don'"'"'t ask again for %s → %s\n  enter to confirm · esc to exit\n' "$1" "$2" "$2" "$1" "$2"; }
+printf 'history\n────────────────\n❯ \n────────────────\n  ? for shortcuts\n' >"$T/box18"
+printf '#!/bin/sh\necho "$1 $2" >>%q\n[ "$2" != Enter ] || cp %q %q\n' "$T/keys18" "$T/box18" "$T/pane18" >"$T/k18"
+printf '#!/bin/sh\necho "$*" >>%q\n' "$T/acts18" >"$T/act18"; chmod +x "$T/k18" "$T/act18"
+new18() { reset; rm -rf "$T/lc" "$T/keys18" "$T/sent" "$T/acts18"; echo "c-701 999999701 %11" >"$T/agents18"; dlg18 "$@" >"$T/pane18"
+  trust "$M1" "$M2"; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$SH/.claude.json" "$HH/"; }
+t18() { r11 AUTH_REPLICA_RESUME_CMD= SPOOL_TEST= LOGIN_AGENTS_CMD="cat $T/agents18" LOGIN_CAPTURE_CMD="cat $T/pane18 #" LOGIN_TURN_CMD="echo ok #" AUTH_REPLICA_KEYS_CMD="$T/k18" \
+  LOGIN_KILL_CMD="$T/act18 kill" LOGIN_RESTORE_CMD="$T/act18 restore" LOGIN_ALERT_TO=c-001 LOGIN_FROM=c-009 AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 "$@"; }
+# the way a tick ends: <label>|<its exit>|<a word of its own line>|<its environment>
+while IFS='|' read -r l want word e; do read -r -a ev <<<"$e"
+  new18 "$M1" "$M2"; date +%s >"$T/st/replicator.last"; o="$(t18 "${ev[@]}")"; rc=$?; ALL+="$o"
+  new18 "$M1" "$M3"; date +%s >"$T/st/replicator.last"; o1="$(t18 "${ev[@]}")"; r1=$?; o2="$(t18 "${ev[@]}")"; r2=$?; ALL+="$o1$o2"
+  a=0; [[ $rc == "$want" && "$o" == *"$word"* && "$o" == *"c-701: parked on Claude's account dialog"*"answered"* && "$o" == *"auth-replicator: auth-replica-resume@box-a: parked seats only: seats=1 failed=0 parked=1"* ]] || a=1
+  [[ "$r1$r2" == "$want$want" && "$o1" == *"failed=1 parked=1"* && "$o2" == *"was sent before; not again"* && "$(grep -c -- '--kind blocker' "$T/sent" 2>/dev/null)" == 1 && ! -e "$T/keys18" && ! -e "$T/acts18" && "$o$o1$o2" != *@example* ]] || a=1
+  ((a == 0)) && pass "18$l: the parked seat answered, or reported once in two ticks, the tick's exit $want kept" || { fail "18$l rc=$rc/$r1/$r2"; printf '%s\n---\n%s\n---\n%s\n' "$o" "$o1" "$o2"; }
+done <<'WAYS'
+a a skipped tick|0|skip: the last fetch was|AUTH_REPLICA_FORCE=0
+b an own_copy refusal|0|the hub answers own_copy|HUB_MODE=own
+c a failed fetch|1|FAILED the fetch|HUB_MODE=down
+d a failed sync|1|fetched acct-x|AUTH_REPLICA_SYNC_CMD=false
+e a dead login's own tick|0|is no longer here|AUTH_REPLICA_DEAD_SHA=aaaaaaaaaaaa
+WAYS
+# once a tick: none after a resume that ran (shell or checker), one after a 75
+p18() { : >"$T/parked.log"; ALL+="$("$@")"; grep -c . "$T/parked.log"; }
+new12; n1="$(p18 r11)"; n2="$(p18 r11)"; n3="$(p18 t12)"; n4="$(p18 r11 DRY_RUN=1)"; d4="$(cat "$T/parked.log")"; mkclaude "$HH" 1800000000000 u-1; echo 75 >"$T/checker.rc"; n5="$(p18 r11)"; rm -f "$T/checker.rc"
+[[ "$n1$n2$n3$n4$n5" == 00111 && "$d4" == "parked dry=1" ]] && pass "18f once a tick: a resume that ran is the look; a skip, a dry run and a resume that did not run get their own" || fail "18f looks $n1$n2$n3$n4$n5 '$d4'"
+new18 "$M1" "$M2"; o="$(t18 DRY_RUN=1)"; rc=$?; ALL+="$o"
+[[ $rc == 0 && "$o" == *"PLAN answer Claude's account dialog c-701"* && ! -e "$T/keys18" && ! -e "$T/sent" ]] && pass "18g a dry run plans the answer, types and sends nothing" || { fail "18g dry rc=$rc"; echo "$o"; }
+new18 "$M1" "$M2"; mkdir -p "$T/lc/tick.lock"; o="$(t18 HUB_MODE=down)"; rc=$?; ALL+="$o"
+[[ $rc == 1 && "$(grep -c 'WARN the look' <<<"$o")" == 1 && "$o" == *"WARN the look at the parked seats failed (exit 75)"* && ! -e "$T/keys18" ]] && pass "18h the look fails: one WARN, the tick's exit kept, no keys" || { fail "18h look fails rc=$rc"; echo "$o"; }
+new18 "$M1" "$M2"; cat "$T/box18" >>"$T/pane18"; o1="$(t18 HUB_MODE=own)"; : >"$T/agents18"; o2="$(t18 HUB_MODE=own)"; ALL+="$o1$o2"
+[[ "$o1$o2" == *own_copy* && "$o1$o2" != *parked* && ! -e "$T/keys18" && ! -e "$T/sent" ]] && pass "18i a quoted dialog, or no live seat: no line, no keys" || { fail "18i quiet"; echo "$o1"; echo "$o2"; }
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="
 ((fails == 0))

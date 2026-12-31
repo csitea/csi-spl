@@ -471,6 +471,14 @@ type Hub struct {
 	// with commas. A listed box is served only with a verified lock row under
 	// that key (store.ParseExpectedBoxLocks; "" = none).
 	BoxLocksExpected string `env:"SPOOL_HUB_BOX_LOCKS_EXPECTED"`
+	// ClusterShare* is cnf cluster_share (spec 199 3.2): the switch of the
+	// cluster share gate and its numbers. Text, not numbers: a bad one leaves
+	// the gate off with an error line and never stops the hub. "" = off.
+	ClusterShareEnabled        string `env:"SPOOL_HUB_CLUSTER_SHARE_ENABLED"`
+	ClusterShareSampleMaxAgeS  string `env:"SPOOL_HUB_CLUSTER_SHARE_SAMPLE_MAX_AGE_S"`
+	ClusterShareWaitingMaxAgeS string `env:"SPOOL_HUB_CLUSTER_SHARE_WAITING_MAX_AGE_S"`
+	ClusterShareLaneCPUCores   string `env:"SPOOL_HUB_CLUSTER_SHARE_LANE_CPU_CORES"`
+	ClusterShareLaneRAMMB      string `env:"SPOOL_HUB_CLUSTER_SHARE_LANE_RAM_MB"`
 	// OperatorTenant is the BOOTSTRAP operator workspace (spec 074): the one
 	// workspace whose ADMINS manage every other workspace of this instance
 	// through /v1/operator/workspaces. The database is the authority

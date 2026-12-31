@@ -74,7 +74,7 @@ spl_desk_issue_run() {
         --anchor) echo "Traceability anchor: ${!v}" ;; --type) echo "Type: ${!v}" ;; esac; done >>"$DESC_COPY.create"
     fi
   fi
-  if [[ "${ROSTER:-1}" == 0 && " $* " =~ " --assignee c-123"(@box-a)?" " ]]; then echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee"; return 1; fi
+  if [[ "${ROSTER:-1}" == 0 && " $* " =~ " --assignee c-123"(@box-[ab])?" " ]]; then echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee"; return 1; fi
   # TWO_BOXES: box-a and box-b announce c-123 (locateAgent, agent_box.go): 1 = a bare id is refused, all = the full one too
   if [[ " $* " == *" --assignee c-123 "* && -n "${TWO_BOXES:-}" ]] || [[ " $* " == *" --assignee c-123@box-a "* && "${TWO_BOXES:-}" == all ]]; then
     echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee (c-123 is ambiguous: c-123@box-a, c-123@box-b; add @<box>)"; return 1; fi
@@ -233,6 +233,32 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 TWO_BOXES=all DRY_RU
 [[ $rc -eq 0 && -s "$PEND" ]] && grep -q 'WARN the hub calls c-123@box-a ambiguous' "$T/o" && ! grep -q 'does not announce' "$T/o" &&
   pass "SPL-7969 placement: ambiguous has its own message, the key pending" || fail "7969 ambiguous place (rc=$rc): $(cat "$T/o")"
 rm -f "$PEND"
+# W1: the desk on box-a files for a lane on box-b (LANE_ISSUE_BOX); box-a has a
+# c-123 of its own, which must not get it. Red control: 576675ea5e sends c-123@box-a.
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 LANE_ISSUE_BOX=box-b TWO_BOXES=1 DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123@box-b|' "$T/calls.log" && ! grep -q 'c-123@box-a' "$T/calls.log" &&
+  pass "SPL-7969 W1: desk on box-a, lane on box-b: c-123@box-b, never the namesake" || fail "W1 place (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 LANE_ISSUE_BOX=box-b ISSUE_GET='{"result":{"issue":{"key":"SPL-7","status":"wip","assignee":"c-123@box-a"}}}' DRY_RUN=0
+[[ $rc -eq 0 ]] && ! grep -q -- '--assignee' "$T/calls.log" && grep -q 'c-123@box-a holds it' "$T/calls.log" &&
+  pass "SPL-7969 W1: an issue the namesake holds is not the lane's: kept" || fail "W1 namesake holds (rc=$rc): $(cat "$T/calls.log")"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_BOX=box-b ROSTER=0 DRY_RUN=0
+[[ $rc -eq 0 && "$(cat "$PEND")" == $'SPL-42\tt1\tdev\tc-002\tbox-b' ]] && run AGENT_ID=c-123 LANE_ISSUE_OP=assign DESK_BOX=box-a DRY_RUN=0 &&
+  grep -qx 'update|--ref|SPL-42|--assignee|c-123@box-b|' "$T/calls.log" && [[ ! -e "$PEND" ]] &&
+  pass "SPL-7969 W1 retry: the pending file names the lane's box, the retry uses it" || fail "W1 pending (rc=$rc): $(cat "$PEND") / $(cat "$T/calls.log")"
+printf 'SPL-7\tacme\tdev\n' >"$PEND"; printf 'acme\tdev\n' >"$S/c-123/lifetime/issue-tenant"
+printf 'acme\tdev\tr\t/x\t-\thttps://x.invalid\tc-900\tbox-a\n' >"$T/w1.map"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign DESK_BOX=box-b SPOOL_WORKSPACE_REPOS_MAP="$T/w1.map" DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123@box-b|' "$T/calls.log" &&
+  pass "SPL-7969 W1 retry: an old pending file: the box that seats the lane, not the workspace's desk box" || fail "W1 old pending (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+rm -f "$PEND" "$S/c-123/lifetime/issue-tenant"
+ok=1; for b in 'box b' 'x;y' Box -b "$(printf 'b%.0s' {1..33})"; do
+  run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 LANE_ISSUE_BOX="$b" DRY_RUN=0
+  [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && grep -q 'FATAL LANE_ISSUE_BOX' "$T/o" || { ok=0; fail "W1 bad box '$b' (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"; }
+done; (( ! ok )) || pass "SPL-7969 W1: a bad LANE_ISSUE_BOX is refused, no hub call"
+STUBS0="$STUBS"; STUBS+='spl_desk_action_hop_to() { printf deskuser; }; spl_desk_action_hop() { shift 5; local v; for v in "$@"; do echo "$v=${!v:-}"; done; }
+'
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 LANE_ISSUE_BOX=box-b DRY_RUN=0; STUBS="$STUBS0"
+grep -qx 'LANE_ISSUE_BOX=box-b' "$T/o" && pass "SPL-7969 W1: the hop to the desk's user carries the lane's box" || fail "W1 hop (rc=$rc): $(cat "$T/o")"
 
 # SPL-8490: LANE_ISSUE_OP=seat, which spawn-window.sh runs once a lane's window
 # is up (every path: placer, hand spawn, a spawn-remote request's far box).

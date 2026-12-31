@@ -1145,7 +1145,7 @@ sw_issue() {  # WORKDIR BRIEF
   [ -n "${SPAWN_ISSUE_CMD:-}" ] || li_desk_hop hop "${where[@]}"
   if [ -z "${SPAWN_ISSUE_CMD:-}" ] && li_desk_elsewhere "${where[@]}"; then
     # The desk is on another box: that box files it (SPL-5093, spawn-remote.sh).
-    out="$(bash "$HERE/spawn-remote.sh" --issue --box "${where[2]}" --id "$TITLE" ${key:+--key "$key"} \
+    out="$(bash "$HERE/spawn-remote.sh" --issue --box "${where[2]}" --id "$TITLE" --lane-box "$(spl_desk_box_default)" ${key:+--key "$key"} \
       ${SPAWN_LANE_TOPIC:+--topic "$SPAWN_LANE_TOPIC"} --wait "${SPAWN_ISSUE_REMOTE_WAIT:-150}" "$brief" 2>&1)" || rc=$?
   elif [ -n "${SPAWN_ISSUE_CMD:-}" ]; then
     # shellcheck disable=SC2086 # a command line, split on purpose

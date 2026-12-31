@@ -177,6 +177,7 @@
 # @param ENV TENANT_ID (optional) - default LEASE_ENV / LEASE_TENANT of <spool root>/dispatch/lease.conf
 # @param DESK_AGENT (optional) - the seated desk that files it; default the first seated of LEASE_MASTER, LEASE_ORCH, LEASE_FAILOVER
 # @param DESK_BOX (optional) - default this box's desk box
+# @param LANE_ISSUE_BOX (optional) - the box the lane runs on, when a desk on another box files its issue (spawn-remote.sh --issue sets it); default DESK_BOX
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example AGENT_ID=c-123 BRIEF=/var/spool-hub/dispatch/x/brief.md DRY_RUN=0 ./run -a do_spl_lane_issue
@@ -195,6 +196,10 @@ do_spl_lane_issue() {
   [[ "${LANE_ISSUE_STATUS:-}" == paused ]] && LANE_ISSUE_STATUS=onhold # SPL-6895: paused is onhold's alias, local and remote ends alike
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   SLI_LIFE="$(spl_lane_issue_life "$root" "$id")"
+  # The lane's own box, read before a workspace's map row sets DESK_BOX; the hop
+  # below forwards it with every LANE_* (SPL-7969).
+  [[ -z "${LANE_ISSUE_BOX:-}" || "$LANE_ISSUE_BOX" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL LANE_ISSUE_BOX must be a box id like box-a, got: '$LANE_ISSUE_BOX'"; return 1; }
+  local LANE_ISSUE_BOX="${LANE_ISSUE_BOX:-${DESK_BOX:-}}"
   spl_lane_issue_foreign_key "$id" "$op" || return 1
   [[ "$op" != end ]] || spl_lane_issue_shared "$id" || return 1
   spl_lane_issue_ws "$root" "$id" "$op" || return 1
@@ -321,7 +326,8 @@ spl_lane_issue_where() {
 spl_lane_issue_desk() {
   local conf="$1/dispatch/lease.conf" a box
   spl_lane_issue_where "$1" || return 1
-  SLI_BOX="${DESK_BOX:-$(spl_desk_box_default)}"
+  SLI_BOX="${DESK_BOX:-$(spl_desk_box_default)}"    # the desk's box
+  SLI_LANE_BOX="${LANE_ISSUE_BOX:-$SLI_BOX}"          # the lane's
   if [[ -z "${DESK_AGENT:-}" ]]; then
     do_spl_desk_cnf >/dev/null || return 1
     box="$SLI_BOX"
@@ -396,7 +402,7 @@ spl_lane_issue_refused() {
 }
 
 # spl_lane_issue_assign OP ARGS: the call with --assignee the lane ($id of
-# the caller) as <id>@<this desk's box>: the hub refuses a bare id that two
+# the caller) as <id>@<the lane's box>: the hub refuses a bare id that two
 # boxes announce (SPL-7969). It takes only agents its roster announces
 # (checkAssignee), and a box announces only the agents seated on its desk of that tenant: a
 # lane is seated only when it has a desk role or posts through spool_reply
@@ -413,7 +419,7 @@ spl_lane_issue_refused() {
 # the placeholder. The lane stays named in the description and the placement
 # comment.
 spl_lane_issue_assign() {
-  local out rc=0 who="$id@$SLI_BOX"
+  local out rc=0 who="$id@$SLI_LANE_BOX"
   if [[ -n "${SLI_ROW:-}" ]]; then  # SPL-8780: a queued row has no lane yet: the hub's reporter holds the issue
     out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" 2>&1)" || { do_log "FATAL spool issue $1 for the queued row $SLI_ROW: $out" >&2; return 1; }
     printf '%s\n' "$out"; return 0
@@ -432,13 +438,17 @@ spl_lane_issue_assign() {
 # spl_lane_issue_assign_pending ROOT ID DRY (LANE_ISSUE_OP=assign, SPL-7172):
 # the lane's pending assignee, retried. lifetime/issue-assignee-pending holds
 # "<key>\t<tenant>\t<env>\t<placeholder>" (written by a placement the hub
-# answered bad_assignee; the placeholder held it meanwhile and never keeps it). Nothing pending, or another tenant / env: one OK line, no hub
+# answered bad_assignee; the placeholder held it meanwhile and never keeps it)
+# and, only for a lane on another box than the desk's, "\t<lane's box>". Without
+# it the lane is on the box that seats it (DESK_BOX of do_spl_desk_up). Nothing pending, or another tenant / env: one OK line, no hub
 # call. Still not announced: one INFO line, the file kept, rc 0. Assigned:
 # the file removed. do_spl_desk_up runs it after it seats an agent.
 spl_lane_issue_assign_pending() {
-  local p="$SLI_LIFE/issue-assignee-pending" key ten env held out rc=0 keep who="$2@$SLI_BOX"
+  local p="$SLI_LIFE/issue-assignee-pending" key ten env held out rc=0 keep who box
   [[ -s "$p" ]] || { do_log "OK $2 has no pending assignee"; return 0; }
-  IFS=$'\t' read -r key ten env held <"$p"
+  IFS=$'\t' read -r key ten env _ <"$p"
+  held="$(sed -n 1p "$p" | cut -f4)" box="$(sed -n 1p "$p" | cut -f5)"  # not by read: an empty field would shift them
+  SLI_LANE_BOX="${box:-$SLI_LANE_BOX}" who="$2@${box:-$SLI_LANE_BOX}"
   [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL $p holds no issue key: '$key'"; return 1; }
   [[ "$ten" == "$TENANT_ID" && "$env" == "$ENV" ]] || { do_log "OK $key of $2 is in $ten ($env), not $TENANT_ID ($ENV): nothing assigned here"; return 0; }
   SLI_DRY="$3"
@@ -493,7 +503,7 @@ spl_lane_issue_keeper() {
   (( SLI_DRY )) && return 1
   a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | spl_lane_issue_assignee_of unstarted)"
   [[ -n "$a" && "$a" != HUM-* ]] || return 1
-  if spl_lane_issue_same "$a" "$3" || spl_lane_issue_same "$a" "${5:-}"; then return 1; fi
+  if spl_lane_issue_same "$a" "$3@$SLI_LANE_BOX" || spl_lane_issue_same "$a" "${5:-}"; then return 1; fi
   spl_lane_issue_holder_live "$1" "$a" || return 1
   printf '%s\n' "$a holds it, a live agent"
 }
@@ -586,7 +596,7 @@ spl_lane_issue_place() {
   chmod 0664 "$life/issue" 2>/dev/null
   rm -f "$life/origin-issue" "$life/issue-assignee-pending"
   if [[ -s "$life/issue-assignee-pending.new" ]]; then
-    printf '%s\t%s\t%s\t%s\n' "$key" "$TENANT_ID" "$ENV" "$(cut -f2 "$life/issue-assignee-pending.new")" >"$life/issue-assignee-pending" && chmod 0664 "$life/issue-assignee-pending" 2>/dev/null
+    printf '%s\t%s\t%s\t%s%s\n' "$key" "$TENANT_ID" "$ENV" "$(cut -f2 "$life/issue-assignee-pending.new")" "$([[ "$SLI_LANE_BOX" == "$SLI_BOX" ]] || printf '\t%s' "$SLI_LANE_BOX")" >"$life/issue-assignee-pending" && chmod 0664 "$life/issue-assignee-pending" 2>/dev/null
   fi
   rm -f "$life/issue-assignee-pending.new"
   [[ -z "$SLI_ORIGIN" ]] || { printf '%s\n' "$SLI_ORIGIN" >"$life/origin-issue" && chmod 0664 "$life/origin-issue" 2>/dev/null; }
@@ -1377,7 +1387,7 @@ spl_lane_issue_post() {
   [[ -z "${SLI_WS:-}" ]] || { do_log "INFO $1 links topic $2 of workspace $SLI_WS; nothing posted there" >&2; return 0; }
   local body="**Planned, not built yet.** Tracked as **$1**: $3 (lane $id)."
   local who="lane $id"
-  [[ "${LANE_ISSUE_ASKED_BY:-}" =~ ^[A-Za-z]{1,3}-[0-9]{1,5}@[a-z0-9][a-z0-9-]*$ ]] && who="lane $id@$SLI_BOX, asked by $LANE_ISSUE_ASKED_BY"
+  [[ "${LANE_ISSUE_ASKED_BY:-}" =~ ^[A-Za-z]{1,3}-[0-9]{1,5}@[a-z0-9][a-z0-9-]*$ ]] && who="lane $id@$SLI_LANE_BOX, asked by $LANE_ISSUE_ASKED_BY"
   [[ "${4:-planned}" != queued ]] || body="**Planned, not built yet.** Tracked as **$1**: $3 (queued; its lane starts when a box has room)."
   [[ "${4:-planned}" == progress ]] && body="**In progress** ($who, since $(date -u +%H:%M)Z): tracked as **$1**: $3."
   if (( SLI_DRY )); then do_log "INFO DRY_RUN would: post '$body' in topic $2 (as $DESK_AGENT)" >&2; return 0; fi

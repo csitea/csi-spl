@@ -49,7 +49,7 @@ EOF
 # The action on the desk's box: records its env, writes the key into the root it was given.
 cat >"$T_TMP/issue-stub" <<EOF
 #!/usr/bin/env bash
-printf 'root=%s id=%s key=%s topic=%s brief=%s\n' "\$SPOOL_ROOT" "\$AGENT_ID" "\${LANE_ISSUE_KEY:-}" "\${LANE_ISSUE_TOPIC:-}" "\$(cat "\$BRIEF" | head -1)" >>"$T_TMP/issue.calls"
+printf 'root=%s id=%s key=%s topic=%s brief=%s lanebox=%s\n' "\$SPOOL_ROOT" "\$AGENT_ID" "\${LANE_ISSUE_KEY:-}" "\${LANE_ISSUE_TOPIC:-}" "\$(cat "\$BRIEF" | head -1)" "\${LANE_ISSUE_BOX:-}" >>"$T_TMP/issue.calls"
 [ -z "\${FAKE_ISSUE_FAIL:-}" ] || { echo "FATAL no desk for c-005 on sat in acme: run do_spl_desk_up first" >&2; exit 1; }
 if [ "\${LANE_ISSUE_OP:-}" = end ]; then
   printf 'end id=%s key=%s tenant=%s status=%s reason=%s\n' "\$AGENT_ID" "\$(cat "\$SPOOL_ROOT/\$AGENT_ID/lifetime/issue")" "\$(cut -f1 "\$SPOOL_ROOT/\$AGENT_ID/lifetime/issue-tenant")" "\$LANE_ISSUE_STATUS" "\$LANE_ISSUE_REASON" >>"$T_TMP/issue.ends"
@@ -90,6 +90,7 @@ hasnt "1 ... no 'no desk for' refusal" "no desk for" "$(cat "$T_TMP/o")"
 eq "1 ... the key is in <root>/<id>/lifetime/issue" ACME-7 "$(cat "$A/c-050/lifetime/issue" 2>/dev/null)"
 eq "1 ... and its workspace in issue-tenant" "acme	prd" "$(cat "$A/c-050/lifetime/issue-tenant" 2>/dev/null)"
 has "1 ... the desk's box ran the action for this lane, from the brief text" "id=c-050 key= topic= brief=# Brief: fix the widget" "$(cat "$T_TMP/issue.calls" 2>/dev/null)"
+has "1 ... and got the lane's box, not its own (SPL-7969 W1)" "lanebox=home" "$(grep 'id=c-050 ' "$T_TMP/issue.calls" 2>/dev/null)"
 root="$(sed -n 's/^root=\([^ ]*\) .*/\1/p' "$T_TMP/issue.calls" 2>/dev/null | tail -1)"
 check "1 ... in a throwaway root, not the desk box's own lane dir" sh -c "[ '$root' != '$B' ] && [ ! -e '$B/c-050' ]"
 check "1 ... which is removed after" sh -c "[ -n '$root' ] && [ ! -e '$root' ]"
@@ -125,6 +126,18 @@ eq "4 a workspace whose desk is not this box's: the action does not run" "$n0" "
 printf 'acme\tprd\tacme-site\t%s\t-\thttps://site.example.com\tc-005\tsat\n' "$R" >"$B/workspace-repos.tsv"
 req home c-001 c-063 >/dev/null
 eq "4 control: the same request from the role seat runs" "$((n0 + 1))" "$(wc -l <"$T_TMP/issue.calls")"
+
+# 4b. SPL-7969 W1: the lane's box in the request. An old sender names none: the box it came from.
+lanebox() { sed -n "s/.* id=$1 .* lanebox=//p" "$T_TMP/issue.calls"; }
+eq "4b no lane-box line (an old sender): the sender's box" home "$(lanebox c-063)"
+on "$A" home bash "$SR" --issue --box sat --from c-001 --id c-064 --lane-box third --wait 0 "$T_TMP/ws.md" >/dev/null 2>&1; serve_b
+eq "4b --lane-box is what the action gets" third "$(lanebox c-064)"
+on "$A" home bash "$SR" --issue --box sat --from c-001 --id c-065 --lane-box 'x;y' --wait 0 "$T_TMP/ws.md" >/dev/null 2>&1; RC=$?
+eq "4b a bad --lane-box never leaves" 2 "$RC"
+on "$A" home bash "$SR" --issue --box sat --from c-001 --id c-066 --lane-box third --wait 0 "$T_TMP/ws.md" >/dev/null 2>&1
+f="$(grep -l 'id: c-066' "$B"/c-001/inbox/*.json)"; sed -i 's/lane-box: third/lane-box: x;y/' "$f"; serve_b
+eq "4b a bad lane-box that arrives: the action does not run" "" "$(lanebox c-066)"
+has "4b ... logged as rejected" "bad id, key, topic or lane box" "$(cat "$B/spawn-remote/serve.log")"
 
 # 5. A desk on this box never takes the hop.
 mkdir -p "$B/c-001/x"; rm -f "$T_TMP/issue.calls"

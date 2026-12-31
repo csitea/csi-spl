@@ -321,11 +321,14 @@ placeholder) marks it, and the desk-up seat (`do_spl_desk_up`) assigns the
 lane when it seats it (`LANE_ISSUE_OP=assign`), taking the key from the
 placeholder.
 
-The lane is named as `<id>@<box>`, the box being the desk's (`DESK_BOX`, else
-`SPOOL_DESK_BOX`): every machine numbers its lanes on its own, and the hub
+The lane is named as `<id>@<box>`, the box the lane runs on: `LANE_ISSUE_BOX`,
+else the desk's (`DESK_BOX`, else `SPOOL_DESK_BOX`). A desk on another box that
+files the issue gets it with the request (`spawn-remote.sh --issue --lane-box`;
+a request without it, from an older sender, means the box it came from), so a
+lane of the same id on the desk's box never gets the issue. Every machine numbers its lanes on its own, and the hub
 refuses a bare id that two boxes announce, also as `bad_assignee` ("is
 ambiguous", SPL-7969). That answer has its own log line and keeps the pending
-file. A bare id reads as one of the desk's own box; the same id on another box
+file, which names the lane's box as a fifth field when it is not the desk's. A bare id reads as one of the desk's own box; the same id on another box
 is another agent. The live-lane checks of the idle filler, the refactor supply
 and the stale discard drop the box, and `do_spl_issue_list` asks for both forms.
 

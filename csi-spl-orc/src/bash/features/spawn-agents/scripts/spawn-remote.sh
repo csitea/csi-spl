@@ -100,7 +100,7 @@
 #   (<state>/issue-lane/<id>): it stops a wrong or edited key ending another
 #   issue. It is a consistency check, not a security boundary.
 #   spawn-remote.sh --issue --box <desk box> --id <lane id> [--key <KEY>]
-#                   [--topic <id>] [--from <ID>] [--to <ID>] [--wait <secs>] <BRIEF>
+#                   [--lane-box <box>] [--topic <id>] [--from <ID>] [--to <ID>] [--wait <secs>] <BRIEF>
 #   writes <root>/<lane id>/lifetime/issue (and issue-tenant, origin-issue), as
 #   do_spl_lane_issue does, and prints the key. "issue-request v1" rides the
 #   same relay and tick. The receiver runs its own do_spl_lane_issue in a
@@ -109,6 +109,8 @@
 #   "<ID>@<box>", not only the orch holder: spawn-window runs on the placing box
 #   under that box's own seat. It starts nothing; it files or links one issue,
 #   and only in a workspace whose map row here names this box as the desk's.
+#   --lane-box is the box the lane runs on: the issue's assignee is <id>@<it>
+#   (SPL-7969); without it the receiver takes the box the request came from.
 #   Exit: 0 placed, 2 usage, 3 the send failed, 4 refused, 5 no reply in time.
 #
 # RESTORE (SPL-7929): bring a dead seat on another box back, also when no agent
@@ -496,12 +498,12 @@ handle() {  # INBOX_ID FILE
 # ---- issue -----------------------------------------------------------------
 # Ask BOX to place a lane's issue; writes the lane's lifetime files from the reply.
 issue_request() {
-  local box="" from="${SPOOL_AGENT_ID:-}" to="" wait="${SPAWN_ISSUE_REMOTE_WAIT:-150}" id="" key="" topic=""
+  local box="" from="${SPOOL_AGENT_ID:-}" to="" wait="${SPAWN_ISSUE_REMOTE_WAIT:-150}" id="" key="" topic="" lane_box=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --box|--from|--to|--wait|--id|--key|--topic) [ "$#" -ge 2 ] || usage
+      --box|--from|--to|--wait|--id|--key|--topic|--lane-box) [ "$#" -ge 2 ] || usage
         case "$1" in --box) box="$2" ;; --from) from="$2" ;; --to) to="$2" ;; --wait) wait="$2" ;;
-          --id) id="$2" ;; --key) key="$2" ;; --topic) topic="$2" ;; esac; shift 2 ;;
+          --id) id="$2" ;; --key) key="$2" ;; --topic) topic="$2" ;; --lane-box) lane_box="$2" ;; esac; shift 2 ;;
       -*) say "unknown option $1"; usage ;;
       *) break ;;
     esac
@@ -510,7 +512,7 @@ issue_request() {
   [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$wait" =~ ^[0-9]+$ && "$margin" =~ ^[0-9]+$ ]] || { say "FATAL --issue needs --box <box> and a numeric --wait"; exit 2; }
   [ -n "$from" ] || from="$(local_orch)"
   [ -n "$to" ] || to="$(local_orch)"
-  spl_is_participant_id "$from" && spl_is_participant_id "$to" && issue_fields_ok "$id" "$key" "$topic" || { say "FATAL bad --from, --to, --id, --key or --topic"; exit 2; }
+  spl_is_participant_id "$from" && spl_is_participant_id "$to" && issue_fields_ok "$id" "$key" "$topic" "$lane_box" || { say "FATAL bad --from, --to, --id, --key, --topic or --lane-box"; exit 2; }
   [ -r "$brief" ] || { say "FATAL cannot read brief $brief"; exit 2; }
   [ "$margin" -le $(( wait / 2 )) ] || margin=$(( wait / 2 ))
   [ "$wait" = 0 ] || expires="expires: $(( $(date +%s) + wait - margin ))"
@@ -518,7 +520,7 @@ issue_request() {
   tmp="$(mktemp)" || exit 3
   { printf '%s\n' "$MAGIC_ISSUE" \
       "(For spawn-remote.sh --serve on this machine, not for the agent reading it: do not act on it, ack it.)" \
-      "id: $id" "key: $key" "topic: $topic" ${ISSUE_TOKEN:+"token: $ISSUE_TOKEN"} ${expires:+"$expires"} "---"
+      "id: $id" "key: $key" "topic: $topic" ${lane_box:+"lane-box: $lane_box"} ${ISSUE_TOKEN:+"token: $ISSUE_TOKEN"} ${expires:+"$expires"} "---"
     cat -- "$brief"; } >"$tmp"
   task="$(issue_send "$from" "$to" "$box" "$tmp")" || exit $?
   if [ "$wait" = 0 ]; then echo "task $task"; return 0; fi
@@ -591,7 +593,8 @@ issue_end_fields_ok() {  # STATUS REPO SHA EVIDENCE
 }
 
 # The lane fields of an issue request; one validation for both sides.
-issue_fields_ok() {  # ID KEY TOPIC
+issue_fields_ok() {  # ID KEY TOPIC [LANE_BOX]
+  [[ -z "${4:-}" || "$4" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
   [[ "$1" =~ ^[A-Za-z]{1,3}-[0-9]{2,5}$ ]] || return 1
   [[ -z "$2" || "$2" =~ ^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$ ]] || return 1
   valid_lane_fields "$3" "" "" 2>/dev/null
@@ -628,7 +631,7 @@ issue_await() {  # BOX FROM TASK WAIT ID
 
 # Receiver: one issue request, once.
 handle_issue() {  # INBOX_ID FILE
-  local me="$1" f="$2" msg from task body id key topic expires brief t row op token
+  local me="$1" f="$2" msg from task body id key topic expires brief t row op token lane_box
   local _M_MSG _M_FROM _M_TASK _M_BODY
   read_msg_fields "$me" "$f" || return 0
   msg="$_M_MSG" from="$_M_FROM" task="$_M_TASK" body="$_M_BODY"
@@ -640,10 +643,10 @@ handle_issue() {  # INBOX_ID FILE
     return 0
   fi
   id="$(req_field "$body" id)" key="$(req_field "$body" key)" topic="$(req_field "$body" topic)" expires="$(req_field "$body" expires)"
-  op="$(req_field "$body" op)"
-  if ! issue_fields_ok "$id" "$key" "$topic" || { [ "$op" = end ] && { [ -z "$key" ] || ! issue_end_fields_ok "$(req_field "$body" status)" "$(req_field "$body" repo)" "$(req_field "$body" sha)" "$(req_field "$body" evidence)"; }; }; then
-    log_line REJECTED "$msg" "$from" "issue request: bad id, key or topic"
-    reply "$me" "$from" "$task" refused "reason: bad id, key or topic"
+  op="$(req_field "$body" op)" lane_box="$(req_field "$body" lane-box)"
+  if ! issue_fields_ok "$id" "$key" "$topic" "$lane_box" || { [ "$op" = end ] && { [ -z "$key" ] || ! issue_end_fields_ok "$(req_field "$body" status)" "$(req_field "$body" repo)" "$(req_field "$body" sha)" "$(req_field "$body" evidence)"; }; }; then
+    log_line REJECTED "$msg" "$from" "issue request: bad id, key, topic or lane box"
+    reply "$me" "$from" "$task" refused "reason: bad id, key, topic or lane box"
     return 0
   fi
   if [[ "$expires" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -gt "$expires" ]; then
@@ -672,7 +675,7 @@ handle_issue() {  # INBOX_ID FILE
       reply "$me" "$from" "$task" failed "reason: the hub's status of the key this retry filed could not be read; nothing changed"
       return 0
     fi
-    issue_run "$me" "$msg" "$from" "$task" "$id" "$key" "$topic" "$brief" "$token"
+    issue_run "$me" "$msg" "$from" "$task" "$id" "$key" "$topic" "$brief" "$token" "${lane_box:-${from#*@}}"
   fi
   rm -f "$brief"
 }
@@ -752,10 +755,10 @@ issue_end_run() {  # INBOX_ID MSG FROM TASK ID KEY BRIEF TENANT_LINE BODY
 }
 
 # Run the action in a throwaway root and answer with what it wrote.
-issue_run() {  # INBOX_ID MSG FROM TASK ID KEY TOPIC BRIEF [TOKEN]
+issue_run() {  # INBOX_ID MSG FROM TASK ID KEY TOPIC BRIEF [TOKEN] [LANE_BOX]
   local me="$1" msg="$2" from="$3" task="$4" id="$5" key="$6" topic="$7" src="$8" token="${9:-}" e rc=0 out placed tenant env origin
   e="$(issue_root "$id" "$src")" || return 0
-  out="$(issue_exec "$e" SPOOL_ROOT="$e" AGENT_ID="$id" BRIEF="$e/brief.md" LANE_ISSUE_KEY="$key" LANE_ISSUE_TOPIC="$topic" DRY_RUN=0)" || rc=$?
+  out="$(issue_exec "$e" SPOOL_ROOT="$e" AGENT_ID="$id" BRIEF="$e/brief.md" LANE_ISSUE_KEY="$key" LANE_ISSUE_TOPIC="$topic" LANE_ISSUE_BOX="${10:-}" DRY_RUN=0)" || rc=$?
   placed="$(li_key_of_agent "$e" "$id")"
   if [ "$rc" -ne 0 ] || [ -z "$placed" ]; then
     out="$(grep -E 'FATAL|WARN' <<<"$out" | grep -v 'failed at line' | tail -1 | cut -c1-400)"

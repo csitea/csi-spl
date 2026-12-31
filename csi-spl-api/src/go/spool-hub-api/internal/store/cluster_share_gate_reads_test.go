@@ -12,7 +12,7 @@ import (
 // Spec 199 row B1b part 2a-ii (SPL-7152): the reads behind the measure, the
 // same answer from Memory and Postgres. AC-04; red control C2.
 
-var shareKnobs = ClusterShareKnobs{SampleMaxAge: 15 * time.Minute}
+var shareKnobs = ClusterShareKnobs{SampleMaxAge: 15 * time.Minute, LaneCPUCores: 1.6, LaneRAMMB: 1}
 
 // readShare measures as part 2b will: inside a transaction in ws's own scope,
 // which the reads must leave as it was.
@@ -59,12 +59,12 @@ func TestClusterShareReads(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			op, csi := newTenant(t, st), newTenant(t, st)
+			op, csi, other := newTenant(t, st), newTenant(t, st), newTenant(t, st)
 			a, b, ded, old, gone := uid("a-"), uid("b-"), uid("d-"), uid("o-"), uid("g-")
 			if m := readShare(t, st, csi, op, now); m.Pool || len(m.Workspaces) != 0 {
 				t.Errorf("no box: %+v, want no pool", m)
 			}
-			for _, p := range [][2]string{{op, a}, {op, ded}, {op, old}, {csi, ded}, {csi, gone}} {
+			for _, p := range [][2]string{{op, a}, {op, ded}, {op, old}, {csi, ded}, {other, a}, {csi, gone}} {
 				must(st.PutPin(ctx, p[0], p[1], pubkey(), false, now, now))
 			}
 			dedicate(t, st, csi, ded)
@@ -82,11 +82,32 @@ func TestClusterShareReads(t *testing.T) {
 
 			us := st.(BoxLaneUsageStore)
 			putLanes(t, us, ded, ago(time.Minute), BoxLaneUsage{AgentID: "c-109", WorkTenant: csi, CPUCores: 16})
+			putLanes(t, us, b, ago(time.Minute), BoxLaneUsage{AgentID: "c-001", CPUCores: 9})
+			lane := func(agent, box, ws, state string, at time.Time) {
+				_, err := st.(FleetLanes).PutFleetLane(ctx, op, FleetLane{Fleet: "main", AgentID: agent, AgentBox: box,
+					WorkTenant: ws, State: state, Topic: "t", IssueKey: "SPL-1"}, box, at)
+				must(err)
+			}
+			lane("c-103", b, csi, LaneLive, now)
+			if got := roundUse(readShare(t, st, csi, op, now).Workspaces)[csi]; got.PendingPct != 5 {
+				t.Errorf("only a role seat sampled: %+v, want the cnf estimate, 5 %% pending", got)
+			}
+			lane("c-103", b, csi, LaneDone, now)
+
 			putLanes(t, us, a, ago(10*time.Minute), BoxLaneUsage{AgentID: "c-101", WorkTenant: csi, CPUCores: 8, RSSKB: 8 * gib, SwapKB: 8 * gib})
 			putLanes(t, us, b, ago(time.Minute), BoxLaneUsage{AgentID: "c-101", CPUCores: 4}, BoxLaneUsage{AgentID: "c-001", CPUCores: 9})
+			lane("c-102", a, csi, LaneLive, ago(5*time.Minute))
+			lane("c-104", a, csi, LaneLive, ago(10*time.Minute)) // exactly at the tick
+			lane("c-105", a, csi, LanePaused, now)
+			lane("c-106", a, csi, LaneDone, now)
+			lane("BOX-0", a, "", LaneLive, now)
+			for ws, seats := range map[string][]string{op: {"c-102"}, other: {"c-001", "c-201"}} {
+				must(st.TouchBox(ctx, ws, a, now))
+				must(st.SetRoster(ctx, ws, a, seats, ago(2*time.Minute)))
+			}
 			type uses = map[string]ClusterShareUse
 			m := readShare(t, st, csi, op, now)
-			if got, want := roundUse(m.Workspaces), (uses{csi: {25, 12.5, 0, false}, op: {CPUPct: 12.5}}); !m.Pool || !reflect.DeepEqual(got, want) {
+			if got, want := roundUse(m.Workspaces), (uses{csi: {25, 12.5, 5, false}, op: {CPUPct: 12.5}, other: {PendingPct: 5}}); !m.Pool || !reflect.DeepEqual(got, want) {
 				t.Errorf("workspaces, pool %v\n got %v\nwant %v", m.Pool, got, want)
 			}
 		})

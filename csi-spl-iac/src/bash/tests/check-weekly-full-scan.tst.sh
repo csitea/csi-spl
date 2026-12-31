@@ -24,9 +24,11 @@
 #      use the UTC day, the cron's log stamp is ISO 8601 Z, and the
 #      missed-week day survives a zone whose midnight a clock change skips
 #  11. one machine of the fleet scans and posts (SPL-9627): the box of the
-#      dispatch lease holder; elsewhere one OK line and a <date>.other-box
-#      marker, which keeps the next week's missed-week alert quiet; no readable
-#      lease: no scan, exit 1; DRY_RUN=1 prints the plan anywhere, no marker
+#      dispatch lease holder; elsewhere one OK line, a <date>.other-box marker
+#      and the check of last week; no readable <id>@<box> lease: no scan, one
+#      alert, exit 1; DRY_RUN=1 prints the plan anywhere, no marker
+#      11d..11i: only a summary at the hub (or an own report) says last week
+#      was scanned, a marker never does; an unread hub is an alert of its own
 #  12. the post: c-685 on box-ci where that desk is, else the holder on the
 #      box's own desk; --agent / --box win; it always names the hub's ENV
 #------------------------------------------------------------------------------
@@ -47,6 +49,9 @@ APP_PATH="$(cd "$TEST_DIR/../../.." && pwd)"
 . "$RUN_DIR/install-weekly-full-scan-cron.func.sh"
 # shellcheck source=../run/check-weekly-full-scan.func.sh
 . "$RUN_DIR/check-weekly-full-scan.func.sh"
+# the hub's answer: "<summaries of last week> <its alerts> <any summary>"; "" = unread
+HUB="0 0 0"
+_wfs_hub() { [[ -n "$HUB" ]] && echo "$HUB"; }
 # shellcheck source=../../../../csi-spl-orc/lib/bash/funcs/spl-desk-agents.func.sh
 . "$APP_PATH/../csi-spl-orc/lib/bash/funcs/spl-desk-agents.func.sh"
 
@@ -180,12 +185,17 @@ grep -q 'did NOT run on 2026-08-30' "$S10d/2026-09-06.missed.txt" 2>/dev/null \
 W="$T/w"; IACW="$W/csi-spl-iac"; ORCW="$W/csi-spl-orc"
 mkdir -p "$IACW/src/bash/scripts" "$IACW/lib/bash" "$ORCW/lib/bash" "$T/hub/dispatch"
 cp "$RUN_DIR/../scripts/weekly-full-scan-cron.sh" "$IACW/src/bash/scripts/"
+mkdir -p "$ORCW/src/bash/features/spawn-agents"
+install -D -t "$IACW/src/bash/run" "$RUN_DIR/check-weekly-full-scan.func.sh"
+cp -r "$APP_PATH/../csi-spl-orc/src/bash/features/spawn-agents/lib" "$ORCW/src/bash/features/spawn-agents/"
 cp -r "$APP_PATH/lib/bash/funcs" "$IACW/lib/bash/"; cp -r "$APP_PATH/../csi-spl-orc/lib/bash/funcs" "$ORCW/lib/bash/"
 # shellcheck disable=SC2016  # expanded by the stub
-printf '#!/bin/sh\necho "$ENV $TENANT_ID $DESK_AGENT $DESK_BOX $DESK_CHANNEL" >>"$POSTED"\n' >"$ORCW/run"; chmod +x "$ORCW/run"
+printf '%s\n' '#!/bin/sh' 'if [ "$2" = do_spl_db_query ]; then echo "$SQL" >>"$POSTED.sql"; [ -n "$HUB" ] && echo " WFS|$HUB"; exit; fi' \
+  'echo "$ENV $TENANT_ID $DESK_AGENT $DESK_BOX $DESK_CHANNEL${DESK_ALERT_KIND:+ $DESK_ALERT_KIND: $DESK_BODY}" >>"$POSTED"' >"$ORCW/run"; chmod +x "$ORCW/run"
 printf 'SPOOL_BOX_TAG=box-a\nSPOOL_DESK_BOX=desk-a\nSPOOL_FLEET_ENV=dev\n' >"$T/box.env"
 marker() { compgen -G "$D/????-??-??.other-box"; }
-# cron <lease line, "" = no file> <DRY_RUN> [arg...]: sets out, rc; scans in $D
+# cron <lease line, "" = no file> <DRY_RUN> [arg...]: sets out, rc; scans in $D;
+# HUB_SQL = the hub's row (a|b|c), empty = the read fails
 cron() {
   local lease="$1" dry="$2"; shift 2
   rm -rf "$D" "$T/scanned" "$T/posted" "$T/hub/dispatch/lease"; : >"$T/posted"
@@ -194,25 +204,44 @@ cron() {
   out="$(env -u SPOOL_BOX_TAG -u SPOOL_DESK_BOX -u SPOOL_FLEET_ENV -u SPOOL_DESK_USER -u SPOOL_AGENT_USER -u SPL_STATE_DIR \
     SPOOL_TEST=1 SPOOL_ROOT="$T/hub" SPOOL_BOX_ENV="$T/box.env" HOME="$T/home12" WEEKLY_SCAN_DIR="$D" DRY_RUN="$dry" \
     POSTED="$T/posted" SCANNED="$T/scanned" LEASE="$T/hub/dispatch/lease" MOVE_TO="${MOVE_TO:-}" \
-    WEEKLY_SCAN_CMD='echo x >"$SCANNED"; echo s >"$WEEKLY_SCAN_DIR/$WEEKLY_SCAN_DATE.summary.txt"; [ -z "$MOVE_TO" ] || echo "$MOVE_TO" >"$LEASE"' \
+    WEEKLY_SCAN_STAGGER=0 OPS_ALARM_CNF="$APP_PATH/../csi-spl-cnf/csi-spl/all.env.yaml" HUB="${HUB_SQL-0|0|0}" \
+    WEEKLY_SCAN_CMD='echo x >"$SCANNED"; echo s >"$WEEKLY_SCAN_DIR/$WEEKLY_SCAN_DATE.summary.txt"; [ -z "$MOVE_TO" ] || echo "$MOVE_TO" >"$LEASE"; '"${SCAN:-}" \
     bash "$IACW/src/bash/scripts/weekly-full-scan-cron.sh" "$@" 2>&1)"; rc=$?
 }
 D="$T/scan11"
 cron 'c-003@box-b 1' 0
 [[ "$rc" == 0 && ! -e "$T/scanned" && ! -s "$T/posted" && -n "$(marker)" ]] && grep -q '^OK .*c-003@box-b' <<<"$out" \
   && pass "11a. the lease is on another box: no scan, no post, one OK line and a marker" || fail "11a. other box" "rc=$rc $out"
-for l in '' 'none 0' 'none@unreachable 0' '?? 1'; do
+for l in '' 'none 0' 'none@unreachable 0' '?? 1' 'c-003 1'; do
   cron "$l" 0
-  [[ "$rc" == 1 && ! -e "$T/scanned" && -z "$(marker)" ]] && grep -q 'no readable dispatch lease' <<<"$out" \
-    && pass "11b. lease '${l:-<no file>}': no scan, exit 1" || fail "11b. lease '$l'" "rc=$rc $out"
+  [[ "$rc" == 1 && ! -e "$T/scanned" && -z "$(marker)" && "$(wc -l <"$T/posted")" == 1 ]] \
+    && grep -q '^dev t1 c-001 desk-a alerts weekly-scan-missed: .*no readable dispatch lease' "$T/posted" \
+    && pass "11b. lease '${l:-<no file>}': no scan, exit 1, one alert" || fail "11b. lease '$l'" "rc=$rc $(cat "$T/posted") $out"
 done
 cron 'c-003@box-b 1' 1
 [[ "$rc" == 0 && -e "$T/scanned" && -z "$(marker)" ]] \
   && pass "11c. DRY_RUN=1 prints the plan on any box, without a marker" || fail "11c. dry run elsewhere" "rc=$rc $out"
-S11="$T/scan11d"; mkdir -p "$S11"; echo old >"$S11/2026-09-11.md"; : >"$S11/2026-09-25.other-box"
-_wfs_missed "$S11" 2026-10-02 >/dev/null 2>&1
-[[ ! -e "$S11/2026-10-02.missed.txt" ]] \
-  && pass "11d. a report of three weeks ago and last week's marker: no missed-week alert" || fail "11d. marker" "$(cat "$S11/2026-10-02.missed.txt")"
+# missed <hub answer> <alert, "" = none> <name>: last week has only the marker
+S11="$T/scan11d"; mkdir -p "$S11"; : >"$S11/2026-09-25.other-box"
+missed() {
+  HUB="$1" _wfs_missed "$S11" 2026-10-02 >/dev/null 2>&1
+  local got; got="$(cat "$S11/2026-10-02.missed.txt" 2>/dev/null)"
+  if [[ -n "$2" ]]; then [[ "$got" == *"$2"* ]]; else [[ -z "$got" ]]; fi && pass "$3" || fail "$3" "$got"
+}
+missed "0 0 0" "did NOT run on 2026-09-25" "11d. only last week's marker, no summary at the hub: an alert"
+missed "1 0 1" "" "11e. the marker and a summary at the hub: no alert"
+missed "0 1 1" "" "11e. ... or an alert of that week at the hub: no second one"
+missed "" "of 2026-09-25 could NOT be checked" "11f. the hub cannot be read: an alert that says so"
+rm -f "$S11"/*; missed "0 0 0" "" "11g. nothing here, nothing at the hub: a first run, no alert"
+for h in '0|0|3 did NOT run on' ' could NOT be checked'; do
+  HUB_SQL="${h%% *}" cron 'c-003@box-b 1' 0
+  [[ "$rc" == 0 && ! -e "$T/scanned" && "$(wc -l <"$T/posted")" == 1 ]] && grep -q "^dev t1 c-003 desk-a alerts weekly-scan-missed: .*${h#* }" "$T/posted" \
+    && grep -q "Weekly full scan $(date -u -d '-7 days' +%F)\*\* " "$T/posted.sql" \
+    && pass "11h. a box that is not the holder finds last week empty: one alert '${h#* }'" || fail "11h. non-holder" "rc=$rc $(cat "$T/posted") $out"
+done
+SCAN='echo m >"$WEEKLY_SCAN_DIR/$WEEKLY_SCAN_DATE.missed.txt"; false' HUB_SQL='0|0|1' cron 'c-003@box-a 1' 0
+[[ "$rc" == 1 && "$(wc -l <"$T/posted")" == 1 ]] && grep -q 'weekly-scan-missed: .*did NOT run' "$T/posted" \
+  && pass "11i. the holder's scan fails: last week's alert still goes out, exit 1" || fail "11i. failed scan" "rc=$rc $(cat "$T/posted") $out"
 
 MOVE_TO='c-009@box-b 2' cron 'c-003@box-a 1' 0
 [[ "$rc" == 0 && -e "$T/scanned" && "$(cat "$T/posted")" == "dev t1 c-003 desk-a spool-hub-ops" ]] \

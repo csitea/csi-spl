@@ -9,9 +9,10 @@
 #
 # Every machine carries the cron line, ONE scans and posts (SPL-9627): the box
 # of the dispatch lease holder, read once before the scan. Another box says so
-# in one OK line and leaves <date>.other-box in the report folder, so a later
-# run here does not call that week missed. It posts as c-685 on box-ci where
-# that desk is, else as the lease holder on the box's own desk.
+# in one OK line, leaves <date>.other-box in the report folder and checks last
+# week too (_wfs_missed), so a holder with no cron line is found. It posts as
+# c-685 on box-ci where that desk is, else as the lease holder (no readable
+# lease: the orchestrator's seat) on the box's own desk.
 #
 #   weekly-full-scan-cron.sh [--tenant t1] [--agent c-685] [--box box-ci]
 #                            [--channel spool-hub-ops]
@@ -37,6 +38,10 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"          # .../csi-spl-iac -> repo root
 . "$ROOT/csi-spl-orc/lib/bash/funcs/spl-desk-box.func.sh"
 # shellcheck source=../../../../csi-spl-orc/lib/bash/funcs/spl-desk-moved.func.sh
 . "$ROOT/csi-spl-orc/lib/bash/funcs/spl-desk-moved.func.sh"
+# _wfs_missed
+# shellcheck source=../run/check-weekly-full-scan.func.sh
+. "$HERE/../run/check-weekly-full-scan.func.sh"
+do_log() { echo "$*"; }
 
 agent_arg="" box_arg=""
 TENANT="t1" AGENT="$SPL_OPS_AGENT" BOX="box-ci" CHANNEL="spool-hub-ops"
@@ -73,14 +78,14 @@ echo "== weekly full scan $(date -u +%Y-%m-%dT%H:%M:%SZ) DRY_RUN=$DRY_RUN"
 # The lease as spl_icl_holder_tick reads it; "none" (nobody holds it) is no holder.
 read -r holder _ 2>/dev/null <"${SPOOL_ROOT:-/var/spool-hub}/dispatch/lease" || holder=""
 tag="$(spl_box_key SPOOL_BOX_TAG)"
-hbox="${holder#*@}"; [[ "$holder" == *@* ]] || hbox="$tag"
-if [[ ! "$holder" =~ ^[A-Za-z][A-Za-z0-9-]*(@[a-z0-9][a-z0-9-]*)?$ || "$holder" == none* || -z "$tag" ]]; then
-  echo "weekly-full-scan-cron: no readable dispatch lease (holder '$holder', this box '$tag'): this box does not scan"
-  [ "$DRY_RUN" != 0 ] || exit 1
+alert="" other="" rc=0
+if [[ ! "$holder" =~ ^[A-Za-z][A-Za-z0-9-]*@[a-z0-9][a-z0-9-]*$ || "$holder" == none* || -z "$tag" ]]; then
+  alert="Weekly full scan $date: no readable dispatch lease (holder '$holder', this box '$tag'): this box does not scan"
+  echo "weekly-full-scan-cron: $alert"
   holder=""
-elif [ "$hbox" != "$tag" ]; then
+elif [ "${holder#*@}" != "$tag" ]; then
   echo "OK weekly-full-scan-cron: the dispatch lease holder $holder is not on this box ($tag); its box scans"
-  [ "$DRY_RUN" != 0 ] || { : >"$dir/$date.other-box"; exit; }
+  other=1; [ "$DRY_RUN" = 0 ] || echo "DRY_RUN would post a blocker if the scan of the week before is not at the hub"
 fi
 
 # The poster: the hub of the fleet, and the desk AGENT/BOX when it is on this
@@ -91,31 +96,45 @@ has_desk() (
   PROJ_PATH="$ROOT/csi-spl-orc"; do_log() { :; }
   spl_desk_dir "$TENANT" "$BOX" "$hub_env" || spl_desk_moved_to "$TENANT" "$BOX" "$hub_env"
 ) >/dev/null 2>&1
-if [ -n "$holder" ] && ! has_desk; then
+if ! has_desk; then
+  # shellcheck source=../../../../csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh
   [ -n "$agent_arg" ] || AGENT="${holder%%@*}"
+  [ -n "$AGENT" ] || AGENT="$(. "$ROOT/csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh"; spl_role_seat 1)"
   [ -n "$box_arg" ] || BOX="$(spl_desk_box_default)"
 fi
 
-# WEEKLY_SCAN_CMD replaces the scan (tests); it runs in csi-spl-iac.
-( cd "$ROOT/csi-spl-iac" && export DRY_RUN WEEKLY_SCAN_DIR="$dir" WEEKLY_SCAN_DATE="$date" \
-    && eval "${WEEKLY_SCAN_CMD:-./run -a do_check_weekly_full_scan}" ) || { echo "weekly-full-scan-cron: the scan failed"; exit 1; }
-
 summary="$dir/$date.summary.txt"
 missed="$dir/$date.missed.txt"
+export WEEKLY_SCAN_HUB_ENV="$hub_env" WEEKLY_SCAN_TENANT="$TENANT"
+if [ "$DRY_RUN" = 0 ] && [ -n "$alert" ]; then rc=1
+elif [ "$DRY_RUN" = 0 ] && [ -n "$other" ]; then
+  : >"$dir/$date.other-box"
+  # all boxes start in the same minute: apart, the second finds the first's alert
+  sleep "${WEEKLY_SCAN_STAGGER:-$((RANDOM % 900))}"
+  _wfs_missed "$dir" "$date"
+else
+  # WEEKLY_SCAN_CMD replaces the scan (tests); it runs in csi-spl-iac.
+  ( cd "$ROOT/csi-spl-iac" && export DRY_RUN WEEKLY_SCAN_DIR="$dir" WEEKLY_SCAN_DATE="$date" \
+      && eval "${WEEKLY_SCAN_CMD:-./run -a do_check_weekly_full_scan}" ) || { echo "weekly-full-scan-cron: the scan failed"; rc=1; }
+  # another box may have posted its alert during the scan
+  [ "$DRY_RUN" != 0 ] || [ ! -s "$missed" ] || _wfs_missed "$dir" "$date"
+fi
 post() {  # <channel> <kind> <body> [alert kind]
   ( cd "$ROOT/csi-spl-orc" && ENV="$hub_env" TENANT_ID="$TENANT" DESK_AGENT="$AGENT" DESK_BOX="$BOX" DESK_CHANNEL="$1" \
       DESK_ALERT_KIND="${4:-}" DESK_KIND="$2" DESK_BODY="$3" DRY_RUN=0 ./run -a do_spl_desk_post )
 }
 alarm_channel=""
-[ -s "$missed" ] && alarm_channel="$(spl_ops_alarm_channel)"
+if [ -s "$missed" ] && { [ -n "$holder" ] || [ "$DRY_RUN" != 0 ]; }; then alert="$(<"$missed")"; fi
+[ -n "$alert" ] && alarm_channel="$(spl_ops_alarm_channel)"
 if [ "$DRY_RUN" != 0 ]; then
-  [ -s "$missed" ] && echo "DRY_RUN would post a blocker to #${alarm_channel:-?}: $(<"$missed")"
+  [ -n "$alert" ] && echo "DRY_RUN would post a blocker to #${alarm_channel:-?}: $alert"
   echo "DRY_RUN would post $summary to #$CHANNEL of $TENANT as $AGENT on $BOX"
   exit 0
 fi
 # a skipped week first, as its own one-line blocker, in the ops alarm channel
-[ -s "$missed" ] && { { [ -n "$alarm_channel" ] && post "$alarm_channel" blocker "$(<"$missed")" weekly-scan-missed; } \
-  || echo "weekly-full-scan-cron: the missed-week alert failed"; }
+[ -n "$alert" ] && { { [ -n "$alarm_channel" ] && post "$alarm_channel" blocker "$alert" weekly-scan-missed; } \
+  || { echo "weekly-full-scan-cron: the alert failed: $alert"; [ -z "$other" ] || rc=1; }; }
+[ "$rc$other" = 0 ] || exit "$rc"
 [ -s "$summary" ] || { echo "weekly-full-scan-cron: no summary at $summary"; exit 1; }
 post "$CHANNEL" note "$(<"$summary")" \
   || { echo "weekly-full-scan-cron: the post failed (the report is still at ${summary%.summary.txt}.md)"; exit 1; }

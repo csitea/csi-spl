@@ -57,10 +57,10 @@ describe('MessageCard feed rendering (SPL-1750, SPL-1762)', () => {
     assert.doesNotMatch(b, /\.replies\s*[,{](?![^{]*data-zero)/, 'a count above 0 is never hidden')
     for (const sel of ['.msg:hover .msg-actions > *', '.msg:focus-within .msg-actions > *', '.msg.selected .msg-actions > *', '.msg-actions > [aria-expanded="true"]']) assert.ok(b.includes(sel), sel)
   })
-  it('phone stack: no "0 >>", the kind icon stays, the name grows first', () => {
+  it('phone stack: no "0 >>", the kind icon stays, the names on a line of their own (spec 086)', () => {
     const b = block('@media (max-width: 820px) {')
     assert.match(b, /\.msg-actions \.replies\[data-zero\] \{ display: none; \}/)
     assert.doesNotMatch(b, /:deep\(\.kind\) \{ display: none; \}/, 'the kind icon is the hold target under the header')
-    assert.match(b, /\.msg-meta > :deep\(\.msg-author\) \{ flex-grow: 100; \}/)
+    assert.match(b, /\.msg-meta::before \{ content: ""; order: -1; flex: 0 0 100%;/, 'the break after the names')
   })
 })

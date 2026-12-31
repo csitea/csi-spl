@@ -22,6 +22,22 @@ type memWaiting struct {
 	publishedAt time.Time
 }
 
+// clusterShareGateLocked is Postgres.clusterShareGate; s.mu is held, its lock too.
+func (s *Memory) clusterShareGateLocked(ctx context.Context, tenant, box string, agents []string, now time.Time) error {
+	key := [2]string{tenant, box}
+	if s.shareGate == nil || len(newShareAgents(s.roster[key], agents)) == 0 {
+		return nil
+	}
+	m, err := s.clusterShareMeasureLocked(ctx, s.shareGate.op, s.shareGate.knobs, now)
+	if err != nil {
+		return err
+	}
+	p := s.pins[key]
+	note, err := m.judge(tenant, box, p != nil && !p.revoked && p.mode == BoxModeDedicated, s.roster[key], agents)
+	logShareNote(note)
+	return err
+}
+
 // clusterShareMeasureLocked is Postgres.clusterShareMeasure; s.mu is held.
 func (s *Memory) clusterShareMeasureLocked(ctx context.Context, op string, k ClusterShareKnobs, now time.Time) (ClusterShareMeasure, error) {
 	now = now.UTC().Truncate(time.Microsecond)

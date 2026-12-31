@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 // The measure of the cluster share (spec 199 2.3 and 2.6, row B1b part 2a,
 // SPL-7152): what each workspace uses of the shared boxes now, and which
 // workspaces wait. The stores read it in cluster_share_gate_postgres.go and
-// _memory.go. No caller yet: part 2b asks it inside SetRoster.
+// _memory.go, inside SetRoster and only with a shareGateConf.
 
 const (
 	shareFleet       = "main"         // the fleet whose lanes run on the pool
@@ -24,7 +25,7 @@ const (
 // workspace the admission rule holds (spec 199 2.5, 3.2). Nothing was written.
 // Read it with errors.As and a *ErrClusterShareExceeded; the hub seats the rest
 // of the roster (hub admitUnderCaps). Only judge (cluster_share_judge.go) makes
-// it, and nothing calls that yet: the gate in SetRoster is a later change.
+// it, for clusterShareGate in SetRoster.
 type ErrClusterShareExceeded struct {
 	Workspace      string
 	Reason         string // at_max or min_owed (ClusterShareVerdict)
@@ -60,6 +61,21 @@ func shareEstimateParts(now time.Time) (lo, hi []time.Time) {
 type ClusterShareKnobs struct {
 	SampleMaxAge, WaitingMaxAge time.Duration
 	LaneCPUCores, LaneRAMMB     float64 // the lane estimate before any data exists
+}
+
+// shareGateConf switches clusterShareGate on in a store. NO production code sets
+// it yet (its switch is a later change of SPL-7152), only tests do: with nil
+// SetRoster sends no query of the gate and takes no lock.
+type shareGateConf struct {
+	op    string // the operator workspace
+	knobs ClusterShareKnobs
+}
+
+// logShareNote logs judge's note, one line, "" for none.
+func logShareNote(note string) {
+	if note != "" {
+		slog.Warn("cluster.share.gate", "note", note)
+	}
 }
 
 // ClusterShareUse is one workspace's, or one unit's, part of the cluster in %.

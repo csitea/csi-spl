@@ -18,8 +18,7 @@ import (
 // own the agent is admitted, and a debt to a workspace of unknown use is left
 // out and the rule asked again, so that a measured debt behind it still holds.
 //
-// It reads no database and takes no lock. NOTHING calls it yet: its call in
-// SetRoster of both stores is the next change.
+// It reads no database and takes no lock: clusterShareGate of the stores does.
 func (m ClusterShareMeasure) judge(ws, box string, dedicated bool, had, next []string) (note string, err error) {
 	if !m.Pool || !m.Boxes[box] || dedicated {
 		return "", nil

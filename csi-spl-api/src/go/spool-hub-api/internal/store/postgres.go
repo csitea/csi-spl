@@ -66,6 +66,8 @@ type Postgres struct {
 	caps seatsProbe
 	// share: is rdb 0450 there yet (cluster_share_gate_postgres.go)
 	share seatsProbe
+	// shareGate: nil = no cluster share gate in SetRoster (cluster_share_gate.go)
+	shareGate *shareGateConf
 	// lockTab: is rdb 0213 box_locks there yet; locks: the verified locks,
 	// 5 s (box_locks_postgres.go)
 	lockTab seatsProbe
@@ -397,6 +399,9 @@ func (s *Postgres) SetRoster(ctx context.Context, tenant, box string, agents []s
 		}
 		// spec 147: under botSeatGate's tenants row lock (agent_caps_postgres.go)
 		if err := s.vendorCapGate(ctx, tx, tenant, box, agents, now); err != nil {
+			return err
+		}
+		if err := s.clusterShareGate(ctx, tx, tenant, box, agents, now); err != nil {
 			return err
 		}
 		// One round trip for the replace: box row, clear, one multi-row insert

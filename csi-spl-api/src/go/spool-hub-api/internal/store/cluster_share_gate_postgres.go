@@ -17,7 +17,40 @@ func (s *Postgres) hasClusterShare(ctx context.Context, q catalogQuerier) bool {
 	}, s.now())
 }
 
+// clusterShareGate runs inside SetRoster's transaction after vendorCapGate and
+// before the replace (spec 199 3.2). Its lock comes BEFORE the measure is read
+// and lasts to the commit, so the next caller sees this one's seats. The
+// tenants row lock of botSeatGate is not enough: the workspaces of group G share
+// one limit, and each has its own row.
+func (s *Postgres) clusterShareGate(ctx context.Context, tx pgx.Tx, tenant, box string, agents []string, now time.Time) error {
+	if s.shareGate == nil || len(agents) == 0 || !s.hasClusterShare(ctx, tx) {
+		return nil
+	}
+	var had []string
+	var dedicated bool
+	if err := tx.QueryRow(ctx, shareAskerSQL, tenant, box).Scan(&had, &dedicated); err != nil {
+		return err
+	}
+	if len(newShareAgents(had, agents)) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('cluster_share_gate'))`); err != nil {
+		return err
+	}
+	m, err := s.clusterShareMeasure(ctx, tx, s.shareGate.op, s.shareGate.knobs, now)
+	if err != nil {
+		return err
+	}
+	note, err := m.judge(tenant, box, dedicated, had, agents)
+	logShareNote(note)
+	return err
+}
+
 const (
+	// shareAskerSQL: the box's roster before the replace, and whether the
+	// asker's OWN pin of it is dedicated. Read in the asker's scope.
+	shareAskerSQL = `SELECT ARRAY(SELECT agent_id FROM roster WHERE tenant_id = $1 AND box_id = $2),
+		EXISTS (SELECT 1 FROM pins WHERE tenant_id = $1 AND box_id = $2 AND revoked_at IS NULL AND box_mode = 'dedicated')`
 	// sharePoolSQL is the pool of spec 199 2.1: $1 the operator workspace, $2
 	// to $3 the age a sample may have. A box id is a workspace's own, so another
 	// workspace's dedicated pin does not take out a box the operator lists.

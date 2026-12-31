@@ -17,6 +17,9 @@ import (
 // Memory is an in-process Store for unit tests (003 Assumptions: memory
 // allowed in tests; production is Postgres). Same semantics as Postgres.
 type Memory struct {
+	// shareGate: nil = no cluster share gate in SetRoster (cluster_share_gate.go)
+	shareGate *shareGateConf
+
 	mu       sync.Mutex
 	tenants  map[string]Tenant
 	pins     map[[2]string]*memPin
@@ -345,7 +348,7 @@ func (s *Memory) TouchBox(_ context.Context, tenant, box string, now time.Time) 
 	return nil
 }
 
-func (s *Memory) SetRoster(_ context.Context, tenant, box string, agents []string, now time.Time) error {
+func (s *Memory) SetRoster(ctx context.Context, tenant, box string, agents []string, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t, ok := s.tenants[tenant]; ok && t.SeatsBots > 0 &&
@@ -354,6 +357,9 @@ func (s *Memory) SetRoster(_ context.Context, tenant, box string, agents []strin
 	}
 	if err := s.vendorCapGateLocked(tenant, box, agents, now); err != nil {
 		return err // spec 147: after the bot seat cap, as Postgres
+	}
+	if err := s.clusterShareGateLocked(ctx, tenant, box, agents, now); err != nil {
+		return err
 	}
 	if _, ok := s.boxes[[2]string{tenant, box}]; !ok {
 		s.boxes[[2]string{tenant, box}] = time.Time{} // the row, no hello (Postgres: last_hello_at NULL)

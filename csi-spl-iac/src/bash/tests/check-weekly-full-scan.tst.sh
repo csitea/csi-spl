@@ -10,7 +10,8 @@
 #   4. install again: nothing to change (idempotent)
 #   4b. the installed line, run by sh as cron runs it, starts the scan at Friday
 #      21:00 Helsinki in winter and in summer and at no other hour of that day,
-#      whatever the box zone; 4c. a box with no data for the zone is refused
+#      whatever the box zone; 4d. the cron check reads it as a weekly job
+#      (SPL-8009); 4c. a box with no data for the zone is refused
 #   5. an agent worktree as the cron source is refused
 #   6. remove: the tagged line goes, the others stay
 #   7. do_check_weekly_full_scan DRY_RUN=1 lists csi-spl + csi-web rows, scans nothing
@@ -52,15 +53,15 @@ SRC="$T/fake-desk-cron"
 inst() { WEEKLY_SCAN_CRONTAB="$CT" WEEKLY_SCAN_CRON_SRC="$SRC" WEEKLY_SCAN_LOG_DIR="$T/log" do_install_weekly_full_scan_cron 2>&1; }
 
 out="$(DRY_RUN=1 inst)"
-cmp -s "$CT" "$T/orig" && grep -q '^+0 \* \* \* \* .*TZ=Europe/Helsinki ' <<<"$out" \
+cmp -s "$CT" "$T/orig" && grep -q "^+0 \* \* \* \* .*cron-zone-gate.sh Europe/Helsinki '0 21 \* \* 5' " <<<"$out" \
   && pass "1. DRY_RUN=1 prints the crontab diff and changes nothing" || fail "1. dry run" "$out"
 
 DRY_RUN=0 inst >/dev/null
 n="$(grep -c ' # csi-spl:weekly-full-scan$' "$CT")"
 line="$(grep ' # csi-spl:weekly-full-scan$' "$CT")"
-{ [[ "$n" == 1 ]] && [[ "$line" == '0 * * * * [ "$(TZ=Europe/Helsinki date +\%u\%H)" = 521 ] || exit 0; '* ]] && [[ "$line" == *"cd $SRC && d=\"\$(git rev-parse --absolute-git-dir)\" && flock -w 300 \"\$d/desk-cron-checkout.lock\" bash -c "* ]] \
+{ [[ "$n" == 1 ]] && [[ "$line" == "0 * * * * cd $SRC && d=\"\$(git rev-parse --absolute-git-dir)\" && flock -w 300 \"\$d/desk-cron-checkout.lock\" bash -c "* ]] \
   && [[ "$line" == *"git fetch -q origin master || exit 1;"*"git checkout -q --detach origin/master' \"\$d\";"* ]] \
-  && [[ "$line" == *"DRY_RUN=0 $SRC/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh"* ]]; } \
+  && [[ "$line" == *"DRY_RUN=0 $SRC/csi-spl-orc/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '0 21 * * 5' $SRC/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh"* ]]; } \
   && pass "2. one tagged line: Friday 21:00 Europe/Helsinki, the zone named, self-updating desk-cron checkout, DRY_RUN=0" || fail "2. install" "n=$n line=$line"
 grep -qx '\*/3 \* \* \* \* echo desk # csi-spl:desk-reconcile' "$CT" && grep -qx '0 8 \* \* \* echo unrelated' "$CT" \
   && pass "2. ... every other line is untouched" || fail "2. others" "$(cat "$CT")"
@@ -68,21 +69,30 @@ grep -q 'weekly-full-scan-prd$' "$CT" && pass "3. a line tagged ...weekly-full-s
 
 out="$(DRY_RUN=0 inst)"; grep -q 'nothing to change' <<<"$out" && pass "4. install again: nothing to change" || fail "4. idempotent" "$out"
 
-# 4b. cron strips the 5 fields, turns \% into % and hands the rest to sh; the
-# scan is a stub that notes the hour, `date` a stub at each hour of a Friday
-mkdir -p "$SRC/csi-spl-iac/src/bash/scripts" "$T/datebin" "$T/log"
+# 4b. cron strips the 5 fields and hands the rest to sh; the scan is a stub
+# that notes the hour, the gate is the real one, at each hour of a Friday
+mkdir -p "$SRC/csi-spl-iac/src/bash/scripts" "$SRC/csi-spl-orc/src/bash/scripts" "$T/log"
+cp "$APP_PATH/../csi-spl-orc/src/bash/scripts/cron-zone-gate.sh" "$SRC/csi-spl-orc/src/bash/scripts/"
 # shellcheck disable=SC2016  # expanded by the stubs
 printf '#!/bin/sh\necho "$NOW" >>"$RAN"\n' >"$SRC/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh"
-printf '#!/bin/sh\nexec %s -d "$NOW" "$@"\n' "$(command -v date)" >"$T/datebin/date"
-chmod +x "$SRC/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh" "$T/datebin/date"
-cmd="${line#* * * * * }"; cmd="${cmd//\\%/%}"
+chmod +x "$SRC/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh"
+cmd="${line#* * * * * }"
 for z in UTC Europe/Helsinki America/New_York; do
   : >"$T/ran"
   for d in 2026-12-04 2026-07-03; do for h in {00..23}; do
-    NOW="${d}T$h:00:00Z" RAN="$T/ran" TZ="$z" PATH="$T/datebin:$PATH" sh -c "$cmd" 2>/dev/null
+    NOW="${d}T$h:00:00Z" CRON_ZONE_GATE_NOW="$(date -u -d "${d}T$h:00:00Z" +%s)" RAN="$T/ran" TZ="$z" sh -c "$cmd" 2>/dev/null
   done; done
   [[ "$(paste -sd' ' "$T/ran")" == "2026-12-04T19:00:00Z 2026-07-03T18:00:00Z" ]] \
     && pass "4b. box zone $z: the line runs the scan once a Friday, at 21:00 Helsinki, winter and summer" || fail "4b. box zone $z" "$(paste -sd' ' "$T/ran")"
+done
+# 4d. a log of last Friday's run is fresh, one of the Friday before is not
+printf '%s\n' "$line" >"$T/scan.tab"
+for w in '6 LOG-OK' '10 LOG-STALE'; do
+  touch -d "${w% *} days ago" "$T/log/cron.out"
+  out="$(env CRON_HB_CRONTAB_FILE="$T/scan.tab" CRON_HB_MANIFEST=none CRON_HB_DAEMON_CHECK=0 CRON_HB_STATE_DIR="$T/st" \
+    bash -c 'source "$1"; do_cron_heartbeat_snitch' _ "$APP_PATH/../csi-spl-utl/src/bash/run/cron-heartbeat-snitch.func.sh" 2>&1)"
+  grep -Eq "^${w#* } +weekly-full-scan .*period=604800s" <<<"$out" \
+    && pass "4d. the cron check: a scan log ${w% *} days old reads ${w#* }, period one week" || fail "4d. cron check, ${w% *} days" "$out"
 done
 cp "$CT" "$T/before4c"
 out="$(TZDIR="$T/nozones" DRY_RUN=0 inst)"; rc=$?

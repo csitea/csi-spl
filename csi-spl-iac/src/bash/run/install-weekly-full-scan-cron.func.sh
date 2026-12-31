@@ -4,7 +4,8 @@
 # @description Friday 21:00 Europe/Helsinki on any box, whatever its own zone
 # @description (20:00 CET/CEST, the start of the night of spec 166 row B7; owner
 # @description 2026-10-01 had Friday 17:00, by day). Debian cron has no CRON_TZ, so
-# @description the line ticks hourly and goes on only in that hour (spec 207 rule 5).
+# @description the line ticks hourly and cron-zone-gate.sh starts the scan only in
+# @description that hour (spec 207 rule 5); the cron check reads the gate's schedule.
 # @description It runs weekly-full-scan-cron.sh from the
 # @description self-updating <shared checkout>-desk-cron checkout (each run first
 # @description moves it to origin/<trunk>), log in WEEKLY_SCAN_LOG_DIR.
@@ -54,8 +55,7 @@ do_install_weekly_full_scan_cron() {
   logdir="${WEEKLY_SCAN_LOG_DIR:-}"
   [[ -n "$logdir" ]] || spl_var_app_subdir logdir weekly-scan || { do_log "FATAL cannot derive the log dir: set WEEKLY_SCAN_LOG_DIR"; return 1; }
   tag="# $app:weekly-full-scan"
-  # \% is cron's escape for %; 521 = Friday (5), hour 21
-  line="0 * * * * [ \"\$(TZ=$zone date +\\%u\\%H)\" = 521 ] || exit 0; $(spl_desk_cron_update_pre "$src" "$trunk")DRY_RUN=0 $src/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh >> $logdir/cron.out 2>&1 $tag"
+  line="0 * * * * $(spl_desk_cron_update_pre "$src" "$trunk")DRY_RUN=0 $src/csi-spl-orc/src/bash/scripts/cron-zone-gate.sh $zone '0 21 * * 5' $src/csi-spl-iac/src/bash/scripts/weekly-full-scan-cron.sh >> $logdir/cron.out 2>&1 $tag"
 
   local old new
   old="$(mktemp)"; new="$(mktemp)"

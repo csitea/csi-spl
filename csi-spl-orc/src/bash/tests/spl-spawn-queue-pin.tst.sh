@@ -19,7 +19,8 @@
 #          SPL-10170 (spec 157 4.25): that row waits because its box is off: one
 #          note to the owner in the row's own discussion, still one after five
 #          more ticks and a lease move (RED on origin/master b060a0fde8: 0
-#          notes); none for a cordoned box, an After: hold, inside the grace.
+#          notes); none inside the grace, for a cordoned box, a box without the
+#          lease, an After: hold, a taken or withdrawn row, no discussion.
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -432,13 +433,17 @@ STUB
 # shellcheck disable=SC2016 # expanded by the stub, not here
 printf '#!/usr/bin/env bash\necho csitea\n' >"$T/bin/topicws"; chmod +x "$T/bin/boxoff" "$T/bin/reply" "$T/bin/topicws"
 seen() { jq -n --arg t "$(iso "$1")" '{lanes: [{agent_id: "BOX-0", agent_box: "sat", state: "live", updated_at: $t}]}' >"$T/lanes.json"; }  # MIN_AGO
+OE=("SPAWN_BOX_OFF_CMD=$T/bin/boxoff" "BOX_OFF_REPLY_CMD=$T/bin/reply" "SPL_TOPIC_WS_CMD=$T/bin/topicws" "OFF_CNF=$T/off.yaml" "NOTES=$T/notes" "LANE_ROWS=$T/lanes.json")
 offtick() {  # MACHINE N [env...]: N whole ticks, sat has no BOX line
   local m="$1" n="$2"; shift 2
-  while (( n-- > 0 )); do
-    on "$m" do_spl_spawn_place "PICK_BOXES=$NB" "SPAWN_BOX_OFF_CMD=$T/bin/boxoff" "BOX_OFF_REPLY_CMD=$T/bin/reply" "SPL_TOPIC_WS_CMD=$T/bin/topicws" \
-      "OFF_CNF=$T/off.yaml" "NOTES=$T/notes" "LANE_ROWS=$T/lanes.json" "$@" 2>&1
-  done
+  while (( n-- > 0 )); do on "$m" do_spl_spawn_place "PICK_BOXES=$NB" "${OE[@]}" "$@" 2>&1; done
 }
+offnote() { on pc "$T/bin/boxoff" "${OE[@]}" "$@" 2>&1; }  # [env...]: the notice alone, no tick before it rewrites a hold reason
+offwhy() {  # ID...: the hub's reason of each row says its only box is off
+  local i
+  for i in "$@"; do [[ "$(listrow "$i" | jq -r .hold_reason)" == "pinned to sat: no reply from sat: "*'"Box-only: sat"'* ]] || return 1; done
+}
+hubset() { jq -c --arg i "$1" --arg k "$2" --arg v "$3" 'map(if .ask_id == $i then .[$k] = $v else . end)' "$T/hub/main.json" >"$T/m.json" && mv "$T/m.json" "$T/hub/main.json"; }  # ID KEY VALUE
 notes() { cat "$T/notes" 2>/dev/null | wc -l; }
 offrow() {  # ID SLUG LINES
   printf '# Lane brief: read the %s page (SPL-77)\nIssue: SPL-77\nBox-only: sat\n%s\n' "$2" "$3" >"$T/briefs/$2.md"
@@ -465,21 +470,39 @@ sed -i '/^# /d; /^Issue:/d' "$T/briefs/off2.md"; offtick pc 3 >/dev/null
 [[ "$(notes)" == 2 && "$(tail -1 "$T/notes")" == "csitea $D2 "*"- The job: off2 - The machine"* ]] && pass "SPL-10170: a second row on the same box has its own note, in its own discussion; no title or key: its queue name" || fail "SPL-10170 two rows: $(cat "$T/notes")"
 seen 25; offtick pc 2 >/dev/null
 [[ "$(notes)" == 4 ]] && pass "SPL-10170: the box was back and went off again: a new outage, one new note per row" || fail "SPL-10170 new outage: $(cat "$T/notes")"
-# guards, each on a new outage: a cordoned box, an After: hold, no lease here, a withdrawn row
+# guards, each on an outage not told yet while the hub's reason says "no reply from" (a cordon writes its own);
+# CONTROL after each: the guard lifted, the same rows get their note, so nothing else kept it back
 seen 40; printf 'until=%s at=x by=c-001 min=60\n' "$(( $(date +%s) + 3600 ))" >"$CD/sat"
-offtick pc 1 >/dev/null; out="$(offtick pc 2)"; rm -f "$CD/sat"
+out="$(offtick pc 3)"; rm -f "$CD/sat"
 [[ "$(listrow "$N1" | jq -r .hold_reason)" == *CORDONED* && "$(notes)" == 4 ]] && pass "SPL-10170: GUARD a cordoned box: no note" || fail "SPL-10170 cordon: $(notes) | $out"
-offtick pc 1 SPAWN_SHARE_DISPATCH=c-003@sat >/dev/null
-for i in off1 off2; do sed -i '/^After:/d; 1a After: not-landed-yet' "$T/briefs/$i.md"; done
 out="$(offtick pc 2)"
-[[ "$(notes)" == 4 ]] && pass "SPL-10170: GUARD a row its After: line holds, or a box without the lease: no note" || fail "SPL-10170 after: $(notes) | $out"
-sed -i '/^After:/d' "$T/briefs/off1.md" "$T/briefs/off2.md"
-HUB_DIR="$T/hub" "$T/bin/hub" ask decline --fleet main --id "$N2" --by c-001@box-desk --reason withdrawn >/dev/null
-cp "$T/briefs/off1.md" "$T/off1.keep"; sed -i '/^Topic:/d' "$T/briefs/off1.md"; jq -c --arg i "$N1" 'map(if .ask_id == $i then .discussion = "" else . end)' "$T/hub/main.json" >"$T/m.json" && mv "$T/m.json" "$T/hub/main.json"
+[[ "$(notes)" == 6 ]] && pass "SPL-10170: CONTROL the cordon gone, the box still off: one note per row" || fail "SPL-10170 cordon lifted: $(notes) | $out"
+seen 45; offwhy "$N1" "$N2"; rc=$?; out="$(offtick pc 1 SPAWN_SHARE_DISPATCH=c-003@sat)"
+[[ $rc == 0 && "$(notes)" == 6 ]] && ! grep -q "dispatch lease is not held here" <<<"$out" &&
+  pass "SPL-10170: GUARD a tick on a box without the lease: no note, the notice is not even started" || fail "SPL-10170 no lease, tick: rc=$rc $(notes) | $out"
+out="$(offnote SPAWN_SHARE_DISPATCH=c-003@sat)"
+offwhy "$N1" "$N2" && [[ "$(notes)" == 6 ]] && grep -q "dispatch lease is not held here (c-003@sat)" <<<"$out" &&
+  pass "SPL-10170: GUARD the notice itself on a box without the lease: no note" || fail "SPL-10170 no lease, notice: $(notes) | $out"
+out="$(offtick pc 1)"
+[[ "$(notes)" == 8 ]] && pass "SPL-10170: CONTROL the lease is here again: one note per row" || fail "SPL-10170 lease back: $(notes) | $out"
+seen 50; for i in off1 off2; do sed -i '1a After: not-landed-yet' "$T/briefs/$i.md"; done
+offwhy "$N1" "$N2"; rc=$?; out="$(offnote)"
+[[ $rc == 0 && "$(notes)" == 8 ]] && pass "SPL-10170: GUARD a row its After: line holds: no note" || fail "SPL-10170 after: rc=$rc $(notes) | $out"
+sed -i '/^After:/d' "$T/briefs/off1.md" "$T/briefs/off2.md"; out="$(offnote)"
+[[ "$(notes)" == 10 ]] && pass "SPL-10170: CONTROL the After: line gone: one note per row" || fail "SPL-10170 after lifted: $(notes) | $out"
+seen 55; offwhy "$N2"; rc=$?; hubset "$N2" state acked; out="$(offnote)"
+[[ $rc == 0 && "$(notes)" == 11 && "$(tail -1 "$T/notes")" != "csitea $D2 "* ]] && pass "SPL-10170: GUARD a row a placer has taken: no note, the other row has its own" || fail "SPL-10170 taken: rc=$rc $(cat "$T/notes") | $out"
+HUB_DIR="$T/hub" "$T/bin/hub" ask decline --fleet main --id "$N2" --by c-001@box-desk --reason withdrawn >/dev/null; out="$(offnote)"
+[[ "$(hubrow "$N2" | jq -r .state)" == declined && "$(notes)" == 11 ]] && pass "SPL-10170: GUARD a withdrawn row: no note" || fail "SPL-10170 withdrawn: $(cat "$T/notes") | $out"
+hubset "$N2" state queued; out="$(offnote)"
+[[ "$(notes)" == 12 && "$(tail -1 "$T/notes")" == "csitea $D2 "* ]] && pass "SPL-10170: CONTROL the same row queued again: its note" || fail "SPL-10170 queued again: $(cat "$T/notes") | $out"
+hubset "$N2" state declined; seen 60; offwhy "$N1"; rc=$?
+cp "$T/briefs/off1.md" "$T/off1.keep"; sed -i '/^Topic:/d' "$T/briefs/off1.md"; hubset "$N1" discussion ""
 out="$(offtick pc 3)"
-[[ "$(notes)" == 4 && "$(grep -c "no discussion, nothing sent" <<<"$out")" == 1 ]] && pass "SPL-10170: a withdrawn row has no note; one with no discussion is logged once, nothing sent" || fail "SPL-10170 no discussion: $(notes) | $out"
+[[ $rc == 0 && "$(notes)" == 12 && "$(grep -c "no discussion, nothing sent" <<<"$out")" == 1 ]] && pass "SPL-10170: GUARD a row with no discussion: logged once, nothing sent" || fail "SPL-10170 no discussion: rc=$rc $(notes) | $out"
+mv "$T/off1.keep" "$T/briefs/off1.md"; seen 65; out="$(offnote)"
+[[ "$(notes)" == 13 ]] && pass "SPL-10170: CONTROL its discussion is back, a new outage: its note" || fail "SPL-10170 discussion back: $(notes) | $out"
 [[ ! -s "$T/launch.log" ]] && pass "SPL-10170: no tick of the outage started the row" || fail "SPL-10170 launch: $(cat "$T/launch.log")"
-mv "$T/off1.keep" "$T/briefs/off1.md"
 out="$(on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" LAUNCH_ID=c-510 2>&1; on pc do_spl_spawn_place "PICK_BOXES=$SAT_BUSY" 2>&1)"
 [[ "$(jq -r .reason <<<"$(hubrow "$N1")")" == placed:\ c-510@* && "$(wc -l <"$T/launch.log")" == 1 ]] && pass "SPL-10170: sat is back: the row starts once" || fail "SPL-10170 back: $out | $(cat "$T/launch.log")"
 

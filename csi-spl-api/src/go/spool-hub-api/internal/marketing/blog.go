@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	_ "golang.org/x/image/webp" // the blog's pictures are WEBP; LinkedIn takes PNG
 )
@@ -38,30 +39,56 @@ const maxPicture = 8 << 20
 
 var blogIDRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
+// The second try of the index read adds at most the sum of these: some
+// callers answer a person's click (SPL-8722).
+const indexRetryWait, indexRetryLimit = 400 * time.Millisecond, 1500 * time.Millisecond
+
 // FetchBlogIndex reads the live index's English posts, newest first. A post
-// whose id is not a blog id is dropped.
+// whose id is not a blog id is dropped. A network error or a 5xx is tried
+// once more, unless ctx ends first; any other failure is not.
 func FetchBlogIndex(ctx context.Context, c *http.Client, appURL string) ([]BlogPost, error) {
+	posts, again, err := readBlogIndex(ctx, c, appURL)
+	if !again {
+		return posts, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, err
+	case <-time.After(indexRetryWait):
+	}
+	ctx, cancel := context.WithTimeout(ctx, indexRetryLimit)
+	defer cancel()
+	posts, _, err = readBlogIndex(ctx, c, appURL)
+	return posts, err
+}
+
+// readBlogIndex is one read of the index; again = a second one may help.
+func readBlogIndex(ctx context.Context, c *http.Client, appURL string) (posts []BlogPost, again bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(appURL, "/")+"/blog-md/index.json", nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("blog index: HTTP %d", resp.StatusCode)
+		return nil, resp.StatusCode >= 500, fmt.Errorf("blog index: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, true, fmt.Errorf("blog index: %w", err)
 	}
 	var idx struct {
 		Locales map[string][]BlogPost `json:"locales"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&idx); err != nil {
-		return nil, fmt.Errorf("blog index: %w", err)
+	if err := json.Unmarshal(body, &idx); err != nil {
+		return nil, false, fmt.Errorf("blog index: %w", err)
 	}
 	en, ok := idx.Locales["en"]
 	if !ok {
-		return nil, errors.New("blog index: no en locale")
+		return nil, false, errors.New("blog index: no en locale")
 	}
 	out := make([]BlogPost, 0, len(en))
 	for _, p := range en {
@@ -69,7 +96,7 @@ func FetchBlogIndex(ctx context.Context, c *http.Client, appURL string) ([]BlogP
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 // BlogPostURL is the post's public page.

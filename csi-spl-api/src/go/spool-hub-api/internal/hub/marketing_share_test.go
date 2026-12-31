@@ -40,6 +40,7 @@ type shareFake struct {
 	hangUp    bool // close the connection on POST /rest/posts after reading it
 	uploads   int
 	sawTokens []string
+	resets    int // hang up on this many reads of the blog index
 }
 
 func newShareFake(t *testing.T) *shareFake {
@@ -54,6 +55,10 @@ func (f *shareFake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
+	case r.URL.Path == "/blog-md/index.json" && f.resets > 0:
+		f.resets--
+		c, _, _ := w.(http.Hijacker).Hijack()
+		_ = c.Close()
 	case r.URL.Path == "/blog-md/index.json":
 		_ = json.NewEncoder(w).Encode(map[string]any{"locales": map[string]any{"en": f.posts, "bg": []any{}}})
 	case strings.HasPrefix(r.URL.Path, "/blog/img/"):
@@ -296,6 +301,23 @@ func TestMarketingShareRetriesThenReports(t *testing.T) {
 	}
 	if !strings.Contains(e.logBuf.String(), "blog share FAILED") {
 		t.Fatal("the failure is not in the log")
+	}
+}
+
+// SPL-8722: one lost read of the blog index does not skip the pass, and the
+// second read shares the waiting post once.
+func TestMarketingShareSurvivesOneIndexReset(t *testing.T) {
+	e := newShareEnv(t)
+	// a fresh connection per call: net/http itself repeats a GET on a reused one
+	e.m.LinkedIn.HTTP = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	e.sweep()
+	e.fake.set(func(f *shareFake) { f.postCode = http.StatusServiceUnavailable })
+	e.publish("2026-10-13-waits")
+	e.ownerPublish(t, "2026-10-13-waits")
+	e.clock.add(15 * time.Minute)
+	e.fake.set(func(f *shareFake) { f.postCode, f.resets = 0, 1 })
+	if r := e.sweep(); r.Published != 1 || e.fake.shareCount() != 2 {
+		t.Fatalf("pass with one index reset: %+v, %d calls; want the post shared once", r, e.fake.shareCount())
 	}
 }
 

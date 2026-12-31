@@ -132,6 +132,7 @@ var operatorCallers = map[string]string{
 	"PutBoxLaneUsage":            "spec 199 row B1a (SPL-7152, rdb 0450 box_lane_usage): writes ONE box's tick of lane samples, of every workspace the box works for; rdb 0450 lets only the operator scope write; for the box_stats_put frame (row B3)",
 	"LatestBoxLaneUsage":         "spec 199 row B1a (SPL-7152, rdb 0450 box_lane_usage): each box's newest tick, READ ONLY: the share is summed over every workspace's lanes; for the share gate and the operator view (rows B1b, B4)",
 	"PruneBoxLaneUsage":          "spec 199 row B1a (SPL-7152, rdb 0450 box_lane_usage): the 30-day retention, global by design; no route",
+	"SeatsOfBox":                 "box_stats_put lane stamp (spec 199 2.3, SPL-7152): the roster of ONE box, that of the sending shared machine, in every workspace, READ ONLY; only the work_tenant of its lane samples comes of it, never returned to the caller",
 	"SetAgentCaps":               "PUT/DELETE /v1/operator/workspaces/{id}/agent-caps (spec 147, rdb 0212): writes ONE named workspace's caps + audit rows (WHERE tenant_id = $1); rdb 0212 lets only the operator scope write them; only an admin of the operator workspace reaches it",
 	"OperatorTenant":             "which workspace is the operator one (rdb 0116, spec 074): one flagged row of the instance, unknown until read; returns its id only",
 	"keyLiveElsewhere":           "POST /v1/pins/join (spec 073 T003, spec 108 3.1): whether a box key is live in any other workspace; a bool, never which workspace",

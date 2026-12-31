@@ -8,7 +8,13 @@ import (
 
 // The measure of the cluster share (spec 199 2.3 and 2.6, row B1b part 2a,
 // SPL-7152): what each workspace uses of the shared boxes now, and which
-// workspaces wait. No caller yet: part 2b asks it inside SetRoster.
+// workspaces wait. The stores read it in cluster_share_gate_postgres.go and
+// _memory.go. No caller yet: part 2b asks it inside SetRoster.
+
+// ClusterShareKnobs is what the measure needs of cnf env.cluster_share.
+type ClusterShareKnobs struct {
+	SampleMaxAge time.Duration
+}
 
 // ClusterShareUse is one workspace's, or one unit's, part of the cluster in %.
 // Estimated: a box in it sent no fresh lane usage (2.3, rollout fallback).
@@ -69,6 +75,16 @@ type clusterShareReads struct {
 	estCores, estKB float64     // the lane estimate
 	schedules       []ClusterShareSchedule
 	waiting         []ClusterShareWaiting
+}
+
+// addBox adds a box by its sample; one too old for cpu_pct is as busy as its load.
+func (r *clusterShareReads) addBox(b BoxStat) {
+	busy := min(b.Load1, float64(b.CPUs))
+	if b.CPUPct != nil {
+		busy = *b.CPUPct / 100 * float64(b.CPUs)
+	}
+	r.boxes = append(r.boxes, shareBox{b.Box, float64(b.CPUs), busy, float64(b.MemTotalKB),
+		float64(max(0, b.MemTotalKB-b.MemAvailKB) + b.SwapUsedKB)})
 }
 
 // measure sums r over the pool, never per box. op is the operator workspace.

@@ -37,7 +37,8 @@ type BoxLaneUsageStore interface {
 	// PutBoxLaneUsage writes box's tick at at, the at of its box_stats row,
 	// whole: it sets Box and At of each lane, and the same box and at again
 	// replaces the tick, so one sent twice counts once. No lanes leaves no
-	// row: a box_stats row newer than the box's samples says nothing ran.
+	// row, and neither does a Refresh of the page (box_refresh.go): a
+	// box_stats row newer than the box's samples does not say nothing ran.
 	PutBoxLaneUsage(ctx context.Context, box, writerBox string, at time.Time, lanes []BoxLaneUsage) error
 	// LatestBoxLaneUsage is the lanes of each box's newest tick from since to
 	// now (a tick ahead of now is left out), by box, then agent id. A

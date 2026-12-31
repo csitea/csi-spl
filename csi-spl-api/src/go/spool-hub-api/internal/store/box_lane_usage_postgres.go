@@ -35,20 +35,27 @@ func (s *Postgres) PutBoxLaneUsage(ctx context.Context, box, writerBox string, a
 	})
 }
 
+// latestLaneUsageSQL is each box's newest tick from $1 to $2.
+const latestLaneUsageSQL = `SELECT u.box, u.at, u.agent_id, coalesce(u.work_tenant, ''), u.cpu_cores, u.rss_kb, u.swap_kb
+	FROM (SELECT box, max(at) AS at FROM box_lane_usage WHERE at BETWEEN $1 AND $2 GROUP BY box) n
+	JOIN box_lane_usage u ON u.box = n.box AND u.at = n.at
+	ORDER BY u.box COLLATE "C", u.agent_id COLLATE "C"`
+
+func scanLaneUsage(out *[]BoxLaneUsage) func(pgx.Rows) error {
+	return func(r pgx.Rows) error {
+		var l BoxLaneUsage
+		err := r.Scan(&l.Box, &l.At, &l.AgentID, &l.WorkTenant, &l.CPUCores, &l.RSSKB, &l.SwapKB)
+		l.At = l.At.UTC()
+		*out = append(*out, l)
+		return err
+	}
+}
+
 // LatestBoxLaneUsage implements BoxLaneUsageStore.
 func (s *Postgres) LatestBoxLaneUsage(ctx context.Context, since, now time.Time) ([]BoxLaneUsage, error) {
 	var out []BoxLaneUsage
 	err := s.asOperator(ctx, func(tx pgx.Tx) error {
-		return eachRow(ctx, tx, `SELECT u.box, u.at, u.agent_id, coalesce(u.work_tenant, ''), u.cpu_cores, u.rss_kb, u.swap_kb
-			FROM (SELECT box, max(at) AS at FROM box_lane_usage WHERE at BETWEEN $1 AND $2 GROUP BY box) n
-			JOIN box_lane_usage u ON u.box = n.box AND u.at = n.at
-			ORDER BY u.box COLLATE "C", u.agent_id COLLATE "C"`, []any{since, now}, func(r pgx.Rows) error {
-			var l BoxLaneUsage
-			err := r.Scan(&l.Box, &l.At, &l.AgentID, &l.WorkTenant, &l.CPUCores, &l.RSSKB, &l.SwapKB)
-			l.At = l.At.UTC()
-			out = append(out, l)
-			return err
-		})
+		return eachRow(ctx, tx, latestLaneUsageSQL, []any{since, now}, scanLaneUsage(&out))
 	})
 	return out, err
 }

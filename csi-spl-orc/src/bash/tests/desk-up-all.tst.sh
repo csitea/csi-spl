@@ -49,6 +49,9 @@
 #      SPL-5649: a desk never pinned on this box (no pin file) outside prd is
 #      skipped, one line, exit 0. CONTROLS: locally pinned + refused and prd
 #      still exit 3
+#  14. SPL-8304: after a reboot a seat the boot restore still owes a window is
+#      not retired. CONTROLS: a seat with no record, one that died before the
+#      boot, a passed limit and an unreadable boot time are retired as ever
 # No real crontab, no real tmux, no cloud call: crontab and tmux are stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -601,6 +604,39 @@ out=$(rsp "$T/stub/spool")
 out=$(rsp "$T/stub/spool-ok" SPOOL_BOX_ENV="$T/rsp-box.env"); rc=$?
 [[ $rc -eq 0 && "$(cat "$RB/pinned" 2>/dev/null)" == "$RPUB" && "$out" == *"responder box x-rsp of t1 is pinned"* ]] &&
   pass "a responder box pinned from another box: its pin file is written for the responder sweep" || fail "rsp pinned (rc=$rc): $out"
+
+# --- 14. the boot restore still owes a seat its window (SPL-8304) ------------------
+# A reboot, about 2026-12-14: one window was open, and seven live seats the
+# restore had not reached yet were retired. The records are the identity map's.
+BR="$T/reboot"; NOW="$(date +%s)"
+for t in t1 csi-x; do mkdir -p "$BR/dev/desk/$t/box-desk/spool"/{c-001,m-301,m-302,m-303,m-304}; done
+mkdir -p "$BR/proc" "$BR/wt" "$BR/root/agents"
+rec() { printf '{"v":1,"id":"%s","kind":"mistral","worktree":"%s","alive":%s,"updated_at":"%s"}\n' \
+          "$1" "$BR/wt" "$2" "$(date -u -d "@$3" +%FT%TZ)" >"$BR/root/agents/$1.json"; }
+rec m-301 true "$((NOW - 700))"    # alive when the box went down
+rec m-302 false "$((NOW - 540))"   # flipped by the first pass after the boot
+rec m-304 false "$((NOW - 4000))"  # ended before the boot; m-303 has no record
+echo 'c-001 ORC' >"$BR/windows.txt"
+reboot() { # <seconds since the boot, or none> [env...]
+  rm -f "$BR/proc/stat"; [[ "$1" == none ]] || echo "btime $((NOW - $1))" >"$BR/proc/stat"
+  SNIPPET="$UPSTUB; do_spl_desk_up_all" in_orc SPL_STATE_DIR="$BR/dev" SPOOL_ROOT="$BR/root" TENANT_ID=t1 DESK_HUB_CHECK=0 \
+    SPOOL_AGENT_USER="$(id -un)" LEASE_PROC_ROOT="$BR/proc" AI_PROC_ROOT="$BR/proc" STUB_TMUX_WINDOWS="$BR/windows.txt" "${@:2}" 2>&1; }
+for t in t1 csi-x; do
+  out=$(reboot 600 TENANT_ID="$t")
+  [[ "$out" == *"would: retire 2 agent(s) whose window is gone: m-303 m-304"* && "$(grep -c 'still owes them a window.*: m-301 m-302$' <<<"$out")" == 1 ]] &&
+    pass "just booted ($t): the dry run keeps the two owed seats in one line, and plans the two others" || fail "boot owed dry run ($t): $out"
+done
+out=$(reboot 1801)
+[[ "$out" == *"would: retire 4 agent(s) whose window is gone: m-301 m-302 m-303 m-304"* && "$out" != *"still owes"* ]] &&
+  pass "CONTROL past the limit a restore that died holds nothing" || fail "boot limit: $out"
+out=$(reboot none)
+[[ "$out" == *"would: retire 4 agent(s)"* ]] && pass "CONTROL no boot time to read: retired as ever" || fail "no boot time: $out"
+echo 'm-301 back' >>"$BR/windows.txt"
+out=$(reboot 600 DRY_RUN=0); S="$BR/dev/desk/t1/box-desk/spool"
+[[ -d "$S/m-301" && -d "$S/m-302" && ! -e "$S/m-303" && ! -e "$S/m-304" && "$out" == *"still owes them a window"*": m-302"* ]] &&
+  pass "the real run: m-301 is back, m-302 (its start failed) stays, the seats nobody owes are moved out" || fail "boot owed real run: $out"
+out=$(reboot 1801 DRY_RUN=0)
+[[ -d "$S/m-301" && ! -e "$S/m-302" ]] && pass "…and past the limit m-302 is retired" || fail "limit real run: $out"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'all desk-up-all.tst.sh assertions' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

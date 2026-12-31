@@ -616,6 +616,10 @@ is never rewritten to swap `LEASE_MASTER` and `LEASE_FAILOVER`:
 - **FR-053** The cron lines are installed on every machine. On a standby
   machine the orch runs refresh its seat in place once it is 2 h old
   (FR-047); its dispatch runs refresh its seats in place (FR-046).
+- **FR-054** After a reboot the desk reconcile (`do_spl_desk_up_all`) does not
+  retire a seat the boot restore still owes a window: a `RESTORE` line of
+  `agent-identity.py restore-plan`, the restore's own list. This ends 1800 s
+  after the boot; then such a seat is retired like any other (SPL-8304).
 
 ### 4.7 Launch flags (owner R4)
 
@@ -1145,5 +1149,6 @@ seconds as SPAWN.
 | 1.11 | 2026-12-20 | SPL-8642 (FR-040): the dispatcher seed names the live orchestrator, not the one its brief was rendered with; a c-002 brief rendered while a-001 held the orch sent its retire reports to a-001's unread inbox |
 | 1.12 | 2026-12-21 | SPL-7818 (FR-017): notice strips start and respawn in the seat spool dir (`-c`, `SPOOL_NOTICE_PANE_V=9`); `orphan-process-reap.func.sh` spares non-test-fixture processes of a live seat by live tmux pane, live spool-dir args, or live `.pokes/notices.log` strip command line |
 | 1.13 | 2026-12-27 | SPL-9702 (FR-051): an orch state written before the box's last boot is not in flight; it holds neither the dispatch run nor the heal off |
+| 1.14 | 2026-12-31 | SPL-8304 (FR-054): the desk reconcile does not retire a seat the boot restore still owes a window, for 1800 s after the boot |
 
 <!-- last-edit: 2026-10-02T04:40:00Z — CLE-77941 -->

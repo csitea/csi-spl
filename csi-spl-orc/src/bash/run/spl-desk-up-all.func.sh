@@ -33,6 +33,9 @@
 # @description down (_spl_desk_up_all_no_window): the box is reachable from the
 # @description first tick after a boot, not from the first agent window. "tmux is not answering" and "this box has no agents"
 # @description are different facts and only one of them means retire.
+# @description After a reboot (SPL-8304, spec 060 FR-054) a seat the boot
+# @description restore still owes a window is not retired, for at most 30 min
+# @description after the boot (_spl_desk_up_all_owed).
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the tenant the desks are seated in
 # @param DESK_BOX (optional) - default box-desk
@@ -124,6 +127,7 @@ do_spl_desk_up_all() {
 
   local -a dead=()
   mapfile -t dead < <(spl_desk_dead_agents "$d" "${live[@]}")
+  [[ "$retire" == 0 ]] || _spl_desk_up_all_owed
 
   if (( dry )); then
     _spl_desk_up_all_dry_plan "$tenant" "$box" "$retire" "$hubcheck" "${#seat[@]}" "${seat[*]:-none}" "${#dead[@]}" "${dead[*]:-none}"
@@ -158,6 +162,38 @@ do_spl_desk_up_all() {
 
   flock -u 8; exec 8>&-
   _spl_desk_up_all_report "$tenant" "$box" "$d" "${#live[@]}" "${#seat[@]}" "$hub" "$hrc"
+}
+
+# _spl_desk_up_all_owed: takes out of the caller's dead[] each seat the boot
+# restore still owes a window, with one INFO line. A reboot, about 2026-12-14:
+# one window was open, the restore had not reached the others, and seven live
+# seats were retired. The list is the restore's own: the RESTORE lines of
+# agent-identity.py restore-plan over the identity map, as
+# do_spl_agent_identity_restore reads it. A seat with no record there (retired
+# on purpose), one that died before the boot and one the plan refuses are not
+# owed. The limit is 1800 s after the boot, so a restore that died does not
+# keep a seat for good: the boot cron line may wait 600 s and the restore 120 s
+# for tmux, then a start takes about 6 s (3 in 28 s with a 10 s settle, one box,
+# 2026-12-28), 240 s for 40 seats: 960 s, and the double of it is about 1800 s.
+# No boot time to read, or no plan: nothing is owed.
+_spl_desk_up_all_owed() {
+  local bt a owed feat="$APP_PATH/$SPL_ORG_APP-orc/src/bash/features/spawn-agents"
+  local -a gone=() kept=()
+  [[ ${#dead[@]} -gt 0 ]] || return 0
+  bt="$(spl_brs_btime)"
+  [[ "$bt" =~ ^[0-9]+$ ]] && (( $(date +%s) - bt < 1800 )) || return 0
+  owed="$(
+    # shellcheck disable=SC1091
+    . "$feat/lib/agent-identity.inc.sh" || exit 1
+    SPOOL_ENV_NO_BINS=1 spool_env_resolve >/dev/null
+    ai_panes | ai_py restore-plan --agent-user "$SPOOL_AGENT_USER" --since "$(date -u -d "@$bt" +%FT%TZ)" \
+      --until "$(date -u -d "@$((bt + ${IDENTITY_RESTORE_WINDOW:-15} * 60))" +%FT%TZ)"
+  )" || do_log "WARN the boot restore's plan cannot be read: no seat is held back from the retire"
+  for a in "${dead[@]}"; do
+    if grep -q "^RESTORE"$'\t'"$a"$'\t' <<<"$owed"; then kept+=("$a"); else gone+=("$a"); fi
+  done
+  dead=("${gone[@]}")
+  [[ ${#kept[@]} -eq 0 ]] || do_log "INFO not retired, the boot restore still owes them a window (until 1800 s after the boot): ${kept[*]}"
 }
 
 # _spl_desk_up_all_seat <state dir> <tenant> <box> <poke> <mute list> <seated-only>:

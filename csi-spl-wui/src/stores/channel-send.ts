@@ -29,7 +29,7 @@ function newId() {
 }
 
 /** The picked files as wire refs (moved from the store's outbox step). */
-type ToFileRefs = (files?: unknown[]) => Promise<FileRef[]>
+type ToFileRefs = (files?: unknown[], onWait?: () => void) => Promise<FileRef[]>
 /** What every send step takes: the store's shared steps plus the upload. */
 type Deps = SendDeps & { toFileRefs: ToFileRefs }
 type Landing = ReturnType<typeof landedSteps>
@@ -49,12 +49,12 @@ function fileRefs(s: ChannelState): ToFileRefs {
    * makes the auto-resend on a dropped socket safe: the retry reuses the same
    * frame and must not upload a second time.
    */
-  async function toFileRefs(files?: unknown[]) {
+  async function toFileRefs(files?: unknown[], onWait?: () => void) {
     const refs: FileRef[] = []
     for (const f of files || []) {
       if (typeof Blob !== 'undefined' && f instanceof Blob) {
         const live = useLive()
-        const up = await uploadWithFreshToken(api, live, f) as { file_id: string, sha256: string, bytes: number }
+        const up = await uploadWithFreshToken(api, live, f, { onWait }) as { file_id: string, sha256: string, bytes: number }
         refs.push({ mode: 'blob', kind: 'file', file_id: up.file_id, sha256: up.sha256, bytes: up.bytes, name: (f as File).name })
       } else if (f) {
         refs.push(f as FileRef)
@@ -63,6 +63,34 @@ function fileRefs(s: ChannelState): ToFileRefs {
     return refs
   }
   return toFileRefs
+}
+
+/** SPL-10293: is the feed a send was made in still on screen? An upload can outlast the reader's stay in it. */
+function feedCheck({ active, peer }: ChannelState, channelId?: string) {
+  const [a, p] = [active.value, peer.value]
+  return () => (channelId ? channelId === active.value : active.value === a && peer.value === p)
+}
+
+/**
+ * SPL-10293: one send's files as refs. While an upload waits for the network
+ * the message shows as a pending row (`row`, "Sending…"). Not a `waiting` one:
+ * a feed refresh keeps those only while the send queue holds them. The row goes
+ * when the wait ends; a failed upload keeps the msg_id for Retry.
+ */
+async function sendFiles({ messages }: ChannelState, upload: (onWait: () => void) => Promise<FileRef[]>, onScreen: () => boolean, row: Parameters<typeof pendingRow>[0]) {
+  let shown = false
+  try {
+    return await upload(() => {
+      if (!row.msg_id || shown || !onScreen()) return
+      shown = true
+      messages.value = mergeLive(messages.value, pendingRow(row)) as FeedMessage[]
+    })
+  } catch (e) {
+    if (e && typeof e === 'object' && row.msg_id) Object.assign(e, { msgId: row.msg_id })
+    throw e
+  } finally {
+    if (shown) messages.value = withoutMsg(messages.value, row.msg_id) as FeedMessage[]
+  }
 }
 
 /** SPL-2026 e2e hook (mock only): while `spool.mock.hold-ack` is set, the mock's answer waits. */
@@ -82,27 +110,30 @@ function sendSteps(s: ChannelState, d: Deps & ReturnType<typeof liveSendSteps>) 
      /t/<task_id>, where the store holds no peer; it is sent as on /dm */
   async function send(text: string, parentTaskId?: string, files?: unknown[], channelId?: string, isParent?: number, dmPeer?: string) {
     if (!api.mock) return sendLive({ text, parentTaskId, files, channelId, isParent, dmPeer, msgId: undefined, mcId: undefined })
+    const showMock = feedCheck(s, channelId)
+    const msgId = takeMsgId(text, newId()) || undefined
+    const taskId = parentTaskId || newId()
+    const channel = channelId || active.value
     const req = {
-      channel: channelId || active.value,
+      channel,
       peer: channelId ? undefined : (peer.value || dmPeer || undefined),
       text,
       parent_task_id: parentTaskId,
       is_parent: (isParent === 0 ? 0 : 1) as 0 | 1,
       /* refs, as on the live path: a raw File on the row renders a card with no
          file_id, so the mock could show neither Download nor a preview */
-      files: await toFileRefs(files),
-      msg_id: takeMsgId(text, newId()) || undefined,
+      files: await sendFiles(s, (onWait) => toFileRefs(files, onWait), showMock, { msg_id: msgId || '', task_id: taskId, from: useLive().identity.value, to: '@channel', body: text, channel, is_parent: isParent === 0 ? 0 : 1 }),
+      msg_id: msgId,
     }
-    const showMock = !channelId || channelId === active.value
     /* 080 T006: the mock has no socket to lose, so an offline browser is the
        network failure here - the row waits and `online` sends it (AC8) */
     if (isOffline() && req.msg_id) {
       const own = pendingRow({
-        msg_id: req.msg_id, task_id: parentTaskId || newId(), from: useLive().identity.value, to: '@channel', kind: 'note', body: text,
+        msg_id: req.msg_id, task_id: taskId, from: useLive().identity.value, to: '@channel', kind: 'note', body: text,
         files: req.files, channel: req.channel, is_parent: req.is_parent,
       }) as unknown as FeedMessage
       const msgId = req.msg_id
-      holdForNetwork(msgId, showMock ? own : null, { text, topicId: parentTaskId, channelId }, async () => {
+      holdForNetwork(msgId, showMock() ? own : null, { text, topicId: parentTaskId, channelId }, async () => {
         if (isOffline()) throw offlineError()
         const landed = await api.sendMessage(req) as unknown as FeedMessage
         if (messages.value.some((m) => m.msg_id === msgId)) messages.value = mergeLive(withoutMsg(messages.value, msgId), landed) as FeedMessage[]
@@ -112,11 +143,11 @@ function sendSteps(s: ChannelState, d: Deps & ReturnType<typeof liveSendSteps>) 
     /* SPL-2026 e2e hook: `spool.mock.hold-ack` holds the mock's answer like a
        slow hub, so the row is drawn pending first, as on the live path */
     const held = mockAckHold()
-    if (held && req.msg_id && showMock) {
+    if (held && req.msg_id && showMock()) {
       const parsed = parseMention(text)
       useLive().ensure()
       messages.value = mergeLive(messages.value, pendingRow({
-        msg_id: req.msg_id, task_id: parentTaskId || newId(), from: useLive().identity.value, to: parsed.to || '@channel', kind: 'note', body: parsed.body,
+        msg_id: req.msg_id, task_id: taskId, from: useLive().identity.value, to: parsed.to || '@channel', kind: 'note', body: parsed.body,
         files: req.files, channel: req.channel, parent_task_id: parentTaskId || null, is_parent: req.is_parent,
       })) as FeedMessage[]
     }
@@ -124,9 +155,9 @@ function sendSteps(s: ChannelState, d: Deps & ReturnType<typeof liveSendSteps>) 
     const body = await api.sendMessage(req)
     const row = body as unknown as FeedMessage
     /* a reply into another channel must not appear in this feed */
-    if (showMock) messages.value = [...withoutMsg(messages.value, String(row.msg_id || '')), row]
+    if (showMock()) messages.value = [...withoutMsg(messages.value, String(row.msg_id || '')), row]
     /* spec 189 D1: my own new topic is pinned at the list edge (the mock mints its task id) */
-    if (showMock) noteFresh({ type: 'send', channel: req.channel, peer: req.peer, parentTaskId, taskId: String(row.task_id || '') })
+    if (showMock()) noteFresh({ type: 'send', channel: req.channel, peer: req.peer, parentTaskId, taskId: String(row.task_id || '') })
     /* CLE-77852: the mock pokes nobody, but shows the "sent as a direct
        message" notice for a seated agent outside the channel (the e2e) */
     const pokeAt = channelId || (peer.value ? '' : active.value)
@@ -149,9 +180,9 @@ type LiveSendArgs = {
 }
 
 /** The hub frame sendLive sends: who it goes to, on which box, in which channel. */
-async function liveSendFrame(s: ChannelState, a: LiveSendArgs, toFileRefs: ToFileRefs) {
+function liveSendFrame(s: ChannelState, a: LiveSendArgs) {
   const { active, peer } = s
-  const { text, parentTaskId, files, channelId, isParent, dmPeer } = a
+  const { text, parentTaskId, channelId, isParent, dmPeer } = a
   const dmTo = peer.value || dmPeer || ''
   const [peerId, peerBox] = dmTo.split('@')
   const parsed = parseMention(text)
@@ -161,7 +192,7 @@ async function liveSendFrame(s: ChannelState, a: LiveSendArgs, toFileRefs: ToFil
     task_id: parentTaskId || newId(),
     kind: 'note' /* owner 2026-09-26 (topic 1a9a8a84): a person's post is a note; re-type it from the card's kind badge */,
     body: asDm ? text : parsed.body,
-    files: await toFileRefs(files),
+    files: [],
     to: asDm ? peerId : (parsed.to === '@channel' ? undefined : parsed.to),
     is_parent: parentBit,
   }
@@ -183,14 +214,24 @@ async function liveSendFrame(s: ChannelState, a: LiveSendArgs, toFileRefs: ToFil
  * channel is not the one on screen.
  */
 function liveSendSteps(s: ChannelState, d: Deps & Landing) {
-  const { api, active, messages } = s
+  const { api, messages } = s
   const { toFileRefs, repliesFor, waitForNetwork, landed, noteFresh } = d
   async function sendLive(a: LiveSendArgs) {
     const { text, parentTaskId, channelId } = a
     const live = useLive()
     const client = live.ensure()
     if (!client) throw new Error(`live socket unavailable (${api.configError || 'no base'})`)
-    const { frame, asDm, peerId, channelNow, parentBit } = await liveSendFrame(s, a, toFileRefs)
+    /* SPL-10293: the target, the msg_id and the feed are read before the upload,
+       which may wait for the network while the reader moves on */
+    const { frame, asDm, peerId, channelNow, parentBit } = liveSendFrame(s, a)
+    if (a.msgId) frame.msg_id = a.msgId
+    else frame.msg_id = takeMsgId(text, newId()) || undefined
+    const onScreen = feedCheck(s, channelId)
+    if (a.files?.length) {
+      frame.files = await sendFiles(s, (onWait) => toFileRefs(a.files, onWait), onScreen, {
+        msg_id: frame.msg_id || '', task_id: frame.task_id, from: live.identity.value, to: frame.to || '@channel', body: frame.body, channel: channelNow, is_parent: parentBit,
+      })
+    }
     /* The last point that knows the real payload: an empty box with no files
        is refused here, where parseMention has already run, because an empty
        row reads exactly like a lost one. A bare `@CLE-00` is NOT empty - it
@@ -198,9 +239,7 @@ function liveSendSteps(s: ChannelState, d: Deps & Landing) {
        sends. */
     if (isEmptySend(frame.body, frame.files)) throw emptySendError()
     /* 013 US7 FR-013: our card shows at once under the msg_id we send; echo / ack replace it */
-    if (a.msgId) frame.msg_id = a.msgId
-    else frame.msg_id = takeMsgId(text, newId()) || undefined
-    const showHere = !channelId || channelId === active.value
+    const showHere = onScreen()
     if (frame.msg_id && showHere) {
       const own = pendingRow({
         msg_id: frame.msg_id, task_id: frame.task_id, from: live.identity.value, to: frame.to || '@channel',

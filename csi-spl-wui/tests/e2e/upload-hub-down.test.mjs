@@ -12,6 +12,12 @@
 // CONTROL: on the pre-fix build 'down' and '503' are red (the hook does not
 // exist there, so the mock "uploads" and no message is shown).
 //
+// SPL-10293: the network is away for 8 s while a message with a file is sent
+// (POST and site both refused): it shows as a pending row, a next line typed meanwhile
+// and a walk to another channel do not disturb it, and it lands once in its own
+// channel with no error. Away past the wait: one error, text and file kept.
+// CONTROL: on master 'away' shows the error at once and nothing lands.
+//
 // Run:
 //   BASE_URL=<generated bundle> pnpm run test:e2e upload-hub-down
 //   SHOT_DIR=<dir> also saves the message as desktop and phone .png
@@ -150,6 +156,49 @@ async function okCase(browser, vp) {
   await p.close()
 }
 
+/** SPL-10293: the network (the hook's POST and the site) is away for `awayMs`; `leave` walks to another channel meanwhile. */
+async function awayCase(browser, awayMs, { leave = false, vp } = {}) {
+  const tag = `${vp ? 'phone' : 'desktop'} away ${awayMs} ms${leave ? ', reader left' : ''}`
+  const { p, errors } = await openChannel(browser, vp)
+  const text = `away ${awayMs} ${leave}`
+  const mine = () => p.evaluate((t) => [...document.querySelectorAll('.spool-main article.msg[data-msg-id]')]
+    .filter((el) => el.querySelector('.msg-body')?.textContent.trim() === t)
+    .map((el) => ({ id: el.getAttribute('data-msg-id'), waiting: Boolean(el.querySelector('[data-test=msg-sending]')) })), text)
+  let away = true
+  await p.setBypassServiceWorker(true)
+  await p.setRequestInterception(true)
+  p.on('request', (r) => void (away && r.url().includes('/build.json') ? r.abort('internetdisconnected') : r.continue()))
+  await p.evaluate((k) => localStorage.setItem(k, 'down'), HOOK)
+  await p.type('form.omnibox--global textarea', text)
+  await attachAndSend(p)
+  await sleep(5500) // past the mock's 4 s feed refresh, which must keep the row
+  const held = await mine()
+  ok(`${tag}: one pending row, no error yet`, held.length === 1 && held[0].waiting && !(await notice(p)), held)
+  if (leave) {
+    await p.click('.spool-shell a[href$="/channel/feedback"]')
+    await p.waitForFunction(() => location.pathname.endsWith('/channel/feedback'), { timeout: 5000 })
+  } else await p.type('form.omnibox--global textarea', 'next line')
+  await sleep(awayMs - 5500)
+  if (awayMs > 30000) {
+    const { v: n } = await waitFor(() => notice(p), 5000)
+    ok(`${tag}: one error with Retry, the row gone, the next line kept`, Boolean(n?.retry) && DOWN.test(n.text) && !(await mine()).length
+      && await p.$eval('form.omnibox--global textarea', (e) => e.value) === 'next line', n)
+  }
+  away = false
+  await p.evaluate((k) => localStorage.removeItem(k), HOOK)
+  if (awayMs > 30000) await p.click('[data-test=omnibox-send-retry]')
+  await sleep(3000)
+  if (leave) {
+    ok(`${tag}: not in the other channel, no error`, !(await mine()).length && !(await notice(p)))
+    await p.click('.spool-shell a[href$="/channel/alerts"]')
+    await sleep(1500)
+  }
+  const got = await mine()
+  ok(`${tag}: lands exactly once, same msg_id, no error`, got.length === 1 && !got[0].waiting && got[0].id === held[0]?.id && !(await notice(p)), { held, got })
+  ok(`${tag}: no page error`, errors.length === 0, errors)
+  await p.close()
+}
+
 const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true }
 const DOWN = /connection to the hub is down/i
 const REFUSED = /hub refused the file \(503 unavailable\)/i
@@ -163,6 +212,10 @@ try {
   await okCase(browser, PHONE)
   await failCase(browser, 'down', DOWN, PHONE)
   await failCase(browser, '503', REFUSED, PHONE)
+  await awayCase(browser, 8000)
+  await awayCase(browser, 8000, { vp: PHONE })
+  await awayCase(browser, 8000, { leave: true })
+  await awayCase(browser, 32000)
 } finally {
   await browser.close()
   await server.stop()

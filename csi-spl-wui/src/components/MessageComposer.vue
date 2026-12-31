@@ -555,7 +555,7 @@ function clearDraftText() {
    FAILED can put the text back - otherwise the only copy of what the human
    wrote is gone, which is exactly how the owner lost a message. */
 function restore(body: string, files?: File[], onlyIfEmpty = false) {
-  if (onlyIfEmpty && text.value.trim()) return
+  if (onlyIfEmpty && (text.value.trim() || picked.value.length)) return
   text.value = mp.decode(body)
   if (files && files.length) picked.value = [...files]
   focusInput()

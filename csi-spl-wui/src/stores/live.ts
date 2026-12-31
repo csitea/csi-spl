@@ -372,7 +372,9 @@ function setSearch(s: Live, q: string) {
 async function send(s: Live, body: string, files: File[] = [], opts: SendOpts = {}) {
   const { api, live, i18n, poke, taskId, messages, sending, error } = s
   if (!taskId.value) throw new Error(i18n.t('feed.error.send_failed'))
-  let msgId = ''
+  /* SPL-10293: read before the upload, which may wait for the network while the reader opens another topic */
+  const task = taskId.value
+  const msgId = takeMsgId(body, crypto.randomUUID())
   sending.value = true
   error.value = null
   try {
@@ -388,12 +390,10 @@ async function send(s: Live, body: string, files: File[] = [], opts: SendOpts = 
     if (isEmptySend(text, refs)) throw emptySendError()
     const client = live.ensure()
     /* 013 US7 FR-013: shown at once under the msg_id we send; the pushed echo replaces it */
-    msgId = takeMsgId(body, crypto.randomUUID())
-    const task = taskId.value
     const parent = opts.parentTaskId && opts.parentTaskId !== task ? opts.parentTaskId : undefined
     const channel = opts.channel || undefined
     const parentBit: 0 | 1 = opts.isParent === 0 ? 0 : 1
-    merge(s, [pendingRow({ msg_id: msgId, task_id: task, from: live.identity.value, to, kind, body: text, files: refs, channel: channel || null, parent_task_id: parent || null, is_parent: parentBit }) as SpoolMessage])
+    if (taskId.value === task) merge(s, [pendingRow({ msg_id: msgId, task_id: task, from: live.identity.value, to, kind, body: text, files: refs, channel: channel || null, parent_task_id: parent || null, is_parent: parentBit }) as SpoolMessage])
     if (client) {
       /* specs/058: `@CLE-001@sat …` keeps its box (ambiguous_to_box otherwise) */
       const frame = { task_id: task, kind, body: text, files: refs, to, to_box: to ? parsed.toBox : undefined, msg_id: msgId, parent_task_id: parent, channel, is_parent: parentBit }

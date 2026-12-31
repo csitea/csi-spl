@@ -113,7 +113,7 @@ describe('every page that sends through the live store lets a failure reach TopB
     const t = src('src/components/TopBar.vue')
     const on = t.slice(t.indexOf('async function onSend'))
     assert.match(on, /await target\.send\(/)
-    assert.match(on, /composer\.value\?\.restore\(text, sent\)/)
+    assert.match(on, /composer\.value\?\.restore\(text, sent, true\)/)
     assert.match(on, /sendError\.value = \{ key: sendFailureKey\(err\)/)
   })
 

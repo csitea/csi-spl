@@ -136,7 +136,7 @@ describe('the send path cannot lose text silently any more', () => {
     assert.match(s, /catch \(err\)/)
     assert.match(s, /sendFailureKey\(err\)/)
     /* the text goes back in the box - the human never has to retype it */
-    assert.match(s, /composer\.value\?\.restore\(text, sent\)/)
+    assert.match(s, /composer\.value\?\.restore\(text, sent, true\)/)
     assert.match(s, /test-id="omnibox-send-error"/)
     assert.match(s, /data-test="omnibox-send-retry"/)
   })

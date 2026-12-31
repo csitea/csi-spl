@@ -17,8 +17,8 @@
  *
  * SPL-2285: a hub the upload cannot reach (socket down for a few seconds, no
  * connection, no answer) is 'hub_down', which the composer names with a Retry.
- * SPL-5755: a 'hub_down' that comes while the socket redials (the hub closed
- * it under the upload) is retried once, after the redial, before it is shown.
+ * SPL-10293 (before it SPL-5755): a 'hub_down' is a drop until proven longer:
+ * the upload waits for the connection and goes once more before it is shown.
  */
 
 /** The hub's 401 for a bad/missing/expired upload token (rest.go tokenTenant). */
@@ -35,26 +35,24 @@ export function sessionExpiredError() {
 /**
  * Upload one File/Blob, transparently refreshing the token and retrying once on
  * a 401 'door'. `api` is the spool client (uploadFile), `live` the live
- * composable (freshUploadToken(force)).
+ * composable (freshUploadToken(force)). `onWait` is called when the upload has
+ * to wait for the connection; the other options are connectionReturns's.
  * @template T
+ * @param {{ onWait?: () => void, ask?: () => Promise<unknown>, waitMs?: number, stepMs?: number }} [o]
  * @returns {Promise<T>}
  */
-export async function uploadWithFreshToken(api, live, file) {
+export async function uploadWithFreshToken(api, live, file, o = {}) {
   /* SPL-2285: the retry, the socket wait and 'hub_down' load with the upload, never with `/` (ci_home_gzip_kb) */
   const up = await import('./upload-fail.mjs')
-  /* a socket still down after the wait is 'hub_down' at once, never retried */
-  await up.linkUp(live)
+  if (up.linkDown(live)) o.onWait?.()
   try {
     return await up.uploadWithLink(api, live, file)
   } catch (e) {
-    if (!hubDownWhileRedialling(e, up.linkDown(live))) throw e
+    if (/** @type {{ token?: unknown } | null | undefined} */ (e)?.token !== 'hub_down') throw e
   }
-  /* SPL-5755: the hub closed the socket (a roll, 1012 max_life) under the
-     upload: wait for the redial and send the same bytes once more */
+  /* SPL-10293: the same bytes once more when the connection is back. The hub
+     names a file by its sha256, so a first copy that did land is not kept twice */
+  o.onWait?.()
+  await up.connectionReturns(live, o)
   return up.uploadWithLink(api, live, file)
-}
-
-/** SPL-5755: 'hub_down' while the live socket redials is a drop under the upload, worth one retry. */
-export function hubDownWhileRedialling(err, redialling) {
-  return Boolean(redialling) && /** @type {{ token?: unknown } | null | undefined} */ (err)?.token === 'hub_down'
 }

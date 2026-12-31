@@ -146,6 +146,10 @@
 #      (e) box-b did not take it in 30 min: it starts there
 #  21. SPL-10179: with env.box.intake reasons on, each round writes one ROUND line
 #      and, for each row it did not start, the reason the placer decided by
+#  0. SPL-10288: a row is put in line by one process (line_up), as the real
+#      do_spl_spawn_enqueue leaves it: the hub row, the journal file and the brief
+#      are compared with one real enqueue; that and a launching tick are counted in
+#      processes (RED on a9879bb119's set-up: the real enqueue in front of each case)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -217,6 +221,16 @@ if op == "put":
          "summary": kv.get("summary", ""), "discussion": kv.get("discussion", ""), "state": "open", "acked_by": "", "closed_by": "", "reason": "",
          "raised_n": 0, "placement": "", "writer_box": os.environ.get("SPOOL_DESK_BOX", "box-desk"), "c": now, "u": now}
     rows.append(r); save(); answer([r], True)
+if op == "line":  # line_up: the row and its journal file, as do_spl_spawn_enqueue leaves them
+    assert all(r["ask_id"] != kv["id"] for r in rows), "row already there"
+    box, slug = os.environ["SPOOL_DESK_BOX"], kv["placement"].split(":", 1)[1]
+    r = {"ask_id": kv["id"], "role": "orch", "kind": "task", "from": "c-002@" + box, "topic": "dispatch-7c0de153", "summary": "SPAWN REQUEST " + slug,
+         "discussion": "7c0de153-0000-4000-8000-000000007310", "state": "queued", "acked_by": "", "closed_by": "", "reason": "", "raised_n": 0,
+         "placement": kv["placement"], "writer_box": box, "c": now, "u": now, "class": kv["class"], "q": now}
+    rows.append(r); save()
+    j = {k: r[k] for k in ("ask_id", "role", "kind", "from", "topic", "summary", "discussion", "state", "acked_by", "closed_by", "reason", "raised_n")}
+    j.update(to="", deadline_at="", source_msg_ids=[], raised_at="", escalated_at="", created_at=iso(now), updated_at=iso(now), synced=True)
+    os.makedirs(kv["journal"], exist_ok=True); json.dump(j, open(os.path.join(kv["journal"], kv["id"] + ".json"), "w")); sys.exit(0)
 if op == "holds":
     if os.environ.get("HOLDS_LOG"): open(os.environ["HOLDS_LOG"], "a").write(os.environ.get("SPOOL_DESK_BOX", "") + " " + kv["holds"] + "\n")
     # the whole map: a row of the line it leaves out is cleared (fleet_ask_holds.go)
@@ -305,6 +319,7 @@ on() {  # BOX ACTION [env...]
     for f in spl-lane-map spl-asks-open spl-ask-ack spl-asks-tick spl-spawn-queue spl-spawn-share spl-spawn-enqueue spl-spawn-placed spl-spawn-place; do
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
+    spl_box_stats_sample() { return 1; }  # no sample of the real box at each launch: no case reads one
     [[ -z "${SHARE_JSON:-}" ]] || spl_spawn_share() { printf "%s" "$SHARE_JSON"; }
     '"$a"
 }
@@ -316,12 +331,19 @@ brief() {  # BOX SLUG
   printf 'Kind: simple_coding\nEpic: SPL-8\nSpec: csi-spl-doc/specs/135-work-process\nTopic: 7c0de153-0000-4000-8000-000000007310\nbrief\n%s\n' \
     'ONE first line `review: <you>@<box> claude PASS|FAIL <40-hex sha> ran: <each command> | read: <real outputs> | log: <you>@<box>:<session log>`' >"$T/$1/briefs/$2.md"
 }
-# queue ID with SLUG from BOX, AGO seconds ago (the hub's enqueued_at)
-queue() {  # BOX ID SLUG AGO
-  HUB_DIR="$T/hub" SPOOL_DESK_BOX="$1" HUB_SKEW="-$4" "$T/bin/hub" ask put --fleet main --id "$2" --kind task --role orch \
-    --from "c-002@$1" --topic dispatch-7c0de153 --summary "SPAWN REQUEST $3" >/dev/null
-  on "$1" do_spl_spawn_enqueue ASK_ID="$2" SPAWN_CLASS=bug SPAWN_PLACE="claude:$3" HUB_SKEW="-$4" >/dev/null 2>&1
+# line_up: a row in line, class CLASS (bug), queued AGO seconds ago. The real enqueue
+# costs ~450 processes and no case here is about it, so one process writes what it
+# leaves (case 0 compares). A review seat, whose class and vendor the enqueue may
+# change, and REAL_ENQUEUE=1 go through the real action.
+line_up() {  # BOX ID VENDOR SLUG AGO [env...]
+  local b="$1" id="$2" place="$3:$4" slug="$4"; local -x HUB_DIR="$T/hub" SPOOL_DESK_BOX="$1" HUB_SKEW="-$5"; shift 5
+  if [[ -z "${REAL_ENQUEUE:-}" && "$slug" != *-reviewer ]]; then
+    "$T/bin/hub" ask line --fleet main --id "$id" --placement "$place" --class "${CLASS:-bug}" --journal "$T/$b/spool/asks"; return
+  fi
+  "$T/bin/hub" ask put --fleet main --id "$id" --kind task --role orch --from "c-002@$b" --topic dispatch-7c0de153 --summary "SPAWN REQUEST $slug" >/dev/null
+  on "$b" do_spl_spawn_enqueue ASK_ID="$id" SPAWN_CLASS="${CLASS:-bug}" SPAWN_PLACE="$place" "$@" >/dev/null 2>&1
 }
+queue() { line_up "$1" "$2" claude "$3" "$4"; }  # BOX ID SLUG AGO
 tick() {  # BOX [env...]
   local b="$1"; shift
   rm -f "${T:?}/${b:?}/spool/asks/.place.last"
@@ -331,6 +353,29 @@ launches() { grep -c " $1\$" "$T/launch.log" 2>/dev/null; }
 D1=73100001-0000-4000-8000-000000000001 E1=73100002-0000-4000-8000-000000000002
 R1=73100003-0000-4000-8000-000000000003 F1=73100004-0000-4000-8000-000000000004
 A1=73100005-0000-4000-8000-000000000005 H1=73100006-0000-4000-8000-000000000006
+
+# 0. SPL-10288: the set-up's cost, and that it is the real one's equal ------------
+shims="$T/shims"; mkdir -p "$shims"
+for c in jq yq git python3 grep sed awk cat date dirname spool tmux; do
+  real="$(command -v "$c")" || real=false  # no spool or tmux on a CI runner: counted all the same
+  printf '#!/bin/sh\necho %s >>"$SHIM_LOG"\nexec %s "$@"\n' "$c" "$real" >"$shims/$c"; chmod +x "$shims/$c"
+done
+counted() { : >"$T/$1.n"; SHIM_LOG="$T/$1.n" PATH="$shims:$PATH" "${@:2}"; }  # NAME CMD...: its processes, one per line in NAME.n
+left0() {  # the row, its journal file (no times) and its brief
+  hubrow "$D1" | jq -S 'del(.c, .u, .q)'; jq -S 'del(.created_at, .updated_at)' "$T/box-b/spool/asks/$D1.json"; cat "$T/box-b/briefs/cost-row.md"
+}
+brief box-b cost-row
+REAL_ENQUEUE=1 counted real queue box-b "$D1" cost-row 3600; want="$(left0)"
+echo '[]' >"$T/hub/main.json"; rm -rf "$T/box-b/spool/asks"
+counted fast queue box-b "$D1" cost-row 3600; got="$(left0)"
+[[ "$got" == "$want" && "$got" == *'"state": "queued"'*'"state": "queued"'* ]] && pass "0 a row in line is the row, the journal file and the brief the real enqueue leaves" ||
+  fail "0 not the real enqueue's: $(diff <(echo "$want") <(echo "$got"))"
+n="$(grep -c . "$T/fast.n")" r="$(grep -c . "$T/real.n")"
+(( n <= 3 && r > 50 )) && pass "0 it costs $n process(es) (CONTROL the real enqueue: $r)" || fail "0 a row in line costs $n processes, want at most 3 (the real enqueue: $r)"
+: >"$T/launch.log"; counted tick tick box-b >/dev/null 2>&1
+[[ "$(launches cost-row)" == 1 && "$(grep -c jq "$T/tick.n")" -gt 0 ]] && ! grep -qE 'spool|tmux' "$T/tick.n" &&
+  pass "0 a tick that launches takes no sample of the real box (spool, tmux)" || fail "0 tick: $(sort "$T/tick.n" | uniq -c | paste -sd' ') | $(cat "$T/launch.log")"
+echo '[]' >"$T/hub/main.json"; rm -rf "$T/box-b/spool/asks" "$T/holds.log"; : >"$T/send.log"
 
 # 1. the deadlock row -----------------------------------------------------------
 brief box-b deadlock-row
@@ -430,8 +475,7 @@ done
 # the band pick: claim-two (bug) stands behind claim-one (refactor) in the line
 two() {
   fresh; queue box-a "$C2" claim-two 3600
-  HUB_DIR="$T/hub" "$T/bin/hub" ask put --fleet main --id "$C1" --kind task --role orch --from c-002@box-a --topic dispatch-7c0de153 --summary "SPAWN REQUEST claim-one" >/dev/null
-  on box-a do_spl_spawn_enqueue ASK_ID="$C1" SPAWN_CLASS=refactor SPAWN_PLACE=claude:claim-one >/dev/null 2>&1
+  CLASS=refactor line_up box-a "$C1" claude claim-one 0
 }
 two; out="$(band 2>&1)"
 [[ "$(launches claim-two)" == 1 && "$(launches claim-one)" == 0 ]] && grep -q "INFO band pick: ask ${C2:0:8} (bug at 0%, queue position 2)" <<<"$out" &&
@@ -699,9 +743,7 @@ G1=73100015-0000-4000-8000-000000000001 G2=73100015-0000-4000-8000-000000000002
 fresh15() { echo '[]' >"$T/hub/main.json"; : >"$T/launch.log"; : >"$T/send.log"; rm -f "$T"/box-?/spool/asks/.place.*; }
 queue15() {  # BOX ID VENDOR SLUG
   brief "$1" "$4"
-  HUB_DIR="$T/hub" SPOOL_DESK_BOX="$1" HUB_SKEW=-3600 "$T/bin/hub" ask put --fleet main --id "$2" --kind task --role orch \
-    --from "c-002@$1" --topic dispatch-7c0de153 --summary "SPAWN REQUEST $4" >/dev/null
-  on "$1" do_spl_spawn_enqueue ASK_ID="$2" SPAWN_CLASS=bug SPAWN_PLACE="$3:$4" HUB_SKEW=-3600 "${ENV15[@]}" >/dev/null 2>&1
+  line_up "$1" "$2" "$3" "$4" 3600 "${ENV15[@]}"
   [[ "$(field "$2" state)" == queued ]] || fail "15 setup: $4 is not queued: $(hubrow "$2")"
 }
 waits15() { grep -F "$2" "$T/$1/spool/asks/.place.wait" 2>/dev/null; }

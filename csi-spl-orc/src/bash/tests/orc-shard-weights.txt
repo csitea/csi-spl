@@ -742,7 +742,7 @@ spl-spawn-group.tst.sh 62
 spl-spawn-paused.tst.sh 22
 spl-spawn-place-archived-brief.tst.sh 9
 spl-spawn-place-argmax.tst.sh 4
-spl-spawn-place-cross-box.tst.sh 120
+spl-spawn-place-cross-box.tst.sh 400
 spl-spawn-place-fork-budget.tst.sh 2
 spl-spawn-place-gap-report.tst.sh 0
 spl-spawn-place-gap-skip.tst.sh 16

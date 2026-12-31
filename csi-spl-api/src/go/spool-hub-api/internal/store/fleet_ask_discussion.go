@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -86,4 +88,53 @@ func (s *Postgres) FleetsWithDiscussionAsks(ctx context.Context, tenant, discuss
 		return rows.Err()
 	})
 	return out, err
+}
+
+// askBindRank is cur once its NULL discussion is filled with discussion,
+// whose topic_priorities row is d (zero: none set), at now (spec 153 3.22.7,
+// SPL-9217). A row whose rank a list reads keeps it when the bind leaves its
+// effective priority as it was: the rank time moves to now, so the
+// discussion's older decision does not hide it, and a later change of the
+// discussion's priority still clears it. A bind that changes the priority
+// clears the rank. A row with no rank, or one a list already reads as none,
+// gets only the discussion.
+func askBindRank(cur FleetAsk, discussion string, d TopicPriority, now time.Time) FleetAsk {
+	before, after := []FleetAsk{cur}, []FleetAsk{cur}
+	after[0].Discussion = discussion
+	prio := map[string]TopicPriority{discussion: d}
+	askFillPriorities(before, prio) // one row alone: no After: waiter to inherit from
+	askFillPriorities(after, prio)
+	cur.Discussion = discussion
+	switch {
+	case before[0].QueueRank == 0:
+	case after[0].Priority != before[0].Priority:
+		cur.QueueRank, cur.RankBy, cur.RankAt = 0, "", time.Time{}
+	case after[0].QueueRank == 0:
+		cur.RankAt = now
+	}
+	return cur
+}
+
+// pgAskBind fills the NULL discussion of an ask that exists, in tx, and
+// writes its rank as askBindRank keeps or clears it; an ask that has a
+// discussion is never changed (spec 150 B10b).
+func pgAskBind(ctx context.Context, tx pgx.Tx, tenant, fleet, askID, discussion string, now time.Time) error {
+	cur, err := scanAsk(tx.QueryRow(ctx, `SELECT `+askCols+` FROM fleet_asks
+		WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3 FOR UPDATE`, tenant, fleet, askID), fleet, now)
+	if err != nil || cur.Discussion != "" {
+		return err
+	}
+	var d TopicPriority
+	err = tx.QueryRow(ctx, `SELECT priority, set_at FROM topic_priorities WHERE tenant_id = $1 AND task_id = $2::uuid`,
+		tenant, discussion).Scan(&d.Priority, &d.SetAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	d.SetAt = d.SetAt.UTC()
+	cur = askBindRank(cur, strings.ToLower(discussion), d, now)
+	_, err = tx.Exec(ctx, `UPDATE fleet_asks SET discussion = $4::uuid, queue_rank = NULLIF($5, 0)::bigint,
+		rank_by = NULLIF($6, ''), rank_at = $7
+		WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3 AND discussion IS NULL`,
+		tenant, fleet, askID, cur.Discussion, cur.QueueRank, cur.RankBy, nullTime(cur.RankAt))
+	return err
 }

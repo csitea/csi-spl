@@ -2130,6 +2130,7 @@ pick changes (3.22.8, row Q1): a head with a `rank_by` is taken as it is.
 | a new arrival | it goes after every ranked row of its priority. An arrival of **higher** priority goes ahead of them, by rule 1, so a dragged row's number can grow; its place among its own priority does not |
 | a new arrival behind a held row | the held row keeps its place in the line. A row behind it, a new arrival included, may be placed first while the hold lasts, as today, within `SPAWN_PLACE_HOLD_TRIES` tries a tick (default 5, `spl-spawn-place.func.sh:216`). The line's order does not change |
 | its priority changing (set on the row, or its discussion's newer) | `queue_rank` and `rank_by` are cleared: a new decision, and it joins the new priority by rule 3. Other rows keep theirs |
+| its discussion bound to it (an ask put that fills its empty discussion, SPL-9217) | the effective priority before and after the bind is compared. The same: the row keeps its rank and `rank_at` moves to the bind, so a decision on the discussion older than the bind does not hide it, and a later change still clears it. Different: `queue_rank`, `rank_by` and `rank_at` are cleared, as for a priority change |
 | a stalled placement back in line | keeps its rank (the column is not touched, as `enqueued_at` is set once) |
 | closing | the rank goes with the row; no renumbering, the gaps are harmless |
 

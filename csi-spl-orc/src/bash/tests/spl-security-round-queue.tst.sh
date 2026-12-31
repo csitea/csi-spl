@@ -24,6 +24,11 @@
 #      Friday 05:30Z in January (night), not on Friday 05:30Z in July (day),
 #      not on Thursday 23:30Z (night, not Friday). CONTROL: the 505 line of
 #      the tree before B7, run the same way, queues at Friday 05:30Z in July
+#   8. any machine (SPL-9627): the repository's own seat template, with an
+#      empty spool folder, plans and queues two seats; the calendar event comes
+#      once per date from the run that queues the first seat, also when the
+#      local mark is gone; a seat whose enqueue failed is queued by the next
+#      run; a failed calendar add is retried; a silent hub queues nothing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -41,6 +46,7 @@ export SPOOL_TEST=1
 # on origin/master. No issue without an epic and a git spec (owner HUM-10, t1
 # 7a98c2d1 msg 5863d0d6): a placed brief names both.
 git init -q --bare "$T/specs.git" && git init -q -b master "$T/specs"
+mkdir -p "$T/specs/csi-spl-doc/specs/017-spool-security-hardening" && echo '# Spec 017' >"$T/specs/csi-spl-doc/specs/017-spool-security-hardening/spec.md"
 mkdir -p "$T/specs/csi-spl-doc/specs/135-work-process" && echo '# Spec 135' >"$T/specs/csi-spl-doc/specs/135-work-process/spec.md"
 git -C "$T/specs" add -A && git -C "$T/specs" -c user.name='FirstName LastName' -c user.email=dev@example.com commit -q -m s &&
   git -C "$T/specs" remote add origin "$T/specs.git" && git -C "$T/specs" push -q origin master 2>/dev/null
@@ -56,6 +62,7 @@ while i < len(a):
     if a[i] == "--all": kv["all"] = True; i += 1
     else: kv[a[i][2:]] = a[i + 1]; i += 2
 path = os.path.join(os.environ["HUB_DIR"], kv["fleet"] + ".json")
+if os.environ.get("HUB_DOWN"): print("hub: no answer", file=sys.stderr); sys.exit(1)
 rows = json.load(open(path)) if os.path.exists(path) else []
 now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 OPEN = ("open", "acked", "queued")
@@ -76,6 +83,8 @@ if op == "put":
 for r in rows:
     if r["ask_id"] != kv["id"]: continue
     if r["state"] not in OPEN: print("hub refused: ask_closed (409)", file=sys.stderr); sys.exit(1)
+    if op == "queue" and os.environ.get("HUB_REFUSE_SEAT") and kv.get("placement", "").endswith("seat-" + os.environ["HUB_REFUSE_SEAT"]):
+        print("hub refused: try later (503)", file=sys.stderr); sys.exit(1)
     if op == "queue":
         r.update(state="queued", enqueued_at=now, **{k: kv[k] for k in ("class", "placement") if kv.get(k)})
     elif op == "done": r.update(state="done", closed_by=kv["by"], reason=kv.get("reason", ""))
@@ -114,7 +123,7 @@ cp "$PROJ_ROOT/src/bash/run/spl-security-round-queue.func.sh" "$T/src/queue.func
 round() {  # [env...]
   # shellcheck disable=SC2016 # the action runs in the child shell
   env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-desk ASKS_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" SPOOL_ORCHESTRATOR_ID=c-001 \
-    SPOOL_FLEET_RELAY=0 ASKS_HOLDER=c-001@box-desk SPAWN_QUEUE_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPOOL_AGENT_ID= \
+    SPOOL_FLEET_RELAY=0 ASKS_HUB_BACKOFF=0 ASKS_HOLDER=c-001@box-desk SPAWN_QUEUE_SEND="$T/bin/send" SEND_LOG="$T/send.log" SPOOL_AGENT_ID= \
     SPAWN_SHARE_DISPATCH=c-002@box-desk SECURITY_ROUND_MIX_CMD="$T/bin/mix" MIX_LOG="$T/mix.log" \
     SECURITY_ROUND_CAL_CMD="$T/bin/cal" CAL_LOG="$T/cal.log" SPAWN_PLACE_BRIEF_DIR="$T/briefs" SECURITY_ROUND_TEMPLATE="$T/tpl.md" \
     SECURITY_ROUND_CNF="$T/none.yaml" SECURITY_ROUND_DATE=2026-10-16 QUEUE_SRC="${QUEUE_SRC:-$T/src/queue.func.sh}" \
@@ -327,6 +336,42 @@ old='30 * * * * [ "$(date -u +\%u\%H)" = 505 ] && cd '"$SRC"'/csi-spl-orc && PAT
 [[ -n "$(at "$old" 2026-07-17T05:30:00Z)" && -z "$(at "$old" 2026-07-17T02:00:00Z)" ]] &&
   pass "CONTROL: the 505 line queues at Friday 05:30Z in July (day) and not at 02:00Z (the clock check can fail)" ||
   fail "CONTROL: the 505 line did not behave as before B7"
+
+# 8. any machine (SPL-9627) --------------------------------------------------------
+live() { round SECURITY_ROUND=on DRY_RUN=0 "$@"; }  # KEY=VALUE...
+evs() { grep -c "Weekly security round ($1)" "$T/cal.log"; }
+mark="$T/spool/dispatch/security-round"
+out="$(round ROUND_UNSET=SECURITY_ROUND_TEMPLATE SECURITY_ROUND_DATE=2026-11-13)"; rc=$?
+[[ $rc -eq 0 && ! -e "$T/spool/dispatch/briefs" && "$(grep -c '^PLAN would queue seat' <<<"$out")" == 2 ]] &&
+  pass "any machine: no template in the spool folder -> the repository's plans 2 seats" || fail "repo template, dry: rc=$rc $out"
+out="$(live ROUND_UNSET=SECURITY_ROUND_TEMPLATE SECURITY_ROUND_DATE=2026-11-13)"
+[[ "$(jq '[.[] | select(.topic == "security-round-2026-11-13" and .state == "queued")] | length' "$T/hub/main.json")" == 2 && "$(evs 2026-11-13)" == 1 ]] &&
+  ! grep -q '<N>\|<YYYY-MM-DD>' "$T/briefs/"security-round-2026-11-13-seat-*.md &&
+  pass "any machine: the enqueue takes both briefs of the repository template (its Epic: and Spec: lines)" || fail "repo template, live: $out"
+rm -f "$mark/2026-11-13.calendar"
+out="$(live SECURITY_ROUND_DATE=2026-11-13)"
+[[ "$(evs 2026-11-13)" == 1 && "$(asks 2026-11-13)" == 2 ]] && grep -q 'adds no calendar event' <<<"$out" &&
+  pass "calendar: both seats on the hub and no local mark -> no second event" || fail "role moved: $(evs 2026-11-13) events: $out"
+
+out="$(live SECURITY_ROUND_DATE=2026-11-20 HUB_REFUSE_SEAT=2)"
+st="$(jq -r '[.[] | select(.topic == "security-round-2026-11-20") | .state] | join(" ")' "$T/hub/main.json")"
+[[ "$st" == "queued open" && "$(evs 2026-11-20)" == 1 ]] && grep -q 'WARN seat 2: the enqueue failed' <<<"$out" &&
+  pass "half a round: seat 1 queued, seat 2's enqueue refused -> one event" || fail "half: '$st' $(evs 2026-11-20): $out"
+rm -f "$mark/2026-11-20.calendar"
+out="$(live SECURITY_ROUND_DATE=2026-11-20)"
+st="$(jq -r '[.[] | select(.topic == "security-round-2026-11-20") | .state] | join(" ")' "$T/hub/main.json")"
+[[ "$st" == "queued queued" && "$(evs 2026-11-20)" == 1 ]] &&
+  pass "half a round: the next run, on a machine without the mark, queues seat 2 and adds no second event" || fail "second half: '$st' $(evs 2026-11-20): $out"
+
+out="$(live SECURITY_ROUND_DATE=2026-11-27 SECURITY_ROUND_CAL_CMD=false)"
+[[ "$(asks 2026-11-27)" == 2 && "$(evs 2026-11-27)" == 0 && -e "$mark/2026-11-27.calendar-due" ]] || fail "calendar down: $out"
+live SECURITY_ROUND_DATE=2026-11-27 >/dev/null; live SECURITY_ROUND_DATE=2026-11-27 >/dev/null
+[[ "$(evs 2026-11-27)" == 1 && ! -e "$mark/2026-11-27.calendar-due" ]] &&
+  pass "calendar: a failed add is tried again by the next run there, once" || fail "calendar retry: $(evs 2026-11-27) events"
+
+out="$(live SECURITY_ROUND_DATE=2026-12-04 HUB_DOWN=1)"; rc=$?
+[[ $rc -ne 0 && "$(asks 2026-12-04)" == 0 && "$(evs 2026-12-04)" == 0 ]] && grep -q 'FATAL the hub did not answer' <<<"$out" &&
+  pass "a silent hub: FATAL, nothing queued, no event" || fail "hub down: rc=$rc $out"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

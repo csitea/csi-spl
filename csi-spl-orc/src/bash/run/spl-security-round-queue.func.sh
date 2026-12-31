@@ -16,12 +16,16 @@
 # @description      SPAWN_PLACE_BRIEF_DIR, the ask (task security-round-<date>,
 # @description      from the dispatch lease holder, id derived from the date and
 # @description      the seat) and do_spl_spawn_enqueue SPAWN_CLASS=bug,
-# @description      SPAWN_PLACE=<vendor>:<slug>. An ask the hub has already (any
-# @description      state) is never queued again: a replay adds nothing
+# @description      SPAWN_PLACE=<vendor>:<slug>. A seat the hub has queued, placed
+# @description      or closed is never queued again: a replay adds nothing. An
+# @description      ask whose enqueue failed is queued by the next run. When the
+# @description      hub does not answer, nothing is queued
 # @description   3. CALENDAR - the round on the t1 calendar
 # @description      (do_spl_calendar_event_add, 06:00-08:00Z that day, linked to
-# @description      the topic), once per date (a marker under
-# @description      <spool root>/dispatch/security-round/)
+# @description      the topic), once per date: the run that queues the date's first
+# @description      seat adds it (SPL-9627), so another machine that takes the orch
+# @description      role over adds none. A failed add leaves <date>.calendar-due under
+# @description      <spool root>/dispatch/security-round/: the next run there retries
 # @description It never spawns: the placer places. DRY_RUN=1 (the default)
 # @description prints the plan. The switch: SECURITY_ROUND=on|off, else cnf
 # @description env.box.security_round.enabled; absent = OFF. A live run
@@ -32,7 +36,7 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param SECURITY_ROUND (optional) - on | off: beats cnf env.box.security_round.enabled (absent = off)
 # @param SECURITY_ROUND_DATE (optional) - the round's day, YYYY-MM-DD, default today (UTC)
-# @param SECURITY_ROUND_TEMPLATE (optional) - the seat brief template, default <spool root>/dispatch/briefs/c002-security-round-seat.md
+# @param SECURITY_ROUND_TEMPLATE (optional) - the seat brief template, default assets/spl-security-round/seat-brief-template.md beside this file
 # @param SECURITY_ROUND_TOPIC (optional) - the topic the calendar event links, default the owner's 3d0675ba-6dab-46cc-92c9-2aba3ac7cd23
 # @param SECURITY_ROUND_TENANT (optional) - the calendar's workspace, default t1
 # @param SECURITY_ROUND_ENV (optional) - the calendar's env, default prd
@@ -48,7 +52,7 @@
 SPL_SECURITY_ROUND_TOPIC=3d0675ba-6dab-46cc-92c9-2aba3ac7cd23
 
 do_spl_security_round_queue() {
-  local dry="${DRY_RUN:-1}" on day tpl holder from v1 v2 n=0 seat vendor
+  local dry="${DRY_RUN:-1}" on day tpl holder from v1 v2 rows rc new=0 known=0 seat vendor
   spl_security_round_check || return 1
   # The cron line exports no SPOOL_ROOT: spl_asks_init's default, set before
   # its first use (SPL-4246; under set -u the Friday cron died on line 49).
@@ -59,7 +63,7 @@ do_spl_security_round_queue() {
     do_log "INFO the security round is off (SECURITY_ROUND / cnf env.box.security_round.enabled): nothing queued"
     return 0
   fi
-  tpl="${SECURITY_ROUND_TEMPLATE:-$SPOOL_ROOT/dispatch/briefs/c002-security-round-seat.md}"
+  tpl="${SECURITY_ROUND_TEMPLATE:-$PROJ_PATH/src/bash/run/assets/spl-security-round/seat-brief-template.md}"
   [[ -s "$tpl" ]] || { do_log "FATAL the seat brief template $tpl is missing or empty"; return 1; }
   spl_spawn_q_init || return 1
   holder="$(spl_asks_holder)"
@@ -69,17 +73,19 @@ do_spl_security_round_queue() {
   fi
   from="$(spl_spawn_place_dispatch)"; from="${from:-$holder}"
   [[ -n "$from" ]] || { do_log "FATAL neither the dispatch nor the orch lease names a holder: nobody to send the asks from"; return 1; }
+  rows="$(spl_asks_hub_list)" || { do_log "FATAL the hub did not answer which seats of round $day it has: nothing queued"; return 1; }
   read -r v1 v2 <<<"$(spl_security_round_vendors "$day")"
   [[ -n "$v1" ]] || { do_log "FATAL the lane mix holds kind secret (no claude, grok, mistral or agy free): round $day not queued"; return 1; }
   for seat in 1 2; do
     vendor="$v1"; [[ "$seat" == 2 ]] && vendor="${v2:-$v1}"
-    spl_security_round_seat "$day" "$seat" "$vendor" "$tpl" "$from" "$holder" && n=$((n + 1))
+    rc=0; spl_security_round_seat "$day" "$seat" "$vendor" "$tpl" "$from" "$holder" "$rows" || rc=$?
+    case "$rc" in 0) new=$((new + 1)) ;; 2) known=$((known + 1)) ;; esac
   done
-  spl_security_round_calendar "$day" "$from"
+  spl_security_round_calendar "$day" "$from" "$(( new > 0 && known == 0 ))"
   if [[ "$dry" == 1 ]]; then
-    do_log "OK DRY_RUN round $day: $n seat(s) planned or on the hub, nothing queued (switch $on; a live run needs DRY_RUN=0 and the switch on)"
+    do_log "OK DRY_RUN round $day: $((new + known)) seat(s) planned or on the hub, nothing queued (switch $on; a live run needs DRY_RUN=0 and the switch on)"
   else
-    do_log "OK round $day: $n of 2 seat(s) queued or already on the hub; the placer places them"
+    do_log "OK round $day: $((new + known)) of 2 seat(s) queued or already on the hub; the placer places them"
   fi
 }
 
@@ -138,19 +144,22 @@ spl_security_round_ask_id() {  # DAY SEAT
   printf '%s-%s-5%s-a%s-%s' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
 }
 
-# 0 when the hub has ID in any state (open, queued, placed or closed).
-spl_security_round_known() {  # ID
-  spl_asks_hub list --fleet "$LANE_FLEET" --role orch --all 2>/dev/null |
-    jq -e --arg i "$1" '[.asks[]? | select(.ask_id == $i)] | length > 0' >/dev/null 2>&1
+# 0 when ROWS (the hub's asks) has ID queued, placed or closed. An open or
+# acked ask that never got an enqueued_at is a put whose enqueue failed: not
+# known, so the next run queues it (SPL-9627).
+spl_security_round_known() {  # ID ROWS
+  jq -e --arg i "$1" 'any(.[]; .ask_id == $i and
+    ((.state != "open" and .state != "acked") or (.enqueued_at // "") != ""))' >/dev/null 2>&1 <<<"$2"
 }
 
 # One seat: plan it, or write its brief, put its ask and enqueue it.
-spl_security_round_seat() {  # DAY SEAT VENDOR TEMPLATE FROM HOLDER
+# rc 0 planned or queued now, 2 on the hub already, 1 failed.
+spl_security_round_seat() {  # DAY SEAT VENDOR TEMPLATE FROM HOLDER ROWS
   local dir="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" slug="security-round-$1-seat-$2" id out
   id="$(spl_security_round_ask_id "$1" "$2")"
-  if spl_security_round_known "$id"; then
+  if spl_security_round_known "$id" "$7"; then
     do_log "INFO seat $2 of round $1 is on the hub already (ask ${id:0:8}): not queued again"
-    return 0
+    return 2
   fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
     do_log "PLAN would queue seat $2 of round $1 as $3:$slug, ask ${id:0:8}, task security-round-$1, from $5"
@@ -174,16 +183,23 @@ spl_security_round_brief_topic() {  # BRIEF
   printf '\nTopic: %s\n' "${SECURITY_ROUND_TOPIC:-$SPL_SECURITY_ROUND_TOPIC}" >>"$1"
 }
 
-# The round on the calendar, once per date: 06:00-08:00Z that day, linked to the topic.
-spl_security_round_calendar() {  # DAY FROM
+# The round on the calendar, once per date: 06:00-08:00Z that day, linked to
+# the topic. FIRST=1: this run queued the date's first seat. Else only an add
+# that failed here before (<date>.calendar-due) is tried again.
+spl_security_round_calendar() {  # DAY FROM FIRST
   local mark="$SPOOL_ROOT/dispatch/security-round/$1.calendar" topic="${SECURITY_ROUND_TOPIC:-$SPL_SECURITY_ROUND_TOPIC}" out rc=0
   local tenant="${SECURITY_ROUND_TENANT:-t1}" env_="${SECURITY_ROUND_ENV:-prd}"
   local -a kv
   if [[ -s "$mark" ]]; then do_log "INFO round $1 is on the calendar already ($(head -1 "$mark"))"; return 0; fi
+  if [[ "$3" != 1 && ! -e "$mark-due" ]]; then
+    do_log "INFO round $1: this run queued no first seat, so it adds no calendar event"
+    return 0
+  fi
   if [[ "${DRY_RUN:-1}" == 1 ]]; then
     do_log "PLAN would add 'Weekly security round ($1)' $1 06:00-08:00Z to the $tenant calendar ($env_), topic ${topic:0:8}"
     return 0
   fi
+  mkdir -p "${mark%/*}" && : >"$mark-due" || { do_log "WARN round $1: ${mark%/*} is not writable: no calendar event added"; return 1; }
   kv=(ENV="$env_" TENANT_ID="$tenant" TITLE="Weekly security round ($1)" ALL_DAY=0 DRY_RUN=0
     STARTS_AT="$1T06:00:00Z" ENDS_AT="$1T08:00:00Z" TOPIC_ID="$topic" AGENT_ID="${2%@*}"
     DESCRIPTION="The weekly security round: two panel seats walk the chain for its weakest link (owner msg 7ec35e69). Topic: /t/$topic")
@@ -197,6 +213,6 @@ spl_security_round_calendar() {  # DAY FROM
     do_log "WARN round $1 is not on the calendar (rc $rc): $(grep -E 'FATAL|ERROR' <<<"$out" | tail -1 | cut -c1-200); the next run tries again"
     return 1
   fi
-  mkdir -p "${mark%/*}" && printf '%s %s\n' "$(date -u +%FT%TZ)" "$(grep -oE 'OK event [A-Za-z0-9_-]+' <<<"$out" | tail -1)" >"$mark"
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$(grep -oE 'OK event [A-Za-z0-9_-]+' <<<"$out" | tail -1)" >"$mark" && rm -f "$mark-due"
   do_log "OK round $1 is on the $tenant calendar ($env_), $1 06:00-08:00Z"
 }

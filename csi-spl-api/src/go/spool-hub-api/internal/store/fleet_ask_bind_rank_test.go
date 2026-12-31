@@ -115,13 +115,25 @@ func TestFleetAskBindKeepsRank(t *testing.T) {
 					t.Errorf("priority %d rank %d position %d, want 3, 0, 4", a.Priority, a.QueueRank, a.Position)
 				}
 			})
+			// review W1: a change in the same instant as the bind clears it too
+			t.Run("a priority change in the same instant as the bind clears it", func(t *testing.T) {
+				tid := setup(t)
+				bind(t, tid, ids[3], dSame, 30)
+				if _, err := st.(TopicPriorityStore).SetTopicPriority(ctx, tid, dSame, 2, "HUM-10", at(30)); err != nil {
+					t.Fatal(err)
+				}
+				if a := read(t, tid, ids[3]); a.Priority != 2 || a.QueueRank != 0 || a.RankBy != "" {
+					t.Errorf("priority %d rank %d by %q, want 2, no rank", a.Priority, a.QueueRank, a.RankBy)
+				}
+			})
 		})
 	}
 }
 
 // askBindRank on rows no drag gave an own priority: a bind that changes the
 // priority clears the rank even when the discussion's decision is older than
-// the rank, which a list alone would keep.
+// the rank, which a list alone would keep. A kept rank takes the time of the
+// decision that would hide it, also one ahead of the bind (review W1).
 func TestAskBindRank(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
 	const d = "9217d15c-0000-4000-8000-000000000020"
@@ -134,9 +146,10 @@ func TestAskBindRank(t *testing.T) {
 	}{
 		{"older P2: cleared", TopicPriority{Priority: 2, SetAt: t0.Add(-time.Hour)}, 0, time.Time{}},
 		{"older P3: kept, time unchanged", TopicPriority{Priority: 3, SetAt: t0.Add(-time.Hour)}, 2048, t0},
-		{"newer P3: kept, time moves to the bind", TopicPriority{Priority: 3, SetAt: t0.Add(time.Hour)}, 2048, t0.Add(2 * time.Hour)},
+		{"newer P3: kept, time moves to the decision", TopicPriority{Priority: 3, SetAt: t0.Add(time.Hour)}, 2048, t0.Add(time.Hour)},
+		{"P3 decided ahead of the bind: kept, time moves to the decision", TopicPriority{Priority: 3, SetAt: t0.Add(3 * time.Hour)}, 2048, t0.Add(3 * time.Hour)},
 	} {
-		got := askBindRank(row, d, c.prio, t0.Add(2*time.Hour))
+		got := askBindRank(row, d, c.prio)
 		if got.Discussion != d || got.QueueRank != c.rank || !got.RankAt.Equal(c.at) {
 			t.Errorf("%s: discussion %q rank %d at %v, want %d at %v", c.name, got.Discussion, got.QueueRank, got.RankAt, c.rank, c.at)
 		}

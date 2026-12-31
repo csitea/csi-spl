@@ -91,14 +91,17 @@ func (s *Postgres) FleetsWithDiscussionAsks(ctx context.Context, tenant, discuss
 }
 
 // askBindRank is cur once its NULL discussion is filled with discussion,
-// whose topic_priorities row is d (zero: none set), at now (spec 153 3.22.7,
+// whose topic_priorities row is d (zero: none set) (spec 153 3.22.7,
 // SPL-9217). A row whose rank a list reads keeps it when the bind leaves its
-// effective priority as it was: the rank time moves to now, so the
-// discussion's older decision does not hide it, and a later change of the
-// discussion's priority still clears it. A bind that changes the priority
-// clears the rank. A row with no rank, or one a list already reads as none,
-// gets only the discussion.
-func askBindRank(cur FleetAsk, discussion string, d TopicPriority, now time.Time) FleetAsk {
+// effective priority as it was. When the discussion's decision would hide the
+// rank, the rank time moves to that decision's time d.SetAt, the only time
+// that can win there (an own priority that wins already won before the
+// bind): the decision does not hide it, and any later change of the
+// discussion's priority still clears it, one in the same instant as the bind
+// too. A decision older than the rank leaves its time. A bind that changes
+// the priority clears the rank. A row with no rank, or one a list already
+// reads as none, gets only the discussion.
+func askBindRank(cur FleetAsk, discussion string, d TopicPriority) FleetAsk {
 	before, after := []FleetAsk{cur}, []FleetAsk{cur}
 	after[0].Discussion = discussion
 	prio := map[string]TopicPriority{discussion: d}
@@ -110,7 +113,7 @@ func askBindRank(cur FleetAsk, discussion string, d TopicPriority, now time.Time
 	case after[0].Priority != before[0].Priority:
 		cur.QueueRank, cur.RankBy, cur.RankAt = 0, "", time.Time{}
 	case after[0].QueueRank == 0:
-		cur.RankAt = now
+		cur.RankAt = d.SetAt
 	}
 	return cur
 }
@@ -131,7 +134,7 @@ func pgAskBind(ctx context.Context, tx pgx.Tx, tenant, fleet, askID, discussion 
 		return err
 	}
 	d.SetAt = d.SetAt.UTC()
-	cur = askBindRank(cur, strings.ToLower(discussion), d, now)
+	cur = askBindRank(cur, strings.ToLower(discussion), d)
 	_, err = tx.Exec(ctx, `UPDATE fleet_asks SET discussion = $4::uuid, queue_rank = NULLIF($5, 0)::bigint,
 		rank_by = NULLIF($6, ''), rank_at = $7
 		WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3 AND discussion IS NULL`,

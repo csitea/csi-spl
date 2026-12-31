@@ -1465,7 +1465,8 @@ Built by row T12b (SPL-6318), `csi-spl-orc/src/bash/run/post-box-stats.func.sh`
   --top-dirs $SPL_VAR_APP_DIR/box-stats/top-dirs.json` with the host's own
   spool binary (no hub, no desk identity), then `box-stats put` as before.
 - A put refused for a field (a binary's `unknown field`, an older hub's
-  `lane must be one box stat object`) is sent again as the legacy v1 object
+  `lane must be one box stat object`) is sent again without `lane_usage`
+  (spec 199 row B3), then without `snapshot.vendors`, then as the legacy v1 object
   (`box`, load, cpus, memory, swap, `agents_live`, `disks` of `mount`,
   `total_kb`, `avail_kb`, `used_kb`: no `snapshot`, htop scalars, `fstype`
   or `at`), then without `used_kb` (c-542). Any other failure is not retried.

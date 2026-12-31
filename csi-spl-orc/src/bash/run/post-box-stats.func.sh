@@ -29,13 +29,18 @@
 # @description user (snapshot.vendors, SPL-9190: token expiry, weekly % and reset,
 # @description limited, read time; spl_box_vendor_facts), which the hub answers on
 # @description GET /v1/vendor-limits; a binary or hub that refuses them gets the
-# @description sample again without them first.
+# @description sample again without them first. The sample also carries what each
+# @description lane of the box used since the previous tick (lane_usage, spec 199
+# @description row B3: cores, memory, swap per agent; spl_box_lane_panes); a binary
+# @description or hub that refuses that field gets the sample without it before
+# @description anything else is stripped.
 # @param LANE_FLEET / LANE_ENV / LANE_TENANT / LANE_DESK_BOX (optional) - as do_spl_lane_map
 # @param LANE_BOX_ROW_S (optional) - as do_spl_lane_map: the BOX-0 row is rewritten when it is this old, default 300 s
-# @param BOX_STATS_CPU_STATE (optional) - the previous tick's CPU read, default $SPL_VAR_APP_DIR/box-stats/cpu-state.json; the dev cron line sets its own
+# @param BOX_STATS_CPU_STATE (optional) - the previous tick's CPU read, default $SPL_VAR_APP_DIR/box-stats/cpu-state.json; the dev cron line sets its own. The lanes' previous sample lies beside it, <that name>.lanes.json
 # @param BOX_DU_EVERY_S (optional) - a top-dirs.json younger than this many seconds is not walked again, default 900
 # @param LANE_LOADAVG / LANE_MEMINFO / LANE_NPROC / LANE_DF_CMD / LANE_PANES_CMD / LANE_HUB_CMD (optional, tests) - replace the reads and the hub call
 # @param LANE_BOX_SPOOL_CMD (optional, tests) - replaces the local spool binary of `sample` and `du-cache`
+# @param LANE_PANE_PIDS_CMD / LANE_PROC_ROOT (optional, tests) - the "<pane pid> <window name>" lines, and /proc, of the lanes' usage
 # @param LANE_VENDOR_FACTS_CMD (optional, tests) - replaces spl_box_vendor_facts: prints the JSON array of login rows
 # @param HWLOAD_SLEEP_CMD (optional, tests) - replaces `sleep` before that second hwload reading
 # @example ./run -a do_post_box_stats
@@ -90,20 +95,41 @@ spl_box_spool_argv() {  # TIMEOUT
 # a second line on the box (box-stats-dev) must not cut this window short. The collector's stderr (the line
 # saying where cpu_pct came from, or why the window) goes to the log, on
 # stderr: stdout is the sample. Fails when `sample` fails or prints no JSON
-# object (a binary from before row T12a).
+# object (a binary from before row T12a). The lanes' panes and previous sample
+# go the same way, as variables: a binary from before them (SPL-7152) ignores
+# them. That state is named after the CPU state, so the dev line has its own.
 spl_box_stats_sample() {  # AGENTS_LIVE DIR
-  local out err rc line
+  local out err rc line panes="" cpu="${BOX_STATS_CPU_STATE:-${2:+$2/cpu-state.json}}"
   local -a BOX_SPOOL
   spl_box_spool_argv 20
+  [[ -z "$cpu" ]] || panes="$(spl_box_lane_panes)"
   err="$(mktemp 2>/dev/null)" || err=/dev/null
-  out="$(SPL_BOX_CPU_STATE="${BOX_STATS_CPU_STATE:-${2:+$2/cpu-state.json}}" "${BOX_SPOOL[@]}" box-stats sample --box "$LANE_BOX" --agents-live "${1:-0}" \
+  out="$(SPL_BOX_CPU_STATE="$cpu" SPL_BOX_LANE_PANES="$panes" SPL_BOX_LANE_STATE="${panes:+${cpu%.json}.lanes.json}" \
+    SPL_BOX_LANE_PROC="${LANE_PROC_ROOT:-}" "${BOX_SPOOL[@]}" box-stats sample --box "$LANE_BOX" --agents-live "${1:-0}" \
     ${2:+--top-dirs "$2/top-dirs.json"} 2>"$err")"; rc=$?
   if [[ "$err" != /dev/null ]]; then
     while IFS= read -r line; do [[ -n "$line" ]] && do_log "INFO $line" >&2; done < <(head -5 "$err")
     rm -f "$err"
   fi
+  [[ -z "$panes" ]] || rm -f "$panes"
   (( rc == 0 )) || return 1
   jq -e -c 'select(type == "object")' <<<"$out" 2>/dev/null
+}
+
+# A temp file of this box's "<pane pid> <window name>" lines, its path printed:
+# tmux as spl_lane_live_here reads it (the same server and user), or
+# LANE_PANE_PIDS_CMD. Nothing, and one log line, when tmux cannot be read: the
+# sample then goes without lane_usage. A stubbed tmux (LANE_PANES_CMD) with no
+# LANE_PANE_PIDS_CMD reads no real one.
+spl_box_lane_panes() {
+  local f
+  local -a cmd
+  if [[ -n "${LANE_PANE_PIDS_CMD:-}" ]]; then read -r -a cmd <<<"$LANE_PANE_PIDS_CMD"
+  elif [[ -n "${LANE_PANES_CMD:-}" ]]; then return 0
+  else spl_lane_tm; cmd=(timeout 10 "${LANE_TM[@]}" list-panes -a -F '#{pane_pid} #{window_name}'); fi
+  f="$(mktemp 2>/dev/null)" && "${cmd[@]}" >"$f" 2>/dev/null && { printf '%s\n' "$f"; return 0; }
+  [[ -z "$f" ]] || rm -f "$f"
+  do_log "INFO box lanes: tmux cannot be read: the sample goes without lane_usage" >&2
 }
 
 # The box's agent logins (SPL-9190) into SAMPLE's snapshot: LANE_VENDOR_FACTS_CMD
@@ -122,21 +148,26 @@ spl_box_stats_vendors() {  # SAMPLE
 }
 
 # Put SAMPLE; a refused field (a binary's `unknown field`, an older hub's `one
-# box stat object`) sends it again stripped: first without the vendor logins
-# (SPL-9190), then the legacy v1 object (no snapshot, htop scalars or fstype),
-# then also without used_kb (c-542). Prints
-# the sample the hub took, else the last error; any other failure is not
+# box stat object`) sends it again stripped: first without the lanes' usage
+# (SPL-7152), then without the vendor logins (SPL-9190), then the legacy v1
+# object (no snapshot, htop scalars or fstype), then also without used_kb
+# (c-542). Prints the sample the hub took, else the last error; any other failure is not
 # retried.
 spl_box_stats_put() {  # SAMPLE
-  local s="$1" next out rc i=0
+  local s="$1" next out rc line i=0
   local -a strip=(
+    'del(.lane_usage)'
     'del(.snapshot.vendors)'
     '{box, load1, load5, load15, cpus, mem_total_kb, mem_avail_kb, swap_used_kb, agents_live,
       disks: [(.disks // [])[] | {mount, total_kb, avail_kb} + (if has("used_kb") then {used_kb} else {} end)]}'
     'del(.disks[]?.used_kb)')
   while :; do
     out="$(spl_lane_spool box-stats put --json - <<<"$s" 2>&1)"; rc=$?
-    (( rc == 0 )) && { printf '%s\n' "$s"; return 0; }
+    if (( rc == 0 )); then
+      line="$(tail -1 <<<"$out" | jq -r '.lane_usage.refused? // empty' 2>/dev/null)"
+      [[ -z "$line" ]] || do_log "WARN the hub kept the sample of $LANE_BOX but not its lane_usage: $line" >&2
+      printf '%s\n' "$s"; return 0
+    fi
     [[ "$out" == *'unknown field'* || "$out" == *'one box stat object'* ]] || break
     next="$s"
     while (( i < ${#strip[@]} )) && [[ "$next" == "$s" ]]; do

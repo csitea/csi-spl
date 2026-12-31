@@ -33,9 +33,19 @@ why, en, text, reference, back, mark) and the summary; the run id is
 <UTC yyyymmddThhmmssZ>-<8 hex>. Exit 0 with no placeholder failure, 1 with
 one (the report is still written), 2 for a bad call or an API error (no
 report; the API's own status and message are printed).
+
+Doc mode (spec 202 section 6.2, SPL-7156), one translated Qto document:
+  lang-review-gct.py --doc <json> --out-dir <dir> --project .. --endpoint ..
+<json> is {"t": the translation, "s": its source}, each the hub's head and items.
+A row per section, translated back: "match" when that equals the source, else
+"differs", "added" (the source has none); a failure: "missing" (a source text
+with no translation) or the kind of a token (lang_doc_tokens.py) changed in the
+text or lost on the way back. A token is sent as a number, so no code leaves the
+box. Not checked: a picture's caption (attrs.img_name).
 """
 
 import argparse
+import collections
 import datetime
 import html
 import importlib.util
@@ -46,6 +56,7 @@ import re
 import secrets
 import subprocess
 import sys
+import traceback
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -144,6 +155,7 @@ class Api:
                 "lang-review-gct: FATAL no 'Authorization: Bearer <token>' line on fd 3"
             )
         self.auth = value.strip()
+        self.enc, self.dec = to_html, from_html  # doc mode sends its own html
 
     def translate(self, texts, src, dst):
         """texts (plain, with placeholders) -> their translations, in order"""
@@ -161,7 +173,7 @@ class Api:
     def _call(self, chunk, src, dst):
         body = json.dumps(
             {
-                "contents": [to_html(t) for t in chunk],
+                "contents": [self.enc(t) for t in chunk],
                 "sourceLanguageCode": src,
                 "targetLanguageCode": dst,
                 "mimeType": "text/html",
@@ -181,7 +193,7 @@ class Api:
         except urllib.error.URLError as e:
             raise ApiError(0, str(e.reason))
         got = [
-            from_html(t.get("translatedText", ""))
+            self.dec(t.get("translatedText", ""))
             for t in answer.get("translations", [])
         ]
         if len(got) != len(chunk):
@@ -269,6 +281,153 @@ def check(args, api):
                 }
             )
     return files, report_rows
+
+
+_PIECE_CHARS = 4000
+_UNIT_RX = re.compile(r"\n[ \t]*\n|\n|\S{1,500}|[^\S\n]{1,500}")
+_STAND_IN_RX = re.compile(r'<span translate="no">\s*\{(\d{1,9})\}\s*</span>')
+_KINDS = ("placeholder", "code", "link", "anchor")
+
+
+def doc_section(item, read, own="", source=""):
+    """a section as [(kind, text, target)]: the code of its attrs, its title, its
+    body, its picture; in a link the document id own reads as source"""
+    attrs = item.get("attrs") or {}
+    parts = [[("code", attrs["src"], "")]] if attrs.get("src") else []
+    parts += [read(item[f]) for f in ("title", "body") if (item.get(f) or "").strip()]
+    if attrs.get("img_http_path"):
+        parts.append([("link", attrs["img_http_path"], "")])
+    out = []
+    for part in parts:
+        out += [("prose", "\n\n", "")] if out else []
+        for kind, text, to in part:
+            if own and kind == "link":
+                text, to = text.replace(own, source), to.replace(own, source)
+            out.append((kind, text, to))
+    return out
+
+
+def doc_pieces(tokens):
+    """[[html, has it words]]: a paragraph, a long one in parts of at most
+    _PIECE_CHARS; for token n stands "{n}", which the API leaves alone"""
+    pieces, full = [], True
+    for n, (kind, text, _) in enumerate(tokens):
+        stand_in = f'<span translate="no">{{{n}}}</span>'
+        for unit in _UNIT_RX.findall(text) if kind == "prose" else [""]:
+            part = html.escape(unit, quote=False) if unit else stand_in
+            if full or len(pieces[-1][0]) + len(part) > _PIECE_CHARS:
+                pieces.append(["", False])
+            pieces[-1][0] += part
+            pieces[-1][1] |= any(c.isalpha() for c in unit)
+            full = len(unit) > 1 and unit[0] == "\n"
+    return pieces
+
+
+def doc_back(sections, api, src, dst):
+    """for each section its (back translation, the numbers of the tokens in it)"""
+    pieces = [doc_pieces(tokens) for tokens in sections]
+    sent = [p for ps in pieces for p in ps if p[1]]
+    for p, got in zip(sent, api.translate([p[0] for p in sent], src, dst)):
+        if not got.strip():
+            raise ApiError(200, "an empty translation of a text")
+        lead, _, tail = p[0].partition(p[0].strip())  # the API may trim a text
+        p[0] = lead + got.strip() + tail
+    out = []
+    for tokens, ps in zip(sections, pieces):
+        parts = _STAND_IN_RX.split("".join(p[0] for p in ps))
+        kept = [int(n) for n in parts[1::2]]
+        parts[::2] = map(html.unescape, parts[::2])
+        parts[1::2] = [tokens[n][1] for n in kept]
+        out.append(("".join(parts), set(kept)))
+    return out
+
+
+def doc_mark(a, b, want, got, kept):
+    """(mark, the tokens that differ) of section b, the translation of a"""
+    if not a:
+        return "added", []
+    texts = [(a.get(f) or "", b.get(f) or "") for f in ("title", "body")]
+    if any(x.strip() and not y.strip() for x, y in texts):
+        return "missing", []
+    keys = [(kind, to or text) for kind, text, to in got]
+    lost = [k for n, k in enumerate(keys) if k[0] in _KINDS and n not in kept]
+    want = collections.Counter((k, to or text) for k, text, to in want if k in _KINDS)
+    have = collections.Counter(k for k in keys if k[0] in _KINDS)
+    changed = [*(want - have), *(have - want), *lost]
+    return (changed[0][0] if changed else ""), [value for _, value in changed]
+
+
+def doc_rows(t, s, api, read):
+    """a row for the title and each section of t, and of s when t has none"""
+    src = {i["id"]: i for i in s["items"]}
+    pairs = [tuple({"id": "title", "title": d["title"]} for d in (s, t))]
+    for item in t["items"]:
+        of = (item.get("attrs") or {}).get("translation_of")
+        pairs.append((src.pop(of, {}), item))
+    pairs += [(i, {}) for i in src.values() if doc_section(i, read)]
+    texts = [doc_section(b, read, t["doc_id"], s["doc_id"]) for _, b in pairs]
+    rows, backs = [], doc_back(texts, api, t["lang"], s["lang"])
+    for (a, b), got, (back, kept) in zip(pairs, texts, backs):
+        want = doc_section(a, read)
+        source, text = ("".join(x[1] for x in tokens) for tokens in (want, got))
+        mark, changed = doc_mark(a, b, want, got, kept)
+        mark = mark or ("match" if normalise(back) == normalise(source) else "differs")
+        row = {"section": (b or a).get("outline") or (b or a)["id"], "mark": mark}
+        row.update(item=b.get("id"), source_item=a.get("id"), changed=changed)
+        rows.append(dict(row, source=source, text=text, back=back))
+    return rows
+
+
+def doc_report(args, t, rows):
+    """print the marks, write <out-dir>/<run id>.json; the exit code"""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    run_id = f"{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
+    count = collections.Counter(r["mark"] for r in rows)
+    failed = sum(count[m] for m in (*_KINDS, "missing"))
+    report = {"v": 1, "engine": "gct", "kind": "doc", "run_id": run_id}
+    report.update(created_at=f"{now:%Y-%m-%dT%H:%M:%SZ}", project=args.project)
+    report.update({k: t[k] for k in ("doc_id", "source_doc_id", "lang", "rev")})
+    report.update(item_rev=max(i["rev"] for i in t["items"]), rows=rows)
+    report.update(summary=dict(count, rows=len(rows), failed=failed))
+    data = json.dumps(report, ensure_ascii=False, indent=1).encode()
+    for r in rows:  # no text of the document: it may be private
+        print(f"LANG_GCT {r['mark']}\tsection {r['section']}")
+    os.makedirs(args.out_dir, mode=0o700, exist_ok=True)
+    out = os.path.join(args.out_dir, f"{run_id}.json")
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+    except OSError:
+        os.unlink(out)
+        raise
+    print(f"LANG_GCT run_id={run_id} doc={t['doc_id']} failed={failed} report={out}")
+    return 1 if failed else 0
+
+
+def doc_main(argv):
+    ap = argparse.ArgumentParser()
+    for opt in ("--doc", "--out-dir", "--project", "--endpoint"):
+        ap.add_argument(opt, required=True)
+    args = ap.parse_args(argv)
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I
+        from lang_doc_tokens import doc_tokens
+
+        with os.fdopen(3, encoding="utf-8") as fd3:
+            api = Api(args.endpoint, args.project, fd3.readline().strip())
+        api.enc = api.dec = str
+        d = work_json("", args.doc)
+        rows = doc_rows(d["t"], d["s"], api, doc_tokens)
+        return doc_report(args, d["t"], rows)
+    except ApiError as e:
+        print(api_error_line(e))
+    except OSError as e:
+        print(f"lang-review-gct: FATAL {e}")
+    except Exception as e:  # 1 says a report exists; its message may hold a text
+        line = traceback.extract_tb(e.__traceback__)[-1].lineno
+        print(f"lang-review-gct: FATAL {type(e).__name__} at line {line}")
+    return 2
 
 
 def main(argv):
@@ -359,4 +518,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit((doc_main if sys.argv[1:2] == ["--doc"] else main)(sys.argv[1:]))

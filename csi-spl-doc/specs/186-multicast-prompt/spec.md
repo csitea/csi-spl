@@ -472,7 +472,8 @@ Measured on `387370a79`:
   touches a box locked to someone else reads as absent, `topicDoor`,
   `internal/hub/privacy.go:145-150`; on a list,
   `lockViewFor(...).keepTopics`, `internal/hub/view.go:776-781` and
-  `box_lock_view.go:313-333`, the lobby exempt). The lobby and `general`
+  `box_lock_view.go:313-333`, the lobby exempt), nor by the demo
+  workspace's moderation (`dropsTopic`, as the topic list). The lobby and `general`
   are in scope (R1). A hidden topic is never resolved, so its title never
   comes back in any answer: a pattern is not a title oracle.
 - The targets are the union of the ticked topics and every in-scope topic a

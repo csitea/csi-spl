@@ -316,7 +316,7 @@ used to keep, or find empty, the last snapshot and show the frame). A frame with
 
 | path | where | what a non-owner gets |
 |---|---|---|
-| 4 | `topicDoor` (`privacy.go`): `canReadTopic` and the fused page door (`view.go`); the topic list and its inline messages; the topic page; search (`search.go`: message, file, box and robot hits by their ends, and every hit with a `task_id` by its topic's `TopicAccess`, once per topic); flow (`flow.go`, the page and the live event) | a topic that touches a locked box reads 404 and leaves every list; a message or event from or to one is left out |
+| 4 | `topicDoor` (`privacy.go`): `canReadTopic` and the fused page door (`view.go`); the topic list and its inline messages; the bulk selection (`topic_select.go`); the topic page and its PDF export (`topic_export.go`); an agent's topic list (`topics_agent.go`, where the lock admits its own box and its peers, `agentLockView`); search (`search.go`: message, file, box and robot hits by their ends, and every hit with a `task_id` by its topic's `TopicAccess`, once per topic); flow (`flow.go`, the page and the live event) | a topic that touches a locked box reads 404 and leaves every list; a message or event from or to one is left out |
 | 4b | `wants` (`wui.go`), so every live frame that asks it (new posts, edits, reactions, moves, merges, archive); subscribe goes through `canReadTopic` | no frame; subscribe answers `not_found` |
 | 5 | `handleViewRoster` (`view.go`); the welcome presence snapshot (`wui.go`) | the box's row and its agents' presence are left out |
 | 5b | `handleBoxStats` (`box_stats.go`); `handleAgentLifecycleEvents` (`agent_lifecycle.go`) | the box's rows, hours and lifecycle events are left out |

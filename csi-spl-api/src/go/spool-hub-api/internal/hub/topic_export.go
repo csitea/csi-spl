@@ -110,7 +110,8 @@ func (s *Server) topicExportOperator(ctx context.Context, tenant, box, typedBy s
 // topicExportRows is the OP read of spec 183 Q3, the one the render calls:
 // the topic door (canReadTopic) for human, then the per-message door
 // (canReadMessage) on every row, oldest first; in the demo workspace a
-// moderator-hidden row is left out for a non-moderator (specs/077 T016).
+// moderator-hidden row is left out for a non-moderator (specs/077 T016). The
+// box owner lock is asked of every row too: the topic door exempts the lobby.
 // store.ErrNotFound for a missing topic and for one human may not read,
 // alike; an empty human reads nothing (never canReadTopic's door-off "").
 func (s *Server) topicExportRows(ctx context.Context, tenant, task, human string) ([]store.EditableMessage, error) {
@@ -135,9 +136,13 @@ func (s *Server) topicExportRows(ctx context.Context, tenant, task, human string
 	if err != nil {
 		return nil, err
 	}
+	lv, err := s.lockViewFor(ctx, tenant, human)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]store.EditableMessage, 0, len(rows))
 	for _, m := range rows {
-		if mod.drops(m.MsgID) {
+		if mod.drops(m.MsgID) || lv.hiddenByLock(m.FromBox, m.ToBox) {
 			continue
 		}
 		may, err := s.canReadMessage(ctx, tenant, m, human)

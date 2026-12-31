@@ -118,9 +118,10 @@ func rowTitle(row store.TopicRow) string {
 // (4.2): the channel topics of channels member may read, not archived, not
 // an issue's (NoIssues, nor the issues channel), not hidden by the box owner
 // lock (row B5, the lobby exempt: checked on the store row before its title
-// is read), and none at all when member's role lacks the action's
-// permission. Ticks alone read only those topics; `*` or a pattern pages
-// the whole scope, viewLimitMax a page, to the end.
+// is read) nor by the demo moderation (dropsTopic, as the topic list), and
+// none at all when member's role lacks the action's permission. Ticks alone
+// read only those topics; `*` or a pattern pages the whole scope,
+// viewLimitMax a page, to the end.
 func (s *Server) resolveTopicSelector(ctx context.Context, tenant, member string, sel topicSelector) ([]selectedTopic, error) {
 	out := []selectedTopic{}
 	if !s.allowed(ctx, member, tenant, selectActions[sel.action]) {
@@ -134,13 +135,17 @@ func (s *Server) resolveTopicSelector(ctx context.Context, tenant, member string
 	if err != nil {
 		return nil, err
 	}
+	mod, err := s.moderation(ctx, tenant, member)
+	if err != nil {
+		return nil, err
+	}
 	q := store.TopicQuery{Reader: member, ReaderChannels: chans, NoIssues: true, Lobby: s.o.LobbyTaskID,
 		Limit: viewLimitMax, Now: s.o.Now()}
 	keep := func(row store.TopicRow) {
 		if row.Channel == "" || row.Channel == store.ChannelIssues || s.lockHidesRow(lv, row) {
 			return
 		}
-		if title := rowTitle(row); sel.keeps(row.TaskID, title) {
+		if title := rowTitle(row); sel.keeps(row.TaskID, title) && !mod.dropsTopic(row.TaskID, title) {
 			out = append(out, selectedTopic{TaskID: row.TaskID, Channel: row.Channel, Title: title})
 		}
 	}

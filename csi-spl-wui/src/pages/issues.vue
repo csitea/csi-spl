@@ -2726,7 +2726,7 @@ select.issues-pctl { appearance: auto; }
   .issues-bulk-done { padding: 0 12px 8px; }
   .issues-card--swiping, .issues-card--settle { transform: translateX(var(--swipe-dx, 0px)); }
   .issues-card--settle { transition: transform 0.18s ease-out; }
-  :global(html[dir="rtl"]) .issues-card--swiping, :global(html[dir="rtl"]) .issues-card--settle { transform: translateX(calc(-1 * var(--swipe-dx, 0px))); }
+  html[dir="rtl"] .issues-card--swiping, html[dir="rtl"] .issues-card--settle { transform: translateX(calc(-1 * var(--swipe-dx, 0px))); }
   .issues-swipe-reveal {
     position: absolute;
     inset-block: 0;

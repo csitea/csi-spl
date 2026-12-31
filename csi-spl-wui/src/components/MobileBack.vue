@@ -31,5 +31,5 @@ const { t } = useI18n({ useScope: 'global' })
 
 <style scoped>
 .mobile-back { display: inline-grid; place-items: center; }
-:global([dir="rtl"]) .mobile-back__glyph { transform: scaleX(-1); }
+[dir="rtl"] .mobile-back__glyph { transform: scaleX(-1); }
 </style>

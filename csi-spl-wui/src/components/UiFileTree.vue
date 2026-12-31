@@ -286,7 +286,7 @@ function onKey(e: KeyboardEvent) {
 .ftree__icon { flex: none; color: var(--color-muted); }
 .ftree__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ftree__badge { flex: 0 0 auto; display: inline-flex; margin-inline-start: 4px; color: var(--color-muted); }
-:global([dir="rtl"]) .ftree__chev [data-icon="chevron-right"] { transform: scaleX(-1); }
+[dir="rtl"] .ftree__chev [data-icon="chevron-right"] { transform: scaleX(-1); }
 @media (max-width: 820px) {
   .ftree__row { min-height: 44px; }
   .ftree__chev { width: 32px; height: 44px; }

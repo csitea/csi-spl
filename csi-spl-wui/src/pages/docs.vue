@@ -426,7 +426,7 @@ useHead(() => ({ title: apiPage.value ? t('docs.api.title') : t('docs.title') })
 .docs-tree__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docs-tree__chev { flex: none; }
 .docs-tree__api { padding-inline-start: 8px; margin-block-end: 8px; }
-:global([dir="rtl"]) .docs-tree__chev[data-icon="chevron-right"] { transform: scaleX(-1); }
+[dir="rtl"] .docs-tree__chev[data-icon="chevron-right"] { transform: scaleX(-1); }
 .docs-content { min-width: 0; max-width: 900px; display: flex; flex-direction: column; gap: 8px; }
 .docs-content__bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .docs-content__tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }

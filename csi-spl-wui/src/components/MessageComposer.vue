@@ -1074,7 +1074,7 @@ textarea.in-code {
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent calc(100% - 8px));
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent calc(100% - 8px));
   }
-  :global(html[dir="rtl"]) .composer--dock.composer--dock textarea:placeholder-shown {
+  html[dir="rtl"] .composer--dock.composer--dock textarea:placeholder-shown {
     -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent calc(100% - 8px));
     mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent calc(100% - 8px));
   }
@@ -1140,7 +1140,7 @@ textarea.in-code {
   .composer--dock.composer--dock .composer-row .composer-go[aria-disabled=true],
   .composer--dock.composer--dock .composer-row .composer-go:disabled { opacity: .55; }
   .composer--dock.composer--dock .dock-back:disabled { opacity: .35; cursor: default; }
-  :global([dir="rtl"]) .dock-back__glyph { transform: scaleX(-1); }
+  [dir="rtl"] .dock-back__glyph { transform: scaleX(-1); }
   .composer--dock.composer--dock .file-chips li { display: inline-flex; align-items: center; gap: 4px; }
   .composer--dock.composer--dock .file-chips .icon-btn { width: var(--tap); height: var(--dock-tap); min-width: var(--tap); min-height: var(--dock-tap); }
   .composer--dock.composer--dock .mention-list {

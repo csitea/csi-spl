@@ -1240,8 +1240,8 @@ onMounted(() => {
 .msg--swiping,
 .msg--swipe-settle { transform: translateX(var(--swipe-dx, 0px)); }
 .msg--swipe-settle { transition: transform 0.18s ease-out; }
-:global(html[dir="rtl"]) .msg--swiping,
-:global(html[dir="rtl"]) .msg--swipe-settle { transform: translateX(calc(-1 * var(--swipe-dx, 0px))); }
+html[dir="rtl"] .msg--swiping,
+html[dir="rtl"] .msg--swipe-settle { transform: translateX(calc(-1 * var(--swipe-dx, 0px))); }
 .msg-swipe-reveal {
   position: absolute;
   inset-block: 0;

@@ -185,7 +185,7 @@ onMounted(() => { void loadTree(); if (!access.me) void access.load() })
 .docs-tree__file--active { background: var(--color-selected); font-weight: 600; }
 .docs-tree__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docs-tree__chev { flex: none; }
-:global([dir="rtl"]) .ws-tree .docs-tree__chev[data-icon="chevron-right"] { transform: scaleX(-1); }
+[dir="rtl"] .ws-tree .docs-tree__chev[data-icon="chevron-right"] { transform: scaleX(-1); }
 @media (max-width: 820px) {
   .docs-tree__item, .ws-tree__new, .ws-tree__input { min-height: 44px; }
   .ws-tree__new { min-width: 44px; }

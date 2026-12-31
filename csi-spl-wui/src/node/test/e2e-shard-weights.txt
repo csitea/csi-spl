@@ -443,6 +443,7 @@ tests/e2e/flow-member.test.mjs 14
 tests/e2e/flow-mine.test.mjs 8
 tests/e2e/flow-search-acceptance.test.mjs 19
 tests/e2e/footer-version-clock.test.mjs 5
+tests/e2e/hebrew-not-mirrored.test.mjs 17
 tests/e2e/help-two-panes.test.mjs 7
 tests/e2e/help.test.mjs 6
 tests/e2e/hidden-ui-on-demand.test.mjs 3

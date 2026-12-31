@@ -37,6 +37,10 @@
 - FR-003 `/` resolves cookie → browser language → default before hydration.
 - FR-004 `<html lang>` and `dir` follow the locale (`he` = rtl); the app
   corner and headers use logical (inline-start/end) properties.
+  In a scoped style a right-to-left rule is `[dir="rtl"] .y { ... }`, never
+  `:global([dir="rtl"]) .y`: Vue drops the `.y` and the rule turns the whole
+  page (SPL-10237; `tests/unit/scoped-global.test.mjs`,
+  `tests/e2e/hebrew-not-mirrored.test.mjs`).
 - FR-005 A signed-in human stores a preferred language (Settings); the hub
   mails that human in it; the WUI opens in it once after sign-in.
 - FR-006 Anonymous visitors: the donor's detection; the hub mails a

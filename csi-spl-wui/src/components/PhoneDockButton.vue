@@ -19,5 +19,5 @@
   min-height: var(--tap, 44px);
   box-shadow: 0 2px 8px rgb(0 0 0 / .3);
 }
-:global([dir="rtl"]) .phone-dock-btn { transform: translateX(50%); }
+[dir="rtl"] .phone-dock-btn { transform: translateX(50%); }
 </style>

@@ -28,6 +28,12 @@
 #           it retires under until it exits; a retire is one rotate.log line
 #           (run id <ts>-reap-<ID>).
 #
+# A seat that died together with its window (SPL-7919): an id found dead with an
+# open registry row, no lifetime/done, its work dir there and no hold is one note
+# to the dispatch lease holder at the first tick that sees it, not after 6 h.
+# .reap/vanished-told.tsv (id, the row's start) keeps the next ticks silent; a
+# note not sent leaves no mark, an id seen alive or started again loses it.
+#
 # Never on a blind view: when tmux cannot be asked, nothing is decided. When
 # the previous tick is older than SPOOL_ID_REAP_GAP_MIN (default 60) minutes -
 # the box was off, or cron was - every reaper stamp is dropped and the clock
@@ -219,6 +225,60 @@ reap_hold_why() {
   return 0
 }
 
+# vanished_done ID START: /exit-clean's mark, not older than the row's start (an
+# older one is a former life's, as in the watchdog's S3).
+vanished_done() {
+  local f t0
+  t0="$(date -u -d "${2:0:8} ${2:9:2}:${2:11:2}:${2:13:2}" +%s 2>/dev/null)" || t0=0
+  for f in "$R/$1/lifetime/done" "$R/$1"@*/lifetime/done; do
+    [ -f "$f" ] && [ "$(stat -c %Y "$f")" -ge "$t0" ] && return 0
+  done
+  return 1
+}
+
+# vanished_body ID WORKDIR START: the note. The start keeps the text of a second
+# death apart from the first (the hub drops a repeated text for 24 h).
+vanished_body() {
+  local br n work issue
+  br="$(git -c safe.directory='*' -C "$2" symbolic-ref -q --short HEAD 2>/dev/null)"
+  n="$(git -c safe.directory='*' -C "$2" rev-list --count HEAD --not --remotes 2>/dev/null)"
+  case "$n" in
+    '') work="whether it holds commits that are on no remote could not be read" ;;
+    0) work="no commit of it is missing on the remotes" ;;
+    *) work="${n} commit(s) of it are on NO remote" ;;
+  esac
+  issue="$(head -n 1 "$R/$1/lifetime/issue" 2>/dev/null)"
+  printf '%s' "Seat $1@$(spl_desk_box_default) died together with its window: its registry row (started $3) is open, it wrote no done mark and nothing holds it. Slug ${br#"$1-"}, issue ${issue:-unknown}, work dir $2, branch ${br:-unknown}: ${work}. Nothing restarts it; its id is retired after ${REAP_H} h dead. Restore it or place its work again."
+}
+
+# tell_vanished ID: the one note about a seat that died with its window. A
+# restart in progress (its id lock is held) or a box booted since the last tick
+# (its restore runs) waits for the next tick.
+tell_vanished() {
+  local id="$1" wd start body w up
+  IFS=$'\t' read -r wd start < <(awk -F'\t' -v id="$id" '{ k = $1; sub(/^.*: /, "", k); sub(/@.*/, "", k) } k == id { r = $4 "\t" $5 } END { print r }' "$R/registry.tsv" 2>/dev/null)
+  [ -n "$wd" ] && [ -d "$wd" ] || return 0
+  [ "${told[$id]:-}" != "$start" ] || return 0
+  ! vanished_done "$id" "$start" && [ ! -e "$HELD/$id.heldout" ] && [ -z "$(reap_hold_why "$id")" ] || return 0
+  up="$(spl_rotate_uptime)"
+  [[ "$last" =~ ^[0-9]+$ ]] && [ $((now_s - ${up:-0})) -gt "$last" ] && return 0
+  if [ -e "$R/$id/lifetime/restart.lock" ]; then
+    flock -n -E 4 "$R/$id/lifetime/restart.lock" true 2>/dev/null
+    [ "$?" != 4 ] || return 0
+  fi
+  # a spawn since this tick read the windows has its row and its window by now
+  w="$("${SPOOL_TM[@]}" list-windows -a -F '#{window_name}' 2>/dev/null)" || return 0
+  wins="$w"; has_window "$id" && return 0
+  body="$(vanished_body "$id" "$wd" "$start")"
+  if [ "$APPLY" != 1 ]; then say "PLAN tell $(rlc_holder): ${body}"; return 0; fi
+  if rlc_tell dispatch-reap-live "$body"; then
+    say "TOLD $(rlc_holder): ${id} died with its window"
+    told[$id]="$start"; printf '%s\t%s\n' "$id" "$start" >>"$TOLD"
+  else
+    say "WARN the note that ${id} died with its window was not sent; retried next tick"
+  fi
+}
+
 # ---- the candidates ----------------------------------------------------------
 declare -A cand=()
 for p in "$R"/*; do
@@ -237,7 +297,9 @@ for p in "$(ai_dir)"/*.json; do
   [[ "$n" =~ ^${SPOOL_AGENT_ID_RX}$ ]] && cand[$n]=1
 done
 
-declare -A keep=()
+TOLD="$R/.reap/vanished-told.tsv"
+declare -A keep=() told=()
+[ -r "$TOLD" ] && while IFS=$'\t' read -r k v; do [ -n "$k" ] && told[$k]="$v"; done <"$TOLD"
 nreap=0
 HELD="${WD_STATE_DIR:-$R/dispatch/wd}"
 say "START reap (${mode}): ${#cand[@]} id(s), reaped after ${REAP_H} h dead"
@@ -260,6 +322,7 @@ for id in $(printf '%s\n' "${!cand[@]}" | sort); do
     src="first seen dead by the reaper at $(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ)"
   fi
   keep[$id]="$since"
+  tell_vanished "$id"
   age=$((now_s - since))
   if [ "$age" -lt $((REAP_H * 3600)) ]; then
     say "KEEP ${id}: dead $((age / 60)) min (< ${REAP_H} h; ${src})"
@@ -300,6 +363,10 @@ done
 
 # The stamps: the ids still dead and held, written whole under the lock.
 for id in "${!keep[@]}"; do printf '%s\t%s\n' "$id" "${keep[$id]}"; done | sort >"$STAMPS.tmp" && mv "$STAMPS.tmp" "$STAMPS"
+# The marks of ids no longer dead go, so their next death is told.
+if [ "$APPLY" = 1 ] && [ -e "$TOLD" ]; then
+  for id in "${!told[@]}"; do [ -n "${keep[$id]:-}" ] && printf '%s\t%s\n' "$id" "${told[$id]}"; done | sort >"$TOLD.tmp" && mv "$TOLD.tmp" "$TOLD"
+fi
 printf '%s\n' "$now_s" >"$TICK"
 say "STOP reap (${mode}): ${nreap} $([ "$APPLY" = 1 ] && echo retired || echo 'would be retired')"
 exit 0

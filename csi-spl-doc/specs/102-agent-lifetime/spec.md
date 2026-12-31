@@ -281,6 +281,8 @@ Test: `spawn-agents/tests/test-seat-start-closed-home.sh`.
 The rundir rule is P0 (section 17): without it every lane that finished
 under today's `/exit-clean` would be resurrected on the first tick.
 
+A lane whose tmux window died with it is not on the watchdog's list: the reaper (`agent-id-reap.sh`, every 15 min) sends the dispatch lease holder one note about it at its first look (SPL-7919); nothing restarts it.
+
 ### 4.4 The seats join this path (R11, dispatcher reading; the owner may flip it)
 
 The hourly crons `csi-spl:orch-rotate` (`:05`), `csi-spl:dispatch-rotate`

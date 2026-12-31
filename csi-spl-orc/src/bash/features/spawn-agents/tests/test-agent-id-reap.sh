@@ -144,6 +144,43 @@ check "...its spool dir and paused.json stay for the resume" test -f "$R/c-192/l
 has "a paused.json under <id>@<box> holds it too" "SKIP c-193: dead 7 h, but a priority 1 ask paused it" "$out"
 has "CONTROL the same lane with no paused.json is reaped" "REAP c-194: dead 7 h" "$out"
 
+# --- SPL-7919: a seat that died together with its window is one note, at the first look ---
+SENDS="$T_TMP/sends"; : >"$SENDS"; WT="$T_TMP/wt"; mkdir -p "$T_TMP/proc" "$WT" "$R/dispatch"
+echo "999999 1" >"$T_TMP/proc/uptime"; echo "c-002@tbox 1" >"$R/dispatch/lease"
+printf '#!/usr/bin/env bash\n[ -e "%s/send-fails" ] && exit 12\nprintf "%%s\\n" "$*" >>"%s"\n' "$T_TMP" "$SENDS" >"$T_TMP/send.sh"
+export REAP_SEND_CMD="bash $T_TMP/send.sh" LEASE_PROC_ROOT="$T_TMP/proc" SPOOL_DESK_BOX=tbox
+gone() {  # ID [ROW START]: an open row, its work dir there, no window
+  mkdir -p "$R/$1/lifetime"; echo SPL-1 >"$R/$1/lifetime/issue"
+  [ -d "$WT/$1" ] || { git -c init.defaultBranch="$1-a-slug" init -q "$WT/$1"; git -C "$WT/$1" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m t; }
+  printf '%s\tclaude\t%%9\t%s\t%s\n' "$1" "$WT/$1" "${2:-20261003T035600Z}" >>"$R/registry.tsv"
+}
+sent() { grep -c "Seat $1@" "$SENDS"; }
+gone c-501
+out="$(reap 2026-10-03T04:00:00Z)"
+has "the dry run prints the note" "PLAN tell c-002@tbox: Seat c-501@tbox died together with its window" "$out"
+eq "...and sends none" 0 "$(sent c-501)"
+touch "$T_TMP/send-fails"; out="$(reap 2026-10-03T04:01:00Z --apply)"; rm -f "$T_TMP/send-fails"
+has "a note that was not sent says so" "WARN the note that c-501 died" "$out"
+for i in 502 503 504 505 506 507 508; do gone "c-$i"; done
+touch "$R/c-502/lifetime/done" "$R/c-503/lifetime/work-window-held"; P4="$(t_window 'tg: c-504 up' 'sleep 600')"
+touch -d 2026-10-01T00:00:00Z "$R/c-505/lifetime/done"; rm -rf "${WT:?}/c-506"
+sed -i '/^c-507\t/d' "$R/registry.tsv"; exec 7>"$R/c-508/lifetime/restart.lock"; flock 7
+for m in 05 20 35; do reap "2026-10-03T04:$m:00Z" --apply >/dev/null; done
+eq "one note over three ticks, the failed send repeated" 1 "$(sent c-501)"
+has "...to the lease holder, with its slug, issue, work dir and unpushed commits" "Slug a-slug, issue SPL-1, work dir $WT/c-501, branch c-501-a-slug: 1 commit(s) of it are on NO remote" "$(grep -- '--to c-002@tbox .*Seat c-501@' "$SENDS")"
+eq "none for a done, held, live, torn down, retired or restarting id" 0 "$(grep -cE 'Seat c-50[234678]@' "$SENDS")"
+eq "a done older than the row is a former life's: told" 1 "$(sent c-505)"
+exec 7>&-; gone c-501 20261003T044000Z; rm -f "$R/dispatch/lease"
+reap 2026-10-03T04:50:00Z --apply >/dev/null
+eq "started again and dead again: a new note" 2 "$(sent c-501)"
+eq "...with no lease holder it goes to the orchestrator" 1 "$(grep -c -- '--to c-001.*Seat c-501@' "$SENDS")"
+eq "a restart that ended without a session is told once its lock is free" 1 "$(sent c-508)"
+tmux -S "$SPOOL_TMUX_SOCKET" kill-window -t "$P4"; echo "60 1" >"$T_TMP/proc/uptime"
+reap 2026-10-03T05:00:00Z --apply >/dev/null; eq "the first tick after a boot tells nothing: the restore runs" 0 "$(sent c-504)"
+echo "960 1" >"$T_TMP/proc/uptime"; reap 2026-10-03T05:15:00Z --apply >/dev/null; eq "...the next tick does" 1 "$(sent c-504)"
+P4="$(t_window 'tg: c-504 up' 'sleep 600')"; reap 2026-10-03T05:30:00Z --apply >/dev/null; tmux -S "$SPOOL_TMUX_SOCKET" kill-window -t "$P4"
+reap 2026-10-03T05:45:00Z --apply >/dev/null; eq "seen alive on the same row, then dead again: a new note" 2 "$(sent c-504)"
+
 # --- usage ---------------------------------------------------------------------
 SPOOL_ID_REAP_H=0 bash "$REAP" >/dev/null 2>&1; eq "SPOOL_ID_REAP_H=0 is refused (2)" 2 "$?"
 bash "$REAP" --bogus >/dev/null 2>&1; eq "an unknown argument is refused (2)" 2 "$?"

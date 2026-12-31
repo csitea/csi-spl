@@ -41,7 +41,8 @@
 #      number missing it are both reported
 #  17. SPL-7916: a workspace a box's never_workspaces lists: its missing pin
 #      there is no drift, and this box does not seat a role agent in it; the
-#      operator workspace is exempt; limits that do not read repair no seat
+#      operator workspace is exempt; limits that do not read repair nothing,
+#      with one WARN; another box's missing pin is still reported
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -338,7 +339,7 @@ rm -f "$T/sent.fail"
 # ws-x has no pin and no role seat anywhere; box-a (this box) never runs it
 { cat "$T/green"; tab ws ws-x t t t; tab pin ws-x box-b; } >"$T/neverx"
 never() { printf 'env:\n  box:\n    pick:\n      per_box: %s\n' "$1" >"$T/limits.yaml"; reset
-  drift DRY_RUN=0 TENANT_ID="${2:-op}" BOX_PICK_CNF="$T/limits.yaml" SPL_PRIVATE_CNF="$T/none" SPL_PRIVATE_WARN=0 WORKSPACE_DRIFT_ROWS_FILE="$T/neverx" >"$T/o" 2>&1; }
+  drift DRY_RUN=0 TENANT_ID="${2:-op}" BOX_PICK_CNF="${LIMITS:-$T/limits.yaml}" SPL_PRIVATE_CNF="$T/none" SPL_PRIVATE_WARN=0 WORKSPACE_DRIFT_ROWS_FILE="$T/neverx" >"$T/o" 2>&1; }
 never '{box-a: {never_workspaces: [ws-x]}}'
 [[ ! -e "$T/repairs" ]] && ! grep -q '^| pin |' "$T/o" && grep -qxF '| seat | ws-x | c-001 | role seat in no roster row |' "$T/sent" &&
   pass "17. a listed workspace: no pin row, nothing seated here, the missing role seat reported" || fail "17. listed: $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"
@@ -349,8 +350,19 @@ never '{box-a: {never_workspaces: [ws-x]}}' ws-x
 grep -q '^desk_up ws-x box-a c-001 ' "$T/repairs" && grep -q '^| pin | ws-x | box-a |' "$T/o" &&
   pass "17. the operator workspace itself is exempt" || fail "17. operator: $(cat "$T/o")"
 never '{box-a: {never_workspaces: ws-x}}'
-[[ ! -e "$T/repairs" ]] && grep -qxF '| pin | ws-x | box-a | no live pin |' "$T/sent" &&
-  pass "17. limits that do not read: the rows are reported, nothing is repaired" || fail "17. unread: $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"
+unread() { [[ ! -e "$T/repairs" && "$(grep -c '^WARN the limits of box-a do not read: no pin and no seat is repaired here' "$T/o")" == 1 ]] &&
+  grep -qxF '| pin | ws-x | box-a | no live pin |' "$T/sent" &&
+  pass "17. limits that do not read ($1): the rows are reported, nothing is repaired, one WARN" || fail "17. unread ($1): $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"; }
+unread "a bad entry"
+never '[box-a]'; unread "not a map"
+LIMITS="$T/no-such.yaml" never '{}'; unread "no file"
+never '{box-b: {never_workspaces: ws-x}}'
+grep -q '^desk_up ws-x box-a c-001 ' "$T/repairs" && ! grep -q '^WARN the limits' "$T/o" &&
+  pass "17. CONTROL only another box's limits do not read: this box repairs, no WARN" || fail "17. other box unread: $(cat "$T/o")"
+grep -vxF "$(tab pin ws-x box-b)" "$T/neverx" >"$T/neverx2" && mv "$T/neverx2" "$T/neverx"
+never '{box-a: {never_workspaces: [ws-x]}}'
+grep -qxF '| pin | ws-x | box-b | no live pin |' "$T/sent" && ! grep -q '^| pin | ws-x | box-a' "$T/o" &&
+  pass "17. box-a kept out: the missing pin of box-b there still alerts" || fail "17. box-b unpinned: $(cat "$T/o")"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

@@ -25,7 +25,8 @@
 #  13. SPL-7916: a workspace the box's never_workspaces lists gets no desk dir,
 #      no enrolment and no seat here, also by a hand DESK_PIN_MODE=fleet; a pin
 #      older than the limit is left as it is; limits that do not read enrol
-#      nothing, rc 1
+#      nothing, rc 1; nor does a check that is missing or fails with any code
+#      but 1, and pairs jq only half wrote are dropped whole
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -99,6 +100,7 @@ seat() {
     spl_desk_show_pane() { :; }
     spl_desk_live_agents() { local a; for a in ${LIVE:-}; do echo "$a"; done; }
     spl_desk_moved_to() { [[ " ${MOVED_WS:-} " == *" $1 "* ]] && { printf "other-user\tentered\n"; return 0; }; return 1; }
+    [[ -n "${NEVER_RC:-}" ]] && spl_desk_ws_never() { return "$NEVER_RC"; }
     do_spl_desk_fleet_seat' 2>&1 )
 }
 reset() { rm -rf "$ST/desk/ws-"* "$T/wsbase"; : >"$CALLS"; mkdir -p "$ST/desk/ws-old/box-desk/spool"; echo old-pub >"$ST/desk/ws-old/box-desk/pinned"; }
@@ -231,12 +233,41 @@ reset; limits '{box-desk: {never_workspaces: [ws-old]}}'
 out=$(seat BOX_PICK_CNF="$T/limits.yaml" FAKE_LIST='ws-old pinned\n' LIVE="c-001"); rc=$?
 [[ $rc -eq 0 && "$(cat "$ST/desk/ws-old/box-desk/pinned")" == old-pub && ! -e "$ST/desk/ws-old/box-desk/spool/c-001" ]] &&
   pass "13. a pin older than the limit is left as it is: not removed, nothing seated" || fail "13. old pin (rc=$rc): $out"
-for bad in '{box-desk: {never_workspaces: ws-x}}' '[box-desk]'; do
-  reset; limits "$bad"
+for bad in '{box-desk: {never_workspaces: ws-x}}' '[box-desk]' missing; do
+  reset; limits "$bad"; [[ $bad != missing ]] || rm -f "$T/limits.yaml"
   out=$(seat "${LX[@]}" LIVE="c-001"); rc=$?
   [[ $rc -eq 1 && ! -e "$XD" && ! -e "$ND" && "$(calls)" != *fleet-enrol* && "$out" == *"limits of box-desk do not read"* ]] &&
     pass "13. limits that do not read ($bad) enrol nothing, rc 1" || fail "13. unread limits $bad (rc=$rc): $out"
 done
+for ok in 'env: {}' 'env: {box: {pick: {per_box: {box-other: {never_workspaces: ws-x}}}}}'; do
+  reset; echo "$ok" >"$T/limits.yaml"
+  out=$(seat "${LX[@]}" LIVE="c-001"); rc=$?
+  [[ $rc -eq 0 && -s "$XD/pinned" ]] && pass "13. CONTROL no limits, or only another box's unread ($ok): enrolled" || fail "13. $ok (rc=$rc): $out"
+done
+reset; limits '{}'
+out=$(seat "${LX[@]}" LIVE="c-001" NEVER_RC=7); rc=$?
+[[ $rc -eq 1 && ! -e "$XD" && "$(calls)" != *fleet-enrol* && "$out" == *"check of box-desk for workspace ws-x failed (exit 7)"* ]] &&
+  pass "13. a check that fails with an odd code enrols nothing, rc 1" || fail "13. odd code (rc=$rc): $out / $(calls)"
+# alone <body>: the seat file sourced on its own, ws-x listed for the box
+alone() {
+  env PROJ_PATH="$PROJ_ROOT" BOX_PICK_CNF="$T/limits.yaml" T="$T" ENV=prd DESK_FLEET_OP_TENANT=t1 NEVER_RC="${NEVER_RC:-}" bash -c '
+    do_log() { echo "$*"; }; spl_desk_dir() { echo "$T/none"; return 1; }; spl_desk_moved_to() { return 1; }
+    source "$PROJ_PATH/src/bash/run/spl-desk-fleet-seat.func.sh"
+    [[ -z "$NEVER_RC" ]] || spl_desk_ws_never() { return "$NEVER_RC"; }
+    '"$1"'; echo "rc=$?"' 2>&1
+}
+limits '{box-desk: {never_workspaces: [ws-x]}}'
+out="$(alone 'spl_desk_fleet_seat_one t1 ws-x - box-desk https://hub.example.com 1')"
+[[ "$out" == *"ws-x never runs on box-desk"*"rc=0" && "$out" != *"DRY_RUN would"* ]] &&
+  pass "13. the seat file sourced on its own loads the check: a listed workspace is not enrolled" || fail "13. sourced alone: $out"
+out="$(alone 'spl_desk_fleet_enrol "$T/none" box-desk ws-x https://hub.example.com ""')"
+[[ "$out" == *"ws-x never runs on box-desk"*"rc=1" ]] && pass "13. so does its hand enrolment" || fail "13. enrol alone: $out"
+out="$(NEVER_RC=7 alone 'spl_desk_fleet_enrol "$T/none" box-desk ws-x https://hub.example.com ""')"
+[[ "$out" == *"failed (exit 7)"*"rc=1" ]] && pass "13. an odd code refuses the hand enrolment" || fail "13. enrol odd code: $out"
+out="$(PROJ_PATH="$PROJ_ROOT" bash -c 'source "$PROJ_PATH/lib/bash/funcs/spl-desk-never-ws.func.sh"
+  spl_box_limits() { echo "{\"box-b\":{\"never_workspaces\":[\"ws-1\"]},\"box-a\":{\"never_workspaces\":123}}"; }
+  spl_desk_never_pairs box-a')"
+[[ "$out" == "* box-a" ]] && pass "13. pairs jq only half wrote are dropped whole" || fail "13. half written pairs: $out"
 reset; limits '{box-desk: {never_workspaces: [ws-x]}}'
 out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" SPL_STATE_DIR="$ST" SPOOL_TEST=1 FAKE="$FAKE" CALLS="$CALLS" ENV=prd BOX_PICK_CNF="$T/limits.yaml" bash -c '
   do_log() { echo "$*"; }

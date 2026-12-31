@@ -76,6 +76,17 @@ do_spl_desk_fleet_seat() {
   return "$rc"
 }
 
+# spl_desk_fleet_never <box> <ws>: spl_desk_ws_never's code; only 1 lets the
+# caller enrol, any other code refuses and prints why.
+spl_desk_fleet_never() {
+  # in here, not at top level: that would make this file eager (run-eager-files.tst.sh)
+  declare -F spl_desk_ws_never >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-desk-never-ws.func.sh"
+  local why rc=0
+  why="$(spl_desk_ws_never "$1" "$2")" || rc=$?
+  (( rc == 1 )) || echo "${why:-the never_workspaces check of $1 for workspace $2 failed (exit $rc)}"
+  return "$rc"
+}
+
 # spl_desk_fleet_seat_one <op> <ws> <flag> <box> <hub> <dry> [seat]...: one
 # listed workspace. 0 nothing to do, 2 seated (or would be, dry), 1 failed.
 spl_desk_fleet_seat_one() {
@@ -96,10 +107,11 @@ spl_desk_fleet_seat_one() {
     do_log "WARN $box is pinned in $ws ($ENV) but has no pinned desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
     return 0
   fi
-  why="$(spl_desk_ws_never "$box" "$ws")" || nrc=$?
+  why="$(spl_desk_fleet_never "$box" "$ws")" || nrc=$?
   case $nrc in
+    1) ;;
     0) do_log "INFO $why: not enrolled, nothing seated"; return 0 ;;
-    2) do_log "FAIL $why: not enrolled, nothing seated"; return 1 ;;
+    *) do_log "FAIL $why: not enrolled, nothing seated"; return 1 ;;
   esac
   (( drc == 0 )) && do_log "INFO desk $box of $ws has a dir and no pin here (an earlier enrol failed): resuming it"
   if (( dry )); then
@@ -149,13 +161,13 @@ spl_desk_fleet_role_seats() {
 # workspace's desk (DESK_FLEET_OP_TENANT, same box id) on this box. No root key
 # and no join token are read or taken. Prints the box public key; logs to stderr.
 spl_desk_fleet_enrol() {
-  local d="$1" box="$2" ws="$3" hub="$4" op="${DESK_FLEET_OP_TENANT:-}" od pub out why
+  local d="$1" box="$2" ws="$3" hub="$4" op="${DESK_FLEET_OP_TENANT:-}" od pub out why nrc=0
   [[ -z "$5" && -z "${SPOOL_JOIN_TOKEN:-}" ]] ||
     { do_log "FATAL DESK_PIN_MODE=fleet takes no ROOT_KEY_JSON or SPOOL_JOIN_TOKEN: the fleet enrolment needs neither" >&2; return 1; }
   [[ -n "$op" && "$op" != "$ws" ]] ||
     { do_log "FATAL DESK_PIN_MODE=fleet needs DESK_FLEET_OP_TENANT, the operator workspace (not $ws)" >&2; return 1; }
-  why="$(spl_desk_ws_never "$box" "$ws")"
-  [[ -z "$why" ]] || { do_log "FATAL DESK_PIN_MODE=fleet: $why" >&2; return 1; }
+  why="$(spl_desk_fleet_never "$box" "$ws")" || nrc=$?
+  (( nrc == 1 )) || { do_log "FATAL DESK_PIN_MODE=fleet: $why" >&2; return 1; }
   od="$(spl_desk_dir "$op" "$box")" && [[ -s "$od/pinned" && -s "$od/keys/box-$box.key" ]] ||
     { do_log "FATAL DESK_PIN_MODE=fleet: no pinned desk $box of $op here to sign the enrolment" >&2; return 1; }
   mkdir -p "$d/keys" && chmod go-rwx "$d" "$d/keys" || { do_log "FATAL cannot create $d/keys" >&2; return 1; }

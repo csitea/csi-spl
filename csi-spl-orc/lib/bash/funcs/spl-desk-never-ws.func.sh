@@ -9,14 +9,15 @@
 
 # spl_desk_never_pairs BOX -> one "<workspace> <box>" per never_workspaces
 # entry of any box; "* <box>" for a box whose limits do not read, and for BOX
-# when none do.
+# when none do. Whole or not at all: a jq that fails half way gives the star only.
 spl_desk_never_pairs() {
-  local own app="${PROJ_PATH##*/}"; app="${app%-orc}"
+  local own out app="${PROJ_PATH##*/}"; app="${app%-orc}"
   # in here, not at top level: the run loader then stubs this file (run-eager-files.tst.sh)
   declare -F spl_box_limits >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-limits.func.sh"
-  own="$(spl_box_limits "${BOX_PICK_CNF:-$PROJ_PATH/../$app-cnf/$app/all.env.yaml}")" &&
-    jq -r 'to_entries[] | .key as $b | if .value | has("bad") then "* \($b)" else (.value.never_workspaces // [])[] | "\(.) \($b)" end' <<<"$own" 2>/dev/null ||
-    echo "* $1"
+  own="$(spl_box_limits "${BOX_PICK_CNF:-$PROJ_PATH/../$app-cnf/$app/all.env.yaml}")" && [[ -n "$own" ]] &&
+    out="$(jq -r 'to_entries[] | .key as $b | if .value | has("bad") then "* \($b)" else (.value.never_workspaces // [])[] | "\(.) \($b)" end' <<<"$own" 2>/dev/null)" ||
+    out="* $1"
+  [[ -z "$out" ]] || printf '%s\n' "$out"
 }
 
 # spl_desk_ws_never BOX WS -> 0 BOX never runs WS, 2 its limits do not read

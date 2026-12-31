@@ -27,8 +27,8 @@
 # @description              (memory: <spool root>/dispatch/workspace-drift.state)
 # @description A box whose never_workspaces lists a workspace (SPL-7916,
 # @description spl_desk_never_pairs) needs no pin there, and this box then seats
-# @description no role agent in it; limits that do not read repair neither. The
-# @description operator workspace (TENANT_ID) is exempt.
+# @description no role agent in it; limits that do not read repair neither,
+# @description with one WARN. The operator workspace (TENANT_ID) is exempt.
 # @description The check never flips fleet_seating (the backfill's job, row
 # @description T12) and never restarts or re-seats a desk on another box; the
 # @description channel repair is the dispatch subscribe spec 7.3 names, which
@@ -233,7 +233,8 @@ spl_wsd_eval() {
   spl_workspace_baseline >"$tmp/baseline" || return 1
   : >"$tmp/dispatch"
   spl_wsd_dispatch "$tmp/dispatch" || { : >"$tmp/dispatch"; do_log "INFO item dispatch (7.1.4) not checked: do_spl_dispatch_tenants is absent, failed or printed nothing" >&2; }
-  spl_desk_never_pairs "$WSD_BOX" >"$tmp/never"
+  spl_desk_never_pairs "$WSD_BOX" >"$tmp/never" || echo "* $WSD_BOX" >"$tmp/never"
+  ! grep -qxF -- "* $WSD_BOX" "$tmp/never" || do_log "WARN the limits of $WSD_BOX do not read: no pin and no seat is repaired here (but in the operator workspace) until they do" >&2
   [[ -n "${rel// /}" ]] || do_log "WARN item spool_version (7.1.5) not checked: no .version or v-tag on origin/master" >&2
   awk -F'\t' -v OFS='\t' -v box="$WSD_BOX" -v ids="$(spl_wsd_role_seats | tr '\n' ' ')" -v here="$here" \
     -v rel="$rel" -v skip="$skip" -v alias="$(spl_wsd_role_aliases | tr '\n' ' ')" -v lim="${HOST_WAIT_LIMIT:-30}" -v dispf="$tmp/dispatch" -v basef="$tmp/baseline" -v neverf="$tmp/never" -v op="${TENANT_ID:-}" -f <(spl_wsd_eval_awk) "$facts" | sort

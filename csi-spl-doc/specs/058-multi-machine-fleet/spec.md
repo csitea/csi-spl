@@ -1007,7 +1007,7 @@ A box's `never_workspaces` ([spec 164](../164-channel-box-pin/spec.md) section 5
 | the copies of the role lease row (`spl_fleet_mirror_tenants`) | no | it lists the workspaces where this box's desk is pinned (`fleet-lease.tst.sh` case 16) |
 
 - **Listed**: no desk dir, no key, no enrolment, no role seat; one INFO line, exit 0. The drift check reports no missing pin for that box; a role seat that no box holds there is reported, not repaired here.
-- **Limits that do not read**: nothing new is enrolled or seated (exit 1), the drift rows are reported.
+- **Limits that do not read**: nothing new is enrolled or seated (exit 1). The drift rows are reported, nothing is repaired outside the operator workspace, and one WARN per run names the box.
 - **A pin older than the limit** stays, and with it the fallback and the lease copies. It is revoked by hand (`do_spl_desk_pin`, `PIN_REVOKE=1`).
 - **Not asked**: the operator workspace, whose desk signs the enrolments, and a pin made by hand with the root key or a join token.
 

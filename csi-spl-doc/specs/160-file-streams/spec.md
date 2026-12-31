@@ -1,6 +1,8 @@
 # 160 File streams: follow a box file live in Monitoring, and search it
 
-Version v0.8 (2026-11-07): 3.10, removing a file from the view (SPL-4979, owner
+Version v0.9 (2026-12-31): 3.2, the no-push repo list and `*.env` are denied
+(SPL-10303); case C66.
+v0.8 (2026-11-07): 3.10, removing a file from the view (SPL-4979, owner
 msg `5bb5d078`); cases C57-C65, rows B13-B15, D8. B13..B15 are built on the
 review branch (5.14), not landed.
 v0.6 (2026-10-30): folds the owner's answers to Q5..Q7 (poll
@@ -302,8 +304,12 @@ Two lists; the deny list wins.
     `/etc/group`, sudoers, pam, the login records, ...), reason
     `security file`;
   - any path with a `keys/` segment, and any file named `id_*`, `*.key`,
-    `*.pem`, `*.p12`, `*.pfx`, `.env` or `.env.*`, `*_history` or
-    `.*history`.
+    `*.pem`, `*.p12`, `*.pfx`, `.env`, `.env.*` or `*.env`, `*_history` or
+    `.*history`;
+  - the box-local no-push repo list, `wip-no-push-repos.txt` (cnf
+    `env.box.wip_push.no_push_repos_file`, spec 102 5.4), and any copy of it:
+    every file named `*wip-no-push-repos*` (SPL-10303). A rename in the cnf
+    needs the new name here: case C66 reads it from the cnf.
 - **Open first, then check the opened file** (review W2, N3). A check of
   the path before the open races the open, and a check run once misses
   what changes later. A plain read open is not safe either: opening a
@@ -1060,6 +1066,7 @@ lands.
 | C63 | B14 | the follower, stub hub: a key in `removed_keys` leaves the announce within `globs_s` plus one tick, its queued lines go, no new line is read, its slot goes to the next entry; a removed glob match takes no slot; off the list, it is followed from the last `start_lines` lines with `seq` still rising; a pull with no `removed_keys` changes nothing | the skip after the slot count: the entry past the cap stays refused; `seq` reset: the hub drops every new line as already stored |
 | C64 | B15 | e2e on the mock at 1440 and 390 px: Remove asks first, Keep keeps the row, Remove moves it to "Removed files", Put back returns it; a removed open file closes; a refusal shows its sentence | the DELETE sent on the first click: no ask |
 | C65 | B13 | the CORS preflight with an allowed Origin, on both routes: 204, that Origin allowed, DELETE on the remove route and POST on the put back route allowed. The e2e runs on the mock with no network, so it cannot see this | the OPTIONS route left out: 405, and a browser refuses the DELETE before it is sent (R7 W1, c-228) |
+| C66 | B1 | a web glob over a dir with the no-push repo list as its newest file, its `.bak`, `.tmp` and `~` copies, a symlink to it with a harmless name, a `push.env` and an ordinary log: only the log is followed, the rest `denied path`; the file name in cnf `no_push_repos_file` is denied | the name off the deny list, or the exact name only: the list or a copy is followed |
 
 ## 5. Build rows
 
@@ -1751,3 +1758,4 @@ v0.3, by c-319, folds c-317's N1-N4 on v0.2 (line numbers are v0.3's):
 | v0.6 | 2026-10-30 | c-563 | folds the owner's answers to Q5..Q7 (poll `900699dd`, msg `369e7bfa`, 7.1): 3.8.2 sets the default folders, `/var/csi/csi-spl` and `/var/log` minus the 3.8.10 security files (Q5 B); 3.8.7 and C50 drop the "if Q6 = A" condition (Q6 A); 3.8.10 states Q7 A; 3.8.11 answered |
 | v0.7 | 2026-11-03 | c-016 | 3.9: an agent's progress as two file streams, the tmux screen and the steps of its claude session (`do_spl_agent_steps_log`, SPL-4693; owner msg `b6d118ef`, poll `78311346` answer C) |
 | v0.8 | 2026-11-07 | c-302 | 3.10: removing a file from the view, a removal the hub keeps across re-announces (SPL-4979, owner msg `5bb5d078`); C57-C64; B13-B15; D8 |
+| v0.9 | 2026-12-31 | c-194 | 3.2: the no-push repo list with its copies, and `*.env`, join the deny list (SPL-10303); C66 |

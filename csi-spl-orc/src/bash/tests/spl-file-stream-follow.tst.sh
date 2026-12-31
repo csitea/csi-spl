@@ -43,6 +43,9 @@
 #   C63 a key the hub names removed (spec 160 3.10): out of the announce, its
 #       queued lines gone, nothing new read, its slot free; a removed glob match
 #       takes no slot and no count; off the list a first sight, seq still rising
+#   C66 the box-local no-push repo list (cnf wip_push.no_push_repos_file), its
+#       copies, a symlink to it and a <name>.env are refused, a log beside
+#       them is not; the file name the cnf holds today is denied
 #   C54 a folder `/`, of one segment or denied is refused, no glob under it
 #   C53 every row of 3.8.10's table (and each /var/log security file) is a
 #       `security file`; /etc/passwd and /etc/group as cnf entries: refused;
@@ -671,6 +674,36 @@ c49() {
   nolines "$d" "$s"
 }
 
+# C66: a web glob over a dir whose newest file is the no-push repo list, with
+# copies, a harmless symlink to it, a push.env and one ordinary log. Content: the test's own.
+c66() {
+  local d r k
+  d="$(newcase)"; gcase "$d"
+  mkdir -p "$d/a"
+  echo plain1 >"$d/a/lane-wip-push.log"
+  for k in .bak .tmp '~'; do echo zz-fixture-repo >"$d/a/wip-no-push-repos.txt$k"; done
+  echo zz-fixture-repo | tee "$d/a/push.env" >"$d/a/wip-no-push-repos.txt"
+  touch -d '+1 minute' "$d/a/wip-no-push-repos.txt"
+  ln -s wip-no-push-repos.txt "$d/a/other.log"
+  folders "$d" "$d/a"
+  globs "$d" gn "$d/a/*"
+  gfs "$1" "$d" 2 || { echo "  C66: the tick did not end"; return 1; }
+  r="$(grep1 "$d" 1)"
+  [[ "$r" == *'"matched":7,"followed":1,'*'"reason":"6 refused: denied path"}' ]] || { echo "  C66: $r"; return 1; }
+  [[ "$(gpaths "$d")" == "$d/a/lane-wip-push.log" ]] || { echo "  C66: followed '$(gpaths "$d")'"; return 1; }
+  texts "$d" | grep -x plain1 >/dev/null || { echo "  C66: the ordinary log was not pushed"; return 1; }
+  nolines "$d" zz-fixture-repo
+}
+
+# C66, the cnf: a rename of the file there without the deny list turns this red
+c66cnf() {
+  local f
+  f="$(yq -r '.env.box.wip_push.no_push_repos_file // ""' "$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")"
+  f="${f##*/}"
+  [[ -n "$f" ]] || { echo "  C66: no no_push_repos_file in the cnf"; return 1; }
+  [[ "$(python3 "$1" --denied "$T/$f")" == "secret name" ]] || { echo "  C66: $f not denied"; return 1; }
+}
+
 c50() {
   local d i r first
   d="$(newcase)"; gcase "$d"
@@ -927,6 +960,13 @@ check C49 "glob matches pass open_checked: link, hardlink, fifo, device, .env, s
 
 
 def _open_checked(name, ctx, roots=None, info=None):'
+check C66 "the no-push repo list, its copies, a symlink to it, a push.env: denied, a log beside them is not" c66 \
+  no-env-suffix '"*.env",' '' \
+  no-list-name '"*wip-no-push-repos*",' '' \
+  exact-name-only '"*wip-no-push-repos*",' '"wip-no-push-repos.txt",' \
+  deny-on-name 'why = spl_file_stream_denied(real, ctx)' 'why = ""'
+check C66 "the no_push_repos_file name of the cnf is denied" c66cnf \
+  no-list-name '"*wip-no-push-repos*",' ''
 check C50 "the cap: cnf first, then the newest matches; a followed one keeps its slot" c50 \
   no-cap 'if used >= self.max_streams:  # ctl:cap' 'if False:' \
   no-kept-slot 'keep[k] = self.gstreams[k]  # ctl:keep-slot' 'pass'

@@ -129,8 +129,12 @@ DENIED_NAMES = (
     "*.pfx",
     ".env",
     ".env.*",
+    "*.env",
     "*_history",
     ".*history",
+    # the box-local list of cnf env.box.wip_push.no_push_repos_file (spec 102
+    # 5.4), and any copy beside it: its content never leaves the box
+    "*wip-no-push-repos*",
 )
 DENIED_SEGMENTS = ("keys", "inbox", "outbox")
 SYSTEM_ROOTS = ("/proc", "/sys", "/dev")

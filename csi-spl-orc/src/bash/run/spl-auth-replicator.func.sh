@@ -48,10 +48,11 @@
 # @description one login; counted as a change, every seat restarted each run).
 # @description On a box whose box.env says it does not renew the login (cnf
 # @description login_renew.box_env_key, SPOOL_LOGIN_RENEW=0; unset = cnf
-# @description login_renew.default, 1) the fetched login loses refreshToken and
-# @description refreshTokenExpiresAt before the install (SPL-8436), so that box
+# @description login_renew.default, 1) the fetched login loses its renewal token (the
+# @description kind's registry entry, strip_refresh) before the install (SPL-8436), so that box
 # @description never holds the renewal token; the box that renews is unchanged.
-# @description Then the resume (SPL-8156, owner msgs ca68fe31 and 3daa84d5):
+# @description Then the resume, only for a kind whose registry entry says resume: true
+# @description (SPL-10220; SPL-8156, owner msgs ca68fe31 and 3daa84d5):
 # @description changed=yes (a renewal) starts ONE plain `claude -p` as the
 # @description agent user (a flock, <state>/checker.lock: one at a time) with
 # @description a fixed prompt: run do_spl_auth_replica_resume with
@@ -123,13 +124,25 @@ do_spl_auth_replicator() { _arn_locked _ar_run; }
 
 # _ar_run: one tick, then the resume still pending from an earlier one, then
 # the parked seats unless a resume looked at them; the tick's exit. The Auth Replicator tick lock (_arn_locked) goes around both.
+# A kind with no resume, or none resolved: the tick alone.
 _ar_run() {
-  local rc AR_TRIED=0 AR_RAN=0 AR_LOOKED=0
+  local rc AR_TRIED=0 AR_RAN=0 AR_LOOKED=0 AR_KIND=""
   _ar_tick; rc=$?
+  _ar_resumes || return "$rc"
   # a tick for a dead login starts no seat: the cron row's own tick retries
   ((AR_TRIED)) || [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ]] || _ar_retry
   ((AR_LOOKED)) || _ar_parked
   return "$rc"
+}
+
+# _ar_resumes: 0 when the kind's seats are resumed after an install (registry
+# resume: true). An entry that cannot be read = 0 too: the resume itself then
+# says it did not run, and stays pending.
+_ar_resumes() {
+  local r rc
+  r="$(spl_auth_replica_slot .resume 2>/dev/null)"; rc=$?
+  ((rc != 2)) || return 1 # no kind resolved
+  ((rc != 0)) || [[ "$r" == true ]]
 }
 
 # _ar_parked: the seats parked on Claude's account dialog (SPL-8508), on a
@@ -153,10 +166,11 @@ _ar_parked() {
 # _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
 # a renewal was tried in it.
 _ar_tick() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch sw go tr
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch sw go tr k
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
-  local AR_KIND=""; AR_KIND="$(spl_auth_replica_kind 2>&1)" || { _ar_say "$AR_KIND"; return 2; }
+  k="$(spl_auth_replica_kind 2>&1)" || { _ar_say "$k"; return 2; }
+  AR_KIND="$k"
   here="$(spl_box_key SPOOL_BOX_TAG)"
   [[ "$here" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$here" != auth-replica ]] || { _ar_say "FATAL box.env names no SPOOL_BOX_TAG"; return 2; }
   st="$(spl_auth_replica_state_dir 2>&1)" || { _ar_say "$st"; return 1; }
@@ -182,7 +196,7 @@ _ar_tick() {
     rm -rf -- "$d"; _ar_say "the hub still holds the login $before, which probes expired here: nothing installed"; return 0
   fi
   sw="$(_arn_switch "$st" "$user" "$out" "$dry")"
-  go=""; tr=""; ((sw)) && { go="$(_ar_go)"; tr="$(_ar_trusted)"; }
+  go=""; tr=""; ((sw)) && { go="$(_ar_go)"; tr="$(_ar_trusted "$(spl_auth_replica_slot .trusted)")"; }
   CRED_AGENT_USER="$user" CRED_VENDOR="$AR_KIND" CRED_SRC_BOX=auth-replica CRED_DST_BOX="$here" CRED_PEERS="auth-replica=$d" SPOOL_BOX_TAG="$here" \
     CRED_PEER_CMD="bash $PROJ_PATH/src/bash/scripts/auth-replica-peer.sh" CRED_ALWAYS=1 DRY_RUN="$dry" \
     CRED_REPLACE_ACCOUNT="$go" CRED_REPLACE_TRUSTED="$tr" ${AUTH_REPLICA_SYNC_CMD:-do_spl_agent_cred_sync}
@@ -200,6 +214,7 @@ _ar_tick() {
     ch=no; [[ "${before:-none}" != "${after:-none}" ]] && ch=yes
   fi
   _ar_say "login ${before:-none} -> ${after:-none} (id $bid -> $aid), expires $(_ar_utc "$aexp"), changed=$ch"
+  _ar_resumes || return 0
   if [[ "$ch" == yes ]]; then _ar_checker "$st" "$user" "$here"; elif [[ -z "${AUTH_REPLICA_DEAD_SHA:-}" ]]; then _ar_resume 0; fi
   return 0
 }
@@ -229,21 +244,27 @@ _ar_ident() {
 
 # _ar_strip_renewal <dir>: on a box that does not renew the login (box.env
 # <cnf login_renew.box_env_key> = 0; unset = cnf login_renew.default), the
-# fetched login loses claudeAiOauth.refreshToken and refreshTokenExpiresAt in
+# fetched login loses the jq paths of the kind's registry entry, strip_refresh, in
 # <dir>, BEFORE the sync installs it (SPL-8436: only one box renews, the
 # others never hold the renewal token, not even until a box cron strips it).
 # The id (_ar_ident) is blind to both keys, so the install stays changed=no.
-# A box that renews: nothing touched. A bad value or a failed strip = FATAL,
-# exit 1, nothing installed.
+# A box that renews, or a kind with no strip_refresh (each box renews its own
+# copy): nothing touched. A bad value, an entry that cannot be read, a
+# helper_ops: slot kind with no strip_refresh or a failed strip = FATAL, exit 1,
+# nothing installed.
 _ar_strip_renewal() {
-  local key renew f
+  local key renew f paths ops
   key="$(spl_auth_replica_cnf login_renew.box_env_key SPOOL_LOGIN_RENEW)"
   [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.login_renew.box_env_key is no box.env key, got '$key'"; return 1; }
   renew="$(spl_box_key "$key")"; [[ -n "$renew" ]] || renew="$(spl_auth_replica_cnf login_renew.default 1)"
   [[ "$renew" == 0 || "$renew" == 1 ]] || { _ar_say "FATAL box.env $key must be 0 or 1, got '$renew'"; return 1; }
   ((renew)) && return 0
+  paths="$(spl_auth_replica_slot '.strip_refresh // [] | join(", ")')" && ops="$(spl_auth_replica_slot .helper_ops)" &&
+    [[ "$paths" =~ ^(\.[A-Za-z0-9_.]+(, \.[A-Za-z0-9_.]+)*)?$ && ( -n "$paths" || "$ops" != slot ) ]] ||
+    { _ar_say "FATAL $key=0 and cnf env.box.agent_cred_sync.$AR_KIND.main.strip_refresh names no renewal token: nothing installed"; return 1; }
+  [[ -n "$paths" ]] || return 0
   f="$1/$(spl_auth_replica_files files | sed -n 1p)"
-  if ! { [[ -f "$f" ]] && (umask 077 && jq -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$f" >"$f.strip" 2>/dev/null) &&
+  if ! { [[ -f "$f" ]] && (umask 077 && jq -c "del($paths)" "$f" >"$f.strip" 2>/dev/null) &&
     [[ -s "$f.strip" ]] && mv -f -- "$f.strip" "$f"; }; then
     rm -f -- "$f.strip"; _ar_say "FATAL $key=0 and the fetched login's renewal token cannot be stripped (jq missing or failing): nothing installed"; return 1
   fi
@@ -383,7 +404,7 @@ _ar_note() {
 # _ar_prompt <tag>: the checker's fixed prompt.
 _ar_prompt() {
   printf '%s\n' "You are the Auth Replicator's checker on box $1: a new Claude login was just installed here. Do exactly these steps, nothing else:" \
-    "1. Run: cd $PROJ_PATH && AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume ; echo RC=\$?" \
+    "1. Run: cd $PROJ_PATH && ${AUTH_REPLICA_KIND:+AUTH_REPLICA_KIND=$AR_KIND }AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume ; echo RC=\$?" \
     "2. Answer with two lines, exactly: the auth-replica-resume@ line of step 1, unchanged; then RESUME-DONE <the RC of step 1>. Then stop."
 }
 
@@ -395,20 +416,22 @@ _ar_say() { echo "auth-replicator: $*"; }
 # this file lazy (run-eager-files.tst.sh).
 _ar_go() { echo d39c2734-73fb-4893-a5a4-e123f2dc481d; }
 
-# _ar_trusted: the fleet's trusted Claude accounts (cnf
+# _ar_trusted <section>: the fleet's trusted accounts of the kind (cnf
 # env.box.auth_replicator.trusted_accounts, empty in this public repo, plus
-# the private overlay's section claude_trusted_accounts) as the sha256 of
-# each lowercased address, comma joined; "none" when there is none or the
-# overlay does not read. No address reaches argv or a line.
+# the private overlay's section, for a tick the one the kind's registry entry
+# names, trusted) as
+# the sha256 of each lowercased address, comma joined; "none" when there is
+# none, the kind names no section or the overlay does not read. No address reaches argv or a line.
 _ar_trusted() {
-  local oa cnf list more="" a out=""
+  local oa cnf list more="" a out="" sec
+  sec="$1"; [[ "$sec" =~ ^[a-z_]+$ ]] || { echo none; return 0; }
   oa="$(basename "$PROJ_PATH")"; oa="${oa%-orc}"
   cnf="${AUTH_REPLICA_CNF:-$PROJ_PATH/../$oa-cnf/$oa/all.env.yaml}"
   list="$(yq -r '.env.box.auth_replicator.trusted_accounts // [] | .[]' "$cnf" 2>/dev/null)"
   # shellcheck source=/dev/null
   declare -F spl_private_list_strict >/dev/null || source "$PROJ_PATH/../$oa-iac/lib/bash/funcs/spl-private-cnf.func.sh" 2>/dev/null
   if [[ -s "$(spl_private_cnf_path 2>/dev/null)" ]]; then
-    more="$(spl_private_list_strict claude_trusted_accounts 2>/dev/null)" || { _ar_say "WARN the private overlay's claude_trusted_accounts does not read: no account is trusted" >&2; more=""; }
+    more="$(spl_private_list_strict "$sec" 2>/dev/null)" || { _ar_say "WARN the private overlay's $sec does not read: no account is trusted" >&2; more=""; }
   fi
   while IFS= read -r a; do
     [[ "$a" == *?@?* ]] && out+="${out:+,}$(printf '%s' "${a,,}" | sha256sum | cut -c1-64)"

@@ -4,6 +4,8 @@
 # by do_install_box_crons as the row of cnf/box-crons/box-crons.manifest that
 # names this script. A cron job reads no profile: the PATH is set here.
 # AUTH_REPLICA_CRON_DRY_RUN=1 makes the tick a plan only.
+# An optional first argument names the kind (AUTH_REPLICA_KIND, SPL-10220); a
+# line without one runs the one kind the registry switches on.
 #
 # The log keeps the lines that say what the tick did and why it stopped
 # (SPL-8513): the replicator's own (auth-replicator: ...), the sync's
@@ -17,13 +19,14 @@
 # tick). Its lines go to the same log; its exit code is never this script's.
 #
 # A run the login check starts (AUTH_REPLICA_DEAD_SHA set, SPL-10026) is the
-# Claude login's tick alone.
+# Claude login's tick alone; so is a line that names a kind.
 #
 # Exit: the Claude action's own code: 0 done or nothing to do, 1 it failed,
 # 2 a refusal, 124 the 240 s timeout; 2 also when this script refuses.
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 export PATH
+[ -z "${1:-}" ] || export AUTH_REPLICA_KIND="$1"
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -43,5 +46,5 @@ tick() {
   return "${PIPESTATUS[0]}"
 }
 tick 240 do_spl_auth_replicator; rc=$?
-[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ] || tick 45 do_spl_auth_replica_github || true
+[ -n "${AUTH_REPLICA_DEAD_SHA:-}${1:-}" ] || tick 45 do_spl_auth_replica_github || true
 exit "$rc"

@@ -77,7 +77,7 @@ spl_agent_model_audit_trusted_move() {  # VENDOR WAS NOW
   local t
   [[ "$1" == claude && "$2" =~ ^[0-9a-f]{8}$ && "$3" =~ ^[0-9a-f]{8}$ ]] || return 1
   declare -F _ar_trusted >/dev/null || return 1
-  t=",$(_ar_trusted 2>/dev/null),"
+  t=",$(_ar_trusted claude_trusted_accounts 2>/dev/null),"
   [[ "$t" =~ ,$2[0-9a-f]{56}, && "$t" =~ ,$3[0-9a-f]{56}, ]]
 }
 

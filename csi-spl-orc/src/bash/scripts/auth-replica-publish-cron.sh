@@ -4,11 +4,14 @@
 # by do_install_box_crons as the row of cnf/box-crons/box-crons.manifest that
 # names this script. A cron job reads no profile: the PATH is set here.
 # AUTH_REPLICA_CRON_DRY_RUN=1 makes the tick a plan only.
+# An optional first argument names the kind (AUTH_REPLICA_KIND, SPL-10220); a
+# line without one runs the one kind the registry switches on.
 #
 # Exit: 0 done or nothing to do, 1 the action failed, 2 a refusal.
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 export PATH
+[ -z "${1:-}" ] || export AUTH_REPLICA_KIND="$1"
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 

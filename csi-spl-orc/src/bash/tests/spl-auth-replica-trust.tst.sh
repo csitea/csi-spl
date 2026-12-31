@@ -194,7 +194,7 @@ runb() {
     do_log() { echo "$*"; }
     source "${FUNC%/src/bash/run/*}/lib/bash/funcs/spl-cloud-cnf.func.sh"
     source "$FUNC"
-    _spl_auth_replica_trust_run "$@"' _ "$@" >"$T/o" 2>&1
+    _spl_auth_replica_trust_run "$@"' _ "$@" claude >"$T/o" 2>&1
 }
 
 runb trust t1 HUM-10 box-a box-b ""; rc=$?

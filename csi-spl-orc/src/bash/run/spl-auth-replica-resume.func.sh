@@ -70,6 +70,7 @@
 # @description Last line: "auth-replica-resume@<tag>: changed=.. seats=..
 # @description stuck=.. stopped=.. restored=.. failed=.. parked=..". Dry run unless DRY_RUN=0.
 # @param DRY_RUN (optional) - 1 (default) or 0
+# @param AUTH_REPLICA_KIND (optional) - the kind that was installed, as do_spl_auth_replicator takes it; one with no resume: true in the registry = nothing done, exit 0; unknown or off = FATAL, exit 2
 # @param AUTH_REPLICA_CHANGED (optional) - 1: the login's bytes changed, every running claude seat is restarted; default 0, the stuck ones only
 # @param AUTH_REPLICA_PARKED_ONLY (optional) - 1: only look at the seats parked on the account dialog, nothing stopped or restored; default 0
 # @param AUTH_REPLICA_SINCE (optional) - epoch; with AUTH_REPLICA_CHANGED=1 a seat restarted or started at or after it already runs on the new login and is left alone (a retry goes on where the last one stopped)
@@ -88,12 +89,15 @@
 # @example AUTH_REPLICA_CHANGED=1 DRY_RUN=0 ./run -a do_spl_auth_replica_resume
 #------------------------------------------------------------------------------
 do_spl_auth_replica_resume() {
-  local dry="${DRY_RUN:-1}" changed="${AUTH_REPLICA_CHANGED:-0}" wait="${LOGIN_STOP_WAIT:-15}" seats stuck todo lw w sock n
+  local dry="${DRY_RUN:-1}" changed="${AUTH_REPLICA_CHANGED:-0}" wait="${LOGIN_STOP_WAIT:-15}" seats stuck todo lw w sock n kind
   [[ "$dry" == 0 || "$dry" == 1 ]] || { _arr_norun "DRY_RUN must be 0 or 1, got: '$dry'"; return; }
   [[ "$changed" == 0 || "$changed" == 1 ]] || { _arr_norun "AUTH_REPLICA_CHANGED must be 0 or 1, got: '$changed'"; return; }
   [[ "${AUTH_REPLICA_PARKED_ONLY:-0}" == [01] ]] || { _arr_norun "AUTH_REPLICA_PARKED_ONLY must be 0 or 1, got: '$AUTH_REPLICA_PARKED_ONLY'"; return; }
   [[ "${AUTH_REPLICA_SINCE:-}" =~ ^[0-9]{0,12}$ ]] || { _arr_norun "AUTH_REPLICA_SINCE must be an epoch, got: '$AUTH_REPLICA_SINCE'"; return; }
   [[ "$wait" =~ ^[0-9]+$ ]] || { _arr_norun "LOGIN_STOP_WAIT must be seconds, got: '$wait'"; return; }
+  kind="$(spl_auth_replica_kind)" || return 2
+  w="$(AR_KIND="$kind" spl_auth_replica_slot .resume)" || { _arr_norun "the registry entry of kind $kind cannot be read"; return; }
+  [[ "$w" == true ]] || { echo "auth-replica-resume: kind $kind has no seats to resume (cnf env.box.agent_cred_sync.$kind.main.resume is not true): nothing done"; return 0; }
   declare -F _lc_scan >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
   declare -F do_spl_agent_identity_restore >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-identity-restore.func.sh"
   _lc_deps

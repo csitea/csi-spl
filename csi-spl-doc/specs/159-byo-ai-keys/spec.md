@@ -669,6 +669,12 @@ Orc action, test, and box-crons manifest row:
   `do_spl_vendor_terms_check` checks open issues under epic `SPL-2398` via
   `do_spl_issue_list` and skips issue creation if open issues already cover the
   findings.
+- **One box only (SPL-9636):** two boxes that list the open issues before
+  either files would still open one twice. A standby box (box.env role
+  `finance-standby`, or `FINANCE_PRIMARY_BOX` naming another box) runs the
+  cron only while that primary is off, the tax-sync rule
+  (`spl_box_standby_gate`, `csi-spl-orc/lib/bash/funcs/spl-box-standby.func.sh`;
+  test `vendor-terms-check-cron.tst.sh`); else it logs `SKIP standby: ...`.
 
 ## 12. What needs the owner
 

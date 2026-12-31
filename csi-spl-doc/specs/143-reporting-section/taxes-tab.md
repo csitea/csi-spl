@@ -202,7 +202,8 @@ row `tax-sync` alone, not the Outlook import or the cost check), and
 health that the lease loop keeps: the primary is off when it has been benched
 for 15 min or more and its last beat is as old. No read, an old read, a hub
 stall, or this box's own beats missing: the standby does not run and logs the
-reason as `SKIP standby: ...`. Beats cannot tell a box that is off from one
+reason as `SKIP standby: ...`. The monthly `vendor-terms-check` row follows the same rule
+(`spl_box_standby_gate`, SPL-9636). Beats cannot tell a box that is off from one
 that is cut off from the hub; the sync needs the hub too, so a double run is
 unlikely then, not impossible. The keys and the index are not part of this:
 without an index the standby logs SKIP.

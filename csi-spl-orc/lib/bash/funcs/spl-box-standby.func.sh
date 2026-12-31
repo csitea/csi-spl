@@ -41,3 +41,24 @@ spl_box_primary_off() {
   (( age >= off_s )) || { echo "$box beat $age s ago"; return 1; }
   echo "$box is off: benched for $benched s, last beat $age s ago"
 }
+
+# spl_box_standby_gate ROOT NOW: the standby rule of a one-box cron job, from
+# box.env (spl_box_key; SPOOL_BOX_ENV). A box with the role finance-standby,
+# or whose FINANCE_PRIMARY_BOX names another box, is a standby box: it runs
+# only while that primary is off (spl_box_primary_off on ROOT/dispatch).
+# Sets SPL_STANDBY (0 or 1) and SPL_STANDBY_LINE (the line to log). Returns
+# 0 run, 3 skip (a standby box, the primary not known to be off), 2 refuse
+# (a standby box with no box tag, or no other primary named).
+# shellcheck disable=SC2034 # SPL_STANDBY and SPL_STANDBY_LINE are read by the caller
+spl_box_standby_gate() {
+  local root="$1" now="$2" roles primary me why
+  SPL_STANDBY=0 SPL_STANDBY_LINE="OK not a standby box"
+  roles="$(spl_box_key BOX_CRONS_ROLES)"; primary="$(spl_box_key FINANCE_PRIMARY_BOX)"; me="$(spl_box_key SPOOL_BOX_TAG)"
+  [[ " ${roles//,/ } " == *" finance-standby "* || ( -n "$primary" && "$primary" != "$me" ) ]] || return 0
+  SPL_STANDBY=1
+  [[ -n "$me" ]] || { SPL_STANDBY_LINE="FATAL a standby box needs SPOOL_BOX_TAG in box.env: nothing run"; return 2; }
+  [[ "$primary" =~ ^[a-z0-9][a-z0-9-]*$ && "$primary" != "$me" ]] ||
+    { SPL_STANDBY_LINE="FATAL a standby box needs FINANCE_PRIMARY_BOX (another box) in box.env: nothing run"; return 2; }
+  why="$(spl_box_primary_off "$root/dispatch" "$primary" "$me" "$now")" || { SPL_STANDBY_LINE="SKIP standby: $why"; return 3; }
+  SPL_STANDBY_LINE="OK standby runs: $why"
+}

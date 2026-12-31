@@ -60,19 +60,15 @@ for lib in spl-cloud-cnf spl-box-standby; do
 done
 root="${SPOOL_ROOT:-/var/spool-hub}"
 export SPOOL_BOX_ENV="${SPOOL_BOX_ENV:-$root/box.env}"
-roles="$(spl_box_key BOX_CRONS_ROLES)"
-primary="$(spl_box_key FINANCE_PRIMARY_BOX)"
-me="$(spl_box_key SPOOL_BOX_TAG)"
 # no tag = no readable box.env: a standby box would pass for the primary
-[ -n "$me" ] || { say "FATAL no SPOOL_BOX_TAG in $SPOOL_BOX_ENV: nothing run"; exit 2; }
-standby=0
-if [[ " ${roles//,/ } " == *" finance-standby "* ]] || [[ -n "$primary" && "$primary" != "$me" ]]; then
-  standby=1
-  [[ "$primary" =~ ^[a-z0-9][a-z0-9-]*$ && "$primary" != "$me" ]] ||
-    { say "FATAL a standby box needs FINANCE_PRIMARY_BOX (another box) in box.env: nothing run"; exit 2; }
-  why="$(spl_box_primary_off "$root/dispatch" "$primary" "$me" "$NOW")" || { say "SKIP standby: $why"; exit 0; }
-  say "OK standby runs: $why"
-fi
+[ -n "$(spl_box_key SPOOL_BOX_TAG)" ] || { say "FATAL no SPOOL_BOX_TAG in $SPOOL_BOX_ENV: nothing run"; exit 2; }
+spl_box_standby_gate "$root" "$NOW"; gate=$?
+standby="$SPL_STANDBY"
+case "$gate" in
+  0) [ "$standby" = 1 ] && say "$SPL_STANDBY_LINE" ;;
+  3) say "$SPL_STANDBY_LINE"; exit 0 ;;
+  *) say "$SPL_STANDBY_LINE"; exit 2 ;;
+esac
 
 data="${TAX_SYNC_DATA_DIR:-${VERO_DATA_DIR:-$HOME/var/csi-tax/vero}}"
 year="${TAX_SYNC_YEAR:-$(date -u +%Y)}"

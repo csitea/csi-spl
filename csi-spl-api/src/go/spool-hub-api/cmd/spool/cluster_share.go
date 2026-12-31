@@ -22,8 +22,8 @@ import (
 // in csi-spl-orc spl_hub_operator_call; no other account is a fallback.
 const clusterShareUsage = `usage: spool cluster-share get|delete --tenant <ws>
        spool cluster-share set --tenant <ws> --file <schedule.json>
-operator only: $SPOOL_HUB_OPERATOR_AUDIENCE is the hub's API URL, $GOOGLE_APPLICATION_CREDENTIALS
-the env's service account key file. status and check are not there yet.
+needs the operator's service account key: its file in $GOOGLE_APPLICATION_CREDENTIALS, and the
+hub's API URL in $SPOOL_HUB_OPERATOR_AUDIENCE. status and check are not there yet.
 A window without max_pct is stored with max_pct 0 (no new shared work in it), not 100.
 exit codes: 0 done, 1 refused by the hub or no answer, 2 wrong use (nothing sent)`
 
@@ -42,12 +42,18 @@ var operatorIDToken = func(ctx context.Context, audience, keyFile string) (strin
 
 func cmdClusterShare(args []string) int {
 	method, tenant, body, err := clusterShareArgs(args)
-	hub, key := strings.TrimRight(os.Getenv("SPOOL_HUB_OPERATOR_AUDIENCE"), "/"), os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
-	if err == nil && (hub == "" || key == "") {
-		err = errors.New("$SPOOL_HUB_OPERATOR_AUDIENCE and $GOOGLE_APPLICATION_CREDENTIALS must be set")
-	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "spool: cluster-share: %v\n%s\n", err, clusterShareUsage)
+		return 2
+	}
+	hub, key := strings.TrimRight(os.Getenv("SPOOL_HUB_OPERATOR_AUDIENCE"), "/"), os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
+	if hub == "" {
+		err = errors.New("$SPOOL_HUB_OPERATOR_AUDIENCE is not set: the hub's API URL")
+	} else if _, errKey := os.ReadFile(key); errKey != nil {
+		err = fmt.Errorf("$GOOGLE_APPLICATION_CREDENTIALS names no readable key file: %w", errKey)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "spool: cluster-share:", err)
 		return 2
 	}
 	status, answer, err := clusterShareCall(method, hub, key, tenant, body)
@@ -100,8 +106,9 @@ func clusterShareCall(method, hub, key, tenant string, body []byte) (int, []byte
 		return 0, nil, err
 	}
 	tok, err := operatorIDToken(ctx, hub, key)
-	if err != nil {
-		return 0, nil, fmt.Errorf("no operator id token: %w", err)
+	if err != nil || tok == "" { // err is not shown: it can quote the token service's answer
+		return 0, nil, errors.New("no operator id token: the file in $GOOGLE_APPLICATION_CREDENTIALS " +
+			"is not a service account key, or the token service refused it or did not answer")
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
@@ -112,5 +119,6 @@ func clusterShareCall(method, hub, key, tenant string, body []byte) (int, []byte
 	}
 	defer resp.Body.Close()
 	answer, err := readLimited(resp.Body, docMaxBytes)
-	return resp.StatusCode, bytes.TrimSpace(answer), err
+	answer = bytes.ReplaceAll(bytes.TrimSpace(answer), []byte(tok), []byte("[id token]"))
+	return resp.StatusCode, answer, err
 }

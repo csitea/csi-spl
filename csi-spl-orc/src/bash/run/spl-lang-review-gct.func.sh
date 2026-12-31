@@ -38,7 +38,10 @@
 # @description one translated Qto document, section by section, not the locale files;
 # @description the marks: see lang-review-gct.py. No text of it is printed; the report
 # @description (mode 0600) holds the texts, so it stays out of git. Exit 0 clean, 1 a
-# @description section fails (report written), 2 not checked (no report).
+# @description section fails (report written), 2 not checked (no report). DRY_RUN=0
+# @description records a clean check on the translation (its run id and the revs it
+# @description read); exit 3 = checked, not recorded: a text changed meanwhile, the
+# @description second read failed or the hub refused.
 # @param ENV (optional) - whose project SA calls the API, default dev
 # @param LANG_GCT_BASE (optional) - the rev the locale files are compared with, default origin/master
 # @param LANG_GCT_FILES (optional) - space-separated locale files (repo-relative); default every changed one
@@ -46,11 +49,13 @@
 # @param LANG_GCT_LOCALES (optional) - the repo-relative locales dir holding en.json; default the one dir all LANG_GCT_FILES share, else csi-spl-wui/i18n/locales
 # @param LANG_GCT_OUT_DIR (optional) - default <tree>/<locales dir's parent>/lang-review (csi-spl: csi-spl-wui/i18n/lang-review); doc mode: <SPL_VAR_APP_DIR>/doc-lang-review
 # @param LANG_GCT_DOC (optional) - doc mode: the document id of the translation; needs TENANT_ID and DESK_AGENT, as do_spl_desk_doctree does
+# @param DRY_RUN (optional) - doc mode: 1 (default) records nothing, 0 records a clean check; 0 needs AGENT_ID = DESK_AGENT
 # @param LANG_GCT_ENDPOINT (optional) - default https://translation.googleapis.com; https only (http on 127.0.0.1 for tests)
 # @example ENV=dev ./run -a do_spl_lang_review_gct
 # @example ENV=prd LANG_GCT_FILES=csi-spl-wui/i18n/locales/fi.json ./run -a do_spl_lang_review_gct
 # @example ENV=dev LANG_GCT_TREE=/opt/<org>/<repo> LANG_GCT_FILES="x-wui/i18n/locales/de.json x-wui/i18n/locales/fi.json" ./run -a do_spl_lang_review_gct
 # @example ENV=dev TENANT_ID=t1 DESK_AGENT=<id> LANG_GCT_DOC=<translation id> ./run -a do_spl_lang_review_gct
+# @example AGENT_ID=<id> ENV=dev TENANT_ID=t1 DESK_AGENT=<id> LANG_GCT_DOC=<translation id> DRY_RUN=0 ./run -a do_spl_lang_review_gct
 #------------------------------------------------------------------------------
 
 # spl_lgct_header <key> <account>: "Authorization: Bearer <token>" on stdout
@@ -101,17 +106,36 @@ spl_lgct_doc_read() {
   jq -cs '{t: (.[0] + .[1]), s: (.[2] + .[3])}' "$dir"/{t,s}-{head,read} >"$dir/doc"
 }
 
+# spl_lgct_doc_record <dir>: record the clean check of <dir>/doc, its run id in
+# <dir>/o, with the revs that were read. 3, nothing recorded, when a second read
+# (<dir>/now) gives another text or rev, or fails, or the hub refuses.
+spl_lgct_doc_record() {
+  local dir="$1" run same='[.t, .s | {doc_id, source_doc_id, lang, title, rev, items}]' check
+  run="$(sed -n 's/^LANG_GCT run_id=\([^ ]*\) .*/\1/p' "$dir/o")"
+  check="$(jq -er --arg run "$run" 'select($run != "") | .t
+    | "\(.source_doc_id) \(.lang) check=\($run):\(.rev):\([.items[].rev] | max)"' "$dir/doc")" ||
+    { do_log "FATAL lang-review-gct: no run id or revs to record"; return 3; }
+  mkdir "$dir/now" && spl_lgct_doc_read "$dir/now" || { do_log "FAIL lang-review-gct: checked, not recorded: the second read failed"; return 3; }
+  [[ "$(jq -cS "$same" "$dir/doc")" == "$(jq -cS "$same" "$dir/now/doc")" ]] ||
+    { do_log "FAIL lang-review-gct: checked, not recorded: a text changed while the check ran; run it again"; return 3; }
+  (ENV="$env" DRY_RUN=0 DOCTREE_ARGS="translation-set $check" DOCTREE_IN="" SPOOL_DOCTREE_LOCALE="" do_spl_desk_doctree) >"$dir/set" 2>&1 ||
+    { do_log "FAIL lang-review-gct: checked, not recorded: $(tail -n 1 "$dir/set")"; return 3; }
+  do_log "OK lang-review-gct: document $LANG_GCT_DOC checked, recorded on it: ${check##* }"
+}
+
 # spl_lgct_doc: doc mode, with env, key, account and project of the caller.
 spl_lgct_doc() (
+  dry=1; spl_dry_run || { (($? == 1)) || return 2; dry=0; }
   out="${LANG_GCT_OUT_DIR:-}"
   [[ -n "$out" ]] || spl_var_app_subdir out doc-lang-review || { do_log "FATAL lang-review-gct: set LANG_GCT_OUT_DIR"; return 2; }
   tmp="$(mktemp -d)" || return 2
   trap 'rm -rf -- "${tmp:?}"' EXIT
   spl_lgct_doc_read "$tmp" || return 2
   python3 -I "$PROJ_PATH/src/bash/scripts/lang-review-gct.py" --doc "$tmp/doc" --out-dir "$out" --project "$project" \
-    --endpoint "${LANG_GCT_ENDPOINT:-https://translation.googleapis.com}" 3< <(spl_lgct_header "$key" "$account")
-  rc=$?
-  ((rc != 0)) || do_log "OK lang-review-gct: document $LANG_GCT_DOC checked; nothing is recorded on it"
+    --endpoint "${LANG_GCT_ENDPOINT:-https://translation.googleapis.com}" 3< <(spl_lgct_header "$key" "$account") | tee "$tmp/o"
+  rc=${PIPESTATUS[0]}
+  ((rc != 0 || dry)) || { spl_lgct_doc_record "$tmp"; return; }
+  ((rc != 0)) || do_log "OK lang-review-gct: document $LANG_GCT_DOC checked; DRY_RUN: nothing is recorded on it"
   ((rc != 1)) || do_log "FAIL lang-review-gct: a section of document $LANG_GCT_DOC fails (see the report)"
   ((rc < 2)) || { do_log "FATAL lang-review-gct: no report (see the line above)"; return 2; }
   return "$rc"

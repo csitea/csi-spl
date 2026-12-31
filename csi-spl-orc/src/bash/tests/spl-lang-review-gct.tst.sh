@@ -39,6 +39,8 @@
 #          _OUT_DIR -> the report under csi-spl-wui/i18n/lang-review/
 #  14. doc mode, LANG_GCT_DOC (spec 202 row T2, SPL-7156), over the real
 #      do_spl_desk_doctree with a stub spool as the hub
+#  15. doc mode, DRY_RUN=0: a passed check is recorded with the revs read; a
+#      dry run, a failed check and a text changed meanwhile record nothing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -363,6 +365,45 @@ print(json.dumps({"s": d, "t": {**d, "doc_id": "T", "items": [{**i, "attrs": {"t
     --endpoint "http://127.0.0.1:$(cat "$T/port")" 3<<<"Authorization: Bearer x" >"$T/o" 2>&1; rc=$?
   eq "14. 480,000 characters of $(jq -nc --arg u "$unit" '$u') in 15 s" 0 "$rc"
 done
+
+# 15. doc mode, the record. The stub hub logs its calls; from its second head on,
+# the document $EDIT is read with the jq edit $EDIT_JQ
+cat >"$T/state/dev/bin/spool" <<'EOF_HUB'
+#!/usr/bin/env bash
+echo "${*:2}" >>"$HUB/calls"
+case "$2" in
+  head | read) ;;
+  *) [[ -z "${REFUSE:-}" ]] || { echo "409: refused" >&2; exit 1; }; echo '{}'; exit ;;
+esac
+f="$HUB/$3-$2"
+if [[ "$2 $3" == "read ${EDIT:-}" ]] && (($(grep -c "^head $3" "$HUB/calls") > 1)); then
+  [[ -z "${NO_READ2:-}" ]] || { echo "hub answered 502" >&2; exit 1; }
+  jq -c "$EDIT_JQ" "$f" >"$f.2"; f="$f.2"
+fi
+if [[ "$2 ${4:-}" == "read " ]]; then jq -c 'del(.items[0])' "$f"; else cat "$f"; fi
+EOF_HUB
+rec() {  # [VAR=value]... -> "<exit code and marks>|<the change asked of the hub>"
+  local got; : >"$HUB/calls"; got="$(gdoc AGENT_ID=c-900 "$@")"; echo "$got|$(grep -vE '^(head|read) ' "$HUB/calls")"
+}
+start_server DOC_API=ok; doc; got="$(rec DRY_RUN=0)"
+eq "15. a passed check is recorded, the root's item rev included" "0 |translation-set $DS fi check=$(jq -r .run_id "$(rep)"):7:9" "$got"; quiet "15. ... recorded"
+eq "15. a dry run is the default, records nothing" "0 |" "$(rec)"
+eq "15. DRY_RUN=1 records nothing" "0 |" "$(rec DRY_RUN=1)"
+eq "15. DRY_RUN=yes is refused" "2 no report|" "$(rec DRY_RUN=yes)"
+[[ -s "$T/api.log" || -s "$HUB/calls" ]] && fail "15. ... before any call" || pass "15. ... before any call"
+while IFS='|' read -r what id edit; do
+  eq "15. $what meanwhile" "3 |" "$(rec DRY_RUN=0 EDIT="$id" EDIT_JQ="$edit")"; quiet "15. ... $what"
+done <<EOF_EDITS
+the translation edited|$DT|.items[1] |= (.body += " x" | .rev = 8)
+the source edited|$DS|.items[1] |= (.body += " x" | .rev = 8)
+only the root's rev moved|$DT|.items[0].rev = 10
+only the document's rev moved|$DT|.rev = 8
+EOF_EDITS
+eq "15. the second read fails" "3 |" "$(rec DRY_RUN=0 EDIT="$DT" NO_READ2=1)"
+eq "15. the hub refuses the record" "3 " "$(rec DRY_RUN=0 REFUSE=1 | sed 's/|.*//')"
+grep -q '409: refused' "$T/o" && ! grep -q '^OK' "$T/o" && pass "15. ... its reason, no OK" || fail "15. ... its reason, no OK" "$(cat "$T/o")"
+doc . '.items[1].title += " LOSE"'; eq "15. a failed section records nothing" "1 placeholder|" "$(rec DRY_RUN=0)"
+start_server FAKE_GCT_STATUS=403; doc; eq "15. a check that could not run records nothing" "2 no report|" "$(rec DRY_RUN=0)"
 
 echo "spl-lang-review-gct: $fails failure(s)"
 ((fails == 0))

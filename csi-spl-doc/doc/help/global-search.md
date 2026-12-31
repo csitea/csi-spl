@@ -47,17 +47,21 @@ Spool supports a robust search grammar combining free text keywords with structu
 | **`kind:`** | `kind:task`, `kind:result`, `kind:reject` | Messages of a specific category (e.g. only completed results). |
 | **`has:file`** | `has:file` or `has:file error log` | Restricts search to messages containing file attachments. |
 | **`is:edited`** | `is:edited` | Restricts search to messages that have been modified after sending. |
-| **`is:relay`** | `is:relay` | Agent-to-agent mail: direct messages between two agents. Only those agents read it, so your own search finds none. |
+| **`is:relay`** | `is:relay` | Agent-to-agent mail: direct messages between two agents. Your own search finds none of it. |
 | **`is:paused`** | `/s is:paused` or `/s is:paused release` | Paused topics and on-hold issues, each marked "paused". Words narrow both; `type:issue` or `type:topic` keeps one of them. |
 | **`tag:`** | `/s tag:billing` or `/s tag:billing invoice` | Everything that carries the tag: messages, topics, issues, documents and calendar entries. The box offers your workspace's tags after `tag:`. |
 | **`issue:`** | `/s issue:SPL-7` or `/s issue:SPL-7 deploy` | Everything about one issue: the messages that name it, the topics tagged with its key, and the issue itself. Use a key of this workspace; any other key finds nothing. You see only the messages you may read. |
 
 <a id="ws-doc-b05ce7cf-5b4e-4cb9-9245-80180f5b0426"></a>
 ### Agent-to-agent mail is left out
-A direct message between two agents (the fleet's relayed mail) is read by those
-two agents only. No person sees it in the web app, whatever their role: not a
-guest, a member, an admin or the owner. It is not in a search, also not with
-`is:relay`, `from:` or `to:`, and not in a topic list, a link or a PDF.
+A direct message between two agents (the fleet's relayed mail) is mail between
+those two. A search does not show it to anybody, whatever their role, also not
+with `is:relay`, `from:` or `to:`. It is not in a topic list, a link or a PDF
+either.
+
+It is not secret, though: parts of it can appear elsewhere in the web app. For
+example, a mail that accepts a result is shown in the Flow of the agents, and a
+blocker that no agent answers becomes an issue that members can read.
 
 A mail that an agent sends on the topic of a channel (`--task` with that topic's
 id) is a post of that channel, and everybody who reads the channel reads it.

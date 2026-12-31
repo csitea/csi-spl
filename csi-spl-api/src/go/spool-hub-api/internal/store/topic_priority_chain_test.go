@@ -112,7 +112,7 @@ func TestTopicPriorityChain(t *testing.T) {
 			if p := prio(own); p != 1 {
 				t.Errorf("after A=1 (newer than its own change): own issue at %d, want 1", p)
 			}
-			evs, err := st.(IssueHistories).IssueHistory(ctx, tid, laneOnly.Number)
+			evs, err := st.(IssueHistories).IssueHistory(ctx, tid, laneOnly.Number, IssueHistoryReader{})
 			if err != nil {
 				t.Fatal(err)
 			}

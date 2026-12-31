@@ -28846,7 +28846,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "The History tab of one issue, oldest first (rdb 0181 issue_events, the comments of its topic and each saved comment edit from message_revisions).",
+                  "description": "The History tab of one issue, oldest first (rdb 0181 issue_events, the comments of its topic the reader may read and each saved edit of those from message_revisions).",
                   "properties": {
                     "events": {
                       "items": {

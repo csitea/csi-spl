@@ -1,15 +1,18 @@
 package hub_test
 
 // SPL-10291: mail between two agents (a direct message whose two ends are
-// agents, search.Relay) is read by no person in the workspace: not by a
-// visitor, a developer, an admin or the owner. Every way in answers as for a
-// message that does not exist. Measured on dev on 2026-12-31; this keeps it so.
+// agents, search.Relay) follows the per-message read rule (rdb 0028): a
+// person, whatever the role, gets none of it by the ways in tested here: a
+// link, a list, a search, a file, a live socket, a PDF, an issue's history.
 //
-// A mail sent on the topic of a channel is a post of that channel
-// (TestAgentMailOnChannelTopicIsAChannelPost): its readers read it.
+// Other views show the text of such a mail by design. Tested here:
+//   - sent on the topic of a channel, it is a post of that channel;
+//   - a mail that accepts a result is a line of the Flow (spec 130 3.1);
+//   - a blocker nobody answers becomes an issue, which quotes it.
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,6 +24,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
 
 // agentMailRig: pure is a topic of agent mail only, one line of it naming HUM-1
@@ -175,5 +179,95 @@ func TestAgentMailIsNotExported(t *testing.T) {
 	}
 	if a := g.export(t, g.tokens["box-b"], mixed, ""); a.status != http.StatusOK || !slices.Equal(a.ids, []string{asked}) {
 		t.Errorf("export of the mixed topic: %d %v, want the question %s alone", a.status, a.ids, asked)
+	}
+}
+
+// rowText is every row of a view's list key as one string.
+func rowText(t *testing.T, e *env, tid, path, as, key string) string {
+	t.Helper()
+	code, out := call(t, e, tid, http.MethodGet, path, as, nil)
+	rows, ok := out[key].([]any)
+	if code != http.StatusOK || !ok {
+		t.Fatalf("GET %s: %d %v", path, code, out)
+	}
+	return fmt.Sprint(rows...)
+}
+
+// An issue's history follows the same read rule as the messages: a mail
+// between two agents on the issue's own topic is absent, before and after the
+// issue's first comment. CONTROL: the comments of people, a post in the
+// issue's channel and an agent's message to the reader stay.
+func TestAgentMailIsNotInAnIssuesHistory(t *testing.T) {
+	eachRole(t, func(t *testing.T, r agentMailRig) {
+		now, task := time.Now().UTC().Truncate(time.Second), uuidV4()
+		is, err := r.e.st.(store.Issues).CreateIssue(context.Background(), store.Issue{TenantID: r.tid, Title: "made-up issue",
+			TaskID: task, CreatedBy: "HUM-1", Discussions: []string{uuidV4()}}, now.Add(-time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/v1/view/issues/" + is.Key() + "/history"
+		boxMail(t, agentBox(t, r), task, "c-902", "box-b", "zebrafence mail on an issue")
+		if got := rowText(t, r.e, r.tid, path, "HUM-1", "events"); strings.Contains(got, "zebrafence") || !strings.Contains(got, "created") {
+			t.Errorf("history before the first comment: %s", got)
+		}
+		putRow(t, r.e, r.tid, task, store.ChannelIssues, "HUM-2", "ALL-0", "comment of a person", now)
+		putRow(t, r.e, r.tid, task, store.ChannelIssues, "c-901", "ALL-0", "comment of an agent", now)
+		putRow(t, r.e, r.tid, task, "", "c-901", "HUM-1", "question to the reader", now)
+		putRow(t, r.e, r.tid, task, "", "c-901", "HUM-2", "zebrafence question to another", now)
+		got := rowText(t, r.e, r.tid, path, "HUM-1", "events")
+		for _, want := range []string{"created", "comment of a person", "comment of an agent", "question to the reader"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("history lacks %q: %s", want, got)
+			}
+		}
+		if strings.Contains(got, "zebrafence") {
+			t.Errorf("history holds a message HUM-1 may not read: %s", got)
+		}
+	})
+}
+
+// DECIDED (spec 130 section 3.1): an agent's Flow shows a mail that accepts a
+// result. CONTROL: a plain mail between the same agents is not in it.
+func TestAgentMailThatAcceptsAResultIsInTheFlow(t *testing.T) {
+	r := newAgentMailRig(t, rbac.Developer)
+	a := agentBox(t, r)
+	if _, err := action.SendCtx(context.Background(), a.cfg, action.SendArgs{From: "c-901", To: "c-902", ToBox: "box-b",
+		TaskID: r.pure, Kind: "result", Body: "accepting mail", Accepts: r.naming, Hub: a.c}); err != nil {
+		t.Fatal(err)
+	}
+	boxMail(t, a, r.pure, "c-902", "box-b", "plain mail")
+	for _, role := range []string{rbac.Developer, rbac.Admin, rbac.BizOwner} {
+		got := rowText(t, r.e, r.tid, "/v1/view/flow?member=c-902@box-b", seat(t, r.e, r.tid, role), "events")
+		if !strings.Contains(got, "accepting mail") || strings.Contains(got, "plain mail") {
+			t.Errorf("%s reads the Flow of c-902: %s, want the accepting mail alone", role, got)
+		}
+	}
+}
+
+// DECIDED: a blocker mail between two agents that nobody answers becomes an
+// issue, which quotes it to every member. CONTROL: its topic stays closed.
+func TestAgentBlockerMailBecomesAnIssueThatQuotesIt(t *testing.T) {
+	r := newBlockerRig(t)
+	ctx, task := context.Background(), uuidV4()
+	if err := r.e.st.SetRoster(ctx, r.tid, "box-a", []string{"c-123", "c-124"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.st.InsertMessage(ctx, store.Message{TenantID: r.tid, MsgID: uuidV4(), TaskID: task, TS: r.base,
+		FromBox: "box-a", FromID: "c-124", ToBox: "box-a", ToID: "c-123", Kind: "blocker", Body: "zebrafence made-up blocker",
+		Files: []byte(`[]`), Msg: []byte(`{"v":1}`), EnvSig: "s", Env: []byte(`{"env":1}`),
+		ReceivedAt: r.base, ExpiresAt: r.base.Add(720 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	r.sweep(5 * time.Minute)
+	quoted := false
+	for _, i := range r.blockerIssues(t, r.tid) {
+		_, out := call(t, r.e, r.tid, http.MethodGet, "/v1/view/issues/"+i.Key(), r.bystand, nil)
+		quoted = quoted || strings.Contains(fmt.Sprint(out), "zebrafence made-up blocker")
+	}
+	if !quoted {
+		t.Error("no issue quotes the unanswered blocker")
+	}
+	if code, _ := readTopic(t, r.e, r.tid, task, r.bystand); code != http.StatusNotFound {
+		t.Errorf("CONTROL: the blocker's own topic: %d, want 404", code)
 	}
 }

@@ -10,7 +10,8 @@ import (
 // GET /v1/view/issues/{ref}/history: the Jira-like History tab of one issue
 // (rdb 0181, owner HUM-10 t1 62e48cef). Oldest first: created, every field
 // change (old -> new), each comment, delete / archive. Readable by every
-// member who can read the issue (the view door), like the issue itself.
+// member who can read the issue (the view door), like the issue itself; its
+// comments by the read rule of the messages (SPL-10291).
 
 type issueEventJSON struct {
 	At    string  `json:"at"`
@@ -59,7 +60,18 @@ func (s *Server) handleViewIssueHistory(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusNotFound, "not_found", "no such issue")
 		return
 	}
-	evs, err := hs.IssueHistory(r.Context(), t.ID, n)
+	hum, ok := s.readerID(r, t.ID)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "internal", "history unavailable")
+		return
+	}
+	chans, err := s.readerChannels(r.Context(), t.ID, hum)
+	if err != nil {
+		s.o.Log.Error().Err(err).Msg("issue history reader")
+		writeErr(w, http.StatusInternalServerError, "internal", "history unavailable")
+		return
+	}
+	evs, err := hs.IssueHistory(r.Context(), t.ID, n, store.IssueHistoryReader{Reader: hum, ReaderChannels: chans})
 	if ie := storeIssueErr(err); ie != nil {
 		writeIssueErr(w, ie)
 		return

@@ -17,6 +17,8 @@ import (
 // the issue's topic, read here, never copied; so is each comment edit
 // (SPL-6480: message_revisions past the first, who and when, no old text).
 // A topic loop's row (loop_id set) is no comment (spec 182 5.2, SPL-7689).
+// A comment and its edits follow the per-message read rule of the issue's
+// messages (rdb 0028, SPL-10291): what the reader may not read is absent.
 
 // The events of an issue's history.
 const (
@@ -51,12 +53,26 @@ type IssueEvent struct {
 	MsgID string  // the comment's message, else ""
 }
 
+// IssueHistoryReader is who reads a history: the member and the created
+// channels it is in, as TopicMsgQuery's. Reader "" = no door (the door-off
+// rig and the store's own tests).
+type IssueHistoryReader struct {
+	Reader         string
+	ReaderChannels []string
+}
+
 // IssueHistories reads an issue's history. Both drivers implement it.
 type IssueHistories interface {
-	// IssueHistory is the issue's events and comments, oldest first, at most
-	// IssueHistoryCap. ErrNotFound for no such issue or a deleted one.
-	IssueHistory(ctx context.Context, tenantID string, number int) ([]IssueEvent, error)
+	// IssueHistory is the issue's events and the comments by may read, oldest
+	// first, at most IssueHistoryCap. ErrNotFound for no such issue or a
+	// deleted one.
+	IssueHistory(ctx context.Context, tenantID string, number int, by IssueHistoryReader) ([]IssueEvent, error)
 }
+
+// issueHistoryDoor is the read door on m, issueFeedSQL.door's rule: $4 the
+// reader, $5 the public channels, $6 the reader's own.
+var issueHistoryDoor = ` AND ($4::text = '' OR (m.channel IS NULL AND (m.from_id = $4 OR m.to_id = $4))
+		OR m.channel = ANY($5::text[]) OR m.channel = ANY($6::text[]) OR ` + dmAgentDoorSQL("m", "$4") + `)`
 
 var issueHistorySQL = `
 	SELECT at, actor, event, field, old_value, new_value, '' AS msg_id, 1 AS tie, id
@@ -65,15 +81,15 @@ var issueHistorySQL = `
 	SELECT m.ts, coalesce(nullif(m.typed_by, ''), m.from_id), 'commented', '', NULL, left(m.body, ` + strconv.Itoa(issueCommentExcerpt) + `),
 		m.msg_id::text, 2, 0
 	FROM messages m
-	WHERE m.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND m.loop_id IS NULL
+	WHERE m.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND m.loop_id IS NULL` + issueHistoryDoor + `
 	UNION ALL
 	SELECT r.edited_at, r.edited_by, 'comment_edited', '', NULL, NULL, r.msg_id::text, 3, r.revision
 	FROM message_revisions r JOIN messages m ON m.tenant_id = r.tenant_id AND m.msg_id = r.msg_id
-	WHERE r.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND m.loop_id IS NULL AND r.revision > 1
+	WHERE r.tenant_id = $1 AND m.task_id = $3 AND m.archived_at IS NULL AND m.loop_id IS NULL AND r.revision > 1` + issueHistoryDoor + `
 	ORDER BY 1, 8, 9
 	LIMIT ` + strconv.Itoa(IssueHistoryCap)
 
-func (s *Postgres) IssueHistory(ctx context.Context, tenant string, number int) ([]IssueEvent, error) {
+func (s *Postgres) IssueHistory(ctx context.Context, tenant string, number int, by IssueHistoryReader) ([]IssueEvent, error) {
 	out := []IssueEvent{}
 	err := s.inTenant(ctx, tenant, func(tx pgx.Tx) error {
 		var task string
@@ -85,7 +101,7 @@ func (s *Postgres) IssueHistory(ctx context.Context, tenant string, number int) 
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, issueHistorySQL, tenant, number, task)
+		rows, err := tx.Query(ctx, issueHistorySQL, tenant, number, task, by.Reader, PublicChannels, by.ReaderChannels)
 		if err != nil {
 			return err
 		}
@@ -178,7 +194,7 @@ func (m *memIssues) recordLocked(tenant string, number int, evs ...IssueEvent) {
 	m.history[tenant][number] = append(m.history[tenant][number], evs...)
 }
 
-func (s *Memory) IssueHistory(_ context.Context, tenant string, number int) ([]IssueEvent, error) {
+func (s *Memory) IssueHistory(_ context.Context, tenant string, number int, by IssueHistoryReader) ([]IssueEvent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.iss.init()
@@ -191,18 +207,19 @@ func (s *Memory) IssueHistory(_ context.Context, tenant string, number int) ([]I
 	}
 	out := append([]IssueEvent{}, s.iss.history[tenant][number]...)
 	for _, m := range s.messages {
-		if m.TenantID != tenant || m.TaskID != row.TaskID || !m.ArchivedAt.IsZero() || m.LoopID != "" {
+		if m.TenantID != tenant || m.TaskID != row.TaskID || !m.ArchivedAt.IsZero() || m.LoopID != "" ||
+			(by.Reader != "" && !s.readableLocked(tenant, m, by.Reader, by.ReaderChannels)) {
 			continue
 		}
-		by := m.FromID
+		actor := m.FromID
 		if m.TypedBy != "" {
-			by = m.TypedBy
+			actor = m.TypedBy
 		}
 		body := m.Body
 		if r := []rune(body); len(r) > issueCommentExcerpt {
 			body = string(r[:issueCommentExcerpt])
 		}
-		out = append(out, IssueEvent{At: m.TS.UTC(), Actor: by, Event: IssueEventCommented, New: &body, MsgID: m.MsgID})
+		out = append(out, IssueEvent{At: m.TS.UTC(), Actor: actor, Event: IssueEventCommented, New: &body, MsgID: m.MsgID})
 		out = append(out, s.commentEditsLocked(tenant, m.MsgID)...)
 	}
 	sort.SliceStable(out, func(a, b int) bool {

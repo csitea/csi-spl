@@ -83,7 +83,7 @@ func TestIssueReviewer(t *testing.T) {
 			if got, err := is.UpdateIssue(ctx, a, one.Number, IssuePatch{Reviewer: &cleared}, "c-001", at(3)); err != nil || got.Reviewer != "" {
 				t.Fatalf("clear: %+v %v", got, err)
 			}
-			got, err := hs.IssueHistory(ctx, a, one.Number)
+			got, err := hs.IssueHistory(ctx, a, one.Number, IssueHistoryReader{})
 			if err != nil {
 				t.Fatal(err)
 			}

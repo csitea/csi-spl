@@ -125,7 +125,7 @@ func TestEpicAutoClose(t *testing.T) {
 				t.Fatalf("closed epic closed again: %+v", out.AutoClosedEpic)
 			}
 			if hs, ok := s.(IssueHistories); ok {
-				ev, err := hs.IssueHistory(ctx, tn, e.Number)
+				ev, err := hs.IssueHistory(ctx, tn, e.Number, IssueHistoryReader{})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -287,7 +287,7 @@ func TestIssueFieldsHistoryAgree(t *testing.T) {
 // carries a value.
 func historyLines(t *testing.T, hs IssueHistories, tenant string, number int, t0 time.Time) []string {
 	t.Helper()
-	evs, err := hs.IssueHistory(context.Background(), tenant, number)
+	evs, err := hs.IssueHistory(context.Background(), tenant, number, IssueHistoryReader{})
 	if err != nil {
 		t.Fatal(err)
 	}

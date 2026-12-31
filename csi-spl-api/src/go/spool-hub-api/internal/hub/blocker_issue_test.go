@@ -133,7 +133,7 @@ func (r *blockerRig) unarchiveBlockerEpics(t *testing.T, tid string) {
 // updated_by is the unarchive's once blockerIssues restored it.
 func (r *blockerRig) resolvedBy(t *testing.T, number int) string {
 	t.Helper()
-	evs, err := r.e.st.(store.IssueHistories).IssueHistory(context.Background(), r.tid, number)
+	evs, err := r.e.st.(store.IssueHistories).IssueHistory(context.Background(), r.tid, number, store.IssueHistoryReader{})
 	if err != nil {
 		t.Fatal(err)
 	}

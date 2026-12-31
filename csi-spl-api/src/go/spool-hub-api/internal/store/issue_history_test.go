@@ -62,7 +62,7 @@ func TestIssueHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got, err := hs.IssueHistory(ctx, a, one.Number)
+			got, err := hs.IssueHistory(ctx, a, one.Number, IssueHistoryReader{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,18 +98,66 @@ func TestIssueHistory(t *testing.T) {
 				t.Fatalf("history:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 			}
 			// The cascade names who moved the subtask.
-			kh, err := hs.IssueHistory(ctx, a, kid.Number)
+			kh, err := hs.IssueHistory(ctx, a, kid.Number, IssueHistoryReader{})
 			if err != nil || len(kh) < 2 || kh[1].Actor != "HUM-2" || kh[1].Field != "level" || deref(kh[1].New) != "2" {
 				t.Fatalf("subtask history: %+v %v", kh, err)
 			}
-			if _, err := hs.IssueHistory(ctx, b, one.Number); !errors.Is(err, ErrNotFound) {
+			if _, err := hs.IssueHistory(ctx, b, one.Number, IssueHistoryReader{}); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("other tenant: %v", err)
 			}
 			if _, _, err := is.DeleteIssueCascade(ctx, a, one.Number, "HUM-6", at(6)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := hs.IssueHistory(ctx, a, one.Number); !errors.Is(err, ErrNotFound) {
+			if _, err := hs.IssueHistory(ctx, a, one.Number, IssueHistoryReader{}); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("deleted: %v", err)
+			}
+		})
+	}
+}
+
+// SPL-10291: a history holds the comments, and their edits, the reader may
+// read (rdb 0028), on both drivers.
+func TestIssueHistoryReadDoor(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx, tn, task := context.Background(), newTenant(t, s), uuid4()
+			t0 := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+			is, err := s.(Issues).CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: tn, Title: "door", TaskID: task, CreatedBy: "HUM-1"}, t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, m := range [][4]string{{"mail", "", "c-901", "c-902"}, {"dm", "", "c-901", "HUM-1"},
+				{"issues", ChannelIssues, "HUM-2", "ALL-0"}, {"private", "made-up", "HUM-2", "ALL-0"}} {
+				at := t0.Add(time.Duration(i+1) * time.Minute)
+				c := msgFor(tn, task, "box-wui", at, at, m[0])
+				c.Body, c.Channel, c.FromID, c.ToID = m[0], m[1], m[2], m[3]
+				if _, err := s.InsertMessage(ctx, c); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.(MessageEdits).ApplyEdit(ctx, tn, c.MsgID, Edit{Body: m[0], Msg: c.Msg, Env: c.Env,
+					EditedBy: m[0] + "+", EditedAt: at.Add(time.Second)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for want, by := range map[string]IssueHistoryReader{
+				"mail mail+ dm dm+ issues issues+ private private+": {}, // no door
+				"dm dm+ issues issues+":                             {Reader: "HUM-1"},
+				"issues issues+":                                    {Reader: "HUM-3"},
+				"issues issues+ private private+":                   {Reader: "HUM-3", ReaderChannels: []string{"made-up"}},
+			} {
+				evs, err := s.(IssueHistories).IssueHistory(ctx, tn, is.Number, by)
+				if err != nil || len(evs) == 0 {
+					t.Fatalf("%+v: %v %v", by, evs, err)
+				}
+				var got []string
+				for _, e := range evs[1:] { // after created
+					if got = append(got, e.Actor); e.New != nil {
+						got[len(got)-1] = *e.New
+					}
+				}
+				if strings.Join(got, " ") != want {
+					t.Errorf("%+v reads %v, want %s", by, got, want)
+				}
 			}
 		})
 	}

@@ -258,6 +258,8 @@ keeps the issues the caller is the assignee or the reviewer of (SPL-9229). `dead
 - `GET /v1/view/issues/{ref}?include_archived=1` and its `/history` answer
   an archived issue (with `archived_at`, never `unopened`); a deleted one
   stays 404.
+- An issue's history follows the same read rule as the messages: a comment
+  the reader may not read, and its edits, are absent (SPL-10291).
 - An `op: "archive"` frame's `issue` carries `archived_at`; an unarchive
   answer and its `create` frame leave it out.
 

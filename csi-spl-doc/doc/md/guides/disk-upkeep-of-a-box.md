@@ -1,7 +1,10 @@
 # Disk upkeep of a box
 
+> Generated from qto doc `91ba2dd8-ac7d-437e-a569-43620745721d`; edit it there. Workspace `system`. This file is its export: `cd csi-spl-orc && ./run -a do_spl_doctree_export_md` rewrites it.
+
 Run every action below from the **repository root** (`./run -a <action>`): the root dispatcher hands it to `csi-spl-orc` or `csi-spl-utl` automatically. Every sweep and installer is a dry run unless `DRY_RUN=0`. **Every new disk action goes into `csi-spl-utl`** (see the [developer guide](../developer-guide.md#ws-doc-c01f7fd2-30bb-4e7b-b4f5-d7dfa1d6d2b9)); existing actions stay where they are.
 
+<a id="ws-doc-05424f15-3db8-467c-ab90-2a3217bd7636"></a>
 ## 1. Cron lines (one installer and one owner per line)
 
 `<OWNER_USER>` is the box user (it owns the fleet's checkout and tmux server); `<AGENT_USER>` is the user the agents run as. On an empty box, run each installer once (`DRY_RUN=0`) as its owning user:
@@ -16,6 +19,7 @@ Run every action below from the **repository root** (`./run -a <action>`): the r
 | `go-cache-prune` | `do_setup_go_cache_prune_cron` | `<OWNER_USER>` | Every 5 min (gated: hourly while the cache's disk is under 85% used) |
 | `tmp-scratch-sweep` | `do_tmp_scratch_sweep_install_cron` | `<AGENT_USER>` | Hourly at :17 |
 
+<a id="ws-doc-13ef2c75-865c-49a5-8963-5b2ef151342c"></a>
 ## 2. Duties and actions
 
 **Runs** names the cron line that starts the action; `box-disk-sweep` runs it as one of its steps (that line also switches on the two scratch steps, which a sweep by hand skips without `BOX_SWEEP_SEAT_SCRATCH=1` and `BOX_SWEEP_HOME_SCRATCH=1`). **Manual** means that no cron line and no sweep step runs it: it happens only when a person or an agent types it. Ages are the defaults; "idle" means nothing in it changed for that long.

@@ -8,6 +8,7 @@
 #   2. DRY_RUN=1: only reads, nothing sent
 #   3. a failure on the way leaves a draft, exit 1, and a second run says so
 #   4. what cannot get a first translation: exit 2, nothing written
+#   5. a call that fails without a word is a failure: its exit code counts, not its text
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -47,7 +48,7 @@ elif a[0] == "edit":
 elif a[0] == "translation-set":
     t, row = load(F), d["translations"][0]
     if a[3].startswith("check="): row["check"] = a[3].split(":", 1)[1]
-    elif row.get("check") != f"{t['rev']}:{max(i['rev'] for i in t['items'])}": die("409: check_stale (publish needs a check)")
+    elif row.get("check") != f"{t['rev']}:{sum(i['rev'] for i in t['items'])}": die("409: check_stale (publish needs a check)")
     else: row["state"] = a[3][6:]
     save(d)
 print(json.dumps(out))
@@ -95,9 +96,12 @@ hub() {  # the source, English
     title: "It'\''s a guide", rev: 3, root: "r", translations: [], items: ([{id: "r", title: "", body: "Intro."}, {id: "a", outline: "1", title: "Save {name}", body: $b},
     {id: "b", outline: "2", title: "", body: ""}, {id: "c", outline: "3", title: "Long", body: $l, attrs: {src: "x = secret"}}] | map(.rev = 2))}' >"$HUB/$S.json"
 }
+# a call that starts with $MUTE exits 1 and says only $SAYS, never reaching the hub; STUB: more stubs
+MUTED='eval "real_$(declare -f do_spl_desk_doctree)"; do_spl_desk_doctree() {
+  [[ -z "${MUTE:-}" || "$DOCTREE_ARGS" != "$MUTE"* ]] || { printf "${SAYS:-}"; return 1; }; real_do_spl_desk_doctree; }; eval "${STUB:-}"'
 run() {  # [VAR=value]... -> "<exit code> <the translation's state> <writes asked>"; output in $T/o
   local rc; : >"$HUB/calls"; : >"$T/api"
-  SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }; do_spl_doctree_translate' in_orc \
+  SNIPPET="do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }; $MUTED; do_spl_doctree_translate" in_orc \
     IN_ORC_RUN="spl-doctree-translate spl-lang-review-gct spl-desk-doctree spl-desk-up" GCP_SA_KEY_FILE="$T/key.json" TENANT_ID=t1 DESK_BOX=box-desk DESK_AGENT=c-900 \
     AGENT_ID=c-900 DOC="$S" DOC_LANG="fi" DRY_RUN=0 LANG_GCT_OUT_DIR="$T/out" LANG_GCT_ENDPOINT="http://127.0.0.1:$(cat "$T/port")" "$@" </dev/null >"$T/o" 2>&1
   rc=$?; echo "$rc $(jq -r '.translations[0].state // "none"' "$HUB/$S.json") $(grep -cvE '^(head|read) ' "$HUB/calls")"
@@ -148,6 +152,28 @@ another agent's seat~0~is not you~AGENT_ID=c-901
 EOF
 hub; run >/dev/null; eq "4. a translation's id" "2 published 0" "$(run DOC="$F" DOC_LANG=sv)"
 grep -q "is a translation, of document $S" "$T/o" && pass "4. ... names its source" || fail "4. ... names its source: $(cat "$T/o")"
+
+# 5. a call that fails without a word: <what>~<want>~<the sections>~<line>~<MUTE>~<SAYS>~<STUB>
+no="not done: the call failed with exit code 1 and gave no reason" all="tr -: done,ta 1: done,tb 2: empty, nothing to translate,tc 3: done"
+while IFS='~' read -r what want sections line mute says stub; do
+  hub; eq "5. $what" "$want" "$(run MUTE="$mute" SAYS="$says" STUB="$stub")"; quiet "5. $what"
+  eq "5. ... the sections" "$sections" "$(sed -n 's/^TRANSLATE \(t[a-z]*\) section /\1 /p' "$T/o" | paste -sd,)"
+  grep -q -- "$line" "$T/o" && ! grep -q '^OK doctree' "$T/o" && pass "5. ... says why, no OK" || fail "5. ... says why: $(cat "$T/o")"
+  grep -q 'state=published' "$HUB/calls" && fail "5. ... no publish is asked" || pass "5. ... no publish is asked"
+done <<EOF
+the title~1 draft 1~title -: $no,tr -: $no,ta 1: $no,tb 2: $no,tc 3: $no~stays a draft~rename~~
+a body~1 draft 4~title -: done,tr -: done,ta 1: $no,tb 2: $no,tc 3: $no~stays a draft~edit $F ta --field body~~
+the last section, an empty last line~1 draft 6~title -: done,tr -: done,ta 1: done,tb 2: empty, nothing to translate,tc 3: $no~stays a draft~edit $F tc --field body~the guide\n\n~
+a reason only on stdout~1 draft 1~title -: ${no%%the call*}409: busy,tr -: ${no%%the call*}409: busy,ta 1: ${no%%the call*}409: busy,tb 2: ${no%%the call*}409: busy,tc 3: ${no%%the call*}409: busy~stays a draft~rename~409: busy\n~
+the title cannot be read~1 draft 1~title -: not done: its text could not be read,tr -: not done: its text could not be read,ta 1: not done: its text could not be read,tb 2: not done: its text could not be read,tc 3: not done: its text could not be read~stays a draft~~~jq() { [[ "\$*" != *@sh* ]] && command jq "\$@"; }
+an empty plan~1 draft 1~~no list of sections was made~~~python3() { [[ "\$*" != *--translate* ]] || { : >"\$tmp/plan"; return 0; }; command python3 "\$@"; }
+the language check~1 draft 7~title -: done,$all~the language check did not pass (exit code 1)~~~do_spl_lang_review_gct() { return 1; }
+two reads that cannot be compared~1 draft 8~title -: done,$all~could not be compared~~~jq() { [[ "\$*" != *"{title, rev, items}"* ]] && command jq "\$@"; }
+the publish~1 draft 8~title -: done,$all~not published: the call failed with exit code 1~translation-set $S fi state~~
+the add~2 none 0~~no translation was made: the call failed with exit code 1~translation-add~~
+the first read~2 none 0~~cannot read document $S: the call failed with exit code 1~head~~
+EOF
+hub; eq "5. a dry run whose answer is no document" "2 none 0" "$(run DRY_RUN=1 STUB='jq() { [[ "$*" != *characters* ]] && command jq "$@"; }')"
 
 echo "spl-doctree-translate: $fails failure(s)"
 ((fails == 0))

@@ -20,11 +20,18 @@
 #------------------------------------------------------------------------------
 
 # spl_dtt_call <verb and arguments> [file]: one do_spl_desk_doctree call, its
-# answer in $tmp/out. A failed one leaves only its last line, in $why: the lines
-# before it may hold text of the document.
+# answer in $tmp/out. A failed one returns 1 and leaves a reason in $why, never
+# empty: only the last line of its output (the lines before it may hold text of
+# the document), or its exit code when it said nothing there.
 spl_dtt_call() {
+  local rc f
   (ENV="$env" DOCTREE_ARGS="$1" DOCTREE_IN="${2:-}" SPOOL_DOCTREE_LOCALE="" do_spl_desk_doctree) >"$tmp/out" 2>"$tmp/err" && return 0
-  why="$(cat "$tmp/err" "$tmp/out" | tail -n 1)"
+  rc=$?
+  for f in out err; do
+    why="$(tail -n 1 "$tmp/$f")"
+    [[ "$why" != *[![:space:]]* ]] || return 1
+  done
+  why="the call failed with exit code $rc and gave no reason"
   return 1
 }
 
@@ -41,34 +48,42 @@ spl_dtt_source() {
   spl_dtt_call "read $DOC --item $root" || { do_log "FATAL doctree-translate: cannot read document $DOC: $why"; return 1; }
 }
 
-# spl_dtt_write <translation id>: write the texts of $tmp/plan, a line per
-# section; after the first failure, or with $why set, no more is written.
+# spl_dtt_write <translation id> <failed>: write the texts of $tmp/plan, a line
+# per section; after the first failed call, or with <failed> 1, no more is
+# written, the sections left are "not done" and the exit code is 1.
 spl_dtt_write() {
-  local n item outline f did
+  local n item outline f did title failed="$2"
   while IFS=$'\t' read -r n item outline; do
     did="empty, nothing to translate"
     for f in title body; do
-      [[ -z "$why" && -f "$tmp/$n.$f" ]] || continue
+      ((failed == 0)) && [[ -f "$tmp/$n.$f" ]] || continue
       did="done"
-      if [[ "$item" == title ]]; then spl_dtt_call "rename $1 --title=$(jq -Rsr @sh "$tmp/$n.$f")"
-      else spl_dtt_call "edit $1 $item --field $f" "$tmp/$n.$f"; fi || break
+      if [[ "$item" != title ]]; then spl_dtt_call "edit $1 $item --field $f" "$tmp/$n.$f"
+      elif title="$(jq -Rsr @sh "$tmp/$n.$f")"; then spl_dtt_call "rename $1 --title=$title"
+      else why="its text could not be read"; false; fi || failed=1
     done
-    echo "TRANSLATE $item section $outline: ${why:+not }${why:-$did}" | sed 's/: not /: not done: /'
+    ((failed == 0)) || did="not done: $why"
+    echo "TRANSLATE $item section $outline: $did"
   done <"$tmp/plan"
-  [[ -z "$why" ]]
+  return "$failed"
 }
 
-# spl_dtt_run <translation id>: fill, check and publish it; 1 = it stays a draft.
+# spl_dtt_run <translation id>: fill, check and publish it; 1 = it stays a draft,
+# and a line says why.
 spl_dtt_run() {
-  local same='.s | {title, rev, items}' LANG_GCT_DOC="$1"
-  spl_lgct_doc_read "$tmp" || return 1
+  local same='.s | {title, rev, items}' LANG_GCT_DOC="$1" failed=0 was now
+  spl_lgct_doc_read "$tmp" || { do_log "FAIL doctree-translate: the text to translate was not read"; return 1; }
   python3 -I "$PROJ_PATH/src/bash/scripts/lang-review-gct.py" --doc "$tmp/doc" --translate --out-dir "$tmp" --project "$project" \
     --endpoint "${LANG_GCT_ENDPOINT:-https://translation.googleapis.com}" 3< <(spl_lgct_header "$key" "$account") ||
-    why="the text was not translated (see the line above)"
-  [[ -f "$tmp/plan" ]] && spl_dtt_write "$1" || return 1
-  (export ENV="$env" LANG_GCT_DOC DRY_RUN=0; do_spl_lang_review_gct) || return 1
-  mkdir "$tmp/now" && spl_lgct_doc_read "$tmp/now" || return 1
-  [[ "$(jq -cS "$same" "$tmp/doc")" == "$(jq -cS "$same" "$tmp/now/doc")" ]] ||
+    { failed=1 why="the text was not translated (see the line above)"; }
+  [[ -s "$tmp/plan" ]] || { do_log "FAIL doctree-translate: nothing was translated: no list of sections was made"; return 1; }
+  spl_dtt_write "$1" "$failed" || return 1
+  (export ENV="$env" LANG_GCT_DOC DRY_RUN=0; do_spl_lang_review_gct) ||
+    { do_log "FAIL doctree-translate: the language check did not pass (exit code $?)"; return 1; }
+  mkdir "$tmp/now" && spl_lgct_doc_read "$tmp/now" &&
+    was="$(jq -ecS "$same" "$tmp/doc")" && now="$(jq -ecS "$same" "$tmp/now/doc")" ||
+    { do_log "FAIL doctree-translate: the source could not be compared with the text that was translated"; return 1; }
+  [[ "$was" == "$now" ]] ||
     { do_log "FAIL doctree-translate: the source changed while it was translated"; return 1; }
   spl_dtt_call "translation-set $DOC $DOC_LANG state=published" || { do_log "FAIL doctree-translate: not published: $why"; return 1; }
 }
@@ -82,7 +97,8 @@ do_spl_doctree_translate() (
   trap 'rm -rf -- "${tmp:?}"' EXIT
   spl_dtt_source || return 2
   if ((dry)); then
-    jq -r '.items[] | "TRANSLATE \(.id) section \(.outline // "" | if . == "" then "-" else . end): title \(.title | length), body \(.body | length) characters"' "$tmp/out"
+    jq -er '.items[] | "TRANSLATE \(.id) section \(.outline // "" | if . == "" then "-" else . end): title \(.title | length), body \(.body | length) characters"' "$tmp/out" ||
+      { do_log "FATAL doctree-translate: the sections of document $DOC are not readable"; return 2; }
     do_log "OK doctree-translate: DRY_RUN: nothing was sent or written; DRY_RUN=0 translates these into $DOC_LANG"
     return 0
   fi

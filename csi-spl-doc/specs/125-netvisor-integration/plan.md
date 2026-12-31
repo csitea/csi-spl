@@ -149,7 +149,7 @@ every write action, built from `do_nvs_private_cost`. In order:
    request digest `req-<16 hex>`, the sha256 of the whole request as it
    will be sent (the JSON body bytes with the PDF inside; for W4 the
    attachment request with its PDF); the agent posts a go form (a `poll`
-   whose option names the key and the digest, never an amount or a name)
+   that says in words "test company", whose option names the key and the digest, never an amount or a name)
    in the asker's discussion (R5, R6); the asker reads the summary in
    that post, above the form, never in a log, a commit or this
    repository. One form may carry the key and the digest of every
@@ -171,14 +171,27 @@ every write action, built from `do_nvs_private_cost`. In order:
    file outside every checkout whose absolute path is a constant of the
    gate, so no checkout's file and no env value (`HOME`, an `NVS_*`
    override) moves them and two checkouts on one box read the same two
-   paths. Both must be absolute and, after `realpath`, outside the gate's
+   paths. The same file holds the test company's host and organisation id
+   (`NVS_WRITE_TEST_HOST`, `NVS_WRITE_TEST_ORG`, item 7). It, the record
+   directory and the lock file are installed once per box by W1's
+   `do_nvs_write_box_install` on `HUM-10`'s order: the file owned by
+   root, the directory and the lock file by the OS user that sends;
+   after the first install only `HUM-10` may order it again. A new,
+   moved or emptied record directory forgets every `unconfirmed` and
+   every used go, so the old records move along, or no go older than the
+   new directory counts. A changed gate is outside what the gate can
+   stop: sends run only from the private repository's `master`. The box
+   write file missing, unreadable, not owned by root or writable by
+   others -> 0 calls (N2). The record directory and the lock file must be
+   absolute and, after `realpath`, outside the gate's
    own tree, else 0 calls. A record directory, a record or the lock file
    that cannot be opened, read or written (another OS user, a wrong mode,
    missing) -> 0 calls, never "no record": the gate creates neither the
    directory nor the lock file, and a key has no record only when the
    directory opens for reading and writing and the exclusive create of
    its record succeeds (`EEXIST`: read it; any other error: 0 calls).
-   A test names its own box write file with `NVS_WRITE_TEST_ROOT`; set,
+   The one exception to the fixed path: a test names its own box write
+   file with `NVS_WRITE_TEST_ROOT`; set,
    the gate has only the stub transport and signs nothing, so it moves
    no real send's record; the tests' pause hook is read only then.
    The record is first read once the call lock is held, then checked
@@ -203,7 +216,11 @@ every write action, built from `do_nvs_private_cost`. In order:
    checked as in item 4 against the current digest; it moves the record to `sending` again.
 7. **The POST**, signed like the GETs, under the call lock, right after
    the digest of item 3 is recomputed from the bytes about to be sent and
-   found equal to the go's (else 0 calls); the answer to a
+   found equal to the go's, and the host and organisation id about to be
+   sent are found equal to `NVS_WRITE_TEST_HOST` and `NVS_WRITE_TEST_ORG`
+   (spec R8; `--env` alone proves nothing, `_nvs_call_setup` takes them
+   from `NVS_ENV`); any other, missing or unreadable target -> 0 calls,
+   whatever go it holds; the answer to a
    0600 file; the log line: resource, status, request id, byte count.
 
 Test `csi-int-nvs-utl/src/bash/tests/nvs-write-gate.tst.sh`, with a stub
@@ -218,7 +235,13 @@ go ids, run B held by a test hook right before its lock take while run A
 sends -> 1 call in all; two tree copies on one machine id, each naming a
 record directory inside itself, both live -> 1 call; a relative record
 path or one under the gate's tree -> 0 calls; the key's record unreadable
--> 0 calls; the request
+-> 0 calls; a valid go with the real environment -> 0 calls; `test`
+named while the organisation id or the host is another one -> 0 calls;
+`NVS_WRITE_TEST_ROOT` set, a counting fake `curl` on the `PATH` and the
+signer counted, a valid go -> 0 real calls, nothing signed; the variable
+not set, another `HOME` and an `NVS_*` override that each hold a complete
+box write file -> the fixed path is read, 0 calls; the record directory
+or the lock file missing -> 0 calls and still missing after; the request
 or its PDF edited after the go -> 0 calls; `SPOOL_DESK_BOX=<main>` in the env,
 the gate run from a copy of the tree whose `nvs-write-box.env` names
 another machine -> exit 14, 0 calls; `cleared`, the old go replayed -> 0
@@ -235,12 +258,12 @@ outage stops every send, by design.
   `getpurchaseinvoice.nv` per candidate; answers `found:<key>` or `none`;
   numbers never on the console; W1 items 1, 2 and 7 hold.
 - **W3** `do_nvs_purchase_invoice --invoice-file <json> --pdf <file> --env
-  test|prd`: `purchaseinvoice.nv` with status `open` and the PDF inside
+  test` (the test company only; W1 refuses every other target): `purchaseinvoice.nv` with status `open` and the PDF inside
   (`InvoiceSource` finvoice, S33), W2 first, sent through W1; the status
   is checked against an allow-list of `open` only (R1); the summary
   names the fee (R1, R4, R9). It records on the test company the approve
   page, the clicks of spec 13.5 and whether the invoice arrives posted.
-  Can break: a wrong invoice in the books, and the fee; risk high.
+  Can break: a wrong invoice in the test company, and the fee; risk high.
 - **W4** `purchaseinvoiceattachment.nv`: no vendor page, so it starts by
   reading the schema on the test company and ends unbuilt if it does not
   add a PDF to an existing invoice.

@@ -101,21 +101,64 @@ func (s *Server) laneUsageWriter(ctx context.Context, op, tenant string, b store
 	return "", nil
 }
 
-// stampLaneUsage sets each lane's WorkTenant as stampWorkTenants does. A role
-// seat serves every workspace and gets none. A failed lookup is logged and
-// leaves "": the usage is stored all the same. An agent that only a
-// workspace's own desk seats (spec 199 2.3) is not looked up yet.
+// stampLaneUsage sets each lane's WorkTenant: the workspace of its fleet
+// lane's topic (as stampWorkTenants), and for an agent with no such topic the
+// workspace whose own desk seats it (deskWorkspaces). A role seat serves every
+// workspace and gets none. A failed lookup is logged and leaves "": the usage
+// is stored all the same.
 func (s *Server) stampLaneUsage(ctx context.Context, op, box string, lanes []store.BoxLaneUsage) {
-	workspace, err := s.boxLaneWorkspaces(ctx, op, box)
+	topic, err := s.boxLaneTopics(ctx, op, box)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("box", box).Msg("box lane usage work tenant: lane map")
 		return
 	}
+	var noTopic []int
 	for i, l := range lanes {
-		if !agentid.IsRoleSeat(l.AgentID) {
-			lanes[i].WorkTenant = workspace(l.AgentID)
+		switch {
+		case agentid.IsRoleSeat(l.AgentID):
+		case topic[l.AgentID] == "":
+			noTopic = append(noTopic, i)
+		default:
+			lanes[i].WorkTenant = s.laneTopicWorkspace(ctx, op, topic[l.AgentID])
 		}
 	}
+	if len(noTopic) == 0 {
+		return // no read of the roster
+	}
+	desk, err := s.deskWorkspaces(ctx, op, box)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("box", box).Msg("box lane usage work tenant: desk seats")
+		return
+	}
+	for _, i := range noTopic {
+		switch ws := desk[lanes[i].AgentID]; len(ws) {
+		case 0:
+		case 1:
+			lanes[i].WorkTenant = ws[0]
+		default:
+			s.o.Log.Warn().Str("box", box).Str("agent", lanes[i].AgentID).Int("workspaces", len(ws)).
+				Msg("box lane usage work tenant left out: several workspaces seat the agent")
+		}
+	}
+}
+
+// deskWorkspaces is, by agent, the workspaces other than op whose live desk on
+// box seats it (spec 199 2.3), from one read of box's roster. Only one names
+// the agent's work. A seat in op too changes nothing: 2.4 counts a roster row
+// of W for W unless a fleet lane has the agent.
+func (s *Server) deskWorkspaces(ctx context.Context, op, box string) (map[string][]string, error) {
+	bs, ok := s.o.Store.(store.BoxSeats)
+	if !ok {
+		return nil, nil
+	}
+	seats, err := bs.SeatsOfBox(ctx, box, s.o.Now().Add(-store.CapPresenceTTL))
+	out := map[string][]string{}
+	for _, x := range seats {
+		if x.Tenant != op && store.ValidWorkTenant(x.Tenant) {
+			out[x.AgentID] = append(out[x.AgentID], x.Tenant)
+		}
+	}
+	return out, err
 }
 
 // sweepBoxLaneUsage is the lane samples' retention, that of their box_stats rows.

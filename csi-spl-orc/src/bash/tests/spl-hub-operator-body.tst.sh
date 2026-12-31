@@ -19,7 +19,9 @@ fails=0
 command -v python3 >/dev/null || { echo "FAIL: no python3"; exit 1; }
 mkdir -p "$T/stub" "$T/bad" "$T/got" "$T/tmp"
 printf '#!/usr/bin/env bash\necho stub-t0ken\n' >"$T/stub/gcloud"
-printf '#!/nonexistent/interpreter\n' >"$T/bad/curl" # found, but bash cannot start it
+# starts everywhere, ends with a code of its own: curl has no 113. A curl that
+# cannot start gives 126 on one machine, 127 on another: no case may want those
+printf '#!/usr/bin/env bash\nexit 113\n' >"$T/bad/curl"
 chmod +x "$T/stub/gcloud" "$T/bad/curl"
 cat >"$T/hub.py" <<'P'
 import http.server, sys, time
@@ -75,7 +77,7 @@ post "" /two-a '"$A"' >/dev/null & p=$!
 post "" /two-b '"$B"' >/dev/null; wait "$p"
 cmp -s "$T/a" "$T/got/two-a" && cmp -s "$T/b" "$T/got/two-b" && pass "5. two at once: each its own body" || fail "5. a body is wrong"
 
-for c in "$T/bad|127|SPL_HUB_OP_MAX_TIME=5" "|28|SPL_HUB_OP_MAX_TIME=1" "|7|SPL_HUB_URL=http://127.0.0.1:1"; do
+for c in "$T/bad|113|SPL_HUB_OP_MAX_TIME=5" "|28|SPL_HUB_OP_MAX_TIME=1" "|7|SPL_HUB_URL=http://127.0.0.1:1"; do
   IFS='|' read -r dir code var <<<"$c"
   out="$(post "$dir" /slow '"$B"' "$var")"
   [[ "$out" == "FATAL no HTTP response"*"curl exit $code"* && "$out" != *t0ken* && "$out" != *row* ]] && pass "6. curl exit $code is named" || fail "6. want $code: ${out:0:300}"

@@ -12,6 +12,9 @@
 #   6. the shipped cnf parses
 #   7. one pattern matches every form a remote can have, and no other repo
 #   8. the other backup pushers refuse; preempt and pause never call it saved
+#   9. review round 1: W1 a query, #fragment, doubled slash or blanks; W2 every
+#      remote resolved (insteadOf, pushInsteadOf, an opaque alias); W3 a
+#      pattern that matched under part 1 still matches. Red on part 2: 13.
 # Red on master: 1, 2, 4, 5, 6, 7 and 8 (the push is tried).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -140,6 +143,34 @@ done
 [ -z "$bad" ] && pass "7. 5 spellings of the pattern match 6 forms of the remote, a push-only URL too" || fail "7.$bad"
 out="$(printf 'remote.origin.url=%s\n' "https://$H/o/example-frw2.git" "https://$H/o/my-example-frw" "https://$H/example-frw/other" | match example-frw)"
 [ "$(grep -c '^1 ' <<<"$out")" -eq 3 ] && pass "7. a longer name or the owner part is no match" || fail "7. over-match ($out)"
+
+# 9. round 1 of the review (W1, W2, W3): each form is its own line
+n9=0
+one() { # NAME PATTERN SETUP: in a fresh repo $W after SETUP, rc 0 expected
+  local o; n9=$((n9 + 1)); printf '%s\n' "$2" >"$F"; git "${G[@]}" init -q "$T/w9-$n9"
+  o="$(SNIPPET="git -C \"\$W\" config remote.origin.url /srv/mirror; $3"'; rc=0; spl_lane_wip_no_push_match "$W" || rc=$?; echo "rc=$rc"' \
+    IN_ORC_RUN=spl-lane-wip-push in_orc W="$T/w9-$n9" WIP_NO_PUSH_CNF="$C" 2>&1)"
+  [ "$o" = rc=0 ] && pass "9. $1" || fail "9. $1 (pattern '$2': $o)"
+}
+o_url() { printf 'git -C "$W" config remote.origin.url %q' "$1"; }
+for u in "https://$H/o/example-frw.git?foo=1" "https://$H/o//example-frw.git" " ssh://git@$H:22/o/example-frw.git" \
+  "https://$H/o/example-frw.git " "https://$H/o/example-frw.git#top"; do
+  one "W1: the remote '$u' is recognised" "https://$H/o/example-frw" "$(o_url "$u")"
+done
+one "W1: a pattern with blanks around it matches" "  o/example-frw.git  " "$(o_url "https://$H/o/example-frw.git")"
+one "W2: another remote's insteadOf alias is resolved" example-frw \
+  "git -C \"\$W\" remote add other alias:safe; git -C \"\$W\" config url.https://$H/o/example-frw.git.insteadOf alias:safe"
+one "W2: an opaque alias (alias:) of another remote is resolved" example-frw \
+  "git -C \"\$W\" remote add other alias:; git -C \"\$W\" config url.git@$H:o/example-frw.git.insteadOf alias:"
+one "W2: another remote's pushInsteadOf alias is resolved" example-frw \
+  "git -C \"\$W\" remote add other push:safe; git -C \"\$W\" config url.ssh://git@$H/o/example-frw.pushInsteadOf push:safe"
+for pu in "*/example-frw.git*|https://$H:8443/o/example-frw.git" "*$H:8443*|https://$H:8443/o/example-frw.git" \
+  "https://$H:*/o/example-frw|https://$H:8443/o/example-frw" "*://$H/o/example-frw*|https://$H/o/example-frw.git" \
+  "*://$H/o/example-frw|https://$H/o/example-frw"; do
+  one "W3: '${pu%%|*}' still matches '${pu#*|}', as in part 1" "${pu%%|*}" "$(o_url "${pu#*|}")"
+done
+out="$(printf 'remote.origin.url=%s\n' "https://$H/o/csi-spl.git" "https://$H/o/example-frw-two.git?x=1" "https://$H/other/example-frw2" | match 'o/example-frw')"
+[ "$(grep -c '^1 ' <<<"$out")" -eq 3 ] && pass "9. control: csi-spl, a longer name with a query, another repo are no match" || fail "9. over-match ($out)"
 
 # 8. the other pushers and the callers that close a lane once its work is saved
 printf 'example-frw\n' >"$F"; : >"$CL"; bad=""

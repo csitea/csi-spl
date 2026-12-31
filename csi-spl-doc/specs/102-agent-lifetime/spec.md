@@ -365,9 +365,12 @@ after the agent is done.
   `env.box.wip_push.no_push_repos` plus the box-local `no_push_repos_file`
   (`${SPL_VAR_APP_DIR}/wip-no-push-repos.txt`, one glob per line, `#`
   comments; a customer repo's name goes only there, never in git).
-  - A glob is matched against the repo dir name and the fetch and push URLs of
-    every remote, in one spelling (no scheme, user, port, `.git`, case), so
-    `example-frw` matches the https, ssh and `host:path` forms alike.
+  - A glob is matched against the repo dir name and every URL of every
+    remote: `url` / `pushurl` as configured and the fetch and push URLs with
+    `insteadOf` / `pushInsteadOf` applied. Each is compared as written (what
+    matched before) and in one spelling (no scheme, user, port, `?query`,
+    `#fragment`, doubled `/`, surrounding blanks, `.git`, case), so
+    `example-frw` matches the https, ssh, `host:path` and alias forms alike.
   - A match: `SKIP WIP <id>: ... no-push`, rc 0, no commit, no contact with
     the remote.
   - It fails closed (FATAL, rc 1, nothing pushed): an unreadable cnf or file

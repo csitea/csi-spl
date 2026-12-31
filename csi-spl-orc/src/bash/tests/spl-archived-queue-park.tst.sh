@@ -70,6 +70,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/briefs" "$T/state"
 export SPOOL_TEST=1
+: >"$T/no-push.txt"; export WIP_NO_PUSH_FILE="$T/no-push.txt" # SPL-7844: this box's no-push list, empty
 
 # The hub stub: `spool ask` put, list, decline, queue (positions: priority,
 # then class, then time in line), as spl-spawn-queue.tst.sh's.

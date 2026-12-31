@@ -70,26 +70,26 @@ do_spl_lane_wip_push() {
 # pushed from this box (SPL-7844: a restart tried to push a customer repo's
 # lane, 2026-12-13), rc 1 when it may, rc 2 when that cannot be told (the
 # caller refuses: fail closed). Sets SPL_LANE_WIP_NO_PUSH_WHY for 0 and 2.
-# Each glob is matched, as spl_lane_wip_repo_norm writes it, against the repo
-# dir name (WT's main checkout) and the fetch and push URLs of every remote,
-# whole or from any "/" on. Local git reads only: no contact, no config write.
+# Each glob is matched against the repo dir name (WT's main checkout), REMOTE
+# and every URL of spl_lane_wip_remote_urls: as written (what part 1 matched),
+# and as spl_lane_wip_repo_norm writes both, whole or from any "/" on.
+# Local git reads only: no contact, no config write.
 # With no box-local list, only the repo this code sits in may be pushed.
 spl_lane_wip_no_push_match() {
-  local wt="$1" remote="${2:-origin}" common name u pat out missing=0 g=(git -c safe.directory='*')
+  local wt="$1" remote="${2:-origin}" common name u nu pat np out missing=0 g=(git -c safe.directory='*')
   SPL_LANE_WIP_NO_PUSH_WHY="cannot read the no-push repo list"
   out="$(spl_lane_wip_no_push_patterns)" || { (( $? == 3 )) && missing=1 || return 2; }
   common="$("${g[@]}" -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 2
   name="${common%/.git}"; name="${name##*/}"; name="${name%.git}"
   local -a urls=("$name" "$remote")
-  mapfile -t -O 2 urls < <("${g[@]}" -C "$wt" config --get-regexp '^remote\..*\.(url|pushurl)$' | cut -d' ' -f2-
-    "${g[@]}" -C "$wt" remote get-url --all "$remote" 2>/dev/null; "${g[@]}" -C "$wt" remote get-url --push --all "$remote" 2>/dev/null)
+  mapfile -t -O 2 urls < <(spl_lane_wip_remote_urls "$wt" "$remote")
   while IFS= read -r pat; do
-    pat="$(spl_lane_wip_repo_norm "$pat")"
-    [[ -n "$pat" ]] || continue
+    np="$(spl_lane_wip_repo_norm "$pat")"
+    [[ -n "$np" ]] || continue
     for u in "${urls[@]}"; do
-      u="$(spl_lane_wip_repo_norm "$u")"
+      nu="$(spl_lane_wip_repo_norm "$(spl_lane_wip_url_trim "$u")")"
       # shellcheck disable=SC2053 # globs on purpose
-      if [[ "$u" == $pat || "$u" == */$pat ]]; then SPL_LANE_WIP_NO_PUSH_WHY="repo '$name' matches a no-push pattern"; return 0; fi
+      if [[ "$u" == $pat || "$nu" == $np || "$nu" == */$np ]]; then SPL_LANE_WIP_NO_PUSH_WHY="repo '$name' matches a no-push pattern"; return 0; fi
     done
   done <<<"$out"
   (( missing )) || return 1
@@ -98,11 +98,34 @@ spl_lane_wip_no_push_match() {
   return 2
 }
 
+# spl_lane_wip_remote_urls WT REMOTE: every URL WT's repo can reach, one per
+# line: each url / pushurl as configured, then for REMOTE and every configured
+# remote its fetch and push URLs as git resolves them (insteadOf,
+# pushInsteadOf). Local reads only.
+spl_lane_wip_remote_urls() {
+  local wt="$1" r g=(git -c safe.directory='*')
+  "${g[@]}" -C "$wt" config --get-regexp '^remote\..*\.(url|pushurl)$' | cut -d' ' -f2-
+  for r in "$2" $("${g[@]}" -C "$wt" remote 2>/dev/null); do
+    "${g[@]}" -C "$wt" remote get-url --all "$r" 2>/dev/null
+    "${g[@]}" -C "$wt" remote get-url --push --all "$r" 2>/dev/null
+  done
+}
+
+# spl_lane_wip_url_trim URL: a remote URL without its ?query and #fragment;
+# never applied to a glob, where "?" is a wildcard.
+spl_lane_wip_url_trim() {
+  local u="${1%%#*}"
+  printf '%s' "${u%%\?*}"
+}
+
 # spl_lane_wip_repo_norm URL|GLOB: one spelling for every form of a remote:
-# lower case, no scheme, user, port, trailing "/" or ".git"; host:path = host/path.
+# lower case, no surrounding blanks, scheme, user, port, doubled "/", trailing
+# "/" or ".git"; host:path = host/path.
 spl_lane_wip_repo_norm() {
+  local v="${1,,}"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
   sed -E -e 's#^[a-z+]+://([^/@]*@)?([^/:]*)(:[0-9]+)?#\2#; t e' -e 's#^[^/@]*@##; s#^([^/:]+):/*#\1/#' -e ':e' \
-    -e 's#/+$##; s#\.git$##' <<<"${1,,}"
+    -e 's#//+#/#g; s#/+$##; s#\.git$##' <<<"$v"
 }
 
 # spl_lane_wip_no_push_refused WT [REMOTE]: for the other backup pushers and the

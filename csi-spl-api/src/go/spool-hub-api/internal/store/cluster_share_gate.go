@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
@@ -16,6 +17,25 @@ const (
 	shareEstimateAge = 24 * time.Hour // the samples the lane estimate is the median of
 	shareEstimateGap = 2 * time.Hour  // of each box, the newest tick in each part this long
 )
+
+// ErrClusterShareExceeded refuses a roster replace that adds an agent of a
+// workspace the admission rule holds (spec 199 2.5, 3.2). Nothing was written.
+// Read it with errors.As and a *ErrClusterShareExceeded; the hub seats the rest
+// of the roster (hub admitUnderCaps). NOTHING returns it yet: the gate in
+// SetRoster is a later change.
+type ErrClusterShareExceeded struct {
+	Workspace      string
+	Reason         string // at_max or min_owed (ClusterShareVerdict)
+	MinPct, MaxPct int
+	UsedPct        float64
+	Window         string // the window in force as text, "" outside every window
+}
+
+// Error names the workspace, the reason and the numbers.
+func (e *ErrClusterShareExceeded) Error() string {
+	return fmt.Sprintf("refused: workspace %s is over its cluster share (%s): used %.1f%%, min %d%%, max %d%%, window %q",
+		e.Workspace, e.Reason, e.UsedPct, e.MinPct, e.MaxPct, e.Window)
+}
 
 // shareEstimateParts cuts the shareEstimateAge up to now, both ends in it, at
 // the even hours UTC into parts [lo, hi). The lane estimate reads one tick per

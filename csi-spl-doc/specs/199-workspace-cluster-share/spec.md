@@ -253,7 +253,7 @@ A new lane (a placement, or a desk seat on a shared box) for workspace $W$ at in
      - Fast exit 2: `box` not in $\mathcal{P}$ (or `pins.box_mode = 'dedicated'`) -> `nil`.
      - Serialisation: `pg_advisory_xact_lock(hashtext('cluster_share_gate'))` on `tx`, so two shared boxes announcing concurrently for $W$ each see the other's committed seat in $\text{Pending}(W)$.
      - Evaluates §2.5 with $\text{Pending}(W)$ including the prospective additions. On `hold` returns `store.ErrClusterShareExceeded{Workspace, Reason, MinPct, MaxPct, UsedPct, Window}`.
-     - `ws.go` (`onAnnounce:535`, `seatRoster:578`) handles it like `ErrVendorCapExceeded`: `admitUnderCaps` (`ws.go:618`) keeps all already-seated agents and leaves out the excess additions with a structured log line.
+     - `ws.go` (`onAnnounce:535`, `seatRoster:578`) handles it like `ErrVendorCapExceeded`: `admitUnderCaps` (`ws.go:618`) keeps all already-seated agents and leaves out the excess additions with a structured log line. On this error the hub never refuses the box's whole roster, on a hello or on an announce: one log line names the workspace, the reason and the agents left out.
    - **Host courtesy pre-check in `do_spl_desk_up`** (`spl-desk-up.func.sh:113`, after `spl_desk_cap_check`): `spool cluster-share check --tenant "$tenant"` on shared boxes (skipped when `<SPL_WS_BASE>/claim` exists or the agent dir already exists); exits `1` with a `FATAL` naming the verdict when it is `hold`.
 
 3. **The CPU/RAM gauge**: measured every 5 minutes on every shared box (`do_post_box_stats` -> `box_stats_put` -> `box_lane_usage`), stamped with `work_tenant` on the hub, summed over $\mathcal{P}$, read by both gates above. It never kills or renices a process (N3).

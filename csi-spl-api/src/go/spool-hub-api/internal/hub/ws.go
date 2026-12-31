@@ -547,9 +547,10 @@ func (s *Server) onAnnounce(ctx context.Context, x *session, agents, channels []
 	agents = s.dropRetiredIDs(x.tenant, x.box, agents)
 	before, _ := s.o.Store.Roster(ctx, x.tenant)
 	err := s.o.Store.SetRoster(ctx, x.tenant, x.box, agents, s.o.Now())
-	if errors.Is(err, store.ErrVendorCapExceeded) {
+	if leavesOutExcess(err) {
 		// A new agent over its vendor's workspace cap (spec 147 5.1,
-		// SPL-5642): only that id stays out, as on a hello. Refusing the
+		// SPL-5642) or the cluster share (spec 199 3.2): only that id stays
+		// out, as on a hello. Refusing the
 		// whole replace kept a box's every new agent out for one stale id,
 		// and its refusal answered a send in flight (SPL-5735).
 		agents, err = s.admitUnderCaps(ctx, x.tenant, x.box, before[x.box], agents, s.o.Now())
@@ -586,19 +587,20 @@ func (s *Server) onAnnounce(ctx context.Context, x *session, agents, channels []
 // keeps the box's already-seated agents (old ∩ new) and drops the additions,
 // so existing peers keep working; the next announce is answered 402 quota.
 // Over a vendor's workspace cap (spec 147 5.1, FR-005) it keeps old ∩ new
-// too, then seats each addition the caps still admit, in announce order.
+// too, then seats each addition the caps still admit, in announce order. So
+// it does over the cluster share (spec 199 3.2).
 // It returns the agents actually stored.
 func (s *Server) seatRoster(ctx context.Context, tenant, box string, agents []string, now time.Time) ([]string, error) {
 	err := s.o.Store.SetRoster(ctx, tenant, box, agents, now)
-	vendorCap := errors.Is(err, store.ErrVendorCapExceeded)
-	if !errors.Is(err, store.ErrSeatQuota) && !vendorCap {
+	trim := leavesOutExcess(err)
+	if !errors.Is(err, store.ErrSeatQuota) && !trim {
 		return agents, err
 	}
 	before, err := s.o.Store.Roster(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}
-	if vendorCap {
+	if trim {
 		return s.admitUnderCaps(ctx, tenant, box, before[box], agents, now)
 	}
 	keep, _ := splitSeated(before[box], agents)
@@ -625,19 +627,40 @@ func splitSeated(had, agents []string) (keep, extra []string) {
 	return keep, extra
 }
 
+// leavesOutExcess is true for a refusal that keeps only the excess new agents
+// out: a vendor cap (spec 147 5.1) or the cluster share (spec 199 3.2).
+func leavesOutExcess(err error) bool {
+	var share *store.ErrClusterShareExceeded
+	return errors.Is(err, store.ErrVendorCapExceeded) || errors.As(err, &share)
+}
+
 // admitUnderCaps seats a roster a workspace agent cap refused whole (spec
 // 147 5.1): the box's already-seated agents (had ∩ agents), then each
 // addition the caps still admit, one at a time; an addition over a cap is
 // left out with a log line naming it. Hello and announce both use it, so
 // one capped id never keeps the rest of a box's roster out (SPL-5642).
+// Agents over the cluster share (spec 199 3.2) share one log line.
 func (s *Server) admitUnderCaps(ctx context.Context, tenant, box string, had, agents []string, now time.Time) ([]string, error) {
 	keep, extra := splitSeated(had, agents)
 	if err := s.o.Store.SetRoster(ctx, tenant, box, keep, now); err != nil {
 		return keep, err
 	}
+	var share *store.ErrClusterShareExceeded
+	var over []string
+	defer func() {
+		if share != nil {
+			s.o.Log.Warn().Str("tenant", tenant).Str("box", box).Strs("agents", over).
+				Str("workspace", share.Workspace).Str("reason", share.Reason).Err(share).
+				Msg("roster over the workspace's cluster share: agents not seated")
+		}
+	}()
 	for _, a := range extra {
 		try := append(append([]string(nil), keep...), a)
 		err := s.o.Store.SetRoster(ctx, tenant, box, try, now)
+		if errors.As(err, &share) {
+			over = append(over, a)
+			continue
+		}
 		if errors.Is(err, store.ErrVendorCapExceeded) || errors.Is(err, store.ErrSeatQuota) {
 			s.o.Log.Warn().Str("tenant", tenant).Str("box", box).Str("agent", a).Err(err).
 				Msg("roster over a workspace agent cap: agent not seated")

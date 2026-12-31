@@ -646,7 +646,8 @@ Row status (v0.4.1):
   no reminder yet, marked once). The hub tick (`internal/hub/invoice_reminder.go`,
   hourly) mails each claimed invoice's biz owners the mail template
   `invoice_reminder` (19 locales, checked with `do_spl_lang_review_gct`);
-  a reminder that reached nobody is released for the next tick, and with no
+  a reminder that reached nobody is released for the next tick (one whose
+  mail may have gone out is not, SPL-9389), and with no
   mail relay nothing is claimed. Nothing else happens: no lease is refused,
   no seat stops [Q-17 B]. Done test: `TestInvoiceReminderDay15Once`
   (`internal/hub/invoice_reminder_test.go`) and `TestInvoiceReminderOnce`

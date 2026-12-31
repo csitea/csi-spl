@@ -349,10 +349,22 @@ func (n *native) mint(ctx context.Context, kind, email, pwHash string, now time.
 	n.log.Info().Str("kind", kind).Str("locale", msg.Locale).Msg("auth.native_mail_locale")
 	if err := n.sender.Send(ctx, msg); err != nil {
 		// Best effort: the answer stays enumeration-safe; the person can retry.
-		n.log.Error().Err(err).Str("kind", kind).Msg("auth.native_mail_send (non-fatal)")
+		n.logMailError(err, kind, "auth.native_mail_send (non-fatal)")
 		return plain, true, false
 	}
 	return plain, true, true
+}
+
+// logMailError logs a Send that did not end in "sent": failed is the message
+// of a mail that did not go out. An unknown outcome (SPL-9389) has its own
+// message and is a warning: the mail may well have arrived, and an error line
+// raises the hub's error alert.
+func (n *native) logMailError(err error, kind, failed string) {
+	if errors.Is(err, mail.ErrOutcomeUnknown) {
+		n.log.Warn().Err(err).Str("kind", kind).Msg("auth.native_mail_outcome_unknown (non-fatal)")
+		return
+	}
+	n.log.Error().Err(err).Str("kind", kind).Msg(failed)
 }
 
 type tokenReq struct {
@@ -741,7 +753,7 @@ func (n *native) forgotFederated(ctx context.Context, r *http.Request, email str
 	n.log.Info().Str("email", digest(email)).Strs("providers", provs).
 		Str("locale", msg.Locale).Msg("auth.native_forgot_federated")
 	if err := n.sender.Send(ctx, msg); err != nil {
-		n.log.Error().Err(err).Msg("auth.native_federated_mail_send (non-fatal)")
+		n.logMailError(err, msg.Template, "auth.native_federated_mail_send (non-fatal)")
 	}
 }
 

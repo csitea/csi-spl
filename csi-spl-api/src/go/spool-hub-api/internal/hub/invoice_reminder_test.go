@@ -11,6 +11,7 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/mail"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 )
@@ -27,6 +28,7 @@ type invMail struct {
 	mu   sync.Mutex
 	sent []string // "<to> <tenant> <month>"
 	fail atomic.Bool
+	lost atomic.Bool // the relay took the mail, its answer never came
 }
 
 func (m *invMail) send(_ context.Context, to, _ string, inv store.Invoice) error {
@@ -36,6 +38,9 @@ func (m *invMail) send(_ context.Context, to, _ string, inv store.Invoice) error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sent = append(m.sent, to+" "+inv.Tenant+" "+inv.Month.Format("2006-01"))
+	if m.lost.Load() {
+		return mail.ErrOutcomeUnknown
+	}
 	return nil
 }
 
@@ -147,6 +152,16 @@ func TestInvoiceReminderRelayDown(t *testing.T) {
 	e.srv.InvoiceRemindersOnce(ctx)
 	if got := mail.all(); len(got) != 1 || got[0] != bizMail+" "+tid+" 2026-10" {
 		t.Fatalf("mail = %v, want one reminder to the biz owner", got)
+	}
+	// SPL-9389: a mail that may have gone out is not mailed again by the tick.
+	mail.lost.Store(true)
+	if _, _, err := e.st.(store.Invoices).IssueInvoice(ctx, tid, october.AddDate(0, -1, 0), 1, 0, time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.InvoiceRemindersOnce(ctx)
+	e.srv.InvoiceRemindersOnce(ctx)
+	if got := mail.all(); len(got) != 2 {
+		t.Fatalf("outcome unknown: mail = %v, want the second invoice mailed once", got)
 	}
 
 	off, _ := vkEnv(t, func(o *hub.Options) { o.Now = func() time.Time { return now } })

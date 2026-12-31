@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -93,7 +94,11 @@ func (s *Server) mailInvoiceReminder(ctx context.Context, d store.Invoice) int {
 		if err := s.o.InvoiceReminderMail(ctx, m.Email, locale, d); err != nil {
 			s.o.Log.Error().Err(err).Str("tenant", d.Tenant).Str("month", month).Str("to", mail.Digest(m.Email)).
 				Msg("invoice_reminder.mail_failed")
-			continue
+			// An unknown outcome counts as reached: the next tick must not
+			// mail a reminder that may have arrived (SPL-9389).
+			if !errors.Is(err, mail.ErrOutcomeUnknown) {
+				continue
+			}
 		}
 		reached++
 	}

@@ -1025,7 +1025,7 @@ html.pane-dragging * {
 }
 .topic-head__bar > :is(.mobile-back, .topic-close).icon-btn { --focus-ring: var(--color-on-accent); --focus-offset: -3px; order: -1; border-color: transparent; background: none; }
 .topic-head__bar > :is(.mobile-back, .topic-close):focus-visible { border-radius: 50%; }
-.topic-head__bar > :is(.mobile-back, .topic-close) > .ui-icon { box-sizing: border-box; border: var(--bar-btn-edge) solid var(--color-on-accent); border-radius: 50%; background: var(--bar-btn-bg); color: var(--bar-btn-fg); forced-color-adjust: auto; }
+.topic-head__bar > :is(.mobile-back, .topic-close) > .ui-icon { box-sizing: border-box; border: var(--bar-btn-edge) solid var(--color-on-accent); border-radius: 50%; background: var(--bar-btn-bg); color: var(--bar-btn-fg); box-shadow: inset 0 -1px 1px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.3); forced-color-adjust: auto; }
 .topic-head__bar::before { content: ''; flex: none; height: 30px; margin-inline: 1px 2px; border-inline-start: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-on-accent)); }
 /* SPL-9804: the X: 26 px round in its 32 px box. Hover (msg a5ede306) and
    keyboard focus go most of the way to the pressed colours; not on a touch
@@ -1034,10 +1034,11 @@ html.pane-dragging * {
    120 ms (msg 46c385e4; composables/useCloseFlash.ts) */
 .topic-head__bar > .topic-close > .ui-icon { width: 26px; height: 26px; padding: 3px; }
 @media not all and (hover: none) and (pointer: coarse) {
+  .topic-head__bar > :is(.mobile-back, .topic-close):hover > .ui-icon { box-shadow: inset 0 -1px 1px rgb(0 0 0 / 0.12), 0 2px 4px rgb(0 0 0 / 0.4); }
   .topic-head__bar > .topic-close:hover > .ui-icon { background: color-mix(in srgb, var(--color-accent-pressed) 65%, var(--color-accent)); color: var(--color-on-accent); }
 }
 .topic-head__bar > .topic-close:focus-visible > .ui-icon { background: color-mix(in srgb, var(--color-accent-pressed) 65%, var(--color-accent)); color: var(--color-on-accent); }
-.topic-head__bar > :is(.mobile-back, .topic-close):active > .ui-icon { background: var(--color-accent-pressed); color: var(--color-on-accent); scale: .9; }
+.topic-head__bar > :is(.mobile-back, .topic-close):active > .ui-icon { background: var(--color-accent-pressed); color: var(--color-on-accent); box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.4); scale: var(--bar-btn-press, .9); }
 @media (prefers-reduced-motion: no-preference) {
   .topic-head__bar > .topic-close > .ui-icon { transition: background-color .12s ease, color .12s ease, scale .06s ease; }
   .topic-head__bar > .topic-close.is-closing > .ui-icon { animation: topic-close-flash .12s ease-out both; }
@@ -1710,6 +1711,27 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
   line-clamp: 2;
   overflow: hidden;
 }
+/* SPL-10280 (owner HUM-10, t1 ca30bb92 msg 2857f27c: "a slight 3D effect on
+   the title [bar] ... really subtle ... also ... a slight effect on hover and
+   on click"; c90c63b9: "a small 3D effect on the actual button for going
+   back"): the one depth of every title in the accent's colours; the round
+   button's is in its own rules (.topic-head__bar above). Shadows only: no box
+   moves and the fill behind the text keeps its contrast. The edges are 2 px
+   soft, to show inside a computer's 1 px outline. Pressed: only where a click
+   does something. */
+.topic-head__bar, .topic-heading__title, .cal-tabs__range--day { box-shadow: inset 0 2px 1px -1px rgb(255 255 255 / 0.35), inset 0 -2px 1px -1px rgb(0 0 0 / 0.2), 0 1px 2px rgb(0 0 0 / 0.25); }
+/* the query of the X's hover above: not where a tap leaves :hover behind */
+@media not all and (hover: none) and (pointer: coarse) {
+  :is(.topic-head__bar, .topic-heading__title, .cal-tabs__range--day):hover { box-shadow: inset 0 2px 1px -1px rgb(255 255 255 / 0.5), inset 0 -2px 1px -1px rgb(0 0 0 / 0.26), 0 2px 4px rgb(0 0 0 / 0.32); }
+}
+.topic-head__bar:has(> :is(.topic-heading__title[role="button"], .issue-title, .calphone__title, .list-head__title):active, .channels-subtab[aria-selected="false"]:active),
+.issues-detail__title:active > .topic-heading__title { box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.4); }
+/* the title in a bar has the bar's depth: its own fill leaves the bar's edges free */
+.topic-head__bar .topic-heading__title { box-shadow: none; background-clip: content-box; }
+@media (prefers-reduced-motion: no-preference) {
+  .topic-head__bar, .topic-heading__title, .cal-tabs__range--day { transition: box-shadow .12s ease; }
+}
+@media (prefers-reduced-motion: reduce) { .topic-head__bar { --bar-btn-press: 1; } }
 .msg.selected { border-radius: var(--radius); }
 /* CLE-77812 (owner, topic b005eb90 + a3c2cf08): the SELECTED sidebar row (a
    channel, and every list that shares .nav-item — DMs, topics, people, agents,

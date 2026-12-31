@@ -21,6 +21,8 @@
 # mock bundle (n=1, 2026-12-28, 3 cells at a time, on a loaded box), until a refresh measures CI.
 # tenant-system-badge (SPL-9006) is new: 24 s, the median of its three runner lines (24, 26, 24 s)
 # on a generated mock bundle (n=3, 2026-12-30, local), until a refresh measures CI.
+# title-bar-depth (spec 043 D12, SPL-10280) is new: 35 s, its one local run on a generated mock
+# bundle (wall time incl. the mock serve start, n=1, 2026-12-31), until a refresh measures CI.
 # topic-loops-file (spec 182 section 13, SPL-9876) is new: 5 s, its one local green run on a generated
 # mock bundle (n=1, 2026-12-30), until a refresh measures CI.
 # on-demand-words-wait (SPL-7577) is new: 14 s, its one runner line on a
@@ -792,6 +794,7 @@ tests/e2e/thread-arrow-autoscroll.test.mjs 20
 tests/e2e/thread-dock-target.test.mjs 21
 tests/e2e/thread-jump-edit.test.mjs 3
 tests/e2e/thread-jump.test.mjs 7
+tests/e2e/title-bar-depth.test.mjs 35
 tests/e2e/titles-inline-markdown.test.mjs 8
 tests/e2e/titles-no-moved-note.test.mjs 11
 tests/e2e/top-bar-mobile.test.mjs 14

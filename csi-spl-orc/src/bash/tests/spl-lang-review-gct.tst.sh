@@ -43,6 +43,9 @@
 #          exit 0, the report with the revs read, the hidden root's included
 #      (b) RED: a kept part changed or lost, a section missing -> exit 1
 #      (c) a source's id, a refusing or partial API -> exit 2, no report
+#      (d) DRY_RUN=0 records a passed check with the revs read; a dry run, a
+#          failure row, a refused hub and a text of the translation or of its
+#          source changed while the check ran record nothing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -292,7 +295,9 @@ D="$T/state/dev/desk/t1/box-desk"; HUB="$T/hub"
 mkdir -p "$D/spool/c-900" "$D/keys" "$T/state/dev/bin" "$HUB"
 cat >"$T/state/dev/bin/spool" <<'EOF'
 #!/usr/bin/env bash
-shift
+shift; echo "$*" >>"$HUB/calls"
+[[ "$1" == head || "$1" == read ]] || exit "${STUB_REFUSE:-0}"
+[[ "${STUB_EDIT:-}" == "$2" ]] && (($(grep -c "^read $2" "$HUB/calls") > 1)) && { sed 's/"rev":[24]/"rev":10/' "$HUB/$2-$1"; exit 0; }
 if [[ "$1" == read && "$3" != --item ]]; then jq -c 'del(.items[0])' "$HUB/$2-read"; else cat "$HUB/$2-$1"; fi
 EOF
 chmod +x "$T/state/dev/bin/spool"
@@ -307,11 +312,11 @@ doc() {  # [jq edit of the translation's items] -> the hub's documents
   jq -c '.rev = 7 | .items |= map(.attrs.translation_of = .id | .id = "t" + .id | .rev = 4
     | .title |= sub("^(?=.)"; "FI:") | .body |= sub("^(?=[^`])"; "FI:")) | .items[0].rev = 9 | '"${1:-.}" "$HUB/$DS-read" >"$HUB/$DT-read"
 }
-gdoc() {  # [VAR=value]... -> rc; output in $T/o
-  rm -rf "$T/out"; : >"$T/api.log"
+gdoc() {  # [VAR=value]... -> rc; output in $T/o, the hub's calls in $HUB/calls
+  rm -rf "$T/out"; : >"$HUB/calls"; : >"$T/api.log"
   SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }
 do_spl_lang_review_gct' in_orc IN_ORC_RUN="spl-lang-review-gct spl-desk-doctree spl-desk-up" FAKE_TOKEN="$TOKEN" GCP_SA_KEY_FILE="$KEY" HUB="$HUB" \
-    TENANT_ID=t1 DESK_BOX=box-desk DESK_AGENT=c-900 LANG_GCT_DOC="$DT" LANG_GCT_OUT_DIR="$T/out" \
+    TENANT_ID=t1 DESK_BOX=box-desk DESK_AGENT=c-900 AGENT_ID=c-900 LANG_GCT_DOC="$DT" LANG_GCT_OUT_DIR="$T/out" \
     LANG_GCT_ENDPOINT="http://127.0.0.1:$(cat "$T/port")" "$@" </dev/null >"$T/o" 2>&1
 }
 start_server; doc; gdoc
@@ -343,6 +348,21 @@ doc '.items[0].body = "FI:PARTIAL"'; gdoc
 eq "14c. a partial answer -> exit 2, no report" "2 " "$? $(rep)"
 start_server FAKE_GCT_STATUS=403; doc; gdoc
 eq "14c. the API refuses -> exit 2, no report" "2 " "$? $(rep)"
+start_server; doc; recorded() { grep '^translation-set' "$HUB/calls"; }
+gdoc DRY_RUN=0
+eq "14d. a passed check is recorded with the revs read" "0 translation-set $DS fi check=$(jq -r .run_id "$(rep)"):7:9" "$? $(recorded)"
+gdoc
+eq "14d. a dry run (the default) checks, records nothing" "0 1 " "$? $(find "$T/out" -name '*.json' | wc -l) $(recorded)"
+for id in "$DT" "$DS"; do
+  gdoc DRY_RUN=0 STUB_EDIT="$id"
+  eq "14d. ${id%%-*} edited while the check ran -> exit 3, not recorded" "3 " "$? $(recorded)"
+done
+gdoc DRY_RUN=0 STUB_REFUSE=1; rc=$?
+eq "14d. the hub refuses the record -> exit 3" 3 "$rc"
+doc '.items[1].title += " LOSE"'; gdoc DRY_RUN=0
+eq "14d. a placeholder lost in the back translation -> exit 1, not recorded" "1 " "$? $(recorded)"
+doc; gdoc DRY_RUN=0
+eq "14d. ... the same document with it kept -> recorded" "0 1" "$? $(recorded | wc -l)"
 
 echo "spl-lang-review-gct: $fails failure(s)"
 ((fails == 0))

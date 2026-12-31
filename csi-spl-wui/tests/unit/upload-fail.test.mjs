@@ -53,11 +53,11 @@ describe('upload: socket down (SPL-2285)', () => {
     assert.ok(UPLOAD_LINK_WAIT_MS > 0 && UPLOAD_LINK_WAIT_MS <= 5000, String(UPLOAD_LINK_WAIT_MS))
   })
 
-  it('socket down: the upload says hub_down within a few seconds and never POSTs', async () => {
+  it('socket down: the upload says hub_down when the waits are over and never POSTs', async () => {
     const api = okApi()
     const live = fakeLive(() => 'reconnecting')
     const t0 = Date.now()
-    await assert.rejects(uploadWithFreshToken(api, live, 'file'), isHubDown)
+    await assert.rejects(uploadWithFreshToken(api, live, 'file', { waitMs: 100, stepMs: 20 }), isHubDown)
     assert.ok(Date.now() - t0 < UPLOAD_LINK_WAIT_MS + 1000, `took ${Date.now() - t0} ms`)
     assert.deepEqual(api.calls, [])
   })

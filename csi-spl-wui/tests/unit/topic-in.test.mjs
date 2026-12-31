@@ -160,7 +160,8 @@ describe('the box follows the line, not the open pane', () => {
     const live = (src('src/stores/channel.ts') + src('src/stores/channel-send.ts'))
     assert.match(live, /task_id: parentTaskId \|\| newId\(\)/)
     assert.match(live, /const asDm = !channelId && Boolean\(dmTo\)/)
-    assert.match(live, /const showHere = !channelId \|\| channelId === active\.value/)
+    assert.match(live, /return \(\) => \(channelId \? channelId === active\.value : /)
+    assert.match(live, /const showHere = onScreen\(\)/)
   })
 
   it('a closed right pane starts a new lobby topic; an open one still posts into the room', () => {

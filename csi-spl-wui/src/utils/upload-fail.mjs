@@ -23,6 +23,7 @@
 
 import { storageGet } from './prefs.mjs'
 import { sha256Hex } from './channel-feed.mjs'
+import { askSite, isOffline } from './offline-queue.mjs'
 import { isUploadDoor, sessionExpiredError } from './upload-retry.mjs'
 
 /** The rejection for a hub the upload cannot reach (socket down, no answer). */
@@ -50,6 +51,26 @@ export async function linkUp(live, waitMs = UPLOAD_LINK_WAIT_MS, stepMs = 100) {
     if (waited >= waitMs) throw hubDownError()
     await new Promise((r) => setTimeout(r, stepMs))
   }
+}
+
+/** SPL-10293: how long an upload that met a drop waits for the connection before it is 'hub_down'. */
+const UPLOAD_BACK_MS = 30000
+
+/**
+ * SPL-10293: wait for the connection an upload just lost. It is back when the
+ * socket has redialled, or, with a socket that never read as down, when the
+ * site answers (askSite, as a held text message asks). Not back within
+ * `waitMs`: 'hub_down'.
+ */
+export async function connectionReturns(live, { ask = askSite, waitMs = UPLOAD_BACK_MS, stepMs = 1000 } = {}) {
+  let dropped = false
+  for (const end = Date.now() + waitMs; Date.now() < end;) {
+    if (linkDown(live)) dropped = true
+    else if (dropped) return
+    else if (!isOffline() && await ask().then(() => !linkDown(live), () => false)) return
+    await new Promise((r) => setTimeout(r, stepMs))
+  }
+  throw hubDownError()
 }
 
 /** The rejection for a hub that answered the upload with an error status. */

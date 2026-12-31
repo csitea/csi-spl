@@ -344,7 +344,8 @@ async function onSend(text: string, parent?: string, files?: File[], channelId?:
     await target.send(text, sent, parent, channelId)
   } catch (err) {
     sendError.value = { key: sendFailureKey(err), err, text, files: sent, topicId: parent, channelId, msgId: msgIdOf(err) }
-    composer.value?.restore(text, sent)
+    /* SPL-10293: an upload may say so seconds later: a next line typed meanwhile stays, Retry holds this one */
+    composer.value?.restore(text, sent, true)
   }
 }
 

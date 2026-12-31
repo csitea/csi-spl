@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { hubDownWhileRedialling, isUploadDoor, sessionExpiredError, uploadWithFreshToken } from '../../src/utils/upload-retry.mjs'
+import { isUploadDoor, sessionExpiredError, uploadWithFreshToken } from '../../src/utils/upload-retry.mjs'
 
 const door = () => Object.assign(new Error('spool 401 door'), { status: 401, token: 'door' })
 
@@ -30,7 +30,7 @@ function fakeLive(first, forced) {
   }
 }
 
-describe('upload-retry: hub_down while the socket redials (SPL-5755)', () => {
+describe('upload-retry: hub_down is a drop until proven longer (SPL-5755, SPL-10293)', () => {
   const hubDown = () => Object.assign(new Error('hub unreachable'), { status: 0, token: 'hub_down' })
   /* the POST fails `fails` times; the socket is redialling from the first failure until `upAfter` reads */
   function droppingLive(api) {
@@ -51,13 +51,6 @@ describe('upload-retry: hub_down while the socket redials (SPL-5755)', () => {
     return a
   }
 
-  it('names a drop under the upload only for hub_down while redialling', () => {
-    assert.equal(hubDownWhileRedialling(hubDown(), true), true)
-    assert.equal(hubDownWhileRedialling(hubDown(), false), false)
-    assert.equal(hubDownWhileRedialling(door(), true), false)
-    assert.equal(hubDownWhileRedialling(null, true), false)
-  })
-
   it('hub_down while the socket redials: sent once more after the redial', async () => {
     const api = failingApi(1)
     assert.equal((await uploadWithFreshToken(api, droppingLive(api), 'file')).file_id, 'f')
@@ -70,11 +63,35 @@ describe('upload-retry: hub_down while the socket redials (SPL-5755)', () => {
     assert.equal(api.calls, 2)
   })
 
-  it('hub_down with the socket open (the hub is down, not rolling) is reported at once', async () => {
+  /* SPL-10293: the POST fails on a socket that still reads as open */
+  const openLive = { state: { value: 'open' }, ensure() {}, async freshUploadToken() { return 't' } }
+  /** The site: refuses `refused` asks, then answers. */
+  const site = (refused) => {
+    const ask = async () => { ask.n++; if (ask.n <= refused) throw new TypeError('Failed to fetch') }
+    ask.n = 0
+    return ask
+  }
+
+  it('hub_down with the socket open: sent once more, only after the site answers', async () => {
     const api = failingApi(1)
-    const live = { state: { value: 'open' }, ensure() {}, async freshUploadToken() { return 't' } }
-    await assert.rejects(uploadWithFreshToken(api, live, 'file'), (e) => e.token === 'hub_down')
+    const ask = site(3)
+    let waits = 0
+    const out = await uploadWithFreshToken(api, openLive, 'file', { ask, stepMs: 5, onWait: () => { waits++ } })
+    assert.deepEqual([out.file_id, api.calls, ask.n, waits], ['f', 2, 4, 1])
+  })
+
+  it('a site that never answers: one hub_down when the wait is over, no second POST', async () => {
+    const api = failingApi(9)
+    await assert.rejects(uploadWithFreshToken(api, openLive, 'file', { ask: site(1e9), waitMs: 60, stepMs: 5 }), (e) => e.token === 'hub_down')
     assert.equal(api.calls, 1)
+  })
+
+  it('a socket down past the first wait: the upload goes when it has redialled, once', async () => {
+    const api = failingApi(0)
+    const t0 = Date.now()
+    const live = { ...openLive, state: { get value() { return Date.now() - t0 < 5600 ? 'reconnecting' : 'open' } } }
+    const out = await uploadWithFreshToken(api, live, 'file', { ask: site(1e9), stepMs: 20 })
+    assert.deepEqual([out.file_id, api.calls], ['f', 1])
   })
 })
 

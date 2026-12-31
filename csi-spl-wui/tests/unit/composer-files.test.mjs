@@ -64,8 +64,8 @@ describe('cause 2: a picked File is not a wire value', () => {
     assert.match(s, /async function toFileRefs\(/)
     assert.match(s, /f instanceof Blob/)
     /* CLE-77795: upload via the shared helper that redials + retries once on a 401 'door' */
-    assert.match(s, /uploadWithFreshToken\(api, live, f\)/)
-    assert.match(s, /files: await toFileRefs\(files\)/)
+    assert.match(s, /uploadWithFreshToken\(api, live, f, \{ onWait \}\)/)
+    assert.match(s, /frame\.files = await sendFiles\(s, \(onWait\) => toFileRefs\(a\.files, onWait\)/)
   })
 
   it('an already-uploaded ref passes through, so the auto-resend cannot upload twice', () => {

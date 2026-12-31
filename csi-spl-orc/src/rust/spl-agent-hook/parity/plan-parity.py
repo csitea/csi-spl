@@ -10,7 +10,9 @@ BASE |= {"HOOK_PID": "77", "PATH": os.environ["PATH"], "HOOK_ERR_FALLBACK": "TOP
 
 def tree(top, dirs):
     """What lies directly in each directory the case made: a new one shows as "<dir>"."""
-    text = lambda p: "<dir>" if p.is_dir() else open(p, newline="").read()
+    text = lambda p: (
+        "<dir>" if p.is_dir() else open(p, newline="", errors="replace").read()
+    )
     names = [p for d in dirs for p in Path(top, d).iterdir()]
     return {str(p): (text(p), p.stat().st_mtime_ns) for p in names}
 
@@ -24,7 +26,7 @@ def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
         dirs = {d for name in files for d in Path(name).parents}
         for name, text in files.items():
             os.makedirs(os.path.dirname(f"{top}/{name}"), exist_ok=True)
-            open(f"{top}/{name}", "w").write(text)
+            open(f"{top}/{name}", "wb" if isinstance(text, bytes) else "w").write(text)
             os.utime(f"{top}/{name}", (NOW, NOW))  # a fresh kick: no detached start
         os.chmod(top + "/c-900", mode)
         for name in ro:
@@ -64,7 +66,7 @@ LOG = "a heartbeat file this user may not write"
 EVENTS = "SessionStart UserPromptSubmit PreToolUse PostToolUse Stop StopFailure"
 for event in EVENTS.split():
     for kind in ("claude", "vibe", "grok", "qwen", "agy", ""):
-        stop = event == "Stop" and kind in ("claude", "vibe")
+        stop = event == "Stop" and kind == "claude"
         want = "this harness's event" if stop or kind == "agy" else REST
         for hb in ("", OLD, OLD.replace("1,", "true,"), OLD.replace("1,", "2,"), "[]"):
             old = [*HELD, ("c-900/heartbeat.json", hb)] if hb else []
@@ -154,6 +156,46 @@ for log in (*LOGS, L40(100).replace("\n", "\x0b\x0c\x1c\x1d\x1e\x85\u2029\r")):
 for name in FILES[:2]:
     ro = [(f"c-900/{name}", "{}")]
     case("StopFailure", LOG if os.getuid() else REST, files=ro, ro=[ro[0][0]])
+# 2d-1: the vibe Stop, when the inbox, .hook-seen, brief.md and the paused state show nothing
+MSG, INBOX, PAUSED = (
+    ("c-900/inbox/m.json", "{}"),
+    "a message the inbox may show",
+    "the paused-topic state",
+)
+NOUTF = "a .hook-seen or brief.md that is not UTF-8"
+for files, want in (
+    ([MSG], INBOX),
+    ([("c-900/inbox/m.txt", ""), ("c-900/inbox/d.json/x", "")], REST),
+    ([("c-900/.hook-seen", b"\xff")], NOUTF),
+    ([("c-900/lifetime/brief.md", b"Task: \xff")], NOUTF),
+    ([("c-900/lifetime/topic-paused.state", "")], PAUSED),
+):
+    case("Stop", want, "{}", "vibe", files)
+# vibe's denies: VIBE_DENY_MAX (3) of the same session show nothing more; two Stops in a row
+for n, sid, want in (
+    ("3", '"s"', REST),
+    ("10", '"s"', REST),
+    ("3", '""', REST),
+    ("3", '"t"', INBOX),
+    ("2", '"s"', INBOX),
+    ("true", '"s"', INBOX),
+    ("3.0", '"s"', INBOX),
+    ("-5", '"s"', INBOX),
+    ("3", "5", "a session that is not text"),
+):
+    hb = (
+        '{"v": 1, "session": "s", "state": "idle", "event": "Stop", "stop_denies": %s}'
+        % n
+    )
+    case(
+        "Stop",
+        want,
+        '{"session_id": %s}' % sid,
+        "vibe",
+        [("c-900/heartbeat.json", hb), MSG],
+    )
+hb = '{"v": 1, "session": NaN, "state": "idle", "api_error": "x", "stop_denies": 3}'
+case("Stop", INBOX, "{}", "vibe", [("c-900/heartbeat.json", hb), MSG])
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
     done = list(pool.map(lambda j: run(*j[0], **j[1]), jobs))
 bad = [why for ok, why in done if not ok]

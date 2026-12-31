@@ -4,11 +4,11 @@
 //!   ["nothing"]        no file is written      ["python", what]   Python decides
 use crate::json::{Value, dumps, loads, space};
 use std::os::unix::{fs::MetadataExt, process::parent_id};
-use std::{borrow::Cow, env, fs, io, path::Path};
+use std::{borrow::Cow, env, fs, io, path::Path, path::PathBuf};
 
 /// Err: why Python decides.
-type Known<T> = Result<T, &'static str>;
-type Obj<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
+pub type Known<T> = Result<T, &'static str>;
+pub type Obj<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
 const LOG_KEEP: usize = 200;
 const CALLS_KEEP: usize = 8;
 /// What `str.splitlines()` ends a line at, once text mode made \r\n and \r \n.
@@ -17,11 +17,13 @@ const ENDS: [char; 9] = [
 ];
 
 /// What the hook puts in heartbeat.json about the agent itself.
-struct Who {
+pub struct Who {
     id: String,
     bx: String,
-    kind: String,
+    pub kind: String,
     pid: u64,
+    /// Not in it: where the inbox and lifetime/ are.
+    pub dir: PathBuf,
 }
 
 pub fn plan(event: &str) -> io::Result<()> {
@@ -65,7 +67,7 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
     let comm = || fs::read_to_string(format!("/proc/{}/comm", parent_id())).unwrap_or_default();
     let kind = var("SPOOL_HARNESS", || comm().trim_matches(space).into())?;
     match (kind.as_str(), event) {
-        ("agy" | "", _) | ("claude" | "vibe", "Stop") => return Err("this harness's event"),
+        ("agy" | "", _) | ("claude", "Stop") => return Err("this harness's event"),
         ("claude", "UserPromptSubmit") if text.contains("transcript_path") => return Err("the transcript"),
         _ => {}
     }
@@ -102,7 +104,13 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
     if bx.is_empty() {
         return Err("the host name");
     }
-    let who = Who { id, bx, kind, pid };
+    let who = Who {
+        id,
+        bx,
+        kind,
+        pid,
+        dir: d,
+    };
     let beat = heartbeat(&who, event, state, &ts, (&old, &text, &held))?;
     let put = vec!["w".into(), hp.display().to_string(), beat];
     let (log, all) = (log.display().to_string(), read(&log)? + &line);
@@ -166,6 +174,7 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
     set(&mut hb, "calls", Value::Arr(Vec::new()), true);
     let sid = pop(&mut pay, "session_id").filter(truthy);
     let keep = sid.is_none();
+    let capped = who.kind == "vibe" && event == "Stop" && crate::stop::capped(&hb, sid.as_ref())?;
     for (k, v) in [
         ("v", Value::Lit("1".into())),
         ("id", str(&who.id)),
@@ -183,7 +192,7 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
     ]) {
         set(&mut hb, k, v, keep && k == "session");
     }
-    let fields = fields(event, ts, &mut pay, &mut hb)?;
+    let fields = fields(who, event, ts, (&mut pay, &mut hb), capped)?;
     for (k, v) in [("state", str(state))].into_iter().chain(fields) {
         set(&mut hb, k, v, false);
     }
@@ -195,7 +204,14 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
 }
 
 /// The fields this event sets after `state`, in the hook's order.
-fn fields<'a>(event: &str, ts: &str, pay: &mut Obj<'a>, hb: &mut Obj<'a>) -> Known<Vec<(&'static str, Value<'a>)>> {
+type Turn<'p, 'a> = (&'p mut Obj<'a>, &'p mut Obj<'a>);
+fn fields<'a>(
+    who: &Who,
+    event: &str,
+    ts: &str,
+    (pay, hb): Turn<'_, 'a>,
+    capped: bool,
+) -> Known<Vec<(&'static str, Value<'a>)>> {
     let moved = [("progress_ts", str(ts)), ("api_error", null())];
     Ok(match event {
         "SessionStart" => vec![
@@ -222,7 +238,10 @@ fn fields<'a>(event: &str, ts: &str, pay: &mut Obj<'a>, hb: &mut Obj<'a>) -> Kno
             let msg: String = msg.chars().take(120).collect();
             vec![("tool", null()), ("tool_since", null()), ("api_error", str(&msg))]
         }
-        _ => vec![("tool", null()), ("tool_since", null())],
+        _ => {
+            let f = [("tool", null()), ("tool_since", null())];
+            f.into_iter().chain(crate::stop::fields(who, ts, capped)?).collect()
+        }
     })
 }
 
@@ -258,7 +277,7 @@ fn text<'a>(v: Option<Value<'a>>, or: &'static str) -> Known<Cow<'a, str>> {
 }
 
 /// `dict.pop(k, None)`.
-fn pop<'a>(o: &mut Obj<'a>, k: &str) -> Option<Value<'a>> {
+pub fn pop<'a>(o: &mut Obj<'a>, k: &str) -> Option<Value<'a>> {
     o.iter().position(|(x, _)| x == k).map(|i| o.remove(i).1)
 }
 
@@ -274,11 +293,11 @@ fn h(parts: Vec<Value>) -> String {
     format!("{:08x}", !c)
 }
 
-fn str<'a>(s: &str) -> Value<'a> {
+pub fn str<'a>(s: &str) -> Value<'a> {
     Value::Str(s.to_string().into())
 }
 
-fn null<'a>() -> Value<'a> {
+pub fn null<'a>() -> Value<'a> {
     Value::Lit("null".into())
 }
 
@@ -298,7 +317,7 @@ fn set<'a>(hb: &mut Obj<'a>, k: &'a str, v: Value<'a>, keep: bool) {
 }
 
 /// Python's truth of a JSON value.
-fn truthy(v: &Value) -> bool {
+pub fn truthy(v: &Value) -> bool {
     match v {
         Value::Lit(l) => !["null", "false", "0", "0.0", "-0.0"].contains(&l.as_ref()),
         Value::Str(s) => !s.is_empty(),

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 mod json;
 mod plan;
+mod stop;
 
 use std::io::{BufRead, Write};
 

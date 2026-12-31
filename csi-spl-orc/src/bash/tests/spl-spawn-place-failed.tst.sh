@@ -34,6 +34,10 @@ row() {  # ID PRIO [PLACEMENT]
 q() { printf '%s\n' "$@" | jq -s -c 'to_entries | map(.value + {position: (.key + 1), queue_len: length})' >"$T/q.json"; }
 state() { jq -r --arg i "$1" '.[] | select(.ask_id == $i) | .state' "$T/q.json"; }
 ago() { touch -d "@$(( $(date +%s) - $1 ))" "$2"; }
+# every row of the ledger FILE failed SECONDS ago: by its column (the 3rd of 6), never by a guess of its digits (SPL-10244); no row, or another shape, is a FAIL of its own
+age() {  # SECONDS FILE
+  awk -F'\t' -v OFS='\t' -v t="$(( $(date +%s) - $1 ))" 'NF != 6 || $3 !~ /^[0-9]+$/ { bad = 1 } { $3 = t; print } END { exit (bad || !NR) }' "$2" >"$T/aged" && mv "$T/aged" "$2"
+}
 # the boxes in the pick's order, each in its band (75 %) or, UNDER, below it
 boxes() { printf '%s\n' "$@" >"$T/boxes"; }
 cat >"$T/pick" <<'E2'
@@ -163,8 +167,13 @@ is "4 three failures on three boxes: each box is tried once" "r1@box-b,r1@box-c,
 said "4 then it waits, and says why" $'^r1\t[0-9]+\tits start failed on box-b \\(exit 12\\), box-c \\(exit 12\\), box-a \\(exit 12\\) and no other box has room: tried there again 10 min after' ../"${T##*/}"/asks/.place.wait
 jq -c 'map(if .ask_id == "r1" then .hold_reason = "its start failed on box-b" else . end)' "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; run  # as the hub has it by the next tick
 is "4 a priority 1 row no box takes holds no lower row" "r1@box-b,r1@box-c,r1@box-a,r2@box-b"
-sed -i "s/\t$(date +%s | cut -c1-6)[0-9]*\t/\t$(( $(date +%s) - 601 ))\t/" "$A/.place.failed"; rm -f "$T"/how/*; run SPAWN_PLACE_GAP_MIN=0
+age 601 "$A/.place.failed" || fail "4 the ledger could not be aged: $(cat -A "$A/.place.failed")"; rm -f "$T"/how/*; run SPAWN_PLACE_GAP_MIN=0
 [[ "$(sent)" == *,r1@box-b ]] && pass "4 after 10 min it is tried again" || fail "4 again"
+# SPL-10244: rows written on both sides of a multiple of 10,000 s, digits in the exit text
+now="$(date +%s)"; led() { printf 'r1\tbox-%s\t%s\texit 8, there exit %s\trow\t1\n' b "$1" "$now" c "$2" 12; }
+led "$now" "$((now - 10000))" >"$T/led"; age 601 "$T/led"; t="$(cut -f3 "$T/led" | sort -u)"
+[[ "$t" =~ ^[0-9]+$ ]] && (( t >= now - 601 && t <= now - 541 )) && [[ "$(cat "$T/led")" == "$(led "$t" "$t")" ]] && pass "4 the ageing finds every row by its column" || fail "4 ageing $(cat -A "$T/led")"
+: >"$T/led"; ! age 601 "$T/led" && pass "4 an ageing that finds no row says so" || fail "4 ageing of nothing"
 reset; boxes box-a box-b; q "$(row r1 1)"; how r1@box-a 'exit 12'; run
 is "4 a failure on this box: the other one is next" "r1@box-a,r1@box-b"
 reset; boxes box-b box-a box-c; q "$(row r1 1)"; how r1@box-b 'echo "spawn-window: WARN the spawn on box-b did not start (spawn-remote exit 4: x): starting here instead" >&2; exit 5'; run

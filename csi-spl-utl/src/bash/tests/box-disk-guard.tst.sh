@@ -3,15 +3,12 @@
 # Test suite for the box disk guard (SPL-2235): do_box_disk_guard_install on a
 # fixture crontab, box-disk-inventory.sh on fixture rows, disk-growers.sh on a
 # fixture record. The live crontab and the live disks are untouched.
-#   1. install: --check on an empty crontab = 3 missing, exit 1; the dry run
-#      prints the 3 lines and writes nothing; DRY_RUN=0 adds them, every other
-#      line kept; a second install changes no byte; --check = 3 installed;
-#      a hand-edited line reads "differs" and an install puts it back in place;
-#      the disk-headroom line moves the desk checkout under the desk-cron lock,
-#      byte for byte the orc installer's prefix (SPL-2672), DESK_CRON_TRUNK honoured;
-#      the SPL-2053 box-disk-sweep line reads "installed" as is, its unlocked
-#      disk-headroom line "differs";
+#   1. install: --check on an empty crontab = 1 missing, exit 1; the dry run
+#      prints the disk-growth line and writes nothing; DRY_RUN=0 adds it, every
+#      other line kept; a second install changes no byte; --check = installed;
 #      remove restores the crontab byte for byte; through the ./run harness;
+#      the box-disk-sweep and disk-headroom lines belong to their csi-spl-orc
+#      installers: none is added, changed, checked or removed (SPL-10246);
 #      the disk-growth line names its zone: run as cron runs it, on a box in
 #      three zones, it starts the job once a day, in the UTC hour 03, and the
 #      cron check reads it as a daily job; the older unzoned line is replaced,
@@ -35,12 +32,11 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
 # 1. the installer -------------------------------------------------------------
-mkdir -p "$T/bin" "$T/src/csi-spl-orc/src/bash/scripts" "$T/src-desk-cron/csi-spl-utl" "$T/src-desk-cron/csi-spl-orc/src/bash/scripts"
+mkdir -p "$T/bin" "$T/src" "$T/src-desk-cron/csi-spl-utl" "$T/src-desk-cron/csi-spl-orc/src/bash/scripts"
 GATE="$T/src-desk-cron/csi-spl-orc/src/bash/scripts/cron-zone-gate.sh"
 cp "$UTL_ROOT/../csi-spl-orc/src/bash/scripts/cron-zone-gate.sh" "$GATE"
-printf '#!/bin/sh\n' >"$T/src/csi-spl-orc/src/bash/scripts/box-disk-sweep.sh"
 printf '#!/bin/sh\n' >"$T/src-desk-cron/csi-spl-utl/run"
-chmod +x "$T/src/csi-spl-orc/src/bash/scripts/box-disk-sweep.sh" "$T/src-desk-cron/csi-spl-utl/run"
+chmod +x "$T/src-desk-cron/csi-spl-utl/run"
 cat >"$T/bin/crontab" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = -l ]; then [ -s "$FAKE_CRONTAB" ] || { echo "no crontab for x" >&2; exit 1; }; cat "$FAKE_CRONTAB"; exit 0; fi
@@ -59,17 +55,16 @@ inst() {
 mkdir -p "$T/fake/csi-spl-utl"
 : >"$CT"
 out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
-[ "$rc" = 1 ] && [ "$(grep -c '^missing ' <<<"$out")" = 3 ] \
-  && pass "1. CONTROL: --check on an empty crontab reads 3 missing, exit 1" || fail "1. check empty (rc $rc): $out"
+[ "$rc" = 1 ] && [ "$(grep '^missing ' <<<"$out")" = 'missing   csi-spl:disk-growth' ] \
+  && pass "1. CONTROL: --check on an empty crontab reads disk-growth missing, no other line, exit 1" || fail "1. check empty (rc $rc): $out"
 printf '%s\n' '# keep me' '*/5 * * * * /x/a.sh # csi-spl:box-stats' '* * * * * /x/y.sh # csi-spl:disk-headroom-other' >"$CT"
 cp "$CT" "$T/crontab.orig"
 out="$(inst)"; rc=$?
-[ "$rc" = 0 ] && [ "$(grep -c '^> ' <<<"$out")" = 3 ] && grep -q 'DRY_RUN nothing was touched' <<<"$out" && cmp -s "$CT" "$T/crontab.orig" \
-  && pass "1. the dry run (default) prints the 3 lines and writes nothing" || fail "1. dry (rc $rc): $out"
+[ "$rc" = 0 ] && [ "$(grep -c '^> ' <<<"$out")" = 1 ] && grep -q 'DRY_RUN nothing was touched' <<<"$out" && cmp -s "$CT" "$T/crontab.orig" \
+  && pass "1. the dry run (default) prints the one line and writes nothing" || fail "1. dry (rc $rc): $out"
 out="$(inst DRY_RUN=0)"; rc=$?
-[ "$rc" = 0 ] && for t in disk-headroom box-disk-sweep disk-growth; do [ "$(grep -c " # csi-spl:$t\$" "$CT")" = 1 ] || rc=9; done
-[ "$rc" = 0 ] && cmp -s <(head -n 3 "$CT") "$T/crontab.orig" && [ -d "$T/var/box-disk-sweep" ] \
-  && pass "1. DRY_RUN=0 adds ONE line per tag, every other line kept (the -other tag too)" || fail "1. install (rc $rc): $out / $(cat "$CT")"
+[ "$rc" = 0 ] && [ "$(wc -l <"$CT")" = 4 ] && [ "$(grep -c ' # csi-spl:disk-growth$' "$CT")" = 1 ] && cmp -s <(head -n 3 "$CT") "$T/crontab.orig" && [ -d "$T/var/box-disk-sweep" ] \
+  && pass "1. DRY_RUN=0 adds the ONE disk-growth line, every other line kept" || fail "1. install (rc $rc): $out / $(cat "$CT")"
 gl="$(grep ' # csi-spl:disk-growth$' "$CT")"
 [ "$gl" = "23 * * * * cd $T/src-desk-cron/csi-spl-utl && DRY_RUN=0 $GATE UTC '23 3 * * *' ./run -a do_box_disk_inventory >> $T/var/box-disk-sweep/growth.cron.out 2>&1 # csi-spl:disk-growth" ] \
   && pass "1. the growth line names its zone (UTC) and calls the csi-spl-utl action, never a raw script" || fail "1. growth line: $gl"
@@ -115,53 +110,28 @@ out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
 inst DRY_RUN=0 >/dev/null
 cmp -s "$CT" "$T/crontab.once" && pass "1. a second install changes no byte" || fail "1. reinstall: $(cat "$CT")"
 out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
-[ "$rc" = 0 ] && [ "$(grep -c '^installed ' <<<"$out")" = 3 ] && pass "1. --check reads 3 installed, exit 0" || fail "1. check (rc $rc): $out"
-sed -i 's/^11-59\/15 /13-59\/15 /' "$CT"
-out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
-[ "$rc" = 1 ] && grep -q '^differs   csi-spl:box-disk-sweep' <<<"$out" && grep -q '  have: 13-59/15' <<<"$out" \
-  && pass "1. a hand-edited line reads differs, with have and want" || fail "1. differs (rc $rc): $out"
-inst DRY_RUN=0 >/dev/null
-cmp -s "$CT" "$T/crontab.once" && pass "1. ...and an install puts it back in place" || fail "1. repair: $(cat "$CT")"
+[ "$rc" = 0 ] && [ "$(grep -c '^installed ' <<<"$out")" = 1 ] && pass "1. --check reads it installed, exit 0" || fail "1. check (rc $rc): $out"
 inst DRY_RUN=0 DISK_GUARD_ACTION=remove >/dev/null
 cmp -s "$CT" "$T/crontab.orig" && pass "1. remove restores the crontab byte for byte" || fail "1. remove: $(cat "$CT")"
-# the disk-headroom line moves the desk checkout under the ONE desk-cron lock (SPL-2672)
-source "$UTL_ROOT/../csi-spl-orc/lib/bash/funcs/spl-desk-cron-lock.func.sh"
-inst DRY_RUN=0 >/dev/null
-hl="$(grep ' # csi-spl:disk-headroom$' "$CT")"
-pre="$(spl_desk_cron_update_pre "$T/src-desk-cron" master)"
-[ "$hl" = "7-59/15 * * * * ${pre}DRY_RUN=0 $T/src-desk-cron/csi-spl-orc/src/bash/scripts/cron-no-stack.sh $T/var/disk-headroom/cron.lock $T/src-desk-cron/csi-spl-orc/src/bash/scripts/check-disk-headroom.sh >> $T/var/disk-headroom/cron.out 2>&1 # csi-spl:disk-headroom" ] \
-  && grep -q "^7-59/15 \* \* \* \* cd $T/src-desk-cron && d=.* && flock -w " <<<"$hl" \
-  && pass "1. CONTROL: the disk-headroom line fetches + checks out under the desk-cron flock, the job behind cron-no-stack.sh (SPL-4495)" || fail "1. headroom lock: $hl"
-out="$(inst DESK_CRON_TRUNK=main)"
-grep -q "^> 7-59/15 .*git fetch -q origin main || exit 1;.*git checkout -q --detach origin/main'" <<<"$out" \
-  && pass "1. DESK_CRON_TRUNK sets the trunk the line follows" || fail "1. trunk: $out"
-out="$(inst DESK_CRON_TRUNK='m;x')"; rc=$?
-[ "$rc" = 1 ] && grep -q 'not a branch name' <<<"$out" && pass "1. a bad DESK_CRON_TRUNK is refused" || fail "1. bad trunk (rc $rc): $out"
-inst DRY_RUN=0 DISK_GUARD_ACTION=remove >/dev/null
-# the SPL-2053 hand-installed lines, as they read on both boxes (2026-10-16)
-D=/opt/csi/csi-spl-desk-cron V=/var/csi/csi-spl
-printf '%s\n' \
-  "7-59/15 * * * * cd $D && git fetch -q origin master && git checkout -q --detach origin/master; DRY_RUN=0 $D/csi-spl-orc/src/bash/scripts/check-disk-headroom.sh >> $V/disk-headroom/cron.out 2>&1 # csi-spl:disk-headroom" \
-  "11-59/15 * * * * DRY_RUN=0 BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=$V/box-disk-sweep/box-disk-sweep.lock bash /opt/csi/csi-spl/csi-spl-orc/src/bash/scripts/box-disk-sweep.sh >> $V/box-disk-sweep/box-disk-sweep.log 2>&1 # csi-spl:box-disk-sweep" >"$CT"
-out="$(inst DISK_GUARD_CHECK=true DISK_GUARD_SRC= DISK_GUARD_VAR= APP_PATH=/opt/csi/csi-spl SPL_VAR_APP_DIR=)"; rc=$?
-grep -q '^differs   csi-spl:disk-headroom' <<<"$out" && grep -q '^installed csi-spl:box-disk-sweep' <<<"$out" && grep -q '^missing   csi-spl:disk-growth' <<<"$out" \
-  && pass "1. the boxes' SPL-2053 lines: box-disk-sweep installed, the unlocked disk-headroom differs (defaults)" || fail "1. live form: $out"
+# the other two disk lines have their own csi-spl-orc installers (SPL-10246):
+# the box user's sweep line (deletion off), the agent user's headroom line, and both
+SW="11-59/15 * * * * DRY_RUN=0 BOX_SWEEP_RUNLOG_APPLY=0 BOX_SWEEP_SEAT_SCRATCH=1 BOX_SWEEP_GATE=1 bash /x/box-disk-sweep.sh >> /x/s.log 2>&1 # csi-spl:box-disk-sweep"
+HR="7-59/15 * * * * DRY_RUN=0 /x/check-disk-headroom.sh >> /x/h.out 2>&1 # csi-spl:disk-headroom"
+for c in "sweep line only|$SW" "headroom line only|$HR" "both lines|$SW"$'\n'"$HR"; do
+  n="${c%%|*}"; printf '%s\n' "${c#*|}" >"$CT"; cp "$CT" "$T/crontab.own"
+  out="$(inst DRY_RUN=0)"; rc=$?
+  [ "$rc" = 0 ] && cmp -s "$CT" <(cat "$T/crontab.own"; echo "$gl") \
+    && pass "1. $n: kept byte for byte, only disk-growth is added" || fail "1. $n (rc $rc): $out / $(cat "$CT")"
+  out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
+  [ "$rc" = 0 ] && ! grep -qE 'disk-headroom|box-disk-sweep$' <<<"$out" \
+    && pass "1. $n: --check judges disk-growth alone" || fail "1. $n, check (rc $rc): $out"
+  inst DRY_RUN=0 DISK_GUARD_ACTION=remove >/dev/null
+  cmp -s "$CT" "$T/crontab.own" && pass "1. $n: remove takes out disk-growth alone" || fail "1. $n, remove: $(cat "$CT")"
+done
 out="$(inst DISK_GUARD_ACTION=bogus)"; rc=$?
 [ "$rc" = 1 ] && grep -q 'must be install, check or remove' <<<"$out" && pass "1. a bad action is refused" || fail "1. bad action (rc $rc): $out"
 out="$(cd "$UTL_ROOT" && env PATH="$T/bin:$PATH" FAKE_CRONTAB="$CT" ./run -a do_box_disk_guard_install --check 2>&1)"; rc=$?
 [ "$rc" = 1 ] && grep -q '^missing   csi-spl:disk-growth' <<<"$out" && pass "1. ./run -a do_box_disk_guard_install --check maps the flag" || fail "1. ./run (rc $rc): $out"
-
-# the per-box journal size on the tagged line survives an install (SPL-5129)
-: >"$CT"; inst DRY_RUN=0 >/dev/null
-! grep -q BOX_SWEEP_JOURNAL_MAX "$CT" && pass "1. CONTROL: a fresh install writes no BOX_SWEEP_JOURNAL_MAX" || fail "1. value invented: $(cat "$CT")"
-sed -i 's/ DRY_RUN=0 BOX_SWEEP_GATE=1/ DRY_RUN=0 BOX_SWEEP_JOURNAL_MAX=2G BOX_SWEEP_GATE=1/' "$CT"; cp "$CT" "$T/crontab.raised"
-out="$(inst DISK_GUARD_CHECK=true)"; rc=$?
-[ "$rc" = 0 ] && grep -q '^installed csi-spl:box-disk-sweep' <<<"$out" && pass "1. --check reads a line with the value as installed" || fail "1. check raised (rc $rc): $out"
-inst DRY_RUN=0 >/dev/null
-cmp -s "$CT" "$T/crontab.raised" && pass "1. an install keeps the line's BOX_SWEEP_JOURNAL_MAX" || fail "1. journal max lost: $(cat "$CT")"
-sed -i 's/ BOX_SWEEP_JOURNAL_MAX=2G / BOX_SWEEP_JOURNAL_MAX=$(id) /' "$CT"; inst DRY_RUN=0 >/dev/null
-! grep -q BOX_SWEEP_JOURNAL_MAX "$CT" && pass "1. CONTROL: a value that is no size is not carried over" || fail "1. bad value carried: $(cat "$CT")"
-inst DRY_RUN=0 DISK_GUARD_ACTION=remove >/dev/null
 
 # 2. the inventory -------------------------------------------------------------
 INV="$UTL_ROOT/src/bash/scripts/box-disk-inventory.sh"

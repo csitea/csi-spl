@@ -75,7 +75,7 @@ The shared piece is `spl_cron_no_stack_pre` in
 | `box-stats-dev` (optional) | every 5 min | `do_setup_box_stats_cron` with `BOX_STATS_CRON_ENV=dev` | `<logdir>/dev/cron.lock` |
 | `go-cache-prune` | every 5 min | `do_setup_go_cache_prune_cron` | `<logdir>/cron.lock` |
 | `ci-overflow` | every 5 min | `do_setup_ci_overflow_cron` | `<logdir>/cron.lock` |
-| `disk-headroom` | every 15 min | `do_check_disk_headroom_install_cron`, and the same line from `do_box_disk_guard_install` (csi-spl-utl) | `<logdir>/cron.lock` |
+| `disk-headroom` | every 15 min | `do_check_disk_headroom_install_cron` | `<logdir>/cron.lock` |
 | `box-restart` | every 5 min | `do_spl_box_restart_install_cron` | `<logdir>/box-restart.lock` |
 | `dispatch-heal` | every 2..30 min | `do_spl_dispatch_rotate_install_cron` | `<logdir>/heal.lock` |
 | `spawn-remote` | every minute | `do_spl_spawn_remote_install_cron` | `<logdir>/cron.lock` |

@@ -32,6 +32,14 @@
 # @description on fd 3; never the owner account, never ~/.config/gcloud, the
 # @description token in no argv, env, file or log. A refusal prints the API's
 # @description status and message and the grant it needs.
+# @description Doc mode (spec 202 section 6.2, SPL-7156): LANG_GCT_DOC=<id> checks
+# @description one translated Qto document, not the locale files. It reads it and
+# @description its source through do_spl_desk_doctree (as the desk's box user),
+# @description translates each section back to the source language (match or
+# @description differs) and fails a changed {placeholder}, code, link target or
+# @description anchor and a section with no translation. The report (mode 0600)
+# @description holds the text, so it stays out of git: default LANG_GCT_OUT_DIR
+# @description <box state>/doc-lang-review.
 # @description Exit 0 checked, 1 a placeholder failure (report written), 2 no
 # @description key, no token, or an API error (no report).
 # @param ENV (optional) - whose project SA calls the API, default dev
@@ -41,7 +49,11 @@
 # @param LANG_GCT_LOCALES (optional) - the repo-relative locales dir holding en.json; default the one dir all LANG_GCT_FILES share, else csi-spl-wui/i18n/locales
 # @param LANG_GCT_OUT_DIR (optional) - default <tree>/<locales dir's parent>/lang-review (csi-spl: csi-spl-wui/i18n/lang-review)
 # @param LANG_GCT_ENDPOINT (optional) - default https://translation.googleapis.com; https only (http on 127.0.0.1 for tests)
+# @param LANG_GCT_DOC (optional) - doc mode: the translation's document id
+# @param TENANT_ID (optional) - doc mode: the document's workspace
+# @param DESK_AGENT (optional) - doc mode: a seat of that desk
 # @example ENV=dev ./run -a do_spl_lang_review_gct
+# @example ENV=dev TENANT_ID=t1 DESK_AGENT=<id> LANG_GCT_DOC=<translation id> ./run -a do_spl_lang_review_gct
 # @example ENV=prd LANG_GCT_FILES=csi-spl-wui/i18n/locales/fi.json ./run -a do_spl_lang_review_gct
 # @example ENV=dev LANG_GCT_TREE=/opt/<org>/<repo> LANG_GCT_FILES="x-wui/i18n/locales/de.json x-wui/i18n/locales/fi.json" ./run -a do_spl_lang_review_gct
 #------------------------------------------------------------------------------
@@ -73,6 +85,46 @@ spl_lgct_locales() {
   printf '%s\n' "${dir:-csi-spl-wui/i18n/locales}"
 }
 
+# spl_lgct_hub <doctree args>: one do_spl_desk_doctree verb, its answer on
+# stdout. No SPOOL_DOCTREE_LOCALE: the id names the document to read.
+spl_lgct_hub() {
+  ENV="$env" DOCTREE_ARGS="$1" DOCTREE_IN="" SPOOL_DOCTREE_LOCALE="" do_spl_desk_doctree
+}
+
+# spl_lgct_doc_read <file>: the translation LANG_GCT_DOC and its source into
+# <file> as {t, s}, read from the hidden root item down: a read with no --item
+# leaves out the root, its rev and the preamble.
+spl_lgct_doc_read() {
+  local f="$1" p id="$LANG_GCT_DOC" root
+  for p in t s; do
+    spl_lgct_hub "head $id" >"$f.$p-head" 2>"$f.err" && root="$(jq -er .root "$f.$p-head")" &&
+      spl_lgct_hub "read $id --item $root" >"$f.$p-read" 2>"$f.err" ||
+      { do_log "FATAL lang-review-gct: cannot read document $id: $(cat "$f.err" "$f.$p"-* | tail -c 400)"; return 2; }
+    id="$(jq -r '.source_doc_id // ""' "$f.$p-head")"
+    [[ "$p" == s || ( -n "$id" && "$id" != "$LANG_GCT_DOC" ) ]] ||
+      { do_log "FATAL lang-review-gct: $LANG_GCT_DOC is no translation; its translations: $(jq -c '[.translations[]? | {lang, doc_id}]' "$f.t-head")"; return 2; }
+  done
+  jq -cSs '{t: (.[0] + .[1]), s: (.[2] + .[3])} | map_values({doc_id, source_doc_id, lang, title, rev, items})' \
+    "$f".{t,s}-{head,read} >"$f"
+}
+
+# spl_lgct_doc: doc mode, with env, key, account and project of the caller.
+spl_lgct_doc() (
+  out="${LANG_GCT_OUT_DIR:-}"
+  [[ -n "$out" ]] || spl_var_app_subdir out doc-lang-review || return 2
+  tmp="$(mktemp -d)" || return 2
+  trap 'rm -rf -- "${tmp:?}"' EXIT
+  spl_lgct_doc_read "$tmp/doc" || return 2
+  (umask 077
+    python3 -I "$PROJ_PATH/src/bash/scripts/lang-review-gct.py" --doc "$tmp/doc" --out-dir "$out" --project "$project" \
+      --endpoint "${LANG_GCT_ENDPOINT:-https://translation.googleapis.com}") >"$tmp/o" 3< <(spl_lgct_header "$key" "$account")
+  rc=$?
+  cat "$tmp/o"
+  ((rc != 1)) || do_log "FAIL lang-review-gct: a section fails (see the report)"
+  ((rc != 0)) || do_log "OK lang-review-gct: document $LANG_GCT_DOC checked; not recorded on it"
+  return "$rc"
+)
+
 do_spl_lang_review_gct() {
   local env="${ENV:-dev}" tree="${LANG_GCT_TREE:-$APP_PATH}" key account project rc
   local out="${LANG_GCT_OUT_DIR:-}" files=() org_app locales
@@ -86,6 +138,7 @@ do_spl_lang_review_gct() {
   account="$(do_gcp_sa_key_email "$key")" || { do_log "FATAL lang-review-gct: no client_email in the SA key of $env"; return 2; }
   project="$(jq -r '.project_id // ""' "$key" 2>/dev/null)"
   [[ -n "$project" ]] || { do_log "FATAL lang-review-gct: no project_id in the SA key of $env"; return 2; }
+  [[ -z "${LANG_GCT_DOC:-}" ]] || { spl_lgct_doc; return; }
   do_log "INFO lang-review-gct: Cloud Translation v3 in $project as its project SA, base ${LANG_GCT_BASE:-origin/master}"
   python3 -I "$PROJ_PATH/src/bash/scripts/lang-review-gct.py" --tree "$tree" --locales "$locales" \
     --base "${LANG_GCT_BASE:-origin/master}" --out-dir "$out" --project "$project" \

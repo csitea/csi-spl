@@ -37,6 +37,12 @@
 #          both dirs named, no report, the API not called
 #      (d) csi-spl's default unchanged: no LANG_GCT_FILES / _LOCALES /
 #          _OUT_DIR -> the report under csi-spl-wui/i18n/lang-review/
+#  14. doc mode, LANG_GCT_DOC (spec 202 row T2, SPL-7156), over the real
+#      do_spl_desk_doctree with a stub spool as the hub
+#      (a) a clean translation, an empty, a long and a code section in it ->
+#          exit 0, the report with the revs read, the hidden root's included
+#      (b) RED: a kept part changed or lost, a section missing -> exit 1
+#      (c) a source's id, a refusing or partial API -> exit 2, no report
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -89,6 +95,10 @@ class H(BaseHTTPRequestHandler):
         out = []
         for c in body["contents"]:
             k = body["targetLanguageCode"] + "|" + c
+            if re.search("FI:|word|End", c):  # doc mode: "FI:<text>" goes back to <text>
+                c = re.sub("<span[^>]*>[^<]*</span>", "", c) if "LOSE" in c else c
+                out += [] if "PARTIAL" in c else [{"translatedText": c.replace("FI:", "")}]
+                continue
             out.append({"translatedText": MAP.get(k, "[" + body["targetLanguageCode"] + "] " + re.sub(r'(?<!">)\{name\}', "{nimi}", c))})
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
         self.wfile.write(json.dumps({"translations": out}).encode())
@@ -275,6 +285,64 @@ change; gct_tree "$R"
 eq "13d. csi-spl defaults -> exit 0" 0 "$?"
 f="$(xrep "$R" csi-spl-wui/i18n/lang-review)"
 [[ -n "$f" && -f "$f" ]] && pass "13d. ... the report under csi-spl-wui/i18n/lang-review/" || fail "13d. ... report" "$(cat "$T/o")"
+
+# 14. doc mode. The stub hub: one source and its translation "FI:<text>"
+DT=11111111-1111-4111-8111-111111111111 DS=22222222-2222-4222-8222-222222222222
+D="$T/state/dev/desk/t1/box-desk"; HUB="$T/hub"
+mkdir -p "$D/spool/c-900" "$D/keys" "$T/state/dev/bin" "$HUB"
+cat >"$T/state/dev/bin/spool" <<'EOF'
+#!/usr/bin/env bash
+shift
+if [[ "$1" == read && "$3" != --item ]]; then jq -c 'del(.items[0])' "$HUB/$2-read"; else cat "$HUB/$2-$1"; fi
+EOF
+chmod +x "$T/state/dev/bin/spool"
+doc() {  # [jq edit of the translation's items] -> the hub's documents
+  local long; long="$(printf 'word {n} %.0s' {1..900})"
+  jq -nc --arg s "$DS" '{id:$s,doc_id:$s,source_doc_id:$s,lang:"en",title:"Guide",rev:3,root:"r",translations:[{lang:"fi",doc_id:"T"}]}' >"$HUB/$DS-head"
+  jq -nc --arg s "$DS" --arg t "$DT" '{id:$t,doc_id:$t,source_doc_id:$s,lang:"fi",title:"FI:Guide",rev:7,root:"tr"}' >"$HUB/$DT-head"
+  jq -nc --arg l "$long" '{rev:3,items:[{id:"r",title:"",body:"Intro.",rev:1,attrs:{}},
+    {id:"a",outline:"1",title:"Save {name}",body:"Run `ls -l`, see [this](https://example.com/x).\n\n```sh\nSECRET=1\n```\n\n<a id=\"here\"></a>End.",rev:2,attrs:{}},
+    {id:"b",outline:"2",title:"",body:"",rev:2,attrs:{}},{id:"c",outline:"3",title:"",body:"```\nONLY code\n```",rev:2,attrs:{kind:"code",src:"x = 1"}},
+    {id:"d",outline:"4",title:"Long",body:$l,rev:2,attrs:{}}]}' >"$HUB/$DS-read"
+  jq -c '.rev = 7 | .items |= map(.attrs.translation_of = .id | .id = "t" + .id | .rev = 4
+    | .title |= sub("^(?=.)"; "FI:") | .body |= sub("^(?=[^`])"; "FI:")) | .items[0].rev = 9 | '"${1:-.}" "$HUB/$DS-read" >"$HUB/$DT-read"
+}
+gdoc() {  # [VAR=value]... -> rc; output in $T/o
+  rm -rf "$T/out"; : >"$T/api.log"
+  SNIPPET='do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }
+do_spl_lang_review_gct' in_orc IN_ORC_RUN="spl-lang-review-gct spl-desk-doctree spl-desk-up" FAKE_TOKEN="$TOKEN" GCP_SA_KEY_FILE="$KEY" HUB="$HUB" \
+    TENANT_ID=t1 DESK_BOX=box-desk DESK_AGENT=c-900 LANG_GCT_DOC="$DT" LANG_GCT_OUT_DIR="$T/out" \
+    LANG_GCT_ENDPOINT="http://127.0.0.1:$(cat "$T/port")" "$@" </dev/null >"$T/o" 2>&1
+}
+start_server; doc; gdoc
+eq "14a. a clean translation -> exit 0, every section matches" "0 match match match match match match" "$? $(jq -r '[.rows[].mark] | join(" ")' "$(rep)")"
+eq "14a. ... the report has the revs read, the hidden root's 9 the highest" "7 9" "$(jq -r '"\(.rev) \(.item_rev)"' "$(rep)")"
+grep -qE 'SECRET|ONLY code|x = 1' "$T/api.log" && fail "14a. ... no code block is sent" "$(cat "$T/api.log")" || pass "14a. ... no code block is sent"
+eq "14a. ... no request over 30000 characters, no piece over 4000" true \
+  "$(jq -s 'map(.body.contents) | (length > 1) and all(.[]; (map(length) | add) <= 30000 and all(.[]; length <= 4000))' "$T/api.log")"
+eq "14a. ... the report is the owner's only" 600 "$(stat -c %a "$(rep)")"
+grep -rqF "$TOKEN" "$T/o" "$T/out" && fail "14a. ... no token in output or report" || pass "14a. ... no token in output or report"
+red() {  # <what> <mark> <jq edit>: a failure row
+  doc "$3"; gdoc
+  eq "14b. $1 -> exit 1, the $2 mark alone" "1 $2" "$? $(jq -r '[.rows[].mark | select(. != "match")] | join(" ")' "$(rep)")"
+}
+red "a placeholder renamed" placeholder '.items[1].title |= sub("name"; "nimi")'
+red "a placeholder lost in the back translation only" placeholder '.items[1].title += " LOSE"'
+red "a code block changed" code '.items[1].body |= sub("SECRET=1"; "SECRET=2")'
+red "the code of a code section changed" code '.items[3].attrs.src = "x = 2"'
+red "a link target changed" link '.items[1].body |= sub("com/x"; "com/y")'
+red "an anchor dropped" anchor '.items[1].body |= sub("<a id=.here.></a>"; "")'
+red "an empty translation of a text" missing '.items[4].body = ""'
+red "a source section with no translation" missing 'del(.items[1])'
+doc '.items[4].title = "FI:Tall"'; gdoc
+eq "14b. another wording -> differs, exit 0" "0 differs" "$? $(jq -r '.rows[5].mark' "$(rep)")"
+gdoc LANG_GCT_DOC="$DS"
+eq "14c. a source's id -> exit 2, no request" "2 0" "$? $(wc -l <"$T/api.log")"
+grep -q 'is no translation; its translations: .*"fi"' "$T/o" && pass "14c. ... names its translations" || fail "14c. ... names" "$(cat "$T/o")"
+doc '.items[0].body = "FI:PARTIAL"'; gdoc
+eq "14c. a partial answer -> exit 2, no report" "2 " "$? $(rep)"
+start_server FAKE_GCT_STATUS=403; doc; gdoc
+eq "14c. the API refuses -> exit 2, no report" "2 " "$? $(rep)"
 
 echo "spl-lang-review-gct: $fails failure(s)"
 ((fails == 0))

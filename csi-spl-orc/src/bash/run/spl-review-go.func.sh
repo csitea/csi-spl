@@ -126,7 +126,10 @@
 # @description       the hub (placement <vendor>:[hand-<box>-]<slug>, every
 # @description       state) were all declined or dead was never placed and
 # @description       waits for nothing (SPL-8024); the hub unread, or no
-# @description       such ask (a hand placement), it still waits; and in a
+# @description       such ask (a hand placement), it still waits; a brief
+# @description       whose line-start `Head:` line names another full sha is a
+# @description       review of that change, no seat of this one (SPL-10260);
+# @description       and in a
 # @description       two-seat review (the reviewer's brief has a
 # @description       `Review-Half: CODE|TESTS` line, do_spl_review_split,
 # @description       SPL-8408) no other reviewer's newest R7 line for the
@@ -1073,7 +1076,8 @@ EOF_PY
 # and whose seat is not gone (_spl_review_go_gone). A slug and its
 # hand-<box>-<slug> are one seat (SPL-5670: the window title, so the WAIT
 # line, drops the prefix the hand placement's brief name carries). Only a
-# review seat's brief counts (_spl_review_go_is_seat, SPL-8617).
+# review seat's brief counts (_spl_review_go_is_seat, SPL-8617), and not one
+# whose Head: is another commit (_spl_review_go_other_head, SPL-10260).
 _spl_review_go_siblings() {
   local own f slug base gone miss=()
   own="${9:-$(_spl_review_go_slug "$1" "$2" "${7:-}" "$3" "$4" "${8:-}")}"
@@ -1084,6 +1088,10 @@ _spl_review_go_siblings() {
     _spl_review_go_is_seat "$f" || continue
     [[ "$(_spl_review_go_row "$f" "$4" '@@no-task@@' | cut -f1)" == "$3" ]] || continue
     _spl_review_go_waited "$3" "$4" "$base" "$5" && continue
+    if gone="$(_spl_review_go_other_head "$f" "$4")"; then
+      do_log "INFO review seat $slug judges another change (Head: $gone), it only names ${4:0:12}: not waited for (SPL-10260)" >&2
+      continue
+    fi
     if gone="$(_spl_review_go_half_covered "$f" "$2" "$own" "$3" "$4" "$5")"; then
       do_log "INFO review seat $slug: its half is re-placed as $gone, whose PASS counts for it (SPL-8918): not waited for" >&2
       continue
@@ -1096,6 +1104,21 @@ _spl_review_go_siblings() {
     miss+=("$slug")
   done < <(grep -lF -- "${4:0:7}" "$SPOOL_ROOT"/dispatch/briefs/*.md 2>/dev/null)
   echo "${miss[*]}"
+}
+
+# _spl_review_go_other_head <brief> <sha>: 0, the brief's head on stdout, when
+# its `Head:` lines name a full 40-hex sha and none names <sha>, in full or
+# abbreviated (SPL-10260: part B's brief named part A's sha as its base and
+# held part A's GO). Only a line-start `Head:` outside a code fence counts, up
+# to its first `(`: what follows is about the head ("1 commit on <base>").
+# Anything else is rc 1, so the seat is still waited for.
+_spl_review_go_other_head() {
+  local h full=""
+  while IFS= read -r h; do
+    [[ "$2" != "$h"* ]] || return 1
+    [[ -n "$full" || ${#h} != 40 ]] || full="$h"
+  done < <(_spl_review_go_unfenced "$1" | LC_ALL=C sed -nE 's/^Head:([^(]*).*/\1/p' | grep -oE '\b[0-9a-f]{7,40}\b')
+  [[ -n "$full" ]] && echo "$full"
 }
 
 # _spl_review_go_half <brief>: CODE or TESTS from its `Review-Half:` line

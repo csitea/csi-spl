@@ -67,7 +67,10 @@
 #        RED CONTROL the grok PASS while another placed brief names the same
 #        author and sha -> rc 10, no GO, WAIT in automation.log; the agy PASS
 #        then -> one GO, one PASS line; both in one tick -> one GO; controls:
-#        a sibling brief of another sha or another author holds nothing
+#        a sibling brief of another sha or another author holds nothing;
+#        RED CONTROL (SPL-10260) a sibling brief whose Head: is another full
+#        sha and that names this one only as its base -> GO, one INFO; its
+#        Head: this sha, abbreviated, fenced, in a table or missing -> WAIT
 #    17. a re-placed seat (SPL-4316, m-874 -> g-636): RED CONTROL the sibling
 #        seat retired with no review line for the sha -> GO (was rc 10 WAIT
 #        forever); controls: a sibling placed but not yet spawned, live, or
@@ -1045,6 +1048,52 @@ for other in "another sha|Author c-222@boxa (claude). Branch \`review/c002-x\` a
   run REVIEW_GO_MSG="$f"; rc=$?
   (( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && pass "16. control: a brief of ${other%%|*} holds nothing" || fail "16. ${other%%|*} rc=$rc out=$(tail -3 "$T/out")"
 done
+# SPL-10260: part B's seat, same author, built on part A: its brief names part A's sha only as the base
+B40=4ea80487af75b0429f5e91c69e94f792c389b73f
+head16() { # <msg nr> <want rc> <name> <the brief's lines after the author, printf %b>
+  local f rc want="$2"
+  reset16; live a-333 c002-x-agy-strings
+  pbrief c002-x-agy-strings "$(printf 'Part B.\n\nAuthor: c-222@boxa (claude)\n%b\nThe diff: `git diff %s..%s`, part A is its base.' "$4" "$SHA" "$B40")"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" "16000000-0000-4000-8000-0000000000$1")
+  run REVIEW_GO_MSG="$f"; rc=$?
+  if (( want == 0 )); then
+    (( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && [[ $(count "$T/out" "INFO review seat c002-x-agy-strings judges another change (Head: $B40)") == 1 ]]
+  else (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && ! grep -q 'judges another change' "$T/out"; fi &&
+    pass "16. SPL-10260: $3 -> rc $want" || fail "16. SPL-10260 $3: rc=$rc want=$want gos=$(gos) out=$(tail -3 "$T/out")"
+}
+head16 11 0 "RED CONTROL: Head: is another full sha, this one only the base" "Head: $B40 (branch origin/review/c002-x-b)"
+head16 12 0 "RED CONTROL: the base also in the brackets of the Head: line" "Head: $B40 (1 commit on $SHA)"
+head16 13 0 "RED CONTROL: another full sha, CRLF, in backticks" "Head: \`$B40\`\\r"
+head16 14 0 "RED CONTROL: two Head: lines, neither is this sha" "Head: $B40\\nHead: ${B40//4/5}"
+head16 20 10 "control: Head: is this sha" "Head: $SHA"
+head16 21 10 "control: this sha and a branch behind it, CRLF" "Head: $SHA (branch origin/review/c002-x)\\r"
+head16 22 10 "control: two Head: lines, the second is this sha" "Head: $B40\\nHead: $SHA"
+head16 23 10 "control: this sha abbreviated beside another full one" "Head: $B40 and ${SHA:0:10}"
+head16 24 10 "control: only an abbreviated other sha on Head:" "Head: ${B40:0:12}"
+head16 25 10 "control: no Head: line" "Head of the change: $B40"
+head16 26 10 "control: the other Head: only in a code fence" "\`\`\`\\nHead: $B40\\n\`\`\`"
+head16 27 10 "control: the other Head: only in a table" "| Head: $B40 |"
+for h in "this sha|$SHA" "another sha|$B40"; do # the own brief is the CODE half: its TESTS half is waited for, whatever that brief's Head: is
+  reset16; live a-333 c002-x-agy-strings
+  printf 'Head: %s\nReview-Half: CODE\nReview-Pair: c002-x-agy-strings\n' "$SHA" >>"$S/dispatch/briefs/c002-x-grok-reviewer.md"
+  printf 'Head: %s\nReview-Half: TESTS\nReview-Pair: c002-x-grok-reviewer\n' "${h#*|}" >>"$S/dispatch/briefs/c002-x-agy-strings.md"
+  f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 16000000-0000-4000-8000-000000000030)
+  run REVIEW_GO_MSG="$f"; rc=$?
+  (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && pass "16. SPL-10260: control: the other half of a two-seat review, its Head: ${h%%|*} -> WAIT" ||
+    fail "16. SPL-10260 half, ${h%%|*}: rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+done
+# both parts reviewed at once, each with its PASS: one GO each, no WAIT
+"${G[@]}" -C "$T/repo" checkout -q --detach "$SHA" && echo partb >"$T/repo/b.txt" && "${G[@]}" -C "$T/repo" add b.txt && "${G[@]}" -C "$T/repo" commit -qm "part b"
+B2=$("${G[@]}" -C "$T/repo" rev-parse HEAD); "${G[@]}" -C "$T/repo" push -q origin "$B2:refs/heads/review/c002-x-b"
+reset16; live a-333 c002-x-agy-strings
+pbrief c002-x-agy-strings "$(printf 'Part B.\n\nAuthor: c-222@boxa (claude)\nHead: %s (branch origin/review/c002-x-b)\nAuthor brief: %s\nPart A, its base: %s' "$B2" "$S/dispatch/briefs/c002-x.md" "$SHA")"
+msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 16000000-0000-4000-8000-000000000031 >/dev/null
+msg 20261028T115930Z a-333@boxa "$(SHA=$B2 line a-333 agy PASS)" 16000000-0000-4000-8000-000000000032 >/dev/null
+run; rc=$?
+(( rc == 0 && $(gos) == 2 && $(waits) == 0 )) && grep -q -- "--body GO $SHA$" "$T/s/sent.log" && grep -q -- "--body GO $B2$" "$T/s/sent.log" &&
+  pass "16. RED CONTROL: SPL-10260: part A and part B, each with its PASS in one tick -> one GO each, no WAIT" ||
+  fail "16. SPL-10260 both parts: rc=$rc gos=$(gos) waits=$(waits) out=$(tail -5 "$T/out")"
+"${G[@]}" -C "$T/repo" checkout -q - 2>/dev/null; "${G[@]}" -C "$T/repo" push -q origin :refs/heads/review/c002-x-b
 
 # --- 17. a re-placed seat: the sibling retired with no review line -----------------------------------------
 # the sat case (msg 7f1bd557): m-874 (c002-x-mistral-reviewer) failed 2 tries, retired, re-placed by g-111

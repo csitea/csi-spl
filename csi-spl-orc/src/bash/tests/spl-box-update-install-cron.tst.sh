@@ -3,7 +3,7 @@
 # Purpose: do_spl_box_update_install_cron with a stub crontab. Every check
 # has a failing control.
 #   1. the dry run prints the diff and changes nothing
-#   2. install: ONE line, `0 0,12 * * *`, tagged `# csi-spl:box-update`,
+#   2. install: ONE line, `0 0,12 * * *` UTC (cron-zone-gate.sh on an hourly tick), tagged `# csi-spl:box-update`,
 #      running do_spl_box_update with ENV and DRY_RUN=0; other lines kept
 #   3. a second install changes nothing; a changed ENV replaces the line
 #   4. check: passes when installed, fails when not
@@ -28,15 +28,15 @@ tagged() { grep -c ' # csi-spl:box-update$' "$CT"; }
 # 1. dry run
 cp "$CT" "$T/ct.0"
 out="$(cron)"; rc=$?
-[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.0" && grep -q '^PLAN cron' <<<"$out" && grep -q '^  +0 0,12 \* \* \* ' <<<"$out" \
+[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.0" && grep -q '^PLAN cron' <<<"$out" && grep -q '^  +0 \* \* \* \* cd ' <<<"$out" \
   && pass "1. the dry run prints the diff and changes nothing" || fail "1. ($rc: $out)"
 
 # 2. install
 out="$(cron DRY_RUN=0)"; rc=$?
 line="$(grep ' # csi-spl:box-update$' "$CT")"
-[ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && [[ "$line" == "0 0,12 * * * cd $PROJ_ROOT && "* ]] \
+[ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && [[ "$line" == "0 * * * * cd $PROJ_ROOT && "*"/src/bash/scripts/cron-zone-gate.sh UTC '0 0,12 * * *' flock "* ]] \
   && [[ "$line" == *"env ENV=dev DRY_RUN=0 ./run -a do_spl_box_update >> $T/log/cron.out 2>&1 # csi-spl:box-update" ]] \
-  && [[ "$line" == *"flock -n $T/log/box-update.lock "* ]] && pass "2. one line at 00:00 and 12:00 running do_spl_box_update" || fail "2. ($rc: $out; $line)"
+  && [[ "$line" == *"flock -n $T/log/box-update.lock "* ]] && pass "2. one line at 00:00 and 12:00 UTC running do_spl_box_update" || fail "2. ($rc: $out; $line)"
 grep -q 'other:job$' "$CT" && grep -q 'csi-spl:box-update-not-this$' "$CT" && [ -d "$T/log" ] \
   && pass "2. ...the other lines kept (a longer tag too), the log dir made" || fail "2. others ($(cat "$CT"))"
 

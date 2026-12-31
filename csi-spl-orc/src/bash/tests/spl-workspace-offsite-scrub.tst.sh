@@ -196,7 +196,7 @@ is "every storage call runs as the backup SA" "$(n 'gcloud storage') $(grep 'gcl
 # --- 8. the schedule -------------------------------------------------------------------------------------
 row="$(grep -E '^workspace-offsite-scrub ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" | tr -s ' ')"
 is "the manifest row: once a day, only a box with the role offsite-scrub" "$row" \
-  "workspace-offsite-scrub | 37 5 * * * | src/bash/scripts/workspace-offsite-scrub-cron.sh | workspace-offsite-scrub/cron.log | | desk | offsite-scrub"
+  "workspace-offsite-scrub | 37 5 * * * | src/bash/scripts/workspace-offsite-scrub-cron.sh | workspace-offsite-scrub/cron.log | | desk | offsite-scrub | Europe/Helsinki"
 printf '#!/bin/sh\necho "$ENV $DRY_RUN $*" >>"$T/cron.calls"\n[ "$ENV" != "${BAD_ENV:-}" ]\n' >"$T/run"; chmod +x "$T/run"
 A="-a do_spl_workspace_offsite_scrub"
 # cron [VAR=value]... [-- arg...] -> $o, $rc, $calls; CRON_AT=<path> runs that copy

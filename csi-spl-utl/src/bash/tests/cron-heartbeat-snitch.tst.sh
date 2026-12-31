@@ -15,6 +15,7 @@
 #   9. @reboot is BOOT; commented and untagged lines are skipped
 #  10. Cron daemon down (pidfile names no cron) -> exits 1, note says down
 #  11. Failed send -> exits 1, no stamp
+#  12b. A line through cron-zone-gate.sh has the period of the gate's schedule
 #  12. CRON_HB_PERIOD_OVERRIDES sets a gated line's period
 #  13. --wrap runs the command, keeps its rc, writes the beat; the check reads it
 #  14. --beat writes a beat; a bad call is a usage error (exit 2)
@@ -262,6 +263,17 @@ if [[ $rc -eq 0 && "$out" == *"OK        five"*"period=604800s"* ]]; then
   pass "12. CRON_HB_PERIOD_OVERRIDES gives a self-gated line its real period"
 else
   fail "12. override (rc=$rc, out=$out)"
+fi
+
+# 12b. SPL-7992: a line that ticks hourly through cron-zone-gate.sh has the
+# period of the gate's schedule, not of its tick; its job name stays readable
+printf "%s\n" "17 * * * * /o/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '17 7 * * *' /o/src/bash/scripts/cron-no-stack.sh /v/a.lock /bin/bash '/o/x-cron.sh' >> '/v/a.log' 2>&1 # csi-spl:gated" \
+  "17 * * * * /o/x-cron.sh # csi-spl:hourly" >"$T/gated.tab"
+out=$(source "$FUNC_SH"; _chs_read_lines "$(cat "$T/gated.tab")"; echo "${_CHS_PERIODS[*]}|${_CHS_SCHEDS[0]}|${_CHS_JOBS[0]}|${_CHS_LOGS[0]}")
+if [[ "$out" == "86400 3600|17 7 * * *|x-cron.sh|/v/a.log" ]]; then
+  pass "12b. a zone-gated line has the gate's period (daily), a plain hourly line 1 h"
+else
+  fail "12b. gated line ($out)"
 fi
 
 # 13. --wrap keeps the rc and writes the beat

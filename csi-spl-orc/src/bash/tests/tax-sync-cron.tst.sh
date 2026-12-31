@@ -81,21 +81,18 @@ mkdir -p "$WT/src/bash/scripts" && cp -r "$ORC/lib" "$WT/lib" && cp "$ORC/run" "
   && pass "4. a worktree is refused unless allowed" || fail "4. worktree: rc=$rc rc2=$rc2 $(cat "$T/o")"
 
 # --- 5. one UTC time -------------------------------------------------------------
-# the row's box times (manifest hours) in three zones: which instants file
-row="$(grep '^tax-sync ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" | cut -d'|' -f2 | xargs)"
+# the row's time and zone, and which UTC hours of the day file
+row="$(grep '^tax-sync ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" | cut -d'|' -f2,8 | tr '|' ' ' | xargs -d '\n' | tr -s ' ')"; row="${row# }"
 bad=""
-[[ "$row" == "43 4-7 * * 3" ]] || bad+=" row:$row"
-for off in 0 1 2 3; do
-  ran=""
-  for h in 4 5 6 7; do
-    at=$(( $(date -u -d "2026-12-23T0$h:43:00Z" +%s) - off * 3600 ))
-    cron TAX_SYNC_NOW="$at" && [[ -s "$T/calls" ]] && ran+=" $(date -u -d "@$at" +%H:%M)"
-  done
-  [[ "$ran" == " 04:43" ]] || bad+=" utc+$off:${ran:-none}"
+[[ "$row" == "43 4 * * 3 UTC" ]] || bad+=" row:$row"
+ran=""
+for h in 1 2 3 4 5 6 7; do
+  cron TAX_SYNC_NOW="$(date -u -d "2026-12-23T0$h:43:00Z" +%s)" && [[ -s "$T/calls" ]] && ran+=" 0$h:43"
 done
+[[ "$ran" == " 04:43" ]] || bad+=" ran:${ran:-none}"
 cron TAX_SYNC_NOW=$(( NOW + 86400 )); [[ ! -s "$T/calls" ]] || bad+=" thursday"
 cron TAX_SYNC_NOW=soon; rc=$?; [[ $rc -eq 2 && ! -s "$T/calls" ]] || bad+=" bad-now:$rc"
-[[ -z "$bad" ]] && pass "5. boxes at UTC+0..+3 all file at 04:43Z, once; no other day" || fail "5. UTC time:$bad"
+[[ -z "$bad" ]] && pass "5. the row is 04:43 UTC on every box; the script files in that UTC hour only; no other day" || fail "5. UTC time:$bad"
 
 # --- 6. the standby rule ---------------------------------------------------------
 standby_env() { printf 'SPOOL_BOX_TAG=box-b\nBOX_CRONS_ROLES=tunnel, finance-standby\nFINANCE_PRIMARY_BOX=box-a\n' >"$T/spool/box.env"; }

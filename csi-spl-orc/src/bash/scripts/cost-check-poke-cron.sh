@@ -7,9 +7,8 @@
 #
 # Triggered by the box-crons.manifest row `cost-check-poke` (role finance),
 # installed by do_install_box_crons and tagged `# csi-spl:box-cron:cost-check-poke`.
-# Cron reads the box clock, so the row fires on Monday at 05:00, 06:00 and 07:00
-# box time (a box offset of UTC+0..+2) and only the run whose UTC hour is 05
-# sends, as
+# The row names its zone (UTC, cron-zone-gate.sh), so it fires on Monday 05:00Z
+# on every box; a run outside the UTC hour 05 (by hand) sends nothing. It sends as
 #   spool-send.sh --from <role seat 1> --to <seat>@<this box's SPOOL_BOX_TAG>
 #     --kind task --task <task> --body <body>
 # and nothing else: no vendor CLI, no agent start. A cron job may send as role

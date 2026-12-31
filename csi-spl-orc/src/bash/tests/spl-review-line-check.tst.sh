@@ -152,6 +152,8 @@
 #      `sed ... < x.log`, a `jq x.log | sort`, a `.log` command that does not
 #      parse (R7 N1, N2) -> MISSING, exit 3; controls: `bash <test> 2>&1 | tee
 #      x.log` and `bash <test> > x.log; grep ok x.log` -> OK
+#      SPL-10319: `go test -run 'A|B' ./x > y.log` -> OK. Red controls (old: the
+#      quotes were lost, the | read as a pipe -> MISSING, exit 3)
 #  23. a grok session compacted after the line was written (SPL-7949, c-003
 #      353ff8c3: g-014's PASS on SPL-7877 went 6 of 6 -> 0 of 6 when its
 #      commands moved from chat_history.jsonl to compaction/segment_*.md).
@@ -860,6 +862,21 @@ ok22() { # <label> <command>: a real run beside a log
 }
 ok22 "the run piped into tee x.log" "bash $TST 2>&1 | tee prepush.log"
 ok22 "the run into x.log, then a grep of it" "bash $TST > out.log; grep -c ok out.log"
+go22() { # <rc> <label> <ran> <command>
+  cmd15 "$4" >"$J22"
+  out="$(chk REVIEW_LINE="$(cline "$3" "$J22")")"; rc=$?
+  [[ $rc -eq $1 && "$out" == *"$([[ $1 -eq 0 ]] && echo "OK 1 of 1" || echo "MISSING go test")"* ]] \
+    && pass "22. go test into a .log: $2 -> exit $1" || fail "22. go test: $2 (rc $rc, want $1: $out)"
+}
+G22="go test -run 'A|B' ./x"
+go22 0 "RED CONTROL: a quoted |" "$G22 > y.log" "$G22 > y.log"
+go22 0 "RED CONTROL: double quotes, 2>&1 | tee" "$G22" 'go test -run "A|B" ./x 2>&1 | tee y.log'
+go22 0 "RED CONTROL: inside bash -c" "$G22" "bash -c \"cd api && $G22 > y.log\""
+go22 0 "RED CONTROL: a space, a \$ and a quote in the name" "go test -run \"^A b's\$\" ./x" "go test -run \"^A b's\$\" ./x > y.log"
+go22 0 "control: inside su -c, as before" "$G22" "su - u -c \"$G22\" > y.log"
+go22 0 "control: the .txt form" "$G22" "$G22 > y.txt"
+go22 3 "control: only a grep of the .log" "go test -run A" "grep 'go test -run A' y.log"
+go22 3 "control: another pattern" "go test -run 'A|C' ./x" "$G22 > y.log"
 
 # 23. a grok session compacted after the line was written (SPL-7949) -------------
 S23="$T/grok/sessions/%2Fopt%2Fcsi%2Fcsi-spl-wt%2Fg-923/01a2"; mkdir -p "$S23/compaction"

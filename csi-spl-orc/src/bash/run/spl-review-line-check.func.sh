@@ -57,7 +57,8 @@
 # @description head, awk, jq, sort, cut, uniq, wc on it, and the pipeline it
 # @description starts; SPL-6956: an R7 grep-ed another session's prepush-r2.log):
 # @description that output is no run, nor is a command naming a `.log` that does
-# @description not parse (an unbalanced quote). Limit: a read of another output
+# @description not parse (an unbalanced quote). A quoted word of a command with
+# @description a `.log` stays one word (`-run 'A|B'`, SPL-10319). Limit: a read of another output
 # @description file (a `.txt`, `.out`) or by another tool (python3) still counts.
 # @description Never fetches a log from another box: run it on the reviewer's,
 # @description as a user who can read the reviewer's home, or as any user that
@@ -963,14 +964,21 @@ def reads_log(ws):
     if i >= len(ws) or os.path.basename(ws[i]) not in READERS:
         return False
     return any(re.search(r"\.log$", w) and ">" not in p for p, w in zip(ws[i:], ws[i + 1:]))
+def requote(w):
+    # quoted again when a reader of the joined line would split the word; an
+    # operator, and a command line handed on in one word (su -c "go test ..."), stay
+    if w and set(w) <= set(";&|()<>\n") or re.search(r"\s", w) and re.search(r"\bgo\s+test\b|\bmocha\b|\brun-e2e-tests\.mjs\b", w):
+        return w
+    return shlex.quote(w) if not w or re.search(r"[\s;&|()<>\x27\"\\]", w) else w
 def unshell(ws):
     i = head(ws)
+    qs = [requote(w) for w in ws]
     if i < len(ws) and os.path.basename(ws[i]) in SHELLS:
         for j in range(i + 1, len(ws) - 1):
             if re.fullmatch(r"-[a-z]*c", ws[j]):
-                ws = ws[:j + 1] + [no_log_reads(ws[j + 1])] + ws[j + 2:]
+                qs[j + 1] = no_log_reads(ws[j + 1])
                 break
-    return " ".join(ws)
+    return " ".join(qs)
 def no_log_reads(c):
     if ".log" not in c:
         return c

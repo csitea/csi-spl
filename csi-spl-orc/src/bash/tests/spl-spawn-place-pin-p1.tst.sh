@@ -47,6 +47,12 @@
 #      pinned box on the line the real hold writes: RED on 09cdb900b3.
 #      SPL-10058: a seat's minutes are those it was held, not in line; RED on
 #      c9b464b3b6: 133 min in line and 4 min cordoned alarmed
+#  11. SPL-10169 (spec 157 4.25): a row whose brief says "Box-only: x". RED on
+#      origin/master 5f75277999: (a) a review seat past the seats' mark fell
+#      over to y; (b) with no BOX line for x the row was launched at, now held
+#      as a silent box; (c) so was one whose line names another box or two;
+#      (d) the last look; (e) a standing seat, on any box, was offered its round.
+#      GUARD (green there): x DEGRADED holds. CONTROLS: the same row, no line
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -84,7 +90,7 @@ hold() {
     source "$PROJ_PATH/src/bash/run/spl-lane-wip-push.func.sh"
     source "$PROJ_PATH/src/bash/run/spl-lane-preempt.func.sh"
     source "$PROJ_PATH/src/bash/run/spl-spawn-place.func.sh"
-    spl_spawn_place_pick_out() { cat "$T/pick"; echo "pick=hold reason=test"; }
+    spl_spawn_place_pick_out() { cat "$T/pick"; echo "pick=${PICK:-hold reason=test}"; }
     spl_spawn_place_wait() { printf "%s|%s\n" "$1" "$2" >>"$T/wait"; }; spl_spawn_place_wait_keep() { :; }
     spl_spawn_place_seats() { jq -c "[.[] | select(.ask_id == \"seat\")]" <<<"$1"; }
     spl_lane_preempt_gate() { return 0; }
@@ -93,7 +99,7 @@ hold() {
     spl_spawn_q_rows() { echo "[]"; }
     spl_hub_operator_call() { SPL_HUB_OP_STATUS=200; SPL_HUB_OP_BODY="{}"; }
     holder=c-001@$ASKS_BOX
-    spl_spawn_place_pin_hold "$ROWS"' >"$T/left" 2>"$T/err"
+    eval "${CODE:-spl_spawn_place_pin_hold \"\$ROWS\"}"' >"$T/left" 2>"$T/err"
 }
 # The other box (SPL-9735): $T/far.facts is what it answers; the calls in $T/far.calls
 cat >"$T/remote.sh" <<'FAREOF'
@@ -340,5 +346,43 @@ older 20; al "$(rows "$(seat 111)")"; fires "... and do not take away the 10 bef
 fresh; why "$CORD"; since 90 31; al "$(rows "$(seat 133)")"; quiet "a record with no tick for 31 min (the lease was on another box)"
 fresh; why "$CORD"; since 90 -5; al "$(rows "$(seat 133)")"; quiet "a record of the future"
 fresh; since 59; al "$(rows "$(seat 200)")" ROOM="$FULL"; quiet "a full fleet for 59 min, 200 min in line"
+# 11. SPL-10169: Box-only: -------------------------------------------------------------
+only() { printf '# Lane brief: R7 review of SPL-1\n%s\n' "$1" >"$T/briefs/bo-reviewer.md"; }  # LINE
+BO="$(row seat 1 claude:hand-x-bo-reviewer)"
+{ box x 180%; box y 10%; } >"$T/pick"
+reset; only "Box-only: x"; hold "$(rows "$BO" "$K3")" ASKS_BOX=y PICK=y
+[[ "$(left)" == bbbb0003 ]] && grep -q 'past its overflow mark (180%.*no fall-over: its brief says "Box-only: x"' "$T/err" &&
+  pass "11a. a review seat, Box-only: x, x past the seats' mark, y free: held, the row behind it is not" || fail "11a. left '$(left)' fell '$(fell)' / $(cat "$T/err")"
+reset; only ""; hold "$(rows "$BO")" ASKS_BOX=y PICK=y
+[[ "$(fell)" == seat=y ]] && pass "11a. CONTROL the same seat without the line falls over to y" || fail "11a. control: fell '$(fell)' / $(cat "$T/err")"
+box y 10% >"$T/pick"
+reset; hold "$(rows "$BO")" ASKS_BOX=y PICK=y
+[[ "$(left)" == seat ]] && pass "11b. CONTROL no line in the brief, no BOX line for x: still tried there, as before" || fail "11b. control: left '$(left)' / $(cat "$T/err")"
+reset; only "Box-only: x"; hold "$(rows "$BO" "$K3")" ASKS_BOX=y PICK=y
+[[ "$(left)" == bbbb0003 ]] && grep -q '^seat|pinned to x: no reply from x: the box pick has no BOX line' "$T/wait" && pass "11b. no BOX line for x: held, its hold line says why" || fail "11b. left '$(left)' / $(cat "$T/err")"
+why="$(sed -n 's/^seat|//p' "$T/wait" 2>/dev/null | tail -1)"
+got="$(bash -c 'source "$1/src/bash/run/spl-spawn-queue.func.sh"; source "$1/src/bash/run/spl-spawn-place.func.sh"; echo "$(spl_spawn_q_p1_hold_class "$2")|$(spl_spawn_place_hold_class "$2")|$(spl_spawn_place_prio_hold_class "$2")"' _ "$PROJ_ROOT" "$why" 2>/dev/null)"
+[[ "$got" == "silent box|silent box|silent box" ]] && pass "11b. that line is the silent box class: a priority 1 row held for x holds no lower row" || fail "11b. class: '$got' of '$why'"
+{ box x 10%; box y 10%; } >"$T/pick"
+for c in "Box-only: x|seat" "**Box-only:** X (its key is there)|seat" $'Box-only: x\nBox-only: `x`|seat' "Box-only: y|" $'Box-only: x\nBox-only: y|' "Box-only: <box>|" "Box-only: x, y|" "see Box-only: y|seat"; do
+  reset; only "${c%|*}"; hold "$(rows "$BO")" ASKS_BOX=y PICK=y
+  [[ "$(left)" == "${c##*|}" ]] && pass "11c. pinned to x, the brief says '${c%|*}': $([[ -n "${c##*|}" ]] && echo starts on x || echo held)" || fail "11c. '${c%|*}': left '$(left)' / $(cat "$T/err")"
+done
+{ box x 10% "  DEGRADED"; box y 10%; } >"$T/pick"
+reset; only "Box-only: x"; hold "$(rows "$BO")" ASKS_BOX=y PICK=y
+[[ -z "$(left)" ]] && grep -q "box x is DEGRADED" "$T/err" && pass "11. GUARD x DEGRADED: held, moved nowhere" || fail "11. degraded: left '$(left)' / $(cat "$T/err")"
+look() {  # PLACEMENT BOX: held or go, the last look before the launch
+  hold "[]" ASKS_BOX=y R="$(row seat 1 "$1")" B="$2" CODE='spl_spawn_q_op() { :; }; spl_spawn_place_reading() { :; }; if spl_spawn_place_last_look c-001@y seat claude 1 200 "$B" "$R" >&2; then echo held; else echo go; fi'
+  cat "$T/left"
+}
+box y 10% >"$T/pick"; reset
+[[ "$(look claude:hand-x-bo-reviewer x)|$(look claude:bo-reviewer y)|$(look claude:bo-reviewer "")" == "held|held|held" ]] &&
+  pass "11d. the last look: no BOX line for x, another box, or no box named: held" || fail "11d. look: $(cat "$T/left" "$T/err")"
+{ box x 10%; box y 10%; } >"$T/pick"
+[[ "$(look claude:hand-x-bo-reviewer x)" == go ]] && only "" && [[ "$(look claude:bo-reviewer "")" == go ]] && pass "11d. CONTROL x has room: go; no line and no box: go, as before" || fail "11d. control: $(cat "$T/left" "$T/err")"
+stand() { hold "[]" ASKS_BOX=y CODE='spl_spawn_place_ws_refused() { return 1; }; spl_review_standing_take() { echo "${REVIEW_STANDING:-cnf}"; }; spl_spawn_place_standing h r claude bo-reviewer b'; cat "$T/left"; }
+got="$(stand)"; only "Box-only: x"; got+="|$(stand)"
+[[ "$got" == "cnf|off" ]] && pass "11e. no standing seat is offered the round of a Box-only: brief (CONTROL: without the line the switch decides)" || fail "11e. standing: '$got' / $(cat "$T/err")"
+
 echo "n=$((passes + fails)) checks"
 if (( fails == 0 )); then echo "ALL PASS"; else echo "FAILED: $fails"; exit 1; fi

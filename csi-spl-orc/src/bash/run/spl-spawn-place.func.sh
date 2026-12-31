@@ -1779,9 +1779,12 @@ spl_spawn_place_agy_not_in() {  # VENDOR BOX [SLUG]
 # case) or is under the data rule (spl_spawn_place_data_rule: Kind: secret,
 # Data: secret, Data rule:). Before, c-433 fell over from its box on 12-03
 # though its brief said "Box: <box> ONLY" and Kind: secret (ask ad96ff71).
+# A "Box-only: <box>" line (spl_spawn_place_box_only_r) keeps it too.
 spl_spawn_place_pin_stays() {  # SLUG
   local brief dr
   [[ -n "$1" ]] || return 0
+  spl_spawn_place_box_only_r "$1"
+  [[ -z "$REPLY" ]] || { printf 'its brief says "Box-only: %s"' "$REPLY"; return 0; }
   spl_spawn_place_brief_r "$1"; brief="$REPLY"
   [[ -n "$brief" && -r "$brief" ]] || return 0
   if grep -qiE '^[-*_ ]*Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only\b' "$brief"; then
@@ -1791,6 +1794,38 @@ spl_spawn_place_pin_stays() {  # SLUG
   declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
   dr="$(spl_spawn_place_data_rule "$brief" "$(spl_lane_mix_brief_kind "$brief")")"
   [[ -z "$dr" ]] || printf 'its brief is under the data rule (%s)' "$dr"
+}
+
+# SPL-10169 (spec 157 4.25): REPLY = the box the "Box-only: <box>" line of
+# SLUG's brief names, in lower case; "" without a line. Lines that name several
+# boxes give them all, and a line with no box id gives "?", so neither equals a
+# pin. Builtins only: spl_spawn_place_pin_hold calls it per pinned row.
+spl_spawn_place_box_only_r() {  # SLUG
+  local l b only="" PIN_SLUG PIN_KNOWN
+  spl_spawn_place_brief_r "$1"
+  [[ -n "$REPLY" && -r "$REPLY" ]] || { REPLY=""; return 0; }
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    l="${l,,}"
+    [[ "$l" == *box-only*:* && "$l" =~ ^[-*_\ ]*box-only[*_\ ]*:[*_\`[:space:]]*(.*)$ ]] || continue
+    b="${BASH_REMATCH[1]}"
+    if [[ "$b" =~ ^([a-z0-9][a-z0-9-]*)([*_\`\([:space:]]|$) ]]; then b="${BASH_REMATCH[1]}"; else b="?"; fi
+    [[ " $only " == *" $b "* ]] || only+="${only:+ }$b"
+  done <"$REPLY"
+  REPLY="$only"
+}
+
+# SPL-10169: why the row SLUG, whose brief has a "Box-only:" line, does not
+# start on BOX now (0): the line names another box, or BOX has no BOX line in
+# PICK_OUT (it sent no load sample). Its "no reply from" is the silent box
+# class, so a priority 1 row held for it holds no other row. 1 = it may start,
+# or its brief has no such line.
+spl_spawn_place_box_only_why() {  # SLUG BOX PICK_OUT
+  local REPLY
+  spl_spawn_place_box_only_r "$1"
+  [[ -n "$REPLY" ]] || return 1
+  if [[ "$REPLY" != "$2" ]]; then printf 'its brief says "Box-only: %s", not %s' "$REPLY" "${2:-no box}"
+  elif ! grep -qE "^BOX $2 " <<<"$3"; then printf 'no reply from %s: the box pick has no BOX line for it, and its brief says "Box-only: %s", so the row waits for it' "$2" "$2"
+  else return 1; fi
 }
 
 # 2a. Under the hold WHY, take the first logged review seat of ROWS when it may
@@ -2878,20 +2913,23 @@ spl_spawn_place_reading() {  # BOX PICK_OUT
 # started on a box cordoned in between. 0 = BOX takes no lane now
 # (spl_spawn_place_pin_full): the ask is back in line with the reason. 1 = go,
 # the load read in SPAWN_PLACE_READ. No BOX: 1, the launcher's own pick judges.
+# A "Box-only:" row (SPL-10169) starts on no other box, nor on one with no line.
 spl_spawn_place_last_look() {  # HOLDER ID VENDOR SEAT OVF BOX [ROW]
-  local kind="$3" out why
+  local kind="$3" out why slug
   SPAWN_PLACE_READ=""
-  [[ -n "$6" ]] || return 1
+  slug="$(jq -r '.placement // "" | sub("^[^:]*:"; "")' <<<"${7:-null}" 2>/dev/null)"
+  [[ -n "$6" ]] || spl_spawn_place_box_only_why "$slug" "" "" >/dev/null || return 1
   [[ "$kind" != agy ]] || kind=""
   out="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$4" SPAWN_PLACE_PICK_FRESH=1 spl_spawn_place_pick_out)"
   SPAWN_PLACE_READ="$(date -u +%H:%M:%SZ) $(spl_spawn_place_reading "$6" "$out")"
-  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" && ! why="$(SPAWN_PLACE_ONLY_BOX="${SPAWN_PLACE_ONLY_BOX:-$6}" spl_spawn_place_home_over "${7:-null}" "$4" "$out")"; then
+  if ! why="$(BOX_PICK_OVERFLOW="${5:-200}" spl_spawn_place_pin_full "$6" "$out")" && ! why="$(spl_spawn_place_box_only_why "$slug" "$6" "$out")" &&
+     ! why="$(SPAWN_PLACE_ONLY_BOX="${SPAWN_PLACE_ONLY_BOX:-$6}" spl_spawn_place_home_over "${7:-null}" "$4" "$out")"; then
     # SPL-9542: a start by the fill, only while the box is still under its band
     [[ "${SPAWN_PLACE_FILL_NOW:-}" == "$6" ]] && ! spl_spawn_place_fill_judge "$6" "$out" || return 1
     why="${REPLY:-it is not under its load band any more, with the starts that are coming} (SPL-9542)"
   fi
   spl_spawn_q_op queue "$2" "$1" >/dev/null
-  spl_spawn_place_wait "$2" "pinned to $6: $why"
+  spl_spawn_place_wait "$2" "pinned to ${6:-none}: $why"
   do_log "INFO hold: ask ${2:0:8}: $why, read again before the launch ($SPAWN_PLACE_READ); it stays queued"
 }
 
@@ -4322,6 +4360,9 @@ spl_spawn_place_away_hold() {  # MARKED ROWS
 # fall-over cache, which is per vendor and box, not per brief. Every other
 # pinned row keeps its pin.
 # HW THROTTLE holds every pinned row, seat or not, and no seat falls over from it.
+# SPL-10169: a row whose brief has a "Box-only: <box>" line also holds while
+# that box has no BOX line (spl_spawn_place_box_only_why); any other pinned row
+# is still tried there.
 # SPL-9736 (HUM-10, t1 6d00fb7f msg 271f815d; msg 968a7a95 "the check to not
 # OVERLOAD"): a row HAND-pinned to its box (hand-<box>-, <box>hand-; not a
 # home placer's own box) that is no review seat holds at the HIGH mark of the
@@ -4350,6 +4391,7 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
     [[ -v "outs[$key]" ]] || outs[$key]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT="$seat" spl_spawn_place_pick_out)"
     pre="pinned to $box"
     why="$(BOX_PICK_OVERFLOW="$ovf" SPAWN_PLACE_PIN_HIGH="$high" spl_spawn_place_pin_full "$box" "${outs[$key]}")" ||
+      why="$(spl_spawn_place_box_only_why "$slug" "$box" "${outs[$key]}")" ||
       { why="$(spl_spawn_place_home_over "$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")" "$seat" "${outs[$key]}")" && pre="no room"; } || continue
     stay=""
     (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug")"
@@ -4528,9 +4570,11 @@ spl_spawn_place_brief_r() {  # SLUG
 # a box's never_workspaces. A round of a workspace some box refuses, or of an
 # unknown one while a box has such a list, is handed to none (SPL-9384): it
 # launches, and the launcher keeps it off that box. Its second reviewer (the
-# pair) is still made, as a queue row, and launches the same way.
+# pair) is still made, as a queue row, and launches the same way. So does a
+# round whose brief has a "Box-only:" line: a standing seat may be on any box.
 spl_spawn_place_standing() {  # HOLDER ROW VENDOR SLUG BRIEF
-  ! spl_spawn_place_ws_refused "$5" "$2" || local -x REVIEW_STANDING=off
+  spl_spawn_place_box_only_r "$4"
+  [[ -z "$REPLY" ]] && ! spl_spawn_place_ws_refused "$5" "$2" || local -x REVIEW_STANDING=off
   declare -F spl_review_standing_take >/dev/null || source "$PROJ_PATH/src/bash/run/spl-review-standing.func.sh"
   spl_review_standing_take "$@"
 }

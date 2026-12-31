@@ -617,10 +617,17 @@ _spl_push_master_pregate() {
   _spl_push_master_pregate_run "$1" "$out" || rc=$?
   _spl_push_master_follow
   [[ -s "$out" ]] && cat "$out"
+  local fb fs; read -r fb fs <"$PUSH_STATE/followed" 2>/dev/null
+  if (( rc != 0 )) && [[ "$fb" == conflict ]]; then
+    _spl_push_master_end "REFUSED rebase onto ${fs:0:12} conflicts, met by the gate between two test files (aborted; resolve by hand, SPL-10281)" "$out"; return 1
+  fi
   if (( rc != 0 )); then
     _spl_push_master_end "REFUSED the pre-push gate failed on $2, before the push (SPL-7697)" "$out"; return 1
   fi
   _spl_push_master_head_moved "$2" || return 0
+  if [[ -n "$fs" && "$fs" == "$(git rev-parse HEAD)" ]]; then
+    echo "$(date -u +%TZ) the gate followed master onto ${fb:0:12} between two test files and passed: $fs is pushed (SPL-10281)"; return 0
+  fi
   _spl_push_master_end "REFUSED HEAD moved during the pre-push gate: $2 is not the tree it passed; nothing pushed (SPL-7697)" "$out"; return 1
 }
 
@@ -660,7 +667,7 @@ _spl_push_master_carry_why() {
 # A carry writes <state>/carry (<sha>) for the hook; the push removes it.
 _spl_push_master_gate_or_carry() {
   local from_base from_sha new_base="$3" why max="${PUSH_CARRY_MAX:-3}"
-  rm -f "$PUSH_STATE/carry"
+  rm -f "$PUSH_STATE/carry" "$PUSH_STATE/followed"
   read -r from_base from_sha <<<"${PUSH_CARRY_FROM:-}"
   PUSH_CARRY_FROM=""
   if [[ -n "$from_sha" && "${1#refs/heads/}" =~ ^(master|main)$ ]]; then
@@ -679,6 +686,15 @@ _spl_push_master_gate_or_carry() {
   _spl_push_master_pregate "$1" "$2"
 }
 
+# _spl_push_master_followed <sha> <base> -> "<sha> <base>" to push: the gate's
+# own rebase when it followed master (SPL-10281, <state>/followed "<base>
+# <head>", head = HEAD), else the two given
+_spl_push_master_followed() {
+  local fb fs
+  read -r fb fs <"$PUSH_STATE/followed" 2>/dev/null
+  if [[ "$fb" != conflict && -n "$fs" && "$fs" == "$(git rev-parse HEAD 2>/dev/null)" ]]; then echo "$fs $fb"; else echo "$1 $2"; fi
+}
+
 # _spl_push_master_held_gate <remote> <branch> <sha> <base> - the gate (or its
 # carry) between the two reads of the land hold (SPL-9916, spl-land-hold.func.sh):
 # a land on master waits before its gate, and again before its push, for one
@@ -690,6 +706,7 @@ _spl_push_master_held_gate() {
   [[ "$2" == master ]] && source "$lib" || { _spl_push_master_gate_or_carry "$2" "$3" "$4"; return; }
   _spl_land_hold "$1" "$4" "$3" start || return 3
   _spl_push_master_gate_or_carry "$2" "$3" "$4" || return 1
+  local fs fb; read -r fs fb <<<"$(_spl_push_master_followed "$3" "$4")"; set -- "$1" "$2" "$fs" "$fb"
   _spl_land_hold "$1" "$4" "$3" push || { PUSH_CARRY_FROM="$4 $3"; return 3; }
 }
 
@@ -791,7 +808,7 @@ _spl_push_master_worker() {
 0 commits ahead of $onto after the rebase: nothing landed (SPL-2312). Are your commits on this branch, in this worktree?"; return 0
     fi
     rc=0; _spl_push_master_held_gate "$remote" "$branch" "$sha" "$base" || rc=$?
-    (( rc == 3 )) && { max=$((max + 1)); continue; }; (( rc == 0 )) || return 1
+    (( rc == 3 )) && { max=$((max + 1)); continue; }; (( rc == 0 )) || return 1; read -r sha base <<<"$(_spl_push_master_followed "$sha" "$base")"
     echo "$(date -u +%TZ) try $try/$max: push $sha -> $remote $branch"
     rc=0; _spl_push_master_git_push "$remote" "$branch" "$out" "$sha" "$lease" || rc=$?
     if (( rc == 0 )); then

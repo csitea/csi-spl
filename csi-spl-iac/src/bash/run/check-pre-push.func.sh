@@ -110,6 +110,9 @@
 # @param PRE_PUSH_CARRY_PARTS (optional) - the parts whose green review verdict a land run (PRE_PUSH_REF=master)
 # @param        re-uses on the same patch when master's new commits touch none of its inputs, default "orc orc-features api api-pg wui wui-e2e";
 # @param        empty = none (the undo). Why a part ran instead: its "no-carry: <reason>" log line
+# @param PRE_PUSH_FOLLOW (optional) - 1 (default): the push worker's land run rebases onto a moved master between two
+# @param        test files of the orc part and re-runs only what the newer commits touch (SPL-10281); 0 = never
+# @param PRE_PUSH_FOLLOW_MAX (optional) - at most this many such rebases a run, default 5
 # @param PRE_PUSH_SKIP_PASSED (optional) - 1 = return PASS at once when this exact clean tree, parts set,
 # @param        tier, merge-base and gate code already passed whole (the pre-push hook sets it)
 # @param PRE_PUSH_NO_CACHE (optional) - 1 = ignore the green cache and the tree-pass record (always run)
@@ -163,6 +166,10 @@ declare -F _pp_carry_share >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-carry-share.func.sh"
 # a gate copied without that file reads and writes this box's records only
 declare -F _pp_carry_share >/dev/null 2>&1 || _pp_carry_share_on() { return 1; }
+declare -F _ppw_step >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-follow.func.sh"
+declare -F _ppw_finish >/dev/null 2>&1 \
+  || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-follow-gate.func.sh"
 declare -F _pp_part_diff_cap >/dev/null 2>&1 \
   || . "$(dirname "${BASH_SOURCE[0]}")/check-pre-push-diff-cap.func.sh"
 declare -F _ppe_plan >/dev/null 2>&1 \
@@ -1646,7 +1653,7 @@ _pp_orc_shell_changed() {  # <changed-list> <tree>
   return 1
 }
 _pp_part_orc() {  # <tree>
-  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan files="" f ext_only=0
+  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan="" files="" f ext_only=0
   _pp_load_read
   local -a envv=(env) args=()
   _pp_test_env_drop
@@ -1677,12 +1684,39 @@ _pp_part_orc() {  # <tree>
       if (( ext_only )); then args=(); else _pp_orc_always "$1" "$t" || args=(); fi
     fi
   fi
-  if [[ "${_PP_TIER:-fast}" == full || "${#args[@]}" -gt 0 ]]; then
+  if [[ "${#args[@]}" -gt 0 && -n "$plan" && "$1" == "${_PP_TOP:-}" ]] && ! grep -q '^full' <<<"$plan" && _ppw_on; then
+    _pp_orc_follow "$1" "$t" "$plan" || rc=$?
+  elif [[ "${_PP_TIER:-fast}" == full || "${#args[@]}" -gt 0 ]]; then
     ( cd "$1" && timeout -k 10 "$(_pp_budget _pp_part_orc)" "${envv[@]}" bash "$t/run-all-tests.sh" "${args[@]}" ) || rc=$?
   fi
+  (( rc == 3 || rc == 4 )) && return "$rc"
   (( ext_only )) && return "$rc"
   bash "$1/csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh" || { [[ "$rc" -ne 0 ]] || rc=1; }
   return "$rc"
+}
+# The orc part file by file (SPL-10281, check-pre-push-follow.func.sh): the
+# planned files in alphabetical order, ORC_TEST_JOBS at a time, master
+# followed between two batches; then a file master's new tests would add.
+_pp_orc_follow() {  # <tree> <tests dir> <plan>
+  local files jobs plan2 extra rc=0 _PPW_DEADLINE
+  _PPW_DEADLINE=$(( SECONDS + $(_pp_budget _pp_part_orc) ))
+  files="$(awk -F'\t' '$1 == "run" { print "csi-spl-orc/src/bash/tests/" $2 }' <<<"$3")"
+  jobs="$(cd "$1" && bash "$2/run-all-tests.sh" --print-jobs 2>/dev/null)" || jobs=4
+  _ppw_loop "$1" orc "$files" _pp_orc_batch "$jobs" || rc=$?
+  (( rc == 3 || rc == 4 )) || [[ -z "$(_ppw_get n)" ]] && return "$rc"
+  plan2="$(cd "$1" && "${envv[@]}" ORC_TEST_FILES="$(_pp_changed "$1" "$_PPW_BASE")" bash "$2/changed-tests.sh")"
+  grep -q '^full' <<<"$plan2" && { echo "pre-push follow: the orc map falls back to every file on the new base: left to CI workflow 10"; return "$rc"; }
+  extra="$(comm -13 <(sort -u <<<"$files") <(awk -F'\t' '$1 == "run" { print "csi-spl-orc/src/bash/tests/" $2 }' <<<"$plan2" | sort -u))"
+  [[ -z "$extra" ]] && return "$rc"
+  echo "pre-push follow: the new base maps the change to more orc tests: $(paste -sd' ' <<<"$extra")"
+  _pp_orc_batch "$1" $extra || { (( rc )) || rc=1; }
+  return "$rc"
+}
+_pp_orc_batch() {  # <tree> <repo-relative test files...>; reads _pp_part_orc's envv
+  local tree="$1" names="" f left=$(( ${_PPW_DEADLINE:-SECONDS + 600} - SECONDS )); shift
+  for f; do names+="${names:+ }${f##*/}"; done
+  (( left > 0 )) || return 124
+  ( cd "$tree" && timeout -k 10 "$(_pp_budget _pp_part_orc)" "${envv[@]}" ORC_TEST_ONLY="$names" bash "$tree/csi-spl-orc/src/bash/tests/run-all-tests.sh" )
 }
 # The payment-vendor gate READS csi-spl-wui (it greps it) but LIVES in the api
 # suite, so a WUI-only change used to skip it and a vendor word ("stripe") in a
@@ -2158,6 +2192,7 @@ _pp_run_exec() {  # <label> <fn> <tree> <base> <part> <cache key> <start>
   local out; out="$(mktemp "${TMPDIR:-/tmp}/csi-spl-pre-push-out.XXXXXX")"
   _pp_capture "$out" "$fn" "$tree" || rc=$?
   el=$((SECONDS - start))
+  if [[ "$rc" -ne 0 ]] && _ppw_halt; then rm -f "$out"; return 0; fi
   if [[ "$rc" -eq 0 ]]; then
     rm -f "$out"
     _pp_record "$label" "PASS" "$el"
@@ -2624,6 +2659,7 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
     if [[ " $parts " == *" $p "* ]]; then
       _PP_CUR="$p" _PP_CUR_T0="$SECONDS" _PP_REFUSED="" failed="$_PP_FAILED"
       _pp_run "$(_pp_label "$p")" "$(_pp_fn "$p")" "$tree" "$base" "$p"
+      _pp_follow_after "$p" "$tree" "$base" && break
       left="${left/ $p / }"
       [[ -z "$_PP_STOP" && -z "$_PP_REFUSED" && "$_PP_FAILED" -gt "$failed" ]] && _PP_STOP="$p"
       [[ -n "${left// /}" && -z "$_PP_STOP" ]] || _pp_slot_hold_end
@@ -2635,6 +2671,7 @@ _pp_run_parts() {  # <tree> <base> <only> <changed>
   done
   _PP_CUR=""
   _pp_slot_hold_end
+  _pp_follow_again "$tree" "$base"
 
   [[ -n "$changed" && "${PRE_PUSH_LINT:-1}" != 0 && "$only" != override ]] && _ppl_typos "$changed" "$tree"
   # spec 065 L11: every pushed commit carries its release note, or the push is
@@ -2778,8 +2815,8 @@ do_check_pre_push() {
   [[ "$_PP_TIER" == fast ]] && do_log "INFO pre-push: fast tier -- go test -race, hub-pg (api-pg here on a store, auth or rdb change), hub-gcs, build-stripped and the slow iac tests (terraform validate, tpl-gen renders) run in CI workflow 10/20, not here"
 
   local -a _PP_NAMES=() _PP_STAT=() _PP_SECS=()
-  local _PP_FAILED=0 _PP_PREEXIST=0
-  _pp_run_parts "$tree" "$base" "$only" "$changed"
+  local _PP_FAILED=0 _PP_PREEXIST=0 _PPW_BASE="$base" _PPW_DONE="" _PPW_STATE="" _PPW_RC=0
+  _ppw_start; _pp_run_parts "$tree" "$base" "$only" "$changed"; _ppw_finish "$tree" && return "$_PPW_RC"
 
   if [[ "$_PP_FAILED" -gt 0 ]]; then
     do_log "FATAL pre-push: $_PP_FAILED part(s) FAILED -- do not push until green"

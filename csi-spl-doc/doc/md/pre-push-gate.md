@@ -1216,6 +1216,13 @@ that touched the store, auth or `csi-spl-rdb` ran it again after
 `do_spl_review_ready` had run it green on the same patch: 2193 s of a 2825 s
 land gate (SPL-7152, n=1). Test: `check-pre-push-carry-share.tst.sh` case 13.
 
+Between two test files the land gate follows master (SPL-10281, owner HUM-10
+msgs `7919a48a`, `8d01d30e`): the push worker's land run takes the orc part's
+files in alphabetical order, a batch at a time, rebases onto master between two
+batches when it moved and the tree is clean, and at the end runs again only the
+files and parts the newer commits touch. The rule and its limits:
+[spec 206 section 4o](../../specs/206-delivery-throughput/spec.md).
+
 | part | paths | outside inputs, and who reads them |
 |---|---|---|
 | `api` | `csi-spl-api`, `csi-spl-rdb`, `.version` | `csi-spl-cnf/csi-spl` (cookie-secure-cnf, no-baked-host*); `docker-compose.yml` (cookie-secure-cnf); `example.env.yaml` (example_env_test); `.github/workflows/10_ci-quality.yml` (repodocs drift_test); `csi-spl-wui` (no-payment-vendor-wui scans all of it, Go tests read its utils, locales and dm-counts-parity.json); `csi-spl-orc/lib/bash/funcs` and `csi-spl-orc/src/bash/run` (channel_move_test sources every one) and the `spawn-agents/lib` files those source; `csi-spl-orc/src/bash/tests/fixtures/i18n-mask` (mask_test); `csi-spl-orc/cnf/public-dataset` (public_export_grants_test); `csi-spl-iac/lib/bash/funcs` (the suite's runner sources `suite-hand-run` and `gate-slot`; channel_move_test, through `spl-cloud-cnf` of csi-spl-orc, `spl-merged-cnf`, `spl-private-cnf` and `gcp-require-live-account`); any `csi-spl-*/src/bash` script that names `GOMODCACHE` (go-cache-throwaway) |

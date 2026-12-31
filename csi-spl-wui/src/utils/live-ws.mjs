@@ -60,6 +60,9 @@ export const FRAMES = {
   /* 714c7028: a whole topic folded into another topic, and its undo. */
   topicMerged: 'topic_merged',
   topicUnmerged: 'topic_unmerged',
+  /* 8f588edd: a reply made a topic of its own, and its undo. */
+  topicPromoted: 'topic_promoted',
+  topicDemoted: 'topic_demoted',
   /* spec 150 B3: a topic's priority was set (task_id, priority) */
   topicPriority: 'topic_priority',
   /* spec 182 7.1.2: a topic's loops after a write (task_id, loops), to its readers */
@@ -527,7 +530,7 @@ function onErrorFrame(c, f) {
 /* the frames about a whole topic (archive, delete, move, merge, priority, loops, tags, pause): onTopic */
 const TOPIC_FRAMES = new Set([
   FRAMES.topicArchived, FRAMES.topicDeleted, FRAMES.topicMoved, FRAMES.messageMoved, FRAMES.topicMerged,
-  FRAMES.topicUnmerged, FRAMES.topicPriority, FRAMES.topicLoops, FRAMES.topicTags, FRAMES.topicPaused,
+  FRAMES.topicUnmerged, FRAMES.topicPromoted, FRAMES.topicDemoted, FRAMES.topicPriority, FRAMES.topicLoops, FRAMES.topicTags, FRAMES.topicPaused,
 ])
 
 function handle(c, f) {

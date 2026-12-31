@@ -54,7 +54,7 @@ function answer(hub, method, u, body) {
 const frame = (kind) => ({ kind, type: kind === 'demote' ? 'topic_demoted' : 'topic_promoted', msg_id: R2, channel: 'devel', from_channel: 'devel', msg_ids: MOVED,
   ...(kind === 'demote' ? { task_id: T1, from_task: NEW } : { task_id: NEW, from_task: T1, undo: { from_task: NEW, msg_ids: MOVED } }) })
 
-/* the mock bundle as a deployed one, with a socket that only says welcome */
+/* the mock bundle as a deployed one, and a socket the test can speak through */
 function deployed() {
   let held
   Object.defineProperty(window, '__NUXT__', { configurable: true, get: () => held, set: (v) => {
@@ -66,7 +66,7 @@ function deployed() {
   } })
   window.WebSocket = class {
     static OPEN = 1
-    constructor() { this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen?.({}) }) }
+    constructor() { this.readyState = 0; setTimeout(() => { this.readyState = 1; window.hubSocket = this; this.onopen?.({}) }) }
     send(s) { if (JSON.parse(s).type === 'hello') this.push({ type: 'welcome', as: 'HUM-1' }) }
     push(f) { this.onmessage?.({ data: JSON.stringify(f) }) }
     close() {}
@@ -74,6 +74,7 @@ function deployed() {
 }
 
 const shown = (p) => p.$$eval('aside[data-pane="topic"] article.msg[data-msg-id]', (els) => els.map((e) => e.dataset.msgId))
+const push = (p, f) => p.evaluate((f) => window.hubSocket.push(f), f)
 /** Wait until the pane shows exactly `want` in time order (either reading order). */
 async function pane(p, name, want) {
   const s = [...want].sort().join()
@@ -125,6 +126,18 @@ async function run(browser, base, width) {
   hub.window = 1 /* a very long topic: the read after Undo does not reach the reply */
   await p.$eval('[data-testid=move-toast-undo]', (e) => e.click())
   await pane(p, `${width} Undo puts them back in their place`, all)
+  hub.window = 50
+
+  await open() /* for its first seconds a page reuses a settled feed read (spool-client liveReader), here the Undo's */
+  await pane(p, `${width} after a reload the topic is whole`, all)
+  hub.promoted = true
+  await push(p, frame('promote'))
+  await pane(p, `${width} promoted in another window: they leave here too`, left)
+  await open()
+  await pane(p, `${width} after a reload they are still gone`, left)
+  hub.promoted = false
+  await push(p, frame('demote'))
+  await pane(p, `${width} undone in another window after the reload: they are back`, all)
   await p.close()
 }
 

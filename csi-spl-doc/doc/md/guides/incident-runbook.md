@@ -227,6 +227,12 @@ cd csi-spl-orc && DRY_RUN=0 ./run -a do_box_disk_sweep
 
 Action file: `csi-spl-orc/src/bash/run/box-disk-sweep.func.sh`
 
+The cron line's `BOX_SWEEP_RUNLOG_APPLY=0` makes the sweep only plan the
+deletion of old run logs. An install (`do_box_disk_sweep_install_cron`)
+keeps that value (SPL-10245), and its `INFO runlogs apply=` line says which
+value it wrote and why; a line without the setting gets `1`.
+`BOX_SWEEP_CRON_RUNLOG_APPLY=0` or `=1` on the install sets it either way.
+
 A fast fall escalates the cron sweep (SPL-5837). Every 15-minute tick
 records the free % (`<lock>.last-free`); when it fell by
 `BOX_SWEEP_DROP_PCT` (5) or more since the last tick, the tick runs at

@@ -18,7 +18,9 @@
 #      same row with BOX_SWEEP_RUNLOG_APPLY=0 (the old hold) removes nothing;
 #      the seat scratch root is pinned under $T (absent), so the row does not
 #      depend on the box's default root; with it present the row adds
-#      BOX_SWEEP_SEAT_SCRATCH=1 (SPL-8954, SPL-9347)
+#      BOX_SWEEP_SEAT_SCRATCH=1 (SPL-8954, SPL-9347); a second install keeps
+#      the line's BOX_SWEEP_RUNLOG_APPLY, so it never turns the deletion on
+#      (SPL-10245; red on origin/master: 0 became 1)
 #   6. every agent user (SPL-7110: sat's agent user's 12.3 GB were never
 #      pruned): BOX_SWEEP_RUNLOG_USERS="<me> agenta" sweeps agenta's
 #      <home>/var/log AS agenta (fake sudo, fake getent), removes its aged log,
@@ -125,6 +127,27 @@ env_off="$(row_env BOX_SWEEP_CRON_RUNLOG_APPLY=0)"
 rm -f "$T/cronlog/box-disk-sweep.lock.last-normal"; plant5 off; out="$(sweep5 "$env_off")"
 grep -q 'BOX_SWEEP_RUNLOG_APPLY=0' <<<"$env_off" && [ "$(ls "$R5" | wc -l)" = 2 ] && grep -q 'removed=2 .*planned' <<<"$out" \
   && pass "5. RED CONTROL: the row with BOX_SWEEP_RUNLOG_APPLY=0 only plans, removes nothing" || fail "5. control ($env_off: $out)"
+
+# 5. a reinstall over the lines in $1 (%b), then VAR=value: the row's setting, "|", the log line on it
+again() {
+  local o; printf '%b' "$1" >"$CT"; shift
+  o="$(SNIPPET='do_box_disk_sweep_install_cron' in_orc DRY_RUN=0 BOX_SWEEP_CRONTAB="$T/fake-crontab" BOX_SWEEP_CRON_LOG_DIR="$T/cronlog" \
+    BOX_SWEEP_ALLOW_WORKTREE=1 BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT="$T/no-seat-scratch" "$@" 2>&1)"
+  echo "$(grep ' # csi-spl:box-disk-sweep$' "$CT" | grep -o 'BOX_SWEEP_RUNLOG_APPLY=[^ ]*')|$(grep -o 'INFO runlogs apply.*' <<<"$o")"
+}
+is5() { [ "$2" = "BOX_SWEEP_RUNLOG_APPLY=$3|INFO runlogs apply=$3: $4" ] && pass "5. $1" || fail "5. $1 ($2)"; }
+row() { printf '1 * * * * DRY_RUN=0 %sbash /x.sh # csi-spl:box-disk-sweep%s\\n' "${1:+BOX_SWEEP_RUNLOG_APPLY=$1 }" "${2:-}"; }
+kept="kept from the installed line" none="the default, no installed line sets it" byenv="set by BOX_SWEEP_CRON_RUNLOG_APPLY"
+row_env BOX_SWEEP_CRON_RUNLOG_APPLY=0 >/dev/null
+is5 "install with 0, install again: still 0" "$(again "$(cat "$CT")\n")" 0 "$kept"
+is5 "a line with 1 keeps 1" "$(again "$(row 1)")" 1 "$kept"
+is5 "no line yet gets 1" "$(again '')" 1 "$none"
+is5 "a line without the setting gets 1, another tag's 0 stays out" "$(again "$(row 0 -other)$(row '')")" 1 "$none"
+is5 "the env var 1 beats a line with 0" "$(again "$(row 0)" BOX_SWEEP_CRON_RUNLOG_APPLY=1)" 1 "$byenv"
+is5 "the env var 0 beats a line with 1" "$(again "$(row 1)" BOX_SWEEP_CRON_RUNLOG_APPLY=0)" 0 "$byenv"
+is5 "two tagged lines, 0 first: one line with 0" "$(again "$(row 0)$(row 1)")" 0 "$kept"
+is5 "a value that is no 1 (the sweep only plans) becomes 0" "$(again "$(row off)")" 0 "$kept"
+is5 "two tagged lines, 0 last: one line with 0" "$(again "$(row 1)$(row 0)")" 0 "$kept"
 
 # 6. every agent user, each as that user
 me="$(id -un)" SL="$T/sudo6.log"

@@ -20,7 +20,7 @@
 # @param BOX_SWEEP_CRON_SEAT_SCRATCH (optional) - the line's BOX_SWEEP_SEAT_SCRATCH: 1 runs the seatscratch step (SPL-6812), 0 skips it; unset keeps the line's value; a line with none gets 1 when the step's scratch root is a dir on this box, else stays off (SPL-8954)
 # @param BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT (optional) - the scratch root that default checks, default /mnt/data/tmp (do_sweep_seat_scratch's own default)
 # @param BOX_SWEEP_CRON_HOME_SCRATCH (optional) - the line's BOX_SWEEP_HOME_SCRATCH: 1 runs the homescratch step about once a day (SPL-10161), 0 is the off switch; unset keeps the line's value; a line with none gets 1
-# @param BOX_SWEEP_CRON_RUNLOG_APPLY (optional) - the line's BOX_SWEEP_RUNLOG_APPLY: 1 (default, live; SPL-2804) or 0 (plan)
+# @param BOX_SWEEP_CRON_RUNLOG_APPLY (optional) - the line's BOX_SWEEP_RUNLOG_APPLY: 1 (live; SPL-2804) or 0 (plan); unset keeps the line's value (0 when two tagged lines disagree); a line with none gets 1
 # @param BOX_SWEEP_CRON_LOG_DIR (optional) - default /var/<org>/<app>/box-disk-sweep
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ./run -a do_box_disk_sweep_install_cron
@@ -29,17 +29,17 @@
 #------------------------------------------------------------------------------
 do_box_disk_sweep_install_cron() {
   local dry="${DRY_RUN:-1}" act="${BOX_SWEEP_CRON_ACTION:-install}" min="${BOX_SWEEP_CRON_MINUTE:-41}"
-  local live="${BOX_SWEEP_CRON_DRY_RUN:-0}" rla="${BOX_SWEEP_CRON_RUNLOG_APPLY:-1}" ct="${BOX_SWEEP_CRONTAB:-crontab}"
+  local live="${BOX_SWEEP_CRON_DRY_RUN:-0}" rla="${BOX_SWEEP_CRON_RUNLOG_APPLY:-}" ct="${BOX_SWEEP_CRONTAB:-crontab}"
   local logdir="${BOX_SWEEP_CRON_LOG_DIR:-}" tag="csi-spl:box-disk-sweep" script want jm="" l
   local ss="${BOX_SWEEP_CRON_SEAT_SCRATCH:-}" sl="" ssr="${BOX_SWEEP_CRON_SEAT_SCRATCH_ROOT:-/mnt/data/tmp}"
-  local hs="${BOX_SWEEP_CRON_HOME_SCRATCH:-}" hl=1
+  local hs="${BOX_SWEEP_CRON_HOME_SCRATCH:-}" hl=1 rll="" why="set by BOX_SWEEP_CRON_RUNLOG_APPLY"
   if [[ -z "$logdir" ]]; then
     declare -F spl_var_app_subdir >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/bash/funcs/spl-run-paths.func.sh"
     spl_var_app_subdir logdir box-disk-sweep || { do_log "FATAL cannot derive the box disk sweep log dir (no tree for spl_run_paths): set BOX_SWEEP_CRON_LOG_DIR"; return 1; }
   fi
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   [[ "$live" == 0 || "$live" == 1 ]] || { do_log "FATAL BOX_SWEEP_CRON_DRY_RUN must be 0 or 1, got: '$live'"; return 1; }
-  [[ "$rla" == 0 || "$rla" == 1 ]] || { do_log "FATAL BOX_SWEEP_CRON_RUNLOG_APPLY must be 0 or 1, got: '$rla'"; return 1; }
+  [[ -z "$rla" || "$rla" == 0 || "$rla" == 1 ]] || { do_log "FATAL BOX_SWEEP_CRON_RUNLOG_APPLY must be 0 or 1, got: '$rla'"; return 1; }
   [[ -z "$ss" || "$ss" == 0 || "$ss" == 1 ]] || { do_log "FATAL BOX_SWEEP_CRON_SEAT_SCRATCH must be 0 or 1, got: '$ss'"; return 1; }
   [[ -z "$hs" || "$hs" == 0 || "$hs" == 1 ]] || { do_log "FATAL BOX_SWEEP_CRON_HOME_SCRATCH must be 0 or 1, got: '$hs'"; return 1; }
   case "$act" in install|remove) ;; *) do_log "FATAL BOX_SWEEP_CRON_ACTION must be install or remove, got: '$act'"; return 1 ;; esac
@@ -50,12 +50,18 @@ do_box_disk_sweep_install_cron() {
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]](BOX_SWEEP_JOURNAL_MAX=[0-9]+[KMGT]?)[[:space:]] ]] && jm="${BASH_REMATCH[1]} "
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]](BOX_SWEEP_SEAT_SCRATCH=[01])[[:space:]] ]] && sl="${BASH_REMATCH[1]} "
     [[ "$l" == *" # $tag" && "$l" =~ [[:space:]]BOX_SWEEP_HOME_SCRATCH=([01])[[:space:]] ]] && hl="${BASH_REMATCH[1]}"
+    # box-disk-sweep.sh deletes only at 1, so any other value is a 0; one 0 wins over a second line's 1
+    [[ "$l" == *" # $tag" && "$l" =~ [[:space:]]BOX_SWEEP_RUNLOG_APPLY=([^[:space:]]+)[[:space:]] && "$rll" != 0 ]] && { rll=0; [[ "${BASH_REMATCH[1]}" == 1 ]] && rll=1; }
   done < <($ct -l 2>/dev/null)
   if [[ -z "$ss" && -z "$sl" ]]; then
     # no root dir: the step would exit 2 on every tick, so it stays off
     if [[ -d "$ssr" ]]; then ss=1; else do_log "INFO seat scratch stays off: no scratch root dir $ssr on this box"; fi
   fi
   [[ -n "$ss" ]] && sl="BOX_SWEEP_SEAT_SCRATCH=$ss "
+  if [[ -z "$rla" ]]; then
+    rla="${rll:-1}"; why="kept from the installed line"; [[ -n "$rll" ]] || why="the default, no installed line sets it"
+  fi
+  [[ "$act" == install ]] && do_log "INFO runlogs apply=$rla: $why"
   want="$((min % 15))-59/15 * * * * DRY_RUN=$live BOX_SWEEP_RUNLOG_APPLY=$rla ${jm}${sl}BOX_SWEEP_GATE=1 BOX_SWEEP_LOCK=$logdir/box-disk-sweep.lock BOX_SWEEP_HOME_SCRATCH=${hs:-$hl} bash $script >> $logdir/box-disk-sweep.log 2>&1 # $tag"
   [[ "$act" == install ]] || want=""
   cron_drop_tagged_line "$ct" "$tag" "$dry" "$logdir" "$want" || return $(( $? == 2 ? 0 : 1 ))

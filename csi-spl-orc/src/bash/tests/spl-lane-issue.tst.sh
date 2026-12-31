@@ -74,7 +74,10 @@ spl_desk_issue_run() {
         --anchor) echo "Traceability anchor: ${!v}" ;; --type) echo "Type: ${!v}" ;; esac; done >>"$DESC_COPY.create"
     fi
   fi
-  if [[ "${ROSTER:-1}" == 0 && " $* " == *" --assignee c-123 "* ]]; then echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee"; return 1; fi
+  if [[ "${ROSTER:-1}" == 0 && " $* " =~ " --assignee c-123"(@box-a)?" " ]]; then echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee"; return 1; fi
+  # TWO_BOXES: box-a and box-b announce c-123 (locateAgent, agent_box.go): 1 = a bare id is refused, all = the full one too
+  if [[ " $* " == *" --assignee c-123 "* && -n "${TWO_BOXES:-}" ]] || [[ " $* " == *" --assignee c-123@box-a "* && "${TWO_BOXES:-}" == all ]]; then
+    echo "FATAL spool issue $1 as c-002: hub refused: bad_assignee (c-123 is ambiguous: c-123@box-a, c-123@box-b; add @<box>)"; return 1; fi
   [[ "$1" == link && "${LINK_FAIL:-0}" == 1 ]] && { echo "FATAL spool issue link as c-002: hub refused: unknown_discussion"; return 1; }
   # GHOST: an epic the workspace does not have; NEED_EPIC: the refusal of spec 135 12.5, as the CLI prints it
   if [[ "$1" == create && -n "${GHOST:-}" && " $* " == *" --epic $GHOST "* ]]; then echo "FATAL spool issue create as $DESK_AGENT: hub refused: unknown_parent"; return 1; fi
@@ -108,7 +111,7 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" DESC_COPY="$T/desc.md" DRY_RUN=0
 line="$(head -1 "$T/calls.log")"
 [[ $rc -eq 0 && "$(cat "$S/c-123/lifetime/issue" 2>/dev/null)" == SPL-42 ]] &&
   pass "no key: files one and records SPL-42 in lifetime/issue" || fail "file (rc=$rc): $(cat "$T/o")"
-[[ "$line" == "create|--title|make the widget blue (one lane)|--description-file|"*"|--status|wip|--epic|SPL-1|--assignee|c-123|" ]] &&
+[[ "$line" == "create|--title|make the widget blue (one lane)|--description-file|"*"|--status|wip|--epic|SPL-1|--assignee|c-123@box-a|" ]] &&
   pass "... title = the brief's heading, status wip, under the brief's epic, the lane assigned" || fail "create args: $line"
 grep -q '"make it blue"' "$T/desc.md.create" && grep -qx -- '- Lane: c-123' "$T/desc.md.create" &&
   grep -qx -- '- Topic: https://wui.invalid/t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/desc.md.create" && ! grep -q 'Paint it' "$T/desc.md.create" &&
@@ -149,7 +152,7 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md"
 
 # A key: linked, never a second issue.
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
-[[ $rc -eq 0 ]] && ! grep -q '^create' "$T/calls.log" && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 ]] && ! grep -q '^create' "$T/calls.log" && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123@box-a|' "$T/calls.log" &&
   grep -q '^comment|--ref|SPL-7|--body|Lane c-123 placed on SPL-7' "$T/calls.log" && [[ "$(cat "$S/c-123/lifetime/issue")" == SPL-7 ]] &&
   ! grep -q '^post|' "$T/calls.log" && pass "a key: wip, the lane assigned, a comment; no create, no post (no migration)" || fail "link (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 
@@ -193,24 +196,43 @@ run AGENT_ID=c-123 BRIEF="$T/brief.md" ROSTER=0 DRY_RUN=0
 
 # LANE_ISSUE_OP=assign retries it (do_spl_desk_up runs it when it seats the lane).
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ROSTER=0 DRY_RUN=0
-[[ $rc -eq 0 && -s "$PEND" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" && grep -q 'does not announce c-123 yet' "$T/o" &&
+[[ $rc -eq 0 && -s "$PEND" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123@box-a|' "$T/calls.log" && grep -q 'does not announce c-123@box-a (not seated on the t1 desk): SPL-42 stays' "$T/o" &&
   pass "assign: still not announced: rc 0, the pending file kept" || fail "assign kept (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign
-[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'would: spool issue update --ref SPL-42 --assignee c-123' "$T/o" &&
+[[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'would: spool issue update --ref SPL-42 --assignee c-123@box-a' "$T/o" &&
   pass "assign: a dry run prints the update, calls nothing" || fail "assign dry (rc=$rc): $(cat "$T/o")"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ENV=prd TENANT_ID=t1 DRY_RUN=0
 [[ $rc -eq 0 && -s "$PEND" && ! -s "$T/calls.log" ]] && grep -q 'SPL-42 of c-123 is in t1 (dev), not t1 (prd)' "$T/o" &&
   pass "assign: a seat in another env assigns nothing" || fail "assign other env (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign DRY_RUN=0
-[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" && grep -q 'OK SPL-42 is assigned to c-123' "$T/o" &&
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123@box-a|' "$T/calls.log" && grep -q 'OK SPL-42 is assigned to c-123' "$T/o" &&
   pass "assign: announced now: the lane assigned, the pending file removed" || fail "assign (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign DRY_RUN=0
 [[ $rc -eq 0 && ! -s "$T/calls.log" ]] && grep -q 'c-123 has no pending assignee' "$T/o" &&
   pass "assign: nothing pending: no hub call" || fail "assign none (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 printf 'SPL-7\tt1\tdev\n' >"$PEND"
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
-[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123@box-a|' "$T/calls.log" &&
   pass "a placement the hub assigns removes a stale pending file" || fail "stale pending (rc=$rc): $(cat "$T/calls.log")"
+
+# SPL-7969: c-123 lives on box-a and box-b. A bare id is refused as ambiguous
+# and read as "not announced", so the issue stayed with the placing desk. The
+# lane is named with its box, at the placement and at the pending retry (of a
+# file the old code wrote). Red control: the old func sends the bare c-123.
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 TWO_BOXES=1 DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123@box-a|' "$T/calls.log" && ! grep -q WARN "$T/o" &&
+  pass "SPL-7969 placement: an id on two boxes is assigned as c-123@box-a, nothing pending" || fail "7969 place (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+printf 'SPL-7\tt1\tdev\tc-002\n' >"$PEND"; cp "$PEND" "$T/pend.old"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign TWO_BOXES=all DRY_RUN=0
+[[ $rc -eq 0 ]] && cmp -s "$PEND" "$T/pend.old" && grep -q 'INFO the hub calls c-123@box-a ambiguous, more than one box announces the id: SPL-7 stays with c-002' "$T/o" && ! grep -q 'does not announce' "$T/o" &&
+  pass "SPL-7969 retry: still ambiguous: said so, not 'not announced', the pending file kept" || fail "7969 ambiguous retry (rc=$rc): $(cat "$T/o")"
+run AGENT_ID=c-123 LANE_ISSUE_OP=assign TWO_BOXES=1 ISSUE_GET='{"result":{"issue":{"key":"SPL-7","status":"wip","assignee":"c-002@box-a"}}}' DRY_RUN=0
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123@box-a|' "$T/calls.log" &&
+  pass "SPL-7969 retry: c-123@box-a is taken from the placeholder, bare c-002 in the file, c-002@box-a on the hub" || fail "7969 retry (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 TWO_BOXES=all DRY_RUN=0
+[[ $rc -eq 0 && -s "$PEND" ]] && grep -q 'WARN the hub calls c-123@box-a ambiguous' "$T/o" && ! grep -q 'does not announce' "$T/o" &&
+  pass "SPL-7969 placement: ambiguous has its own message, the key pending" || fail "7969 ambiguous place (rc=$rc): $(cat "$T/o")"
+rm -f "$PEND"
 
 # SPL-8490: LANE_ISSUE_OP=seat, which spawn-window.sh runs once a lane's window
 # is up (every path: placer, hand spawn, a spawn-remote request's far box).
@@ -244,7 +266,7 @@ seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0 DESK_UP_FAIL=1
   pass "seat: a failed desk_up is a WARN, rc 0, the key kept pending" || fail "seat fail (rc=$rc): $(cat "$T/o")"
 seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
 [[ $rc -eq 0 && ! -e "$PEND" && -d "$SEATD/spool/c-123" ]] && grep -qx "desk_up|c-123|box-a|$S|0|" "$T/calls.log" &&
-  grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" && grep -q 'OK c-123 is seated on box-a in t1 (dev): its pending assignee of SPL-42 is settled' "$T/o" &&
+  grep -qx 'update|--ref|SPL-42|--assignee|c-123@box-a|' "$T/calls.log" && grep -q 'OK c-123 is seated on box-a in t1 (dev): its pending assignee of SPL-42 is settled' "$T/o" &&
   pass "seat: a pinned desk seats the lane (in the desk's roster) and its seat step assigns SPL-42; the pending file is gone" ||
   fail "seat (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
@@ -260,11 +282,11 @@ S_C002=0; [[ -d "$S/c-002" ]] || { mkdir -p "$S/c-002"; S_C002=1; }
 rm -rf "$SEATD/spool"; ln -s "$S" "$SEATD/spool"
 printf 'SPL-42\tt1\tdev\tc-002\n' >"$PEND"
 seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0 ROSTER=0 LANE_ISSUE_SEAT_TRIES=3
-[[ $rc -eq 0 && -s "$PEND" ]] && ! grep -q '^desk_up|' "$T/calls.log" && [[ "$(grep -c '^update|--ref|SPL-42|--assignee|c-123|$' "$T/calls.log")" == 3 ]] &&
+[[ $rc -eq 0 && -s "$PEND" ]] && ! grep -q '^desk_up|' "$T/calls.log" && [[ "$(grep -c '^update|--ref|SPL-42|--assignee|c-123@box-a|$' "$T/calls.log")" == 3 ]] &&
   grep -q 'WARN c-123 is on the desk.s scan .* after 3 tries' "$T/o" &&
   pass "seat: a desk that scans the fleet root: no desk_up, 3 assign tries, then a WARN, the key kept pending" || fail "seat scanned (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 seat AGENT_ID=c-123 LANE_ISSUE_OP=seat DRY_RUN=0
-[[ $rc -eq 0 && ! -e "$PEND" ]] && ! grep -q '^desk_up|' "$T/calls.log" && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 && ! -e "$PEND" ]] && ! grep -q '^desk_up|' "$T/calls.log" && grep -qx 'update|--ref|SPL-42|--assignee|c-123@box-a|' "$T/calls.log" &&
   grep -q 'OK c-123 is on the desk.s scan already' "$T/o" &&
   pass "seat: ... announced: assigned with no desk_up, the pending file gone" || fail "seat scanned ok (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 rm -f "$SEATD/spool" "$SEATD/pinned"; mkdir -p "$SEATD/spool/c-002"; (( S_C002 )) && rmdir "$S/c-002"
@@ -306,16 +328,19 @@ run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-a)" DRY_RUN=
 # member are taken as before; the pending apply assigns a gone holder's key.
 runrep
 run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123@box-a|' "$T/calls.log" &&
   pass "control: a holder this box's fresh run report does not run (gone): the lane assigned" || fail "7723 gone (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
-for h in c-123@box-a HUM-10; do
+for h in c-123 c-123@box-a HUM-10; do
   run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held "$h")" DRY_RUN=0
-  [[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123|' "$T/calls.log" &&
+  [[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-123@box-a|' "$T/calls.log" &&
     pass "control: assignee $h: the lane assigned" || fail "7723 $h (rc=$rc): $(cat "$T/calls.log")"
 done
+run AGENT_ID=c-123 BRIEF="$T/brief.md" LANE_ISSUE_KEY=SPL-7 ISSUE_GET="$(held c-123@box-b)" DRY_RUN=0
+[[ $rc -eq 0 ]] && no_assignee_write && grep -q 'left as it is: c-123@box-b holds it' "$T/calls.log" &&
+  pass "SPL-7969: the same id on another box is another agent: kept" || fail "7969 other box (rc=$rc): $(cat "$T/calls.log")"
 printf 'SPL-7\tt1\tdev\n' >"$PEND"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-a)" DRY_RUN=0
-[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123@box-a|' "$T/calls.log" &&
   pass "control: the pending apply assigns a gone holder's key" || fail "7723 pending gone (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 # SPL-7967: the placeholder (the placing desk the hub gave the new issue, live)
 # never keeps it: the pending apply hands it to the lane. Red control: the
@@ -323,7 +348,7 @@ run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-039@box-a)" DRY_RUN=
 runrep c-002
 printf 'SPL-7\tt1\tdev\tc-002@box-a\n' >"$PEND"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign ISSUE_GET="$(held c-002@box-a)" DRY_RUN=0
-[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123|' "$T/calls.log" && grep -q 'OK SPL-7 is assigned to c-123' "$T/o" &&
+[[ $rc -eq 0 && ! -e "$PEND" ]] && grep -qx 'update|--ref|SPL-7|--assignee|c-123@box-a|' "$T/calls.log" && grep -q 'OK SPL-7 is assigned to c-123' "$T/o" &&
   pass "SPL-7967 pending apply: the live placeholder c-002@box-a hands the key to the lane" ||
   fail "7967 placeholder (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 printf 'SPL-7\tt1\tdev\tc-002@box-a\n' >"$PEND"
@@ -425,7 +450,7 @@ run AGENT_ID=c-123 LANE_ISSUE_OP=assign LANE_ISSUE_KEY=SPL-8245 DRY_RUN=0
   grep -q "FATAL refused, nothing changed: LANE_ISSUE_OP=assign acts on lane c-123's own issue (SPL-42), never on LANE_ISSUE_KEY=SPL-8245" "$T/o" &&
   pass "SPL-8479: assign with a foreign LANE_ISSUE_KEY: refused, the pending file kept, no hub call" || fail "SPL-8479 foreign assign (rc=$rc): $(cat "$T/o")"
 run AGENT_ID=c-123 LANE_ISSUE_OP=assign LANE_ISSUE_KEY=SPL-42 DRY_RUN=0
-[[ $rc -eq 0 && ! -e "$S/c-123/lifetime/issue-assignee-pending" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 && ! -e "$S/c-123/lifetime/issue-assignee-pending" ]] && grep -qx 'update|--ref|SPL-42|--assignee|c-123@box-a|' "$T/calls.log" &&
   pass "SPL-8479 control: assign with the pending key: assigned as before" || fail "SPL-8479 own assign (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
 
 # SPL-2287: the end books the LANE as the actor where the hub can. The hub
@@ -774,7 +799,7 @@ SNIPPET='spl_landed_repo_rows' in_orc SPOOL_TEST=1 LANE_LANDED_CNF="$T/lr/cust.y
 # Kind: answer in the brief: the filed issue is labelled answer (the label made first).
 printf '# Brief: evaluate the runner\n\nKind: answer\n%s\n' "$ES" >"$T/answer.md"
 run AGENT_ID=c-124 BRIEF="$T/answer.md" DRY_RUN=0
-grep -q '^label|--name|answer|' "$T/calls.log" && grep -q '^create|--title|evaluate the runner|.*|--status|wip|--labels|answer|--epic|SPL-1|--assignee|c-124|' "$T/calls.log" &&
+grep -q '^label|--name|answer|' "$T/calls.log" && grep -q '^create|--title|evaluate the runner|.*|--status|wip|--labels|answer|--epic|SPL-1|--assignee|c-124@box-a|' "$T/calls.log" &&
   pass "Kind: answer: the label exists, the issue carries it" || fail "answer label (rc=$rc): $(cat "$T/calls.log")"
 run AGENT_ID=c-125 BRIEF="$T/brief.md" DRY_RUN=0
 ! grep -q -- '--labels' "$T/calls.log" && pass "control: no Kind: answer, no label" || fail "label control: $(cat "$T/calls.log")"
@@ -912,7 +937,7 @@ run AGENT_ID=c-123 LANE_ISSUE_KEY=SPL-7 BRIEF="$T/b-odd.md" LANE_ISSUE_CONTEXT=x
 
 # discussion: the first answer files the discussion's issue (owner Q1A).
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate the runner' LANE_ISSUE_TEXT='"is the VM dead?"' LANE_ISSUE_ANSWER=1 LANE_ISSUE_SPEC=csi-spl-doc/specs/135-work-process LANE_ISSUE_EPIC=SPL-1 DESC_COPY="$T/d2.md" DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -q '^create|--title|Evaluate the runner|.*|--status|eval|--labels|answer|--epic|SPL-1|--assignee|c-002|' "$T/calls.log" &&
+[[ $rc -eq 0 ]] && grep -q '^create|--title|Evaluate the runner|.*|--status|eval|--labels|answer|--epic|SPL-1|--assignee|c-002@box-a|' "$T/calls.log" &&
   grep -qx 'SPL-42' "$T/o" && grep -qx -- '- Topic: https://wui.invalid/t/5ea2e615-ca23-451f-9fea-e1b87c369476' "$T/d2.md.create" && grep -q 'is the VM dead' "$T/d2.md.create" &&
   grep -qx '## Source' "$T/d2.md.create" && grep -qx 'post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*Planned, not built yet.\*\* Tracked as \*\*SPL-42\*\*: Evaluate the runner (lane c-002).|' "$T/calls.log" &&
   pass "discussion: eval, answer label, the taker assigned, the card, the key printed and posted back" || fail "discussion (rc=$rc): $(cat "$T/calls.log") / $(cat "$T/o")"
@@ -978,7 +1003,7 @@ refused_es() {  # LABEL WANT
     pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
 }
 filed_es() {  # LABEL EPIC
-  [[ $rc -eq 0 ]] && grep -q "^create|.*|--epic|$2|--assignee|c-130|" "$T/calls.log" && [[ "$(cat "$S/c-130/lifetime/issue")" == SPL-42 ]] &&
+  [[ $rc -eq 0 ]] && grep -q "^create|.*|--epic|$2|--assignee|c-130@box-a|" "$T/calls.log" && [[ "$(cat "$S/c-130/lifetime/issue")" == SPL-42 ]] &&
     pass "$1" || fail "$1 (rc=$rc): $(cat "$T/o") / $(cat "$T/calls.log")"
 }
 rm -f "$S/c-130/lifetime/issue"
@@ -1023,7 +1048,7 @@ run AGENT_ID=c-130 BRIEF="$T/es-noepic.md"
 run AGENT_ID=c-130 BRIEF="$T/es-nospec.md"
 [[ $rc -ne 0 ]] && grep -q 'no spec folder named' "$T/o" && pass "dry run: a brief with no spec is refused too" || fail "dry nospec (rc=$rc)"
 run AGENT_ID=c-130 BRIEF="$T/es-nospec.md" LANE_ISSUE_KEY=SPL-7 DRY_RUN=0
-[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-130|' "$T/calls.log" &&
+[[ $rc -eq 0 ]] && grep -qx 'update|--ref|SPL-7|--status|wip|--assignee|c-130@box-a|' "$T/calls.log" &&
   pass "an existing key is linked, not filed: no spec or epic asked" || fail "key with no spec (rc=$rc): $(cat "$T/o")"
 run AGENT_ID=c-002 LANE_ISSUE_OP=discussion LANE_ISSUE_TOPIC=5ea2e615-ca23-451f-9fea-e1b87c369476 LANE_ISSUE_TITLE='Evaluate' LANE_ISSUE_EPIC=SPL-1 DRY_RUN=0
 [[ $rc -ne 0 ]] && ! grep -q '^create|' "$T/calls.log" && grep -q 'no spec folder named' "$T/o" &&
@@ -1187,7 +1212,7 @@ line="$(head -1 "$T/calls.log")"
   pass "workspace: no csi-spl spec, filed and recorded with its workspace (issue-tenant)" || fail "ws file (rc=$rc): $(cat "$T/o")"
 [[ "$(sort -u "$T/calls.log.tenant")" == "acme dev" && "$(sort -u "$T/calls.log.as")" == c-900 ]] &&
   pass "... in workspace acme, as the map's desk c-900" || fail "ws tenant: $(cat "$T/calls.log.tenant") / $(cat "$T/calls.log.as")"
-[[ "$line" == "create|--title|Lane brief: acme - the price table|--description-file|"*"|--status|wip|--assignee|c-321|" ]] &&
+[[ "$line" == "create|--title|Lane brief: acme - the price table|--description-file|"*"|--status|wip|--assignee|c-321@box-a|" ]] &&
   pass "... no --epic (a workspace issue may stand alone)" || fail "ws create args: $line"
 grep -qx '/t/8fb04ca9-e5d5-4000-af23-c92177d8e4a6' "$T/wsd.md.create" && ! grep -q '^post|' "$T/calls.log" &&
   pass "... it links the workspace topic and posts nothing there" || fail "ws link/post: $(cat "$T/calls.log")"
@@ -1466,7 +1491,7 @@ rm -rf "$S/c-123/lifetime"; mkdir -p "$S/c-123/lifetime"; cp "$T/eq.md" "$S/c-12
 unstarted='{"op": "get", "result": {"issue": {"key": "SPL-42", "status": "todo", "assignee": "c-002@box-a", "created_by": "c-002"}}}'
 runrep c-002  # the desk is live: any other issue it holds stays with it
 run AGENT_ID=c-123 BRIEF="$S/c-123/lifetime/brief.md" ISSUE_GET="$unstarted" DRY_RUN=0
-[[ $rc -eq 0 && "$(cat "$S/c-123/lifetime/issue" 2>/dev/null)" == SPL-42 ]] && ! grep -q '^create' "$T/calls.log" && grep -q '^update|.*--assignee|c-123|' "$T/calls.log" &&
+[[ $rc -eq 0 && "$(cat "$S/c-123/lifetime/issue" 2>/dev/null)" == SPL-42 ]] && ! grep -q '^create' "$T/calls.log" && grep -q '^update|.*--assignee|c-123@box-a|' "$T/calls.log" &&
   pass "placement of a row filed at the enqueue: no second issue, the lane takes SPL-42 from the desk" || fail "placement (rc=$rc): $(cat "$T/o" "$T/calls.log")"
 grep -q '^post|5ea2e615-ca23-451f-9fea-e1b87c369476|0|\*\*In progress\*\* (lane c-123' "$T/calls.log" &&
   pass "... and its topic is told In progress" || fail "placement post: $(cat "$T/calls.log")"

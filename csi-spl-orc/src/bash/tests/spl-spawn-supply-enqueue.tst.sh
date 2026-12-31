@@ -207,6 +207,14 @@ tick "$NOON" GET_FAIL=1
 [[ "$(nenq)" == 0 && "$(nsend)" == 1 ]] && grep -q 'WARN SPL-42: its issue get failed: not queued' "$T/out" &&
   pass "10 a failed get queues nothing" || fail "10 get fails: $(seen)"
 
+# 11. a live lane holds its issue as <id>@<box> or as the bare id (SPL-7969) ---------------------------
+rows
+jq -c '.lanes = [{id: "c-200@sat"}]' "$T/share.json" >"$T/share.new" && mv "$T/share.new" "$T/share.json"
+issues "$(iss SPL-51 1 2026-12-01T00:00:00Z | jq -c '.assignee = "c-200@sat"')" "$(iss SPL-52 1 2026-12-02T00:00:00Z | jq -c '.assignee = "c-200"')" \
+  "$(iss SPL-53 2 2026-12-01T00:00:00Z | jq -c '.assignee = "c-201@sat"')"
+tick "$NOON"
+[[ "$(enqd)" == "spl-53" ]] && pass "11 the issue of live lane c-200@sat is not queued, named with its box or without" || fail "11 live lane: $(seen)"
+
 echo
 ((fails == 0)) && { echo "spl-spawn-supply-enqueue: all passed"; exit 0; }
 echo "spl-spawn-supply-enqueue: $fails failure(s)"; exit 1

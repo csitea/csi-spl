@@ -377,9 +377,28 @@ spl_lane_issue_hub() {
   spl_desk_issue_run "$@"
 }
 
+# spl_lane_issue_same A B: rc 0 when A and B name one agent. A bare id is the
+# one of this desk's box: every machine numbers its lanes on its own, so
+# c-123@box-a and c-123@box-b are two agents (spec 061 3.3.1).
+spl_lane_issue_same() {
+  local a="$1" b="$2"
+  [[ -n "$a" && -n "$b" ]] || return 1
+  [[ "$a" == *@* ]] || a+="@${SLI_BOX:-}"
+  [[ "$b" == *@* ]] || b+="@${SLI_BOX:-}"
+  [[ "$a" == "$b" ]]
+}
+
+# spl_lane_issue_refused ANSWER WHO -> what a bad_assignee answer says of WHO:
+# two boxes announce the id, or no box does (SPL-7969: both read as the second).
+spl_lane_issue_refused() {
+  if [[ "$1" == *' is ambiguous'* ]]; then printf 'the hub calls %s ambiguous, more than one box announces the id' "$2"
+  else printf "the hub's roster does not announce %s (not seated on the %s desk)" "$2" "$TENANT_ID"; fi
+}
+
 # spl_lane_issue_assign OP ARGS: the call with --assignee the lane ($id of
-# the caller). The hub takes only agents its roster announces (checkAssignee),
-# and a box announces only the agents seated on its desk of that tenant: a
+# the caller) as <id>@<this desk's box>: the hub refuses a bare id that two
+# boxes announce (SPL-7969). It takes only agents its roster announces
+# (checkAssignee), and a box announces only the agents seated on its desk of that tenant: a
 # lane is seated only when it has a desk role or posts through spool_reply
 # (do_spl_desk_up_all, spool-mcp.sh --seat). Not announced (bad_assignee):
 # the call again WITHOUT --assignee, so the issue is never unassigned (owner
@@ -394,15 +413,15 @@ spl_lane_issue_hub() {
 # the placeholder. The lane stays named in the description and the placement
 # comment.
 spl_lane_issue_assign() {
-  local out rc=0
+  local out rc=0 who="$id@$SLI_BOX"
   if [[ -n "${SLI_ROW:-}" ]]; then  # SPL-8780: a queued row has no lane yet: the hub's reporter holds the issue
     out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" 2>&1)" || { do_log "FATAL spool issue $1 for the queued row $SLI_ROW: $out" >&2; return 1; }
     printf '%s\n' "$out"; return 0
   fi
-  (( SLI_DRY )) && { spl_lane_issue_hub "$@" --assignee "$id"; return; }
-  out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$id" 2>&1)" || rc=$?
+  (( SLI_DRY )) && { spl_lane_issue_hub "$@" --assignee "$who"; return; }
+  out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" --assignee "$who" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
-    do_log "WARN the hub's roster does not announce $id (a lane not seated on the $TENANT_ID desk): the issue keeps its holder (a new one: the placing desk) until do_spl_desk_up seats $id (lifetime/issue-assignee-pending)" >&2
+    do_log "WARN $(spl_lane_issue_refused "$out" "$who"): the issue keeps its holder (a new one: the placing desk) until do_spl_desk_up seats $id (lifetime/issue-assignee-pending)" >&2
     rc=0; out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub "$@" 2>&1)" || rc=$?
     mkdir -p "$SLI_LIFE" && printf '%s\t%s\n' "$id" "$(spl_lane_issue_assignee_of <<<"$out")" >"$SLI_LIFE/issue-assignee-pending.new"
   fi
@@ -417,7 +436,7 @@ spl_lane_issue_assign() {
 # call. Still not announced: one INFO line, the file kept, rc 0. Assigned:
 # the file removed. do_spl_desk_up runs it after it seats an agent.
 spl_lane_issue_assign_pending() {
-  local p="$SLI_LIFE/issue-assignee-pending" key ten env held out rc=0 keep
+  local p="$SLI_LIFE/issue-assignee-pending" key ten env held out rc=0 keep who="$2@$SLI_BOX"
   [[ -s "$p" ]] || { do_log "OK $2 has no pending assignee"; return 0; }
   IFS=$'\t' read -r key ten env held <"$p"
   [[ "$key" =~ ^${LI_KEY_RE}$ ]] || { do_log "FATAL $p holds no issue key: '$key'"; return 1; }
@@ -428,13 +447,13 @@ spl_lane_issue_assign_pending() {
     (( SLI_DRY )) || rm -f "$p"
     do_log "OK $key is not assigned to $2: $keep (SPL-7723)"; return 0
   fi
-  (( SLI_DRY )) &&{ spl_lane_issue_hub update --ref "$key" --assignee "$2"; return 0; }
-  out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$key" --assignee "$2" 2>&1)" || rc=$?
+  (( SLI_DRY )) && { spl_lane_issue_hub update --ref "$key" --assignee "$who"; return 0; }
+  out="$(RUN_STDOUT_IS_DATA=1 spl_lane_issue_hub update --ref "$key" --assignee "$who" 2>&1)" || rc=$?
   if (( rc != 0 )) && [[ "$out" == *bad_assignee* ]]; then
-    do_log "INFO the hub's roster does not announce $2 yet: $key stays with ${held:-its holder}, $p kept"; return 0
+    do_log "INFO $(spl_lane_issue_refused "$out" "$who"): $key stays with ${held:-its holder}, $p kept"; return 0
   fi
-  (( rc == 0 )) || { do_log "FATAL spool issue update --ref $key --assignee $2: $out"; return 1; }
-  rm -f "$p"; do_log "OK $key is assigned to $2"
+  (( rc == 0 )) || { do_log "FATAL spool issue update --ref $key --assignee $who: $out"; return 1; }
+  rm -f "$p"; do_log "OK $key is assigned to $who"
 }
 
 # spl_lane_issue_assignee_of [unstarted]: the assignee of the issue in a spool
@@ -473,7 +492,8 @@ spl_lane_issue_keeper() {
   fi
   (( SLI_DRY )) && return 1
   a="$(RUN_STDOUT_IS_DATA=1 spl_desk_issue_run get --ref "$2" 2>/dev/null | spl_lane_issue_assignee_of unstarted)"
-  [[ -n "$a" && "${a%%@*}" != "$3" && "$a" != HUM-* && "$a" != "${5:-}" ]] || return 1
+  [[ -n "$a" && "$a" != HUM-* ]] || return 1
+  if spl_lane_issue_same "$a" "$3" || spl_lane_issue_same "$a" "${5:-}"; then return 1; fi
   spl_lane_issue_holder_live "$1" "$a" || return 1
   printf '%s\n' "$a holds it, a live agent"
 }

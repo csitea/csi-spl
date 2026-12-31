@@ -275,7 +275,7 @@ spl_spawn_fill_choose() {  # ISSUES CLASSES HELD [SET_ONLY]
        | select(($l | index("needs-owner") | not) and ($l | index("blocker") | not) and ($l | index("epic") | not))
        | (if ($l | index("bug")) then "bug" elif ($l | index("feature")) then "feature" else "" end) as $c
        | select($c != "" and ($order | index($c)))
-       | select((.assignee // "") as $a | ($a | startswith("HUM-") | not) and ($held.lanes | index($a) | not))
+       | select((.assignee // "") as $a | ($a | startswith("HUM-") | not) and ($held.lanes | index($a | sub("@.*"; "")) | not))
        | select(.key as $k | $held.keys | index($k) | not)
        | {key, title, status, priority: (.priority // 0), created_at, discussions: (.discussions // []), class: $c,
           _o: ($order | index($c)), _s: (.status as $s | $sts | index($s)), _p: (if (.priority // 0) < 1 then 9 else .priority end)}]

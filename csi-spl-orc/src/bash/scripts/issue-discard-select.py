@@ -61,7 +61,7 @@ def landed_after(i, up):
 def guard(i, up):
     if keep_labels & set(i.get("labels") or []):
         return "label"
-    if i.get("assignee") and i["assignee"] in lanes:
+    if (i.get("assignee") or "").split("@")[0] in lanes:
         return "live-lane"
     if i.get("status") == "wip" and up >= now - int(wipdays) * 86400:
         return "wip-recent"

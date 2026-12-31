@@ -10,7 +10,7 @@
 # @param ENV (required) - dev or prd, or self (a self-hosted hub: do_spl_desk_cnf)
 # @param TENANT_ID (required) - the tenant the desk is seated in
 # @param DESK_AGENT (required) - the agent (the pane's id)
-# @param ISSUE_ASSIGNEE (optional) - default me; any id, none, or '' for everyone
+# @param ISSUE_ASSIGNEE (optional) - default me (the agent, as <id> and as <id>@<box>); any id, none, or '' for everyone
 # @param ISSUE_STATUS (optional) - comma list; default eval,todo,wip,blocked,onhold,qas (the open ones); paused = onhold
 # @param ISSUE_PRIORITY ISSUE_LEVEL ISSUE_LABEL ISSUE_EPIC (optional) - comma lists
 # @param ISSUE_KIND (optional) - epic | issue
@@ -51,11 +51,13 @@ spl_issue_limit() {
 }
 
 # spl_issue_list_args ARRAY: the list flags. Assignee defaults to me and
-# status to the open ones; an empty value leaves that flag off.
+# status to the open ones; an empty value leaves that flag off. The hub reads
+# me as the bare id only, and a lane holds its issue as <id>@<box> (SPL-7969).
 spl_issue_list_args() {
   local -n _out="$1"
   local assignee="${ISSUE_ASSIGNEE-me}" status="${ISSUE_STATUS-eval,todo,wip,blocked,onhold,qas}" v n
   _out=()
+  [[ "$assignee" != me ]] || assignee="me,${DESK_AGENT:-}@${DESK_BOX:-$(spl_desk_box_default)}"
   [[ -z "$assignee" ]] || _out+=(--assignee "$assignee")
   [[ -z "$status" ]] || _out+=(--status "$(spl_issue_status_alias "$status")")
   for v in PRIORITY:priority LEVEL:level LABEL:label SORT:sort EPIC:epic KIND:kind; do

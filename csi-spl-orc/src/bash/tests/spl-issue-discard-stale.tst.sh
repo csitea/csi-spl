@@ -34,7 +34,7 @@ iss() { printf '{"key":"%s","kind":"%s","status":"%s","updated_at":"%s","assigne
   iss SPL-2 issue todo 2026-10-11T00:00:00Z "" "" "" ""; echo ,
   iss SPL-3 issue todo "$old" "" "" "" "landed in $sha_b"; echo ,
   iss SPL-4 issue todo "$old" "" "" "" ""; echo ,
-  iss SPL-5 issue todo "$old" c-900 "" "" ""; echo ,
+  iss SPL-5 issue todo "$old" c-900@sat "" "" ""; echo ,
   iss SPL-6 issue todo "$old" "" '"keep"' "" ""; echo ,
   iss SPL-11 issue todo 2026-10-11T00:00:00Z "" "" SPL-10 ""; echo ,
   iss SPL-13 issue todo "$old" "" "" SPL-12 ""; echo ,

@@ -321,6 +321,14 @@ placeholder) marks it, and the desk-up seat (`do_spl_desk_up`) assigns the
 lane when it seats it (`LANE_ISSUE_OP=assign`), taking the key from the
 placeholder.
 
+The lane is named as `<id>@<box>`, the box being the desk's (`DESK_BOX`, else
+`SPOOL_DESK_BOX`): every machine numbers its lanes on its own, and the hub
+refuses a bare id that two boxes announce, also as `bad_assignee` ("is
+ambiguous", SPL-7969). That answer has its own log line and keeps the pending
+file. A bare id reads as one of the desk's own box; the same id on another box
+is another agent. The live-lane checks of the idle filler, the refactor supply
+and the stale discard drop the box, and `do_spl_issue_list` asks for both forms.
+
 The spawn seats such a lane itself (SPL-8490). A lane started anywhere (the
 queue placer, a hand spawn, the far box of a `spawn-remote.sh` request) lives
 in the fleet spool root, while a desk announces the agents in its own

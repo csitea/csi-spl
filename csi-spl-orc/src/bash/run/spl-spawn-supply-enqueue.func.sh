@@ -99,7 +99,7 @@ spl_spawn_supply_choose() {  # ISSUES HELD
     [.result.issues[]? | select((.kind // "issue") == "issue" and .status == "todo")
      | lbl as $l
      | select(($l | index("refactor")) and ($l | index("needs-owner") | not) and ($l | index("blocker") | not) and ($l | index("epic") | not))
-     | select((.assignee // "") as $a | ($a | startswith("HUM-") | not) and ($held.lanes | index($a) | not))
+     | select((.assignee // "") as $a | ($a | startswith("HUM-") | not) and ($held.lanes | index($a | sub("@.*"; "")) | not))
      | select(.key as $k | $held.keys | index($k) | not)
      | select((.epic // "") != "")
      | {key, title, priority: (.priority // 0), created_at, discussions: (.discussions // []),

@@ -146,7 +146,7 @@ iss() {  # KEY STATUS PRIORITY LABELS(json) [ASSIGNEE] [KIND] [DESC] [CREATED]
   iss SPL-2 eval 3 '["feature"]' "" issue "" 2026-09-01T00:00:00Z
   iss SPL-3 todo 4 '["feature"]'
   iss SPL-4 todo 1 '["feature","needs-owner"]'
-  iss SPL-5 todo 1 '["feature"]' c-200
+  iss SPL-5 todo 1 '["feature"]' c-200@box-desk
   iss SPL-6 todo 1 '["feature"]' HUM-10
   iss SPL-7 todo 1 '["feature"]' "" epic
   iss SPL-8 todo 1 '["task"]'

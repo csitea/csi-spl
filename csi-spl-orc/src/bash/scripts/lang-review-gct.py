@@ -42,6 +42,8 @@ A row per section, translated back: "match" when that equals the source, else
 with no translation) or the kind of a token (lang_doc_tokens.py) changed in the
 text or lost on the way back. A token is sent as a number, so no code leaves the
 box. Not checked: a picture's caption (attrs.img_name).
+With --translate nothing is checked: the source's text goes the other way, for
+do_spl_doctree_translate, which writes it (doc_translate).
 """
 
 import argparse
@@ -342,6 +344,65 @@ def doc_back(sections, api, src, dst):
     return out
 
 
+_LEAD_RX = re.compile(
+    r"[ \t]*(?:(?:(?:[-*+]|\d{1,9}[.)]|#{1,6}|\[[ xX]\])(?=[ \t]|$)|>)[ \t]*)*"
+)
+_ALONE_RX = re.compile(r" {4}|\t|\W*$|[ \t]*(?:#|```|~~~|\[[^\]]*\]:)|.*(?:\||  $|\\$)")
+_PIPE_RX = re.compile(r"(?<![ \t])[ \t]*\\?\|[ \t]*")
+
+
+def doc_split(tokens):
+    """tokens as [str or [token]]: a str lays the text out (line ends, markers of
+    lists, headings and quotes, the | of a table) and is never sent: the API folds
+    line ends. Only the lines of one paragraph stay together."""
+    text = "".join(t[1] for t in tokens)
+    fixed, at, open_above = bytearray(len(text)), 0, False
+    for line in re.findall(r"[^\n]*\n|[^\n]+", text):
+        body = line.rstrip("\r\n")
+        lead, alone = _LEAD_RX.match(body).end(), _ALONE_RX.match(body)
+        spans = [m.span() for m in _PIPE_RX.finditer(body)]
+        if alone or body[:lead].strip() or not open_above:
+            spans.append((-1 if at else 0, lead))
+        for a, b in spans:
+            fixed[at + a : at + b] = b"\x01" * (b - a)
+        at, open_above = at + len(line), not alone
+    out, at = [[]], 0
+    for kind, part, to in tokens:
+        runs = re.finditer(rb"\x00+|\x01+", fixed[at : at + len(part)])
+        for a, b in [m.span() for m in runs] if kind == "prose" else [(0, len(part))]:
+            if kind == "prose" and fixed[at + a]:
+                out += [part[a:b], []]
+            else:
+                out[-1].append((kind, part[a:b], to))
+        at += len(part)
+    return out
+
+
+def doc_translate(t, s, api, read, out):
+    """the texts of s for the empty translation t: <out>/plan has a line per
+    section (number, item id, outline), <out>/<number>.<title|body> its text"""
+    src, rows = {i["id"]: i for i in s["items"]}, [("title", "", s)]
+    for i in t["items"]:
+        of = (i.get("attrs") or {}).get("translation_of")
+        rows.append((i["id"], i.get("outline"), src.get(of, {})))
+    with open(os.path.join(out, "plan"), "w", encoding="utf-8") as fh:
+        for n, (item, outline, _) in enumerate(rows):
+            fh.write(f"{n}\t{item}\t{outline or '-'}\n")
+    texts = {
+        f"{n}.{f}": doc_split(read(a[f]))
+        for n, (_, _, a) in enumerate(rows)
+        for f in ("title", "body")
+        if (a.get(f) or "").strip()
+    }
+    sent = [p for parts in texts.values() for p in parts if isinstance(p, list)]
+    got = iter(doc_back(sent, api, s["lang"], t["lang"]))
+    for name, parts in texts.items():
+        text = "".join(p if isinstance(p, str) else next(got)[0] for p in parts)
+        with open(os.path.join(out, name), "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+    return 0
+
+
 def doc_mark(a, b, want, got, kept):
     """(mark, the tokens that differ) of section b, the translation of a"""
     if not a:
@@ -409,6 +470,7 @@ def doc_main(argv):
     ap = argparse.ArgumentParser()
     for opt in ("--doc", "--out-dir", "--project", "--endpoint"):
         ap.add_argument(opt, required=True)
+    ap.add_argument("--translate", action="store_true")
     args = ap.parse_args(argv)
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I
@@ -418,6 +480,8 @@ def doc_main(argv):
             api = Api(args.endpoint, args.project, fd3.readline().strip())
         api.enc = api.dec = str
         d = work_json("", args.doc)
+        if args.translate:
+            return doc_translate(d["t"], d["s"], api, doc_tokens, args.out_dir)
         rows = doc_rows(d["t"], d["s"], api, doc_tokens)
         return doc_report(args, d["t"], rows)
     except ApiError as e:

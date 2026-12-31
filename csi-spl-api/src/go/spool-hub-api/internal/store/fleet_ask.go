@@ -600,7 +600,7 @@ func (s *Memory) PutFleetAsk(_ context.Context, tenant string, a FleetAsk, box s
 	if cur, ok := s.asks[k]; ok {
 		changed := false
 		if cur.Discussion == "" && a.Discussion != "" {
-			cur.Discussion, changed = a.Discussion, true
+			cur, changed = askBindRank(cur, a.Discussion, s.topicPrio[[2]string{tenant, a.Discussion}], now), true
 		}
 		if len(cur.SourceMsgIDs) == 0 && len(a.SourceMsgIDs) > 0 {
 			cur.SourceMsgIDs, changed = cleanSourceMsgIDs(a.SourceMsgIDs), true

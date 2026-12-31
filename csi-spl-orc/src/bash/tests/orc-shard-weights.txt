@@ -707,7 +707,7 @@ spl-release-notes-lag-alarm.tst.sh 26
 spl-review-go-dashed-box.tst.sh 2
 spl-review-go-lander.tst.sh 3
 spl-review-go.tst.sh 610
-spl-review-line-check.tst.sh 168
+spl-review-line-check.tst.sh 37
 spl-review-ready.tst.sh 4
 spl-review-split.tst.sh 2
 spl-review-standing-dashed-box.tst.sh 0

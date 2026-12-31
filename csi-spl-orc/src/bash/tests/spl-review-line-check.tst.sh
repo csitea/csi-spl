@@ -197,11 +197,17 @@
 #      an aside (old: MISSING foo-pane.test.mjs, exit 3) -> OK 1 of 1; a WUI
 #      commit whose selected e2e file, by path or as a bare runner operand, is
 #      only in an aside (old: OK, exit 0) -> MISSING e2e, exit 3
+#  29. the cost of one chk call (SPL-10288): a BASH_ENV trace counts the run
+#      files it sources -> at most 10 (the cost was bash reading ~880 files per
+#      call, not processes: 120 against 76). CONTROL: IN_ORC_RUN empty -> over
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# SPL-10288: source the check's own two run files, not all ~880: each chk call
+# paid for that load (cost check: section 29)
+export IN_ORC_RUN="spl-review-line-check spl-review-line-shown"
 
 # the line's sha must be a commit (SPL-3438): one commit touching no WUI file
 R0="$T/repo0"; mkdir -p "$R0"; echo a >"$R0/a.md"
@@ -1115,6 +1121,17 @@ for r25 in "only read $E25, did not run" "not run-e2e-tests.mjs foo-pane.test.mj
   [[ $rc -eq 3 && "$out" == *"MISSING e2e foo-pane.test.mjs"* ]] \
     && pass "25. RED CONTROL (W1): a WUI commit's e2e file only in the aside ($r25) -> MISSING e2e, exit 3 (was OK, exit 0)" || fail "25. e2e map aside ($r25) (rc $rc: $out)"
 done
+
+# 29. one chk call loads the check's run files only (SPL-10288) ----------------
+# shellcheck disable=SC2016
+printf '%s\n' 'exec {fd29}>>"$TR29"; BASH_XTRACEFD=$fd29; set -x' >"$T/env29"
+printf '%s\n' '{"input":{"command":"bash '"$TST"'"}}' >"$T/j29.jsonl"
+cost29() { : >"$T/tr29"; out="$(chk BASH_ENV="$T/env29" TR29="$T/tr29" REVIEW_LINE="$(line "bash $TST" "$T/j29.jsonl")" "$@")"; rc=$?
+  n="$(grep -acE '^\++ (source|\.) .*/src/bash/run/[^/]+\.func\.sh' "$T/tr29")"; }
+cost29
+[[ $rc -eq 0 && "$out" == *"OK 1 of 1"* && $n -gt 0 && $n -le 10 ]] && pass "29. one chk call sources $n run files (<= 10)" || fail "29. one chk call sources $n run files, want 1..10 (rc $rc: $out)"
+cost29 IN_ORC_RUN=
+[[ $rc -eq 0 && $n -gt 10 ]] && pass "29. CONTROL: with every run file sourced the count is over 10 ($n)" || fail "29. control: $n (rc $rc: $out)"
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

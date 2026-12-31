@@ -2698,6 +2698,37 @@ had waited three days or more (the review, 07:20Z); on 2026-12-29T02:49Z, 48 of
 
 Test: `orc/tests/spl-spawn-queue-age.tst.sh`; red with `SRC_ROOT` on the code before it.
 
+## 4o. The land gate follows master between two test files (SPL-10281)
+
+Owner HUM-10, t1 0cf29e1b, 2026-12-31: "Could we implement some kind of lazy
+loading on the tests and perform the rebasement between the tests? In any case,
+if something has gone to the master, it should be stable code." (msg
+`7919a48a`); "sort some files in alphabetical order and just take the next one
+in alphabetical order in some kind of a loop" (msg `8d01d30e`).
+
+- **The rule:** the push worker's land gate takes a part's test files in
+  alphabetical order, a batch at a time (orc: `ORC_TEST_JOBS` files). Before
+  each batch it fetches master; when master moved and the tree is clean it
+  rebases, and the next batch runs on the new code. The loop keeps its place.
+- **Again, only what the newer commits touch:** a file that ran on an older
+  base runs once more when those commits change it or touch an input of the
+  part (`_pp_carry_shared`, the carry rule; a failed check runs it). A part
+  that finished on an older base runs again through `_pp_run` (content cache,
+  carry, or a run). A file the new base maps the change to is added.
+- **A conflict** aborts the rebase and stops the run; the worker reports it
+  as `REFUSED rebase onto <sha> conflicts`. A rebase that changes the gate's
+  own code starts the gate over, once. At most `PRE_PUSH_FOLLOW_MAX` (5)
+  rebases a run; then the run ends on the last base and the carried push does
+  the rest. `PRE_PUSH_FOLLOW=0` is the undo.
+- **Who follows:** only the push worker's land run (`PRE_PUSH_REF=master`
+  with `SPL_PUSH_MASTER_STATE`); the hook's own run, a hand run and the land
+  train do not. The gate log has one `file:` line per file (ran or repeat,
+  its master sha, rc, the batch's seconds) and a last `follow: done:
+  rebases=<n> repeated-files=<m>` line.
+- **Today:** the orc part. orc-features, wui, wui-e2e and iac still run whole.
+  The code: `csi-spl-iac/src/bash/run/check-pre-push-follow.func.sh`; test:
+  `check-pre-push-follow.tst.sh`.
+
 ## 5. Open points for the panel and the owner
 
 1. F2's rc 2 (57 holds a week on one box, a reviewer of the author's vendor)

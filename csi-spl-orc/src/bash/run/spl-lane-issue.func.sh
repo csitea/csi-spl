@@ -302,7 +302,10 @@ spl_lane_issue_ws() {
     place|enqueue|drop) t="$(wr_tenant_of_brief "$brief")" ;;
     end|assign|seat) [[ -s "$SLI_LIFE/issue-tenant" ]] && t="$(cut -f1 "$SLI_LIFE/issue-tenant" | sed -n 1p)" ;;
   esac
-  if [[ -z "$t" && "$op" =~ ^(place|enqueue)$ ]]; then
+  # Any Workspace: line, t1 included (wr_tenant_of_brief answers nothing for
+  # t1), is the author's: no topic probe. Its line regex, the same.
+  if [[ -z "$t" && "$op" =~ ^(place|enqueue)$ ]] &&
+    ! wr_first_capture "$brief" "^[-*_ >]*Workspace[*_ ]*:[*_\` ]*(${WR_TENANT_RE})[*_\` ]*([[:space:]].*)?\$" >/dev/null; then
     declare -F spl_lane_issue_topic_ws >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-lane-issue-topic-ws.func.sh"
     row="$(spl_lane_issue_topic_ws "$root" "$brief")" || rc=$?
     (( rc != 2 )) || return 1

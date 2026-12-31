@@ -155,6 +155,7 @@
 #  44. SPL-7970 round 2: a seat a normal closer retired is never LOST, an old
 #      ACCEPTED or mark hides no lost lane, a note not sent is tried again.
 #      Red control (521795aeb6 + this case): 44a, b, c told LOST; 44f, g no alarm.
+#  45. SPL-10288: the action never naps a whole second here (naps counted)
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2034 # rc and M are read inside the check strings (eval)
 set -uo pipefail
@@ -335,6 +336,17 @@ cat >"$T/bin/worker" <<'EOF'
 echo "worker $ID $LANE_ROTATE_KIND forced=$LANE_ROTATE_FORCED" >>"$T/worker.log"
 sleep 30
 EOF
+# the action's own "sleep 1" (each poll and settle) naps 0.1 s, every other nap
+# as asked: the fake CLIs answer at once, so a full second was only waiting
+# (SPL-10288: 127 of 285 s). Its time limits count SECONDS and stay as they
+# are. $T/naps: each nap really slept, for the cost check at the end of the file
+mkdir -p "$T/nap"
+cat >"$T/nap/sleep" <<'EOF'
+#!/usr/bin/env bash
+[ "$*" = 1 ] && set -- 0.1
+echo "$*" >>"$T/naps"
+exec "$REAL_SLEEP" "$@"
+EOF
 # the action under set -E and an ERR trap
 # SPL-5154, as dispatch-rotate.tst.sh: the ERR trap records a stray failing
 # command (one ERRTRAP line on stderr) and the run goes on; the action runs as
@@ -342,6 +354,7 @@ EOF
 # call. ROTATE_TEST_STRAY=<fn>: <fn> starts with a failing command (red control).
 cat >"$T/bin/act" <<'EOF'
 #!/usr/bin/env bash
+PATH="$T/nap:$PATH"
 set -E
 trap '[[ $BASH_COMMAND == return* ]] || echo "ERRTRAP: $BASH_COMMAND (line $LINENO)" >&2' ERR
 do_log() { echo "$*"; }
@@ -353,7 +366,8 @@ if [[ -n "${ROTATE_TEST_STRAY:-}" ]]; then
 fi
 "${ACTION:-do_spl_lane_rotate}"
 EOF
-chmod +x "$T/bin/"*
+REAL_SLEEP="$(command -v sleep)"; export REAL_SLEEP
+chmod +x "$T/bin/"* "$T/nap/sleep"
 
 export PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk \
   LEASE_PROC_ROOT="$T/proc" ROTATE_TMUX="$T/bin/tmux" ROTATE_SPAWN="$T/bin/spawn" ROTATE_RUN="$T/bin/run" ROTATE_KILL="$T/bin/kill" \
@@ -1244,6 +1258,12 @@ check "44. no ERR trap" '! grep -q ERRTRAP "$T/tick.out"'
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
 check "12. manifest row lane-rotate, every minute" 'grep -qE "^lane-rotate +\| \* \* \* \* \* +\| src/bash/scripts/lane-rotate-cron.sh +\| lane-rotate/cron.log" "$M"'
 check "12. the cron script is executable" '[ -x "$PROJ_ROOT/src/bash/scripts/lane-rotate-cron.sh" ]'
+
+# --- 45. the cost of this file: no whole-second nap under the action (SPL-10288) --------------
+# counted, never timed; 30 and 60 are the fixtures of cases 5, 30i (a running worker) and 25 (a hung pane)
+long45="$(grep -E '^[1-9]' "$T/naps" | grep -cvxE '30|60')"
+check "45. the action's 1 s naps go through the short nap (got $(n "$T/naps" '^0.1$'))" '[ "$(n "$T/naps" "^0.1$")" -gt 0 ]'
+check "45. no other whole-second nap (got $long45)" '[ "$long45" = 0 ]'
 
 echo "lane-rotate: $fails failure(s)"
 [ "$fails" = 0 ]

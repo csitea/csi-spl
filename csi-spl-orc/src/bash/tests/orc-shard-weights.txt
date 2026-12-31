@@ -293,7 +293,7 @@ lane-map-run-tees.tst.sh 5
 lane-map.tst.sh 115
 lane-restart.tst.sh 61
 lane-rotate-role-seats.tst.sh 22
-lane-rotate.tst.sh 290
+lane-rotate.tst.sh 160
 lane-wip-push.tst.sh 20
 lane-wt-root.tst.sh 1
 latency-hops.tst.sh 3

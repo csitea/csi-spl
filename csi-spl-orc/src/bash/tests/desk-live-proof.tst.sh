@@ -21,6 +21,8 @@
 #  10. SPL-2420 LIVE_REPO=<cnf name>: a customer repo's sha on its fetched
 #      trunk is Live with no deploy rule; a sha off its trunk, an unknown
 #      name, a clone on another box and a csi-spl sha are refused
+#      SPL-10300: a refusal of a box-side row (GitHub, or a clone with a
+#      src_dir) names "a workspace repo", never its name or clone path
 #  11. SPL-2706: an all-digit short sha of a commit on origin/master (c-597's
 #      704617890 shape) is a sha; a 9-digit number that is no commit is not
 #  12. SPL-3746: only the components whose input the sha changed are judged.
@@ -262,6 +264,35 @@ send do_spl_desk_reply "$B" "${CUST[@]}" "${GH[@]}" LANE_LANDED_CNF="$T/cust.yam
 sent "10. the box-side SPOOL_LANDED_REPOS_FILE's GitHub-only row beside the cnf's: Live" "$B"
 send do_spl_desk_reply "$B" "${CUST[@]}" "${GH[@]}" LANE_LANDED_CNF="$T/cust.yaml" SPOOL_LANDED_REPOS_FILE="$T/gh.yaml" SPOOL_ROOT="$T/no-spool"; rc=$?
 one_line "10. RED CONTROL the same file under a missing SPOOL_ROOT (no owner to match) adds no row" "'far-hub' is no repo the cnf knows (src_dir names: cust-rel far-rel)"
+# SPL-10300: a box-side row is never named in a refusal, nor is its clone; a
+# cnf row still is (stdout and stderr together, in $T/o).
+no_leak() { # <label> <word>...: none of the words is in the output
+  local l="$1" w; shift
+  for w; do grep -qF -- "$w" "$T/o" && { fail "$l: '$w' leaked: $(cat "$T/o")"; return; }; done
+  pass "$l"
+}
+BOXF=(LANE_LANDED_CNF="$T/cust.yaml" SPOOL_LANDED_REPOS_FILE="$T/gh.yaml" SPOOL_ROOT="$T/spool")
+B="**Live** ${GH_OFF:0:9}"$'\n'"$PROOF"
+send do_spl_desk_reply "$B" "${CUST[@]}" "${GH[@]}" "${BOXF[@]}"; rc=$?
+refused "10. a box-side GitHub row's sha off its trunk reads a workspace repo" "a workspace repo sha ${GH_OFF:0:9} on origin/master"
+no_leak "10. ... neither its name nor its GitHub repo in the refusal" far-hub example-org
+git clone -q "$T/cust.git" "$T/bx-hidden-clone"
+printf 'env:\n  box:\n    landed_repos:\n      - {name: bx-hidden, src_dir: %s, trunk: master}\n' "$T/bx-hidden-clone" >"$T/bx.yaml"
+chmod 644 "$T/bx.yaml"
+BX=("${CUST[@]}" LIVE_REPO=bx-hidden "${BOXF[@]}" SPOOL_LANDED_REPOS_FILE="$T/bx.yaml")
+B="**Live** ${CON:0:9}"$'\n'"$PROOF"
+send do_spl_desk_reply "$B" "${BX[@]}"; rc=$?
+sent "10. control: a box-side row with a src_dir proves its sha on the fetched trunk" "$B"
+B="**Live** ${COFF:0:9}"$'\n'"$PROOF"
+send do_spl_desk_reply "$B" "${BX[@]}"; rc=$?
+refused "10. a box-side src_dir row's sha off its trunk reads a workspace repo" "a workspace repo sha ${COFF:0:9} on origin/master"
+no_leak "10. ... neither its name nor its clone path in that refusal" bx-hidden "$T/bx-hidden-clone"
+B="**Live** ${ON:0:9}"$'\n'"$PROOF"
+send do_spl_desk_reply "$B" "${BX[@]}"; rc=$?
+refused "10. a body with no sha of a box-side src_dir row reads a workspace repo" "a commit sha of a workspace repo on origin/master (none of the body's hex words is a commit of a workspace repo)"
+no_leak "10. ... neither its name nor its clone path in that refusal" bx-hidden "$T/bx-hidden-clone"
+send do_spl_desk_reply "$B" "${CUST[@]}"; rc=$?
+refused "10. CONTROL a cnf row's refusal still names its repo and clone" "a commit sha of cust-rel on origin/master (none of the body's hex words is a commit of $T/cust)"
 rm -f "$T/stub/gh"
 
 # --- 11. an all-digit short sha (SPL-2706) ----------------------------------------

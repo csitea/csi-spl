@@ -119,9 +119,10 @@ spl_desk_live_verdict() {
 # spl_desk_live_repo_proof BODY [MISSING...]: the LIVE_REPO proof (SPL-2420),
 # through the shared spl_landed_repo / spl_landed_repo_trunk of
 # spl-lane-issue.func.sh. A clone that is not on this box ends it at once:
-# no sha can be checked here.
+# no sha can be checked here. A refusal names a workspace map or box-side row
+# "a workspace repo", never its name or clone (spl_landed_repo_shown, SPL-10300).
 spl_desk_live_repo_proof() {
-  local body="$1" name="$LIVE_REPO" err row clone trunk tok full seen=" " n=0
+  local body="$1" name="$LIVE_REPO" err row clone trunk tok full shown what seen=" " n=0
   shift
   local -a miss=("$@")
   err="$(mktemp)" || return 1
@@ -130,6 +131,7 @@ spl_desk_live_repo_proof() {
   trunk="$(spl_landed_repo_trunk "$name" "$clone" "${row#*$'\t'}" 2>"$err")" ||
     { miss+=("$(sed -E -n '1s/^.*FATAL //p' "$err")"); rm -f "$err"; spl_desk_live_verdict "${miss[@]}"; return; }
   rm -f "$err"
+  shown="$(spl_landed_repo_shown "$name" "$clone")"; what="$(spl_landed_repo_shown "$clone" "$clone")"
   while read -r tok; do
     [[ -n "$tok" ]] || continue
     if [[ "$clone" == gh:* ]]; then
@@ -140,9 +142,9 @@ spl_desk_live_repo_proof() {
     [[ "$seen" == *" $full "* ]] && continue
     seen+="$full "; n=$((n + 1))
     spl_desk_live_repo_on "$clone" "$full" "$trunk" ||
-      miss+=("$name sha ${full:0:9} on origin/$trunk (it is not: say **Landed, not live yet** only once it is, rule 14)")
+      miss+=("$shown sha ${full:0:9} on origin/$trunk (it is not: say **Landed, not live yet** only once it is, rule 14)")
   done < <(sed -E 's/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}//g' <<<"$body" | grep -oE '\b[0-9a-f]{7,40}\b')
-  (( n )) || miss+=("a commit sha of $name on origin/$trunk (none of the body's hex words is a commit of $clone)")
+  (( n )) || miss+=("a commit sha of $shown on origin/$trunk (none of the body's hex words is a commit of $what)")
   spl_desk_live_verdict "${miss[@]}"
 }
 

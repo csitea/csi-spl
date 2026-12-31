@@ -162,3 +162,64 @@ func TestIssueHistoryReadDoor(t *testing.T) {
 		})
 	}
 }
+
+// SPL-10291 part 2: a history follows the comments' other two read rules, on
+// both drivers: a topic that touches a box locked to someone else is absent
+// (in the lobby only its message), and so is a message a moderator hid; each
+// with its edits. The issue's own events stay.
+// RED CONTROLS: issueHistorySQL / Memory.IssueHistory without HideBoxes ->
+// "lock"; without HideMsgs -> "hidden"; the edits branch without the door ->
+// "hidden" reads hid+.
+func TestIssueHistoryHides(t *testing.T) {
+	for name, s := range drivers(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx, tn, task := context.Background(), newTenant(t, s), uuid4()
+			t0 := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+			is, err := s.(Issues).CreateIssue(ctx, Issue{Discussions: []string{uuid4()}, TenantID: tn, Title: "hides", TaskID: task, CreatedBy: "HUM-1"}, t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := map[string]string{}
+			for i, m := range [][2]string{{"lock", "box-lock"}, {"shown", "box-a"}, {"hid", "box-a"}} {
+				at := t0.Add(time.Duration(i+1) * time.Minute)
+				c := msgFor(tn, task, "box-b", at, at, m[0])
+				c.Body, c.FromBox, c.Channel, c.FromID, c.ToID = m[0], m[1], ChannelIssues, "HUM-2", "ALL-0"
+				if _, err := s.InsertMessage(ctx, c); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.(MessageEdits).ApplyEdit(ctx, tn, c.MsgID, Edit{Body: m[0], Msg: c.Msg, Env: c.Env,
+					EditedBy: m[0] + "+", EditedAt: at.Add(time.Second)}); err != nil {
+					t.Fatal(err)
+				}
+				ids[m[0]] = c.MsgID
+			}
+			all := "lock lock+ shown shown+ hid hid+"
+			for _, c := range []struct {
+				what, want string
+				by         IssueHistoryReader
+			}{
+				{"none", all, IssueHistoryReader{}},
+				{"none, a reader", all, IssueHistoryReader{Reader: "HUM-3"}},
+				{"another box", all, IssueHistoryReader{HideBoxes: []string{"box-z"}}},
+				{"lock", "", IssueHistoryReader{Reader: "HUM-3", HideBoxes: []string{"box-lock"}}},
+				{"lock, to box", "", IssueHistoryReader{HideBoxes: []string{"box-b"}}},
+				{"lock in the lobby", "shown shown+ hid hid+", IssueHistoryReader{HideBoxes: []string{"box-lock"}, Lobby: task}},
+				{"hidden", "lock lock+ shown shown+", IssueHistoryReader{Reader: "HUM-3", HideMsgs: []string{ids["hid"]}}},
+			} {
+				evs, err := s.(IssueHistories).IssueHistory(ctx, tn, is.Number, c.by)
+				if err != nil || len(evs) == 0 || evs[0].Event != IssueEventCreated {
+					t.Fatalf("%s: %v %v", c.what, evs, err)
+				}
+				var got []string
+				for _, e := range evs[1:] {
+					if got = append(got, e.Actor); e.New != nil {
+						got[len(got)-1] = *e.New
+					}
+				}
+				if strings.Join(got, " ") != c.want {
+					t.Errorf("%s reads %v, want %q", c.what, got, c.want)
+				}
+			}
+		})
+	}
+}

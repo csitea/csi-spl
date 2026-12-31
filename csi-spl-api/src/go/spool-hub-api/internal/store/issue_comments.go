@@ -153,14 +153,21 @@ func newIssueFeedSQL(tenant string, q IssueCommentQuery) *issueFeedSQL {
 // door is the per-message door on m: live, no loop prompt (spec 182 5.2), not
 // hidden from the reader, and rdb 0028's rule (newTopicPage's).
 func (b *issueFeedSQL) door() string {
-	w := "m.tenant_id = " + b.tn + " AND m.expires_at > " + b.now + " AND m.loop_id IS NULL"
-	if len(b.q.HideMsgs) > 0 {
-		w += " AND m.msg_id <> ALL(" + b.c.arg(b.q.HideMsgs) + "::uuid[])"
+	return "m.tenant_id = " + b.tn + " AND m.expires_at > " + b.now + " AND m.loop_id IS NULL" + readerDoorSQL(&b.c, b.q.HideMsgs, b.q.TopicMsgQuery)
+}
+
+// readerDoorSQL is " AND " the door on m for one reader: not hidden from it
+// (specs/077), and rdb 0028's rule when q names a reader; "" for neither.
+// The comments and the issue history (SPL-10291) share it.
+func readerDoorSQL(c *sqlc, hideMsgs []string, q TopicMsgQuery) string {
+	w := ""
+	if len(hideMsgs) > 0 {
+		w += " AND m.msg_id <> ALL(" + c.arg(hideMsgs) + "::uuid[])"
 	}
-	if b.q.Reader != "" {
-		rd := b.c.arg(b.q.Reader)
+	if q.Reader != "" {
+		rd := c.arg(q.Reader)
 		w += " AND ((m.channel IS NULL AND (m.from_id = " + rd + " OR m.to_id = " + rd + ")) OR m.channel = ANY(" +
-			b.c.arg(PublicChannels) + "::text[]) OR m.channel = ANY(" + b.c.arg(b.q.ReaderChannels) + "::text[]) OR " + dmAgentDoorSQL("m", rd) + ")"
+			c.arg(PublicChannels) + "::text[]) OR m.channel = ANY(" + c.arg(q.ReaderChannels) + "::text[]) OR " + dmAgentDoorSQL("m", rd) + ")"
 	}
 	return w
 }
@@ -168,13 +175,20 @@ func (b *issueFeedSQL) door() string {
 // lock leaves out a topic that touches a hidden box; in the lobby only the
 // message itself (the hub's topicLockHidden).
 func (b *issueFeedSQL) lock() string {
-	if len(b.q.HideBoxes) == 0 {
+	return lockHideSQL(&b.c, b.tn, b.now, b.q.HideBoxes, b.q.Lobby)
+}
+
+// lockHideSQL is lock's clause on m: tn and now are the $n of the tenant and
+// the read time; "" when no box is hidden. The comments and the issue history
+// (SPL-10291) share it.
+func lockHideSQL(c *sqlc, tn, now string, hideBoxes []string, lobby string) string {
+	if len(hideBoxes) == 0 {
 		return ""
 	}
-	boxes := b.c.arg(b.q.HideBoxes)
-	return " AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.tenant_id = " + b.tn + " AND x.task_id = m.task_id AND x.expires_at > " + b.now +
+	boxes := c.arg(hideBoxes)
+	return " AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.tenant_id = " + tn + " AND x.task_id = m.task_id AND x.expires_at > " + now +
 		" AND (x.from_box = ANY(" + boxes + "::text[]) OR x.to_box = ANY(" + boxes + "::text[]))" +
-		" AND (x.task_id::text <> " + b.c.arg(b.q.Lobby) + " OR x.msg_id = m.msg_id))"
+		" AND (x.task_id::text <> " + c.arg(lobby) + " OR x.msg_id = m.msg_id))"
 }
 
 // page reads the feed in scanViewMsg's columns after the task id. k is the

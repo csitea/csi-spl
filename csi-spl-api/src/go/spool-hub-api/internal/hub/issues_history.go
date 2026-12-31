@@ -11,7 +11,7 @@ import (
 // (rdb 0181, owner HUM-10 t1 62e48cef). Oldest first: created, every field
 // change (old -> new), each comment, delete / archive. Readable by every
 // member who can read the issue (the view door), like the issue itself; its
-// comments by the read rule of the messages (SPL-10291).
+// comments by the read rules of the issue's comments (SPL-10291).
 
 type issueEventJSON struct {
 	At    string  `json:"at"`
@@ -71,7 +71,13 @@ func (s *Server) handleViewIssueHistory(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusInternalServerError, "internal", "history unavailable")
 		return
 	}
-	evs, err := hs.IssueHistory(r.Context(), t.ID, n, store.IssueHistoryReader{Reader: hum, ReaderChannels: chans})
+	by := store.IssueHistoryReader{Reader: hum, ReaderChannels: chans, Lobby: s.o.LobbyTaskID}
+	if by.HideBoxes, by.HideMsgs, _, err = s.readerHides(r.Context(), t.ID, hum); err != nil {
+		s.o.Log.Error().Err(err).Msg("issue history reader")
+		writeErr(w, http.StatusInternalServerError, "internal", "history unavailable")
+		return
+	}
+	evs, err := hs.IssueHistory(r.Context(), t.ID, n, by)
 	if ie := storeIssueErr(err); ie != nil {
 		writeIssueErr(w, ie)
 		return

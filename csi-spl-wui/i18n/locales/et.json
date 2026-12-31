@@ -2311,6 +2311,8 @@
     "default_locale": "Vaikimisi keel",
     "default_locale_hint": "Kutsekirja keel, kui kutsuja enda oma pole teada.",
     "default_locale_unset": "Määramata: kasutatakse saidi vaikeväärtust.",
+    "doc_locales": "Dokumentide keeled",
+    "doc_locales_hint": "Dokumente saab avada nendes keeltes, kui tõlge on olemas.",
     "issue_prefix": "Ülesande võtme eesliide",
     "issue_prefix_hint": "Iga ülesande võti on kujul {prefix}-12. Muutmine nimetab ümber kõik selle tööruumi võtmed; numbrid jäävad. 1 kuni 10 tähte või numbrit, algab tähega.",
     "blocker_issue_title": "Vastamata takistustest saavad ülesanded",

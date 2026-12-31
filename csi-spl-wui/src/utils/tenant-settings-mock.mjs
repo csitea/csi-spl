@@ -566,18 +566,43 @@ function mockChannelBoxPins() {
   }
 }
 
+/**
+ * spec 202 row W2: the workspace's document languages, checked like the hub
+ * (store.CheckDocLocales). localStorage spool.mock.doc_locales=refused plays
+ * a hub that refuses the change (403), =absent one from before row S1.
+ */
+function mockDocLocales() {
+  const CODES = 'bg fi ru en sv he tr mk el lt et lv sr ro uk sk pl es nl'.split(' ')
+  let on = []
+  const flag = () => {
+    try { return globalThis.localStorage?.getItem('spool.mock.doc_locales') || '' } catch { return '' }
+  }
+  return {
+    read: () => (flag() === 'absent' ? {} : { doc_locales: on.slice() }),
+    patch(codes) {
+      if (codes === undefined) return
+      globalThis.SPOOL_MOCK_DOC_LOCALES = codes
+      if (flag() === 'refused') throw mockErr(403, 'forbidden')
+      if (!Array.isArray(codes) || codes.some((c) => !CODES.includes(c))) throw mockErr(400, 'bad_setting')
+      on = [...new Set(codes)]
+    },
+  }
+}
+
 export function createMockTenant() {
+  const docs = mockDocLocales()
   const boxPins = mockChannelBoxPins()
   const models = mockAgentModels()
   const cfg = { display_name: 'Mock tenant', default_locale: '', responders: ['CLE-01'], issue_prefix: 'SPL', topic_archive_policy: 'everyone', agent_split: { claude: 40, grok: 50, agy: 10, qwen: 0, mistral: 0, codex: 0 } }
   const channels = MOCK_CHANNELS.map((c) => ({ ...c }))
   const kv = {}
-  const settings = () => ({ tenant_id: 'mock', ...cfg, responders: cfg.responders.slice(), agent_split: { ...cfg.agent_split }, agent_models: models.agentModels(), max_responders: 20, settings: { ...KV_DEFAULTS, ...kv } })
+  const settings = () => ({ tenant_id: 'mock', ...cfg, responders: cfg.responders.slice(), agent_split: { ...cfg.agent_split }, agent_models: models.agentModels(), ...docs.read(), max_responders: 20, settings: { ...KV_DEFAULTS, ...kv } })
   return {
     settings,
     ...mockSplitKinds(),
     modelReadings: models.modelReadings,
     patch(p) {
+      docs.patch(p.doc_locales)
       if (p.agent_models !== undefined) models.patchAgentModels(p.agent_models)
       if (p.display_name !== undefined) {
         const n = String(p.display_name).trim()

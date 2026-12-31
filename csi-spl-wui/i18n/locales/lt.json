@@ -2311,6 +2311,8 @@
     "default_locale": "Numatytoji kalba",
     "default_locale_hint": "Pakvietimo el. laiško kalba, kai kviečiančiojo kalba nežinoma.",
     "default_locale_unset": "Nenustatyta: naudojama svetainės numatytoji kalba.",
+    "doc_locales": "Dokumentų kalbos",
+    "doc_locales_hint": "Dokumentus galima atverti šiomis kalbomis, kai yra vertimas.",
     "issue_prefix": "Užduoties rakto priešdėlis",
     "issue_prefix_hint": "Kiekvienas užduoties raktas atrodo taip: {prefix}-12. Pakeitimas pervadina visus šios darbo srities raktus; numeriai lieka. Nuo 1 iki 10 raidžių ar skaitmenų, prasideda raide.",
     "blocker_issue_title": "Neatsakytos kliūtys tampa užduotimis",

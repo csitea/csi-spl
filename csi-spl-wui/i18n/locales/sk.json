@@ -2311,6 +2311,8 @@
     "default_locale": "Predvolený jazyk",
     "default_locale_hint": "Jazyk pozvánkového e-mailu, keď nie je známy jazyk odosielateľa.",
     "default_locale_unset": "Nenastavené: použije sa predvolený jazyk lokality.",
+    "doc_locales": "Jazyky dokumentov",
+    "doc_locales_hint": "Dokumenty možno otvoriť v týchto jazykoch, keď existuje preklad.",
     "issue_prefix": "Predpona kľúča úlohy",
     "issue_prefix_hint": "Každý kľúč úlohy má tvar {prefix}-12. Zmena premenuje všetky kľúče v tomto pracovnom priestore; čísla zostanú. 1 až 10 písmen alebo číslic, začína písmenom.",
     "blocker_issue_title": "Nezodpovedané prekážky sa stanú úlohami",

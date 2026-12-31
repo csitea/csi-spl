@@ -27,6 +27,8 @@
 # generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
 # scheduled-tasks (spec 187 S9, SPL-7603) is new: 8 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
+# doc-locales-setting (spec 202 row W2, SPL-7156) is new: 17 s, its one runner line on a
+# generated mock bundle (n=1, 2026-12-31), until a refresh measures CI.
 # pause-stop-setting (spec 179 3.3.2 step 5, SPL-7187) is new: 13 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
 # monitoring-landing (spec 153 3.35, SPL-6995) is new: 15 s, its one runner line on a
@@ -419,6 +421,7 @@ tests/e2e/dm-ref-via-dm.test.mjs 6
 tests/e2e/dm-remove-from-list.test.mjs 6
 tests/e2e/dm-reply-topic-to.test.mjs 11
 tests/e2e/dm-start-message.test.mjs 55
+tests/e2e/doc-locales-setting.test.mjs 17
 tests/e2e/doc-path-links.test.mjs 3
 tests/e2e/doc-tags.test.mjs 35
 tests/e2e/dock-buttons.test.mjs 21

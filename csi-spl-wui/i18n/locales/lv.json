@@ -2311,6 +2311,8 @@
     "default_locale": "Noklusējuma valoda",
     "default_locale_hint": "Ielūguma e-pasta valoda, ja ielūdzēja valoda nav zināma.",
     "default_locale_unset": "Nav iestatīta: tiek izmantota vietnes noklusējuma valoda.",
+    "doc_locales": "Dokumentu valodas",
+    "doc_locales_hint": "Dokumentus var atvērt šajās valodās, ja ir tulkojums.",
     "issue_prefix": "Uzdevuma atslēgas prefikss",
     "issue_prefix_hint": "Katra uzdevuma atslēga izskatās kā {prefix}-12. Maiņa pārdēvē visas šīs darbvietas atslēgas; numuri paliek. No 1 līdz 10 burtiem vai cipariem, sākas ar burtu.",
     "blocker_issue_title": "Neatbildēti šķēršļi kļūst par uzdevumiem",

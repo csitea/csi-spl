@@ -2311,6 +2311,8 @@
     "default_locale": "Idioma predeterminado",
     "default_locale_hint": "El idioma del correo de invitación cuando no se conoce el del invitador.",
     "default_locale_unset": "No establecido: se usa el valor predeterminado del sitio.",
+    "doc_locales": "Idiomas de los documentos",
+    "doc_locales_hint": "Los documentos se pueden abrir en estos idiomas cuando existe una traducción.",
     "issue_prefix": "Prefijo de la clave de incidencia",
     "issue_prefix_hint": "Cada clave de incidencia se lee {prefix}-12. Cambiarlo renombra todas las claves de este espacio de trabajo; los números se mantienen. De 1 a 10 letras o cifras, empezando por una letra.",
     "blocker_issue_title": "Los bloqueos sin respuesta se convierten en incidencias",

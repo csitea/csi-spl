@@ -135,7 +135,7 @@ declare module '~/utils/spool-client.mjs' {
     newEmbedKey(embedId: string): Promise<{ embed_id: string, key_id: string, key_alg: string, private_key: string }>
     patchTenantUser(humanId: string, patch: { display_name?: string, locale?: string, disabled?: boolean, access_until?: string | null }): Promise<null>
     getTenantSettings(): Promise<unknown>
-    patchTenantSettings(patch: { display_name?: string, default_locale?: string, responders?: string[], issue_prefix?: string, topic_archive_policy?: string, agent_split?: { claude: number, grok: number, agy: number, qwen: number, mistral: number, codex?: number }, agent_models?: Record<string, Record<string, string>>, settings?: Record<string, string | number | null> }): Promise<unknown>
+    patchTenantSettings(patch: { display_name?: string, default_locale?: string, responders?: string[], issue_prefix?: string, topic_archive_policy?: string, agent_split?: { claude: number, grok: number, agy: number, qwen: number, mistral: number, codex?: number }, agent_models?: Record<string, Record<string, string>>, doc_locales?: string[], settings?: Record<string, string | number | null> }): Promise<unknown>
     getAgentSplit(): Promise<unknown>
     /* spec 184 row W1: the boxes' latest live model readings (tenant.settings) */
     getAgentModelReadings(): Promise<unknown>
@@ -1626,13 +1626,14 @@ declare module '~/utils/tenant-settings.mjs' {
   /* spec 184 row W1: vendor -> kind ('*' = every kind) -> model */
   export type AgentModels = Record<string, Record<string, string>>
   export type AgentModelReading = { box: string, cliVersion: string, models: string[], readAt: string }
-  export type TenantSettings = { tenantId: string, displayName: string, defaultLocale: string, responders: string[], maxResponders: number, issuePrefix: string, topicArchivePolicy: string, agentSplit: AgentSplit, agentModels: AgentModels }
+  export type TenantSettings = { tenantId: string, displayName: string, defaultLocale: string, responders: string[], maxResponders: number, issuePrefix: string, topicArchivePolicy: string, agentSplit: AgentSplit, agentModels: AgentModels, docLocales: string[] | null }
   export const TOPIC_ARCHIVE_POLICY_OPTIONS: readonly string[]
   export const AGENT_SPLIT_KINDS: readonly string[]
   export const DEFAULT_AGENT_SPLIT: AgentSplit
   export function agentSplitOf(raw: unknown): AgentSplit
   export type TenantChannel = { channel: string, name: string, description: string, visibility: 'default' | 'members', members: number, agents: number, messages: number, noFallback: boolean, createdBy: string, lastTs: string, archivable: boolean, boxPins: string[] }
   export function normalizeTenantSettings(body: unknown): TenantSettings
+  export function docLocalesPatch(list: string[], code: string, on: boolean): { doc_locales: string[] }
   export function normalizeTenantChannels(body: unknown): TenantChannel[]
   export function validResponderId(s: unknown): boolean
   export function issuePrefixOf(s: unknown): string

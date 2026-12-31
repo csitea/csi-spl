@@ -8,7 +8,8 @@
      Facebook Pages and Instagram accounts (spec 090 T035,
      MarketingAccounts.vue), and "blocker to
      issue after N minutes" (BlockerIssueSetting.vue) and "stop a paused
-     agent after N minutes" (PauseStopSetting.vue, SPL-7187). The hours keys
+     agent after N minutes" (PauseStopSetting.vue, SPL-7187), and the languages
+     a document can be read in (spec 202 row W2). The hours keys
      (spec 107) are their own section, hours.vue.
      tenant.settings. -->
 <template>
@@ -65,6 +66,25 @@
         <p v-if="error" class="ts-error" role="alert" data-test="tenant-general-error">{{ error }}</p>
       </div>
     </form>
+    <!-- spec 202 row W2: each box saves at once; hidden when the hub does not send the list -->
+    <div v-if="!loading && !loadError && docLocales" class="ts-docs" role="group" :aria-busy="busy" aria-labelledby="tenant-doc-locales-title" aria-describedby="tenant-doc-locales-hint" data-test="tenant-doc-locales">
+      <h4 id="tenant-doc-locales-title" class="ts-docs__title">{{ t('tenant_settings.doc_locales') }}</h4>
+      <small id="tenant-doc-locales-hint" class="muted">{{ t('tenant_settings.doc_locales_hint') }}</small>
+      <div class="ts-docs__list">
+        <label v-for="l in locales" :key="l.code" class="ts-docs__row">
+          <input
+            type="checkbox"
+            :checked="docLocales.includes(l.code)"
+            :data-test="'tenant-doc-locale-' + l.code"
+            @click="busy && $event.preventDefault()"
+            @change="flipDoc(l.code, $event.target as HTMLInputElement)"
+          >
+          <span :lang="l.code">{{ l.name ?? l.code }}</span>
+        </label>
+      </div>
+      <p v-if="docNotice" class="ts-notice" role="status" data-test="tenant-doc-locales-notice">{{ docNotice }}</p>
+      <p v-if="docError" class="ts-error" role="alert" data-test="tenant-doc-locales-error">{{ docError }}</p>
+    </div>
     <MarketingSwitch v-if="!loading && !loadError" @changed="mktKey++" />
     <MarketingPublish v-if="!loading && !loadError" :key="mktKey" />
     <!-- spec 090 T035: its own chunk; the wrapper keeps the async component off a bare v-if -->
@@ -89,13 +109,13 @@ import BlockerIssueSetting from '~/components/BlockerIssueSetting.vue'
 import PauseStopSetting from '~/components/PauseStopSetting.vue'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTenantSectionGate } from '~/composables/useTenantSectionGate'
-import { issuePrefixOf, normalizeTenantSettings, tenantSettingsErrorKey, TOPIC_ARCHIVE_POLICY_OPTIONS } from '~/utils/tenant-settings.mjs'
+import { docLocalesPatch, issuePrefixOf, normalizeTenantSettings, tenantSettingsErrorKey, TOPIC_ARCHIVE_POLICY_OPTIONS } from '~/utils/tenant-settings.mjs'
 import type { TenantSettings } from '~/utils/tenant-settings.mjs'
 
 const MarketingAccounts = defineAsyncComponent(() => import('~/components/MarketingAccounts.vue'))
 const MarketingXAccounts = defineAsyncComponent(() => import('~/components/MarketingXAccounts.vue'))
 const MarketingLinkedInPages = defineAsyncComponent(() => import('~/components/MarketingLinkedInPages.vue'))
-const { t } = useI18n({ useScope: 'global' })
+const { t, locales } = useI18n({ useScope: 'global' })
 const api = useSpoolApi()
 
 const stored = ref<TenantSettings | null>(null)
@@ -110,6 +130,10 @@ const loadError = ref('')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+
+const docLocales = computed(() => stored.value?.docLocales)
+const docError = ref('')
+const docNotice = ref('')
 
 const prefixChanged = computed(() => {
   const s = stored.value
@@ -166,6 +190,26 @@ async function save() {
   }
 }
 
+/* one document language on or off; the unsaved fields of the form above stay as typed */
+async function flipDoc(code: string, box: HTMLInputElement) {
+  const s = stored.value
+  if (!s?.docLocales || busy.value) return
+  busy.value = true
+  docError.value = ''
+  docNotice.value = ''
+  try {
+    stored.value = { ...s, docLocales: normalizeTenantSettings(await api.patchTenantSettings(docLocalesPatch(s.docLocales, code, box.checked))).docLocales }
+    docNotice.value = t('tenant_settings.saved')
+  } catch (e) {
+    box.checked = s.docLocales.includes(code)
+    /* the hub's bad_setting line is about the workspace name */
+    const key = tenantSettingsErrorKey(e)
+    docError.value = t(key.endsWith('.bad_setting') ? 'tenant_settings.error.generic' : key)
+  } finally {
+    busy.value = false
+  }
+}
+
 const { denied } = useTenantSectionGate('general', () => { void load() })
 </script>
 
@@ -191,6 +235,10 @@ const { denied } = useTenantSectionGate('general', () => { void load() })
 }
 .ts-prefix { max-width: 12ch; text-transform: uppercase; font-family: var(--font-mono, monospace); }
 .ts-locale { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ts-docs { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-border); min-width: 0; }
+.ts-docs__title { margin: 0 0 4px; font-size: 0.875rem; }
+.ts-docs__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); gap: 0 12px; }
+.ts-docs__row { display: flex; align-items: center; gap: 8px; min-height: var(--tap, 44px); min-width: 0; }
 .ts-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ts-notice { margin: 0; color: var(--color-ok); }
 .ts-error { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }

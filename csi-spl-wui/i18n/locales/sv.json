@@ -2311,6 +2311,8 @@
     "default_locale": "Standardspråk",
     "default_locale_hint": "Språket för inbjudningsmejlet när inbjudarens eget inte är känt.",
     "default_locale_unset": "Inte angett: webbplatsens standard används.",
+    "doc_locales": "Dokumentspråk",
+    "doc_locales_hint": "Dokument kan öppnas på dessa språk när det finns en översättning.",
     "issue_prefix": "Prefix för ärendenyckel",
     "issue_prefix_hint": "Varje ärendenyckel lyder {prefix}-12. En ändring byter namn på alla nycklar i den här arbetsytan; numren står kvar. 1 till 10 bokstäver eller siffror, börjar med en bokstav.",
     "blocker_issue_title": "Obesvarade blockerare blir ärenden",

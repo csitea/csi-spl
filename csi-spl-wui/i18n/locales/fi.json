@@ -2311,6 +2311,8 @@
     "default_locale": "Oletuskieli",
     "default_locale_hint": "Kutsusähköpostin kieli, kun kutsujan omaa kieltä ei tiedetä.",
     "default_locale_unset": "Ei asetettu: käytetään sivuston oletuskieltä.",
+    "doc_locales": "Asiakirjojen kielet",
+    "doc_locales_hint": "Asiakirjat voi avata näillä kielillä, kun käännös on olemassa.",
     "issue_prefix": "Tiketin avaimen etuliite",
     "issue_prefix_hint": "Jokainen tiketin avain on muotoa {prefix}-12. Muutos nimeää uudelleen kaikki tämän työtilan avaimet; numerot pysyvät. 1–10 kirjainta tai numeroa, alkaa kirjaimella.",
     "blocker_issue_title": "Vastaamattomista esteistä tulee tikettejä",

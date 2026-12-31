@@ -2311,6 +2311,8 @@
     "default_locale": "Limbă implicită",
     "default_locale_hint": "Limba e-mailului de invitație atunci când limba expeditorului nu este cunoscută.",
     "default_locale_unset": "Nesetată: se folosește limba implicită a site-ului.",
+    "doc_locales": "Limbile documentelor",
+    "doc_locales_hint": "Documentele pot fi deschise în aceste limbi atunci când există o traducere.",
     "issue_prefix": "Prefixul cheii problemei",
     "issue_prefix_hint": "Fiecare cheie de problemă arată ca {prefix}-12. Schimbarea redenumește toate cheile din acest spațiu de lucru; numerele rămân. Între 1 și 10 litere sau cifre, începând cu o literă.",
     "blocker_issue_title": "Blocajele fără răspuns devin probleme",

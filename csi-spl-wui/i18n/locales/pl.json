@@ -2311,6 +2311,8 @@
     "default_locale": "Domyślny język",
     "default_locale_hint": "Język wiadomości z zaproszeniem, gdy język zapraszającego nie jest znany.",
     "default_locale_unset": "Nie ustawiono: używany jest język domyślny witryny.",
+    "doc_locales": "Języki dokumentów",
+    "doc_locales_hint": "Dokumenty można otwierać w tych językach, gdy istnieje tłumaczenie.",
     "issue_prefix": "Prefiks klucza zadania",
     "issue_prefix_hint": "Każdy klucz zadania ma postać {prefix}-12. Zmiana przemianowuje wszystkie klucze w tym obszarze roboczym; numery zostają. Od 1 do 10 liter lub cyfr, zaczyna się literą.",
     "blocker_issue_title": "Blokery bez odpowiedzi stają się zadaniami",

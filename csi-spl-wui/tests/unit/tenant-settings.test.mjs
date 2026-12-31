@@ -3,7 +3,7 @@
 // readers, the responder id rule, the mock hub rules.
 // Run: node tests/unit/tenant-settings.test.mjs
 import { readFileSync, readdirSync } from 'node:fs'
-import { issuePrefixOf, marketingSaysWhy, moveItem, normalizeTenantChannels, normalizeTenantSettings, tenantSettingsErrorKey, TOPIC_ARCHIVE_POLICY_OPTIONS, validResponderId } from '../../src/utils/tenant-settings.mjs'
+import { docLocalesPatch, issuePrefixOf, marketingSaysWhy, moveItem, normalizeTenantChannels, normalizeTenantSettings, tenantSettingsErrorKey, TOPIC_ARCHIVE_POLICY_OPTIONS, validResponderId } from '../../src/utils/tenant-settings.mjs'
 import { importTs } from './lib/load-ts.mjs'
 const { TENANT_SETTINGS_SECTIONS, tenantSettingsSectionOf, tenantSettingsSections, tenantSettingsVisible } = await importTs('src/utils/tenant-settings-nav.ts')
 const { TENANT_SECTION_LABELS } = await importTs('src/utils/tenant-settings-labels.ts')
@@ -112,6 +112,19 @@ ok('W16 prefix rule: upper-cased, 1..10 of A-Z0-9 from a letter', issuePrefixOf(
   ok('W16 mock: the prefix starts at SPL', mt.settings().issue_prefix === 'SPL')
   ok('W16 mock: a prefix is saved upper-cased', mt.patch({ issue_prefix: 'acme' }).issue_prefix === 'ACME')
   ok('W16 mock: a bad prefix is refused', throws(() => mt.patch({ issue_prefix: '9x' }), 'bad_setting'))
+}
+/* spec 202 row W2 (SPL-7156): the workspace's document languages */
+{
+  ok('W2 reader: doc_locales is kept, junk dropped', normalizeTenantSettings({ doc_locales: ['fi', 3, ''] }).docLocales?.join() === 'fi')
+  ok('W2 reader: an older hub that sends none reads as null, none turned on as []', s.docLocales === null && normalizeTenantSettings({ doc_locales: [] }).docLocales?.length === 0)
+  ok('W2 turning fi on carries doc_locales ["fi"]', JSON.stringify(docLocalesPatch([], 'fi', true)) === '{"doc_locales":["fi"]}')
+  ok('W2 the PATCH holds the whole list: on adds once, off takes out one', docLocalesPatch(['sv', 'fi'], 'fi', true).doc_locales.join() === 'sv,fi' &&
+    docLocalesPatch(['sv', 'fi'], 'sv', false).doc_locales.join() === 'fi' && docLocalesPatch(['fi'], 'fi', false).doc_locales.length === 0)
+  const md = createMockTenant()
+  ok('W2 mock: none turned on, then fi', md.settings().doc_locales.length === 0 && md.patch({ doc_locales: ['fi', 'fi'] }).doc_locales.join() === 'fi')
+  const shipped = readdirSync(new URL('../../i18n/locales/', import.meta.url)).map((f) => f.replace('.json', ''))
+  ok('W2 mock: takes every shipped language, as the hub does', md.patch({ doc_locales: shipped }).doc_locales.length === 19)
+  ok('CONTROL W2 mock: another code is 400 bad_setting and nothing is saved', throws(() => md.patch({ doc_locales: ['FI'] }), 'bad_setting') && md.settings().doc_locales.length === 19)
 }
 ok('settings reader survives junk', normalizeTenantSettings(null).responders.length === 0 && normalizeTenantSettings(null).maxResponders === 20)
 

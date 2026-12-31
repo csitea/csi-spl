@@ -2311,6 +2311,8 @@
     "default_locale": "Default language",
     "default_locale_hint": "The language of the invitation mail when the inviter's own is not known.",
     "default_locale_unset": "Not set: the site default is used.",
+    "doc_locales": "Document languages",
+    "doc_locales_hint": "Documents can be opened in these languages when a translation exists.",
     "issue_prefix": "Issue key prefix",
     "issue_prefix_hint": "Every issue key reads {prefix}-12. Changing it renames every key in this workspace; the numbers stay. 1 to 10 letters or digits, starting with a letter.",
     "blocker_issue_title": "Unanswered blockers become issues",

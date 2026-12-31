@@ -2311,6 +2311,8 @@
     "default_locale": "Standaardtaal",
     "default_locale_hint": "De taal van de uitnodigingsmail wanneer die van de uitnodiger niet bekend is.",
     "default_locale_unset": "Niet ingesteld: de standaardsite wordt gebruikt.",
+    "doc_locales": "Documenttalen",
+    "doc_locales_hint": "Documenten kunnen in deze talen worden geopend als er een vertaling is.",
     "issue_prefix": "Voorvoegsel van de issuesleutel",
     "issue_prefix_hint": "Elke issuesleutel luidt {prefix}-12. Wijzigen hernoemt elke sleutel in deze werkruimte; de nummers blijven. 1 tot 10 letters of cijfers, beginnend met een letter.",
     "blocker_issue_title": "Onbeantwoorde blokkades worden issues",

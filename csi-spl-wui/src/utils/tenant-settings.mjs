@@ -27,7 +27,15 @@ export function normalizeTenantSettings(body) {
     agentSplit: agentSplitOf(b.agent_split),
     /* spec 184 row W1: the workspace's model per vendor and kind (an empty cell reads as the cnf) */
     agentModels: agentModelsOf(b.agent_models),
+    /* spec 202 row W2: the document languages turned on; null when the hub sends none (the list hides) */
+    docLocales: Array.isArray(b.doc_locales) ? b.doc_locales.filter((c) => typeof c === 'string' && c) : null,
   }
+}
+
+/** The PATCH that turns one document language on or off: the hub replaces the whole list (spec 202 row S1). */
+export function docLocalesPatch(list, code, on) {
+  const rest = list.filter((c) => c !== code)
+  return { doc_locales: on ? [...rest, code] : rest }
 }
 
 /** CLE-77819: the "Who can archive topics" choices, in the order General lists them. */

@@ -2311,6 +2311,8 @@
     "default_locale": "Varsayılan dil",
     "default_locale_hint": "Davet edenin kendi dili bilinmediğinde davet e-postasının dili.",
     "default_locale_unset": "Ayarlanmadı: site varsayılanı kullanılır.",
+    "doc_locales": "Belge dilleri",
+    "doc_locales_hint": "Çevirisi varsa belgeler bu dillerde açılabilir.",
     "issue_prefix": "İş anahtarı öneki",
     "issue_prefix_hint": "Her iş anahtarı {prefix}-12 biçimindedir. Değiştirmek bu çalışma alanındaki tüm anahtarları yeniden adlandırır; numaralar kalır. Harfle başlayan 1 ile 10 arası harf veya rakam.",
     "blocker_issue_title": "Yanıtlanmayan engeller işe dönüşür",

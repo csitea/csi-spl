@@ -2779,23 +2779,34 @@ spl_spawn_place_picked() {  # PICK_OUT
 # queued, out of this tick's line, so it holds no other row there. At priority
 # 1 it then asks for the pause a row pinned to that full box asks for
 # (spl_spawn_place_pin_p1, SPL-9736), but not while a box whose own run is on
-# may take it. Prints ROWS minus the held ones.
+# may take it. Prints ROWS minus the held ones. The pick is read once per vendor
+# and the mark once per box and vendor, an empty answer too: a queued row that
+# is not held starts no process here (SPL-7555).
 spl_spawn_place_high_hold() {  # MARKED ROWS
   local id vendor slug b box row kind why alt u line seats held=() to='{}' p1done=0
-  local -A outs=() highs=()
+  local -A outs=() highs=() picks=() overs=() alts=()
   [[ -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || { printf '%s\n' "$1"; return 0; }
   seats="$(spl_spawn_place_seats "$1" | jq -r '.[].ask_id')"
   while IFS=$'\x1f' read -r id vendor slug b; do
     spl_spawn_place_pin_r "$slug"; [[ -z "$REPLY" ]] || continue
     kind="$vendor"; [[ "$kind" != agy && "$kind" != mistral ]] || kind=""
-    [[ -v "outs[_$kind]" ]] || outs[_$kind]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT=0 spl_spawn_place_pick_out)"
-    box="${b:-$(spl_spawn_place_picked "${outs[_$kind]}")}"
-    why="$(spl_spawn_place_at_high "$box" "${outs[_$kind]}")" && ! spl_spawn_place_pin_seat "$seats" "$id" "$slug" || continue
+    if [[ ! -v "outs[_$kind]" ]]; then
+      outs[_$kind]="$(BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT=0 spl_spawn_place_pick_out)"
+      picks[_$kind]="$(spl_spawn_place_picked "${outs[_$kind]}")"
+    fi
+    box="${b:-${picks[_$kind]}}"
+    [[ -v "overs[$box:$kind]" ]] || overs[$box:$kind]="$(spl_spawn_place_at_high "$box" "${outs[_$kind]}")"
+    why="${overs[$box:$kind]}"
+    [[ -n "$why" ]] && ! spl_spawn_place_pin_seat "$seats" "$id" "$slug" || continue
     row="$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")"
     spl_spawn_place_author_row "$row" || continue
-    [[ -v "highs[_$kind]" ]] || highs[_$kind]="$(BOX_PICK_HIGH=1 BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT=0 spl_spawn_place_pick_out)"
-    alt="$(spl_spawn_place_picked "${highs[_$kind]}")"
-    if [[ -n "$alt" ]] && ! spl_spawn_place_at_high "$alt" "${highs[_$kind]}" >/dev/null; then
+    if [[ ! -v "highs[_$kind]" ]]; then
+      highs[_$kind]="$(BOX_PICK_HIGH=1 BOX_PICK_KIND="$kind" BOX_PICK_REVIEW_SEAT=0 spl_spawn_place_pick_out)"
+      alts[_$kind]="$(spl_spawn_place_picked "${highs[_$kind]}")"
+      ! spl_spawn_place_at_high "${alts[_$kind]}" "${highs[_$kind]}" >/dev/null || alts[_$kind]=""
+    fi
+    alt="${alts[_$kind]}"
+    if [[ -n "$alt" ]]; then
       [[ -n "$b" ]] || continue
       [[ -n "$(spl_spawn_place_agy_not_in "$vendor" "$alt" "$slug")" ]] || { to="$(jq -c --arg i "$id" --arg b "$alt" '.[$i] = $b' <<<"$to")"; continue; }
     fi

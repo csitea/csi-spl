@@ -21,6 +21,8 @@ import (
 //
 //	lane_op box_stats_put   append one sample {box, load1, load5, load15, cpus,
 //	                        mem_total_kb, mem_avail_kb, swap_used_kb, agents_live}
+//	                        and, from a machine of the shared cluster, what its
+//	                        lanes use: lane_usage (box_stats_lane_usage.go)
 //	lane_op box_stats_list  {box?, since?} -> {since, rows, hours}
 //
 // Browser side (the chart lane), audit.read (the operators: biz_owner,
@@ -42,8 +44,10 @@ func (s *Server) routeBoxStats(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /v1/tenant/box-stats", s.preflight)
 }
 
-// sweepBoxStats is the 30-day retention, on the hub's retention sweep.
+// sweepBoxStats is the 30-day retention of the samples and of their lane
+// samples, on the hub's retention sweep.
 func (s *Server) sweepBoxStats(ctx context.Context) {
+	s.sweepBoxLaneUsage(ctx)
 	bs, ok := s.o.Store.(store.BoxStats)
 	if !ok {
 		return
@@ -184,10 +188,11 @@ func (s *Server) boxStatsFrame(ctx context.Context, x *session, f wire.Frame) (a
 	}
 	switch f.LaneOp {
 	case "box_stats_put":
-		b, snap, err := decodeBoxStatIn(f.Lane)
-		if err != nil {
+		var in boxStatLanesIn
+		if err := decodeKnownFields(f.Lane, &in); err != nil {
 			return nil, &issueErr{http.StatusBadRequest, "bad_frame", "lane must be one box stat object"}
 		}
+		b, snap := in.BoxStat, in.Snapshot
 		b.At, b.WriterBox = s.o.Now(), x.box
 		why := store.CheckBoxStat(b)
 		if why == "" {
@@ -200,7 +205,11 @@ func (s *Server) boxStatsFrame(ctx context.Context, x *session, f wire.Frame) (a
 			s.o.Log.Error().Err(err).Str("tenant", x.tenant).Str("box", x.box).Msg("box stat append")
 			return nil, &issueErr{http.StatusInternalServerError, "internal", "box stat not stored"}
 		}
-		return map[string]any{"ok": true, "box": b.Box, "at": b.At.UTC().Format(time.RFC3339), "writer_box": b.WriterBox}, nil
+		out := map[string]any{"ok": true, "box": b.Box, "at": b.At.UTC().Format(time.RFC3339), "writer_box": b.WriterBox}
+		if in.sentLanes() {
+			out["lane_usage"] = s.putBoxLaneUsage(ctx, x.tenant, b, in.LaneUsage)
+		}
+		return out, nil
 	case "box_stats_list":
 		var q struct {
 			Box   string `json:"box"`

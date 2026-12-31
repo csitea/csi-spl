@@ -47,28 +47,42 @@ var topicWorkspaces = struct {
 
 // stampWorkTenants sets each sample's WorkTenant from the lane map.
 func (s *Server) stampWorkTenants(ctx context.Context, op, box string, samples []wire.FleetTokenSample) {
-	fl, ok := s.o.Store.(store.FleetLanes)
-	if !ok {
-		return
-	}
-	lanes, err := fl.ListFleetLanes(ctx, op, fleetLanesFleet, s.o.Now())
+	workspace, err := s.boxLaneWorkspaces(ctx, op, box)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("box", box).Msg("fleet tokens work tenant: lane map")
 		return
 	}
-	topic := map[string]string{}
-	for _, l := range lanes {
-		if l.AgentBox == box && uuidRe.MatchString(l.Topic) {
-			topic[l.AgentID] = l.Topic
+	for i := range samples {
+		if ws := workspace(samples[i].AgentID); ws != "" {
+			samples[i].WorkTenant = ws
 		}
 	}
-	for i := range samples {
-		if t := topic[samples[i].AgentID]; t != "" {
-			if ws := s.topicWorkspace(ctx, op, t); store.ValidWorkTenant(ws) {
-				samples[i].WorkTenant = ws
+}
+
+// boxLaneWorkspaces reads the operator's lane map once and answers the lookup of
+// the workspace an agent's lane at box works for: "" for the operator's own
+// work, no lane, no topic or a failed topic lookup.
+func (s *Server) boxLaneWorkspaces(ctx context.Context, op, box string) (func(agent string) string, error) {
+	topic := map[string]string{}
+	if fl, ok := s.o.Store.(store.FleetLanes); ok {
+		lanes, err := fl.ListFleetLanes(ctx, op, fleetLanesFleet, s.o.Now())
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range lanes {
+			if l.AgentBox == box && uuidRe.MatchString(l.Topic) {
+				topic[l.AgentID] = l.Topic
 			}
 		}
 	}
+	return func(agent string) string {
+		if t := topic[agent]; t != "" {
+			if ws := s.topicWorkspace(ctx, op, t); store.ValidWorkTenant(ws) {
+				return ws
+			}
+		}
+		return ""
+	}, nil
 }
 
 // topicWorkspace is the workspace other than op that holds topic, "" for op

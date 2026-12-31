@@ -39,12 +39,17 @@ type boxStatIn struct {
 // decodeBoxStatIn reads a sample lane, unknown keys refused.
 func decodeBoxStatIn(raw []byte) (store.BoxStat, *store.BoxSnapshot, error) {
 	var in boxStatIn
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
+	if err := decodeKnownFields(raw, &in); err != nil {
 		return store.BoxStat{}, nil, err
 	}
 	return in.BoxStat, in.Snapshot, nil
+}
+
+// decodeKnownFields reads raw into v, unknown keys refused.
+func decodeKnownFields(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 // checkSnapshot readies a sample's snapshot for the store: at is the row's,

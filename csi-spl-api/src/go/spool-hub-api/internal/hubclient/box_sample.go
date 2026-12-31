@@ -2,10 +2,12 @@ package hubclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -294,4 +296,79 @@ func parseBoxDF(out []byte) []store.BoxDisk {
 		disks = append(disks, d)
 	}
 	return disks
+}
+
+// BoxLaneTick is one lane of a sample's lane_usage, as box_stats_put takes it
+// (spec 199 section 2.3, row B3, SPL-7152).
+type BoxLaneTick struct {
+	AgentID  string  `json:"agent_id"`
+	CPUCores float32 `json:"cpu_cores"`
+	RSSKB    int64   `json:"rss_kb"`
+	SwapKB   int64   `json:"swap_kb"`
+}
+
+// LaneTicks is the sample's lane_usage. panes is a file of "<pane pid> <window
+// name>" lines, state holds the previous sample. An empty list is measured: no
+// lane runs. nil is not measured, the field is left out and a log line says
+// why: a part, or 0 cores for a lane whose cores are unknown, would pass as
+// what the lanes use, while the hub estimates a box without the field.
+func (s BoxSampler) LaneTicks(panes, state string) *[]BoxLaneTick {
+	at, err := boxPanes(panes)
+	if err == nil {
+		// pid 1 is root's: unreadable means /proc hides other users (hidepid)
+		_, err = os.ReadFile(filepath.Join(orDefault(s.Proc, "/proc"), "1", "stat")) // #nosec G304 -- /proc or a test fixture
+	}
+	var got BoxLaneSample
+	age := boxLaneAge(state, s.now()) // before LaneUsage replaces the file
+	if err == nil {
+		got, err = s.LaneUsage(at, state)
+	}
+	switch {
+	case err != nil:
+		s.logf("box lanes: left out of the sample: %v", err)
+		return nil
+	case !got.CPUKnown: // LaneUsage said why
+		return nil
+	case age > boxCPUStateMaxAge:
+		s.logf("box lanes: left out of the sample: the previous one is stale (%s old)", age.Round(time.Second))
+		return nil
+	}
+	out := make([]BoxLaneTick, 0, len(got.Lanes))
+	for _, l := range got.Lanes {
+		out = append(out, BoxLaneTick{l.AgentID, l.CPUCores, l.RSSKB, l.SwapKB})
+	}
+	return &out
+}
+
+// boxLaneAge is how old the previous sample in state is; 0 when there is none
+// to read, which LaneUsage says itself.
+func boxLaneAge(state string, now time.Time) time.Duration {
+	raw, err := os.ReadFile(state) // #nosec G304 -- the box-stats dir's state file
+	var f boxLaneStateFile
+	if err != nil || json.Unmarshal(raw, &f) != nil {
+		return 0
+	}
+	return now.Sub(time.UnixMilli(f.At))
+}
+
+// boxPanes reads the panes file; one bad line refuses it, so that no lane is
+// missing unseen.
+func boxPanes(path string) (map[int]string, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- the caller's own temp file
+	if err != nil {
+		return nil, fmt.Errorf("panes: %w", err)
+	}
+	out := map[int]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		n, name, _ := strings.Cut(line, " ")
+		pid, err := strconv.Atoi(n)
+		if err != nil || pid <= 0 {
+			return nil, fmt.Errorf("panes: %q is not \"<pid> <window name>\"", line)
+		}
+		out[pid] = name
+	}
+	return out, nil
 }

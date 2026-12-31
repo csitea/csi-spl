@@ -24,7 +24,8 @@ import (
 //
 // and, on the box alone, with no hub (spec 071 8.4.1, SPL-6318 row T12a):
 //
-//	box-stats sample [--box <b>] [--top-dirs <f>] [--agents-live <n>]   one sample as put takes it
+//	box-stats sample [--box <b>] [--top-dirs <f>] [--agents-live <n>]
+//	    [--panes <f> --lane-state <f>]         one sample as put takes it
 //	box-stats du-cache [--out <f>] [--cursor <f>] [--lock <f>] [--max-age 15m]
 //	    [--force] [--lock-nonblock] [--timeout 30s] [--bucket-timeout 5s] [--mount <m>]...
 //	                                           the time-capped du walk into top-dirs.json
@@ -118,10 +119,12 @@ func boxStatsList(cfg *config.Config, args []string) int {
 }
 
 // boxStatsSampleJSON is the sample `sample` prints and `put` sends: the
-// box_stats row and, from a row T11 collector, its snapshot (spec 8.6.1).
+// box_stats row, from a row T11 collector its snapshot (spec 8.6.1), and what
+// each lane used (spec 199 row B3): nil = not measured, [] = no lane runs.
 type boxStatsSampleJSON struct {
 	store.BoxStat
-	Snapshot *store.BoxSnapshot `json:"snapshot,omitempty"`
+	Snapshot  *store.BoxSnapshot       `json:"snapshot,omitempty"`
+	LaneUsage *[]hubclient.BoxLaneTick `json:"lane_usage,omitempty"`
 }
 
 // boxStatsDir is $SPL_VAR_APP_DIR/box-stats/<name>, "" when it is unset.
@@ -137,7 +140,9 @@ func boxStatsDir(name string) string {
 // the du cache attached, and prints it as `put` takes it. With --cpu-state
 // (the box-stats cron passes $SPL_BOX_CPU_STATE) cpu_pct is the delta since
 // the previous sample (SPL-8700); the line saying where cpu_pct came from
-// goes to stderr.
+// goes to stderr. With --panes and --lane-state the sample carries lane_usage
+// (BoxSampler.LaneTicks). The action passes these paths as variables, not as
+// flags: a binary from before one would refuse the flag and lose the sample.
 func boxStatsSample(cfg *config.Config, args []string) int {
 	fs := flag.NewFlagSet("box-stats sample", flag.ContinueOnError)
 	box := fs.String("box", cfg.BoxID, "the sample's box (the hub rewrites it from the session)")
@@ -145,13 +150,16 @@ func boxStatsSample(cfg *config.Config, args []string) int {
 	agents := fs.Int("agents-live", 0, "the live agents the caller counted")
 	state := fs.String("cpu-state", os.Getenv("SPL_BOX_CPU_STATE"),
 		"the previous sample's /proc/stat read: cpu_pct is the delta since it (\"\" = a 250 ms window)")
+	panes := fs.String("panes", os.Getenv("SPL_BOX_LANE_PANES"), "a file of \"<pane pid> <window name>\" lines (\"\" = no lane_usage)")
+	lanes := fs.String("lane-state", os.Getenv("SPL_BOX_LANE_STATE"), "the previous sample of the lanes' processes (\"\" = no lane_usage)")
+	proc := fs.String("lane-proc", os.Getenv("SPL_BOX_LANE_PROC"), "replaces /proc for the lanes (tests)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	s, err := hubclient.BoxSampler{Box: *box, CPUState: *state,
-		Log: func(line string) { fmt.Fprintln(os.Stderr, line) }}.Collect(ctx)
+	log := func(line string) { fmt.Fprintln(os.Stderr, line) }
+	s, err := hubclient.BoxSampler{Box: *box, CPUState: *state, Log: log}.Collect(ctx)
 	if err != nil {
 		return fail(err)
 	}
@@ -159,7 +167,15 @@ func boxStatsSample(cfg *config.Config, args []string) int {
 	if t, err := hubclient.ReadBoxTopDirs(*top); err == nil && s.Snapshot != nil {
 		t.Attach(s.Snapshot)
 	}
-	raw, err := json.Marshal(boxStatsSampleJSON{BoxStat: s.Stat, Snapshot: s.Snapshot})
+	out := boxStatsSampleJSON{BoxStat: s.Stat, Snapshot: s.Snapshot}
+	if *panes != "" && *lanes != "" {
+		l := hubclient.BoxSampler{Log: log}
+		if *proc != "" {
+			l.Proc, l.Stat = *proc, filepath.Join(*proc, "stat")
+		}
+		out.LaneUsage = l.LaneTicks(*panes, *lanes)
+	}
+	raw, err := json.Marshal(out)
 	if err != nil {
 		return fail(err)
 	}

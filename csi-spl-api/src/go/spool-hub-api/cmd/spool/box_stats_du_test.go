@@ -9,6 +9,7 @@ import (
 
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/testkit"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // The box-local box-stats sub-verbs of spec 071 8.4.1 (SPL-6318 row T12a):
@@ -116,5 +117,20 @@ func TestBoxStatsPutSnapshot(t *testing.T) {
 	bad := strings.Replace(good, `"cpu_user_pct":1`, `"cpu_user_pct":200`, 1)
 	if rc, _, errOut := capture(t, bad, func() int { return cmdBoxStats(cfg, []string{"put", "--json", "-"}) }); rc != 1 || !strings.Contains(errOut, "put: snapshot:") {
 		t.Errorf("put with a bad snapshot: rc %d %q", rc, errOut)
+	}
+}
+
+// TestBoxStatsPutLaneUsage: put sends what each lane used as it was sampled
+// (spec 199 row B3, SPL-7152), an empty list included.
+func TestBoxStatsPutLaneUsage(t *testing.T) {
+	for _, lanes := range []string{`[{"agent_id":"c-100","cpu_cores":0.5,"rss_kb":2,"swap_kb":3}]`, `[]`} {
+		sent := ""
+		answer := laneAnswer(map[string]string{"box_stats_put": `{"ok":true}`})
+		h := newScriptHub(t, func(f wire.Frame) []wire.Frame { sent = string(f.Lane); return answer(f) }, nil)
+		in := `{"box":"box-a","cpus":1,"lane_usage":` + lanes + `}`
+		rc, _, errOut := capture(t, in, func() int { return cmdBoxStats(hubCfg(t, h.URL), []string{"put", "--json", "-"}) })
+		if rc != 0 || !strings.Contains(sent, `"lane_usage":`+lanes) {
+			t.Errorf("put %s: rc %d %q, sent %s", in, rc, errOut, sent)
+		}
 	}
 }

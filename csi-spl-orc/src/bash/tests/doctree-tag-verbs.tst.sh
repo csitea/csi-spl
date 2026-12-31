@@ -11,7 +11,7 @@
 #   5. a tag of 8 hex digits (20261227) is a tag, not a short id; a short doc
 #      id is still refused (SPL-5338)
 #   6. the hub's refusal is shown and fails the action
-#   7. translation-set (spec 202, SPL-7156) is a writing verb too
+#   7. translation-add and translation-set (spec 202, SPL-7156) are writing verbs too
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -75,15 +75,17 @@ run DOCTREE_ARGS='tag-add d1 k' DRY_RUN=0 STUB_REFUSE='400: too_many_tags (a doc
 [[ $rc -ne 0 ]] && grep -q 'FATAL spool doctree tag-add .*400: too_many_tags' "$T/o" &&
   pass "the hub's refusal is shown and fails the action" || fail "refusal $(why)"
 
-# --- 7. translation-set ---------------------------------------------------------------------
-set_check='translation-set d1 fi check=20261231T010203Z-0a1b2c3d:7:9'
-run DOCTREE_ARGS="$set_check"
-ran "doctree --check $set_check" && pass "DRY_RUN=1: translation-set writes nothing, only the --check call" || fail "translation-set dry run $(why)"
-run DOCTREE_ARGS="$set_check" DRY_RUN=0
-ran "doctree $set_check" && pass "DRY_RUN=0: translation-set reaches the desk spool" || fail "translation-set $(why)"
-run AGENT_ID=c-999 DOCTREE_ARGS="$set_check" DRY_RUN=0
-[[ $rc -ne 0 && -z "$(argv)" ]] && grep -q 'DESK_AGENT=a-177 is not you (c-999)' "$T/o" &&
-  pass "DRY_RUN=0 by another agent: translation-set refused, no spool call" || fail "translation-set by c-999 $(why)"
+# --- 7. translation-add, translation-set ----------------------------------------------------
+for cmd in 'translation-add d1 fi gct' 'translation-set d1 fi check=20261231T010203Z-0a1b2c3d:7:9'; do
+  v="${cmd%% *}"
+  run DOCTREE_ARGS="$cmd"
+  ran "doctree --check $cmd" && pass "DRY_RUN=1: $v writes nothing, only the --check call" || fail "$v dry run $(why)"
+  run DOCTREE_ARGS="$cmd" DRY_RUN=0
+  ran "doctree $cmd" && pass "DRY_RUN=0: $v reaches the desk spool" || fail "$v $(why)"
+  run AGENT_ID=c-999 DOCTREE_ARGS="$cmd" DRY_RUN=0
+  [[ $rc -ne 0 && -z "$(argv)" ]] && grep -q 'DESK_AGENT=a-177 is not you (c-999)' "$T/o" &&
+    pass "DRY_RUN=0 by another agent: $v refused, no spool call" || fail "$v by c-999 $(why)"
+done
 
 echo "doctree-tag-verbs: $fails failure(s)"
 ((fails == 0))

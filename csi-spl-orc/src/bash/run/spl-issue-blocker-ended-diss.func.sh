@@ -6,8 +6,10 @@
 # @description status todo; the description starts "Unanswered blocker from";
 # @description the assignee is not HUM-*; the hub did not cut the quoted text;
 # @description it names at least one other issue key, and every key it names is
-# @description done or diss. A key that cannot be read (deleted, unknown,
-# @description another workspace's) keeps the issue. DRY_RUN=1 (the default)
+# @description done or diss; one of them stands in the title as SPL-n, in
+# @description capitals, and was ended after the issue was filed. A key that
+# @description cannot be read (deleted, unknown, another workspace's) keeps the
+# @description issue. DRY_RUN=1 (the default)
 # @description prints the plan, one TSV line per issue: key, status, verdict,
 # @description why, title. DRY_RUN=0 reads each MOVE item and its keys again and
 # @description skips one the rule no longer ends, comments the ended keys, sets
@@ -40,17 +42,19 @@ spl_issue_be_read() {
 _spl_issue_be_query() { _spl_issue_brc_query spl_issue_be_sql; }
 
 # spl_issue_be_sql -> P <own prefix>, X <another workspace's prefix>, S <key>
-# <status> of every issue not deleted (an archived one keeps its status), then
-# I <key> <status> <assignee> <title> <base64 description> per candidate.
+# <status> <ended at> of every issue not deleted (an archived one keeps its
+# status), then I <key> <status> <assignee> <filed at> <title> <base64
+# description> per candidate. The times are epoch seconds.
 spl_issue_be_sql() {
   cat <<EOF_SQL
 SELECT concat_ws(E'\t', 'P', prefix) FROM issue_counters WHERE tenant_id = '$TENANT_ID';
 SELECT DISTINCT concat_ws(E'\t', 'X', prefix) FROM issue_counters
 WHERE prefix NOT IN (SELECT prefix FROM issue_counters WHERE tenant_id = '$TENANT_ID');
-SELECT concat_ws(E'\t', 'S', c.prefix || '-' || i.number, i.status)
+SELECT concat_ws(E'\t', 'S', c.prefix || '-' || i.number, i.status,
+  COALESCE(extract(epoch FROM COALESCE(i.completed_at, i.canceled_at)), 0))
 FROM issues i JOIN issue_counters c USING (tenant_id) WHERE i.tenant_id = '$TENANT_ID' AND i.deleted_at IS NULL;
 SELECT concat_ws(E'\t', 'I', c.prefix || '-' || i.number, i.status, i.assignee,
-  regexp_replace(i.title, E'[\\t\\r\\n]', ' ', 'g'),
+  extract(epoch FROM i.created_at), regexp_replace(i.title, E'[\\t\\r\\n]', ' ', 'g'),
   replace(encode(convert_to(i.description, 'UTF8'), 'base64'), E'\n', ''))
 FROM issues i JOIN issue_counters c USING (tenant_id)
 WHERE i.tenant_id = '$TENANT_ID' AND i.deleted_at IS NULL AND i.archived_at IS NULL AND i.status = 'todo' AND
@@ -62,19 +66,20 @@ EOF_SQL
 # why, title); the why of a MOVE is the ended keys. A key also counts in
 # lower case and without its dash (a branch name: c003-spl10281-land), but not
 # where the hub cut a long title (SPL-9...: the rest of the number is gone).
+# The key that shows what the note is about is stricter: as SPL-n in the title.
 spl_issue_be_verdicts() {
   python3 -c '
 import base64, re, sys
-own, other, status, issues = "", set(), {}, []
+own, other, status, ended, issues = "", set(), {}, {}, []
 for line in sys.stdin:
     r = line.rstrip("\n").split("\t")
     if r[0] == "P": own = r[1]
     elif r[0] == "X": other.add(r[1])
-    elif r[0] == "S": status[r[1]] = r[2]
-    elif r[0] == "I": issues.append(r[1:6])
+    elif r[0] == "S": status[r[1]], ended[r[1]] = r[2], float(r[3])
+    elif r[0] == "I": issues.append(r[1:7])
 if not own: sys.exit("FATAL no issue prefix read for the workspace")
 rx = re.compile(r"(?<![A-Za-z0-9])(?:(%s)-?|(%s)-)([1-9][0-9]*)(?![0-9\u2026])" % (own, "|".join(sorted(other)) or "(?!)"), re.I)
-def verdict(key, st, assignee, title, text):
+def verdict(key, st, assignee, filed, title, text):
     named = {(m[1] or m[2]).upper() + "-" + m[3]: 1 for m in rx.finditer(title + "\n" + text)}
     named.pop(key, None)
     if st != "todo": return "KEEP", "status " + st
@@ -84,9 +89,12 @@ def verdict(key, st, assignee, title, text):
     if not named: return "KEEP", "names no other issue"
     for k in named:
         if status.get(k) not in ("done", "diss"): return "KEEP", k + " is " + status.get(k, "unreadable")
+    about = [k for k in named if re.search(r"(?<![A-Za-z0-9])" + k + r"(?![0-9\u2026])", title)]
+    if not about: return "KEEP", "no ended key in the title"
+    if not any(ended[k] > float(filed) for k in about): return "KEEP", "the key in the title ended before the note"
     return "MOVE", ", ".join(k + " " + status[k] for k in named)
-for key, st, assignee, title, b64 in issues:
-    v, why = verdict(key, st, assignee, title, base64.b64decode(b64).decode())
+for key, st, assignee, filed, title, b64 in issues:
+    v, why = verdict(key, st, assignee, filed, title, base64.b64decode(b64).decode())
     print(key, st, v, why, title, sep="\t")
 '
 }

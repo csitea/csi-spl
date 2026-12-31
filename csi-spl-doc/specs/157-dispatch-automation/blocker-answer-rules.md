@@ -110,9 +110,12 @@ answered elsewhere, or solved by the lane alone, stays `todo`. The action
 an undo file. An issue is ended only when all hold: status `todo`; the text
 starts `Unanswered blocker from`; the assignee is not a person; the hub did
 not cut the quoted text; it names another issue key, and every key it names is
-`done` or `diss`. A key that cannot be read keeps it. Each item is judged again
-right before it is written.
+`done` or `diss`; and one of those keys stands in the title, written `SPL-n` in
+capitals, and was ended after the note was filed. A key that cannot be read
+keeps it. Each item is judged again right before it is written.
 
-A blocker can name another lane's ended issue and not its own, so read the
-dry-run list before `DRY_RUN=0`. No cron runs it.
+The title rule is there because a blocker can name another lane's ended issue
+and not its own: on 2026-12-31 that was 10 of the 86 notes the other rules
+listed. It also keeps some notes that could end. Read the dry-run list before
+`DRY_RUN=0`; no cron runs it.
 Test: `csi-spl-orc/src/bash/tests/spl-issue-blocker-ended-diss.tst.sh`.

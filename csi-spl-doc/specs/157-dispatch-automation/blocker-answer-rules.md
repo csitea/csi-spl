@@ -100,3 +100,19 @@ same bare id on the other box, an unrelated post in a shared topic),
 
 Not in this change: the alarm call sites' switch to `--kind note` (A1.3) and
 the cleanup of the open issues (B1), each its own lane.
+
+## 6. Ending a blocker issue whose work has ended (SPL-10299)
+
+Section 2 ends a blocker issue only on an answer in the blocker's topic. One
+answered elsewhere, or solved by the lane alone, stays `todo`. The action
+`do_spl_issue_blocker_ended_diss` (csi-spl-orc) lists those and, with
+`DRY_RUN=0`, ends each as `diss` with a comment that names the ended keys and
+an undo file. An issue is ended only when all hold: status `todo`; the text
+starts `Unanswered blocker from`; the assignee is not a person; the hub did
+not cut the quoted text; it names another issue key, and every key it names is
+`done` or `diss`. A key that cannot be read keeps it. Each item is judged again
+right before it is written.
+
+A blocker can name another lane's ended issue and not its own, so read the
+dry-run list before `DRY_RUN=0`. No cron runs it.
+Test: `csi-spl-orc/src/bash/tests/spl-issue-blocker-ended-diss.tst.sh`.

@@ -303,9 +303,8 @@ box_crons_read_manifest() {
     n=$((n + 1))
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     IFS='|' read -r name sched script log repl as rl zone extra <<<"$line"
-    name="$(box_crons_trim "$name")"; sched="$(box_crons_trim "$sched")"; script="$(box_crons_trim "$script")"
-    log="$(box_crons_trim "$log")"; repl="$(box_crons_trim "$repl")"; as="$(box_crons_trim "$as")"
-    rl="${rl//[[:space:]]/}"; zone="$(box_crons_trim "$zone")"
+    box_crons_trim name sched script log repl as zone
+    rl="${rl//[[:space:]]/}"
     [[ -z "$extra" ]] || { do_log "FATAL manifest line $n: more than 8 fields"; return 1; }
     [[ -z "$rl" || "$rl" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { do_log "FATAL manifest line $n: roles must be comma-separated [a-z0-9-]+, got '$rl'"; return 1; }
     [[ -z "$as" || "$as" =~ ^desk(:rsp|:any)?$ ]] || { do_log "FATAL manifest line $n: as must be empty, desk, desk:rsp or desk:any, got '$as'"; return 1; }
@@ -336,7 +335,15 @@ box_crons_zone_ok() {
   cron_zone_gate_pre "" "$3" "$2" >/dev/null 2>&1 || { do_log "FATAL manifest line $n: unknown time zone '$3'"; return 1; }
 }
 
-box_crons_trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+# box_crons_trim <variable name>... - trims each variable in place. No subshell:
+# seven a manifest row were 2/3 of the processes of an install (SPL-10288)
+box_crons_trim() {
+  local _t _v
+  for _v in "$@"; do
+    _t="${!_v}"; _t="${_t#"${_t%%[![:space:]]*}"}"
+    printf -v "$_v" '%s' "${_t%"${_t##*[![:space:]]}"}"
+  done
+}
 
 # box_crons_select <only> - fills sel with the manifest indexes to act on. No
 # only: install and check take the rows of this box's roles (box_crons_box_roles)
@@ -378,7 +385,7 @@ box_crons_filter() {
   for i in "${sel[@]}"; do
     [[ "$act" == install && -n "${repls[$i]}" ]] || continue
     IFS=',' read -r -a parts <<<"${repls[$i]}"
-    for p in "${parts[@]}"; do p="$(box_crons_trim "$p")"; [[ -n "$p" ]] && drop+=("ysg-box/$p"); done
+    for p in "${parts[@]}"; do box_crons_trim p; [[ -n "$p" ]] && drop+=("ysg-box/$p"); done
   done
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ ]]; then

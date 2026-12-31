@@ -272,7 +272,7 @@ human-pseudonym.tst.sh 22
 human-theme.tst.sh 11
 in-orc-run-set.tst.sh 1
 install-agy-cli.tst.sh 10
-install-box-crons.tst.sh 204
+install-box-crons.tst.sh 40
 install-mistral-vibe.tst.sh 16
 install-openai-codex.tst.sh 11
 install-opencode.tst.sh 3

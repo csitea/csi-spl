@@ -37,6 +37,7 @@
 #  16. install adds no row BOX_CRONS_SKIP names; one already there is kept
 #  17. SPL-9918: the 5-minute rows start spread over minutes 0..4, at most
 #      SPREAD_MAX per minute; each still runs 12 times an hour
+#  19. SPL-10288: what one install costs, counted in processes, never seconds
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -45,6 +46,9 @@ source "$TEST_DIR/test-lib.inc.sh"
 unset BOX_CRONS_SKIP SPOOL_BOX_TAG SPOOL_DESK_BOX
 # cases 1..11 run on a box that holds every role of the manifest (SPL-7525; case 12 drops them)
 export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard,orch-watch,offsite-scrub
+# source the one action under test, not all of src/bash/run: about 55 installs
+# run here, and a fork of a bash that holds every action costs several times more
+export IN_ORC_RUN="install-box-crons"
 fails=0
 
 E=/opt/box-user/ysg-box
@@ -791,6 +795,34 @@ CASES
 [ -z "$bad" ] && pass "18e. an hour/day row with no or an unknown zone, and a zone on any other row, refuse the manifest" || fail "18e.$bad"
 [ "$(CRON_ZONE_GATE_TZ=Europe/Helsinki bash -c 'exec() { echo "$REBOOT_CHECK_TZ"; }; source "$1"' _ "$PROJ_ROOT/src/bash/scripts/rel-reboot-required-cron.sh")" = Europe/Helsinki ] \
   && pass "18f. rel-reboot-required reads its advisory hour in its row's zone" || fail "18f. REBOOT_CHECK_TZ not passed"
+
+# 19. SPL-10288: the cost of one dry install. Two counts: the dirname calls of
+# the load (37 with every action file sourced; each later fork then copies them
+# all) and the subshells of the install (the distinct pids of its trace; PS4 is
+# set in the snippet, as a bash run as root drops one of the environment).
+LOAD_MAX=5 SUBS_MAX=$((nall * 6))
+mkdir -p "$T/stub"; real="$(command -v dirname)"
+printf '#!/bin/sh\necho x >>%q\nexec %q "$@"\n' "$T/dirname.calls" "$real" >"$T/stub/dirname"; chmod +x "$T/stub/dirname"
+cost19() { # cost19 <bash run before the install> [VAR=value]... -> "<dirname calls of the load> <subshells>"
+  local pre="$1"; shift; : >"$T/dirname.calls"
+  SNIPPET="cp '$T/dirname.calls' '$T/load19'; $pre PROJ_PATH=$O; exec 9>'$T/trace19'; BASH_XTRACEFD=9; PS4='+\$BASHPID '; set -x; do_install_box_crons" \
+    in_orc BOX_CRONS_CRONTAB="$T/fake-crontab" BOX_CRONS_STATE_DIR="$T/state" "$@" >"$T/out19" 2>&1
+  grep -q '^OK DRY_RUN nothing was touched' "$T/out19" || { echo "0 0"; return; }
+  echo "$(wc -l <"$T/load19") $(sed -nE 's/^\++([0-9]+) .*/\1/p' "$T/trace19" | sort -u | wc -l)"
+}
+cp "$T/crontab.orig" "$CT"
+read -r load19 subs19 <<<"$(cost19 '')"
+[ "$subs19" -ge "$nall" ] && [ "$load19" -le "$LOAD_MAX" ] && [ "$subs19" -le "$SUBS_MAX" ] \
+  && pass "19a. a dry install of $nall rows: $load19 dirname calls to load (cap $LOAD_MAX), $subs19 subshells (cap $SUBS_MAX)" \
+  || fail "19a. cost: $load19 dirname calls to load (cap $LOAD_MAX), $subs19 subshells (cap $SUBS_MAX): $(tail -n 1 "$T/out19")"
+# the two controls apart: the load on a one-row manifest, the subshells in the light shell
+printf 'gc | * * * * * | src/bash/scripts/gc-cron.sh | gc/cron.log |\n' >"$T/one19.manifest"
+read -r load19 _ <<<"$(cost19 '' IN_ORC_RUN= BOX_CRONS_MANIFEST="$T/one19.manifest")"
+read -r _ subs19 <<<"$(cost19 'box_crons_trim() { local v; for v in "$@"; do printf -v "$v" %s "$(read -r t <<<"${!v}"; printf %s "$t")"; done; };')"
+[ "$load19" -gt "$LOAD_MAX" ] && [ "$subs19" -gt "$SUBS_MAX" ] \
+  && pass "19b. red control: every action sourced ($load19) and a subshell per trimmed field ($subs19) are over the caps" \
+  || fail "19b. red control not caught ($load19 dirname calls to load, $subs19 subshells): $(tail -n 1 "$T/out19")"
+rm -f "$T/stub/dirname"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

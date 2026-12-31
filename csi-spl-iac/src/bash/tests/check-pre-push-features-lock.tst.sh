@@ -49,7 +49,7 @@
 # shellcheck disable=SC1091,SC2015,SC2317 # sourced libs, pass/fail chains, the trap's cleanup
 # test-timeout: 180
 set -uo pipefail
-unset PRE_PUSH_FEATURES_LOCK PRE_PUSH_FEATURES_LOCK_WAIT_MAX SPL_PPF_LOCK_HELD SPL_GATE_SLOT_HELD \
+unset PRE_PUSH_SLOT_PARTS PRE_PUSH_FEATURES_LOCK PRE_PUSH_FEATURES_LOCK_WAIT_MAX SPL_PPF_LOCK_HELD SPL_GATE_SLOT_HELD \
   SPL_GATE_SLOT_PRIO SPL_PUSH_MASTER_TOKEN GITHUB_ACTIONS 2>/dev/null || true
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)

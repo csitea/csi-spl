@@ -38,7 +38,7 @@
 #------------------------------------------------------------------------------
 # test-timeout: 300
 set -uo pipefail
-unset SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX
+unset PRE_PUSH_SLOT_PARTS SPL_GATE_SLOT_HELD SPL_GATE_SLOTS GITHUB_ACTIONS SPL_GATE_SLOT_CNF SPL_GATE_SLOT_WAIT_MAX
 # the box's own count and id never reach a case (SPL-7913)
 unset SPOOL_DESK_BOX SPOOL_BOX_TAG SPOOL_TEST
 # these cases count slots and order waiters: no land slot reserve (SPL-8230;

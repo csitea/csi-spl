@@ -1305,6 +1305,20 @@ HUM-10, 2026-12-30 (msg `9995129b`): work that may run on one box only waits whe
   - **Logged, not sent**: a row with no discussion (once); a discussion whose workspace is unknown, or that several hold (each tick). Log: `dispatch/box-off-notice.log`.
 - **Tests**: `spl-spawn-queue-pin.tst.sh` (the enqueue, a whole tick, the note), `spl-spawn-place-pin-p1.tst.sh` case 11.
 
+### 4.26 When a pinned review seat may leave its box (SPL-7935)
+
+A review seat pinned to a box (`hand-<box>-`) leaves it only when that box is past the seats' overflow mark (SPL-6617, [spec 175](../175-alert-root-causes-99-9/spec.md) section 3.4), and only for a box that can run it. Else it holds on its pin, and the hold line says why.
+
+| condition on the other box | judged by | if not met |
+|---|---|---|
+| it has the vendor's program and its login (codex, agy, grok) | `spool_vendor_clis`: each box measures itself and publishes `cli=` in its `BOX-0` row; the box pick leaves out a box without the vendor | holds on the pin |
+| the vendor is under its weekly mark there, agy not out | the box pick; `spl_spawn_place_agy_not_in` | holds on the pin |
+| the brief has no `Box: <box> ONLY` or `Box-only:` line and is not under the data rule, whichever box the line names | `spl_spawn_place_pin_stays` | holds on the pin |
+| it may run the job's workspace | the launcher (`spawn-window.sh`, `never_workspaces`), not the placer's fall-over | nothing starts, the row goes back in line |
+
+- **The grok login (SPL-7935)**: on 2026-12-14 a grok seat pinned to one box was started on another that had the program and no login, because grok counted by its program alone. It now counts only when its login file (cnf `env.box.agent_split.auth_marker.grok`) is there and not empty. So a box without it takes no grok lane of any kind, by hand neither (exit 13). A login that is there but no longer valid is not seen. claude, qwen and mistral still count by their program alone.
+- **Tests**: `spl-spawn-queue.tst.sh` cases 41h to 41s; the workspace: `test-spawn-window-never-ws.sh` case 3a.
+
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence
 
 To prevent automation overreach and protect operational safety, the operational boundaries between scripts and models are strictly partitioned:

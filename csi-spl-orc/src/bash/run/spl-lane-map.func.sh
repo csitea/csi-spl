@@ -719,7 +719,7 @@ spl_lane_live_here() {
 }
 
 # The vendor kinds this box can start (spool_vendor_clis: the agent user's
-# `command -v` of each *_BIN, plus the login marker for codex and agy), as a
+# `command -v` of each *_BIN, plus the login for codex, agy and grok), as a
 # JSON array; null = could not measure.
 spl_lane_clis_here() {
   local out

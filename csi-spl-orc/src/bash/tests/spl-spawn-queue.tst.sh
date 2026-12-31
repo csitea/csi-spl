@@ -1905,6 +1905,54 @@ grep -q "ask ${K1:0:8} is pinned to sat: .*; no fall-over: its brief says" <<<"$
   [[ "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] &&
   pass "41r. CONTROL in one tick a box-only seat holds on sat while a plain claude seat pinned to sat falls over to box-b" ||
   fail "41r. mixed tick: launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $(hubrow "$K2") | $out"
+# 41s. SPL-7935: on 2026-12-14 a grok review seat pinned to one box was started
+# on sat, which had the grok program and no grok login. The pin's box is full
+# and box-b has room; what box-b can start is what the real spool_vendor_clis
+# reads in box-b's agent home, carried as the cli= of its BOX-0 row to the real
+# do_spl_box_pick, the fleet pick of the placer's fall-over. No sign-in, or grok
+# past its weekly mark there: the seat holds on its pin. So it does when the
+# brief's "Box: <box> ONLY" names another box than the pin. CONTROL: box-b
+# signed in: it falls over and launches there, as before.
+cat >"$T/bin/hub-41s" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  fleet-load) echo '{"low":50,"high":90,"box_order":["sat","box-b"],"boxes":{},"source":"hub"}' ;;
+  box-stats) echo '{"rows":[{"box":"sat","at":"2026-12-21T13:30:00Z","load5":47.4,"cpus":16,"mem_avail_kb":60000000,"disks":[]},{"box":"box-b","at":"2026-12-21T13:30:00Z","load5":8,"cpus":16,"mem_avail_kb":60000000,"disks":[]}],"hours":[]}' ;;
+  box-beat) echo '{"rows":[]}' ;;
+  lane) printf '{"fleet":"main","lanes":[{"agent_id":"BOX-0","agent_box":"sat","state":"live","age_s":60,"scope":"mem_kb=1 cli=claude,grok wk=grok:40 live=c-001"},{"agent_id":"BOX-0","agent_box":"box-b","state":"live","age_s":60,"scope":"mem_kb=1 cli=%s wk=grok:%s live=c-001"}]}\n' "$CLI41" "$WK41" ;;
+esac
+STUB
+cat >"$T/bin/pick-41s" <<STUB
+#!/usr/bin/env bash
+export LANE_FLEET=main LANE_BOX=box-desk LANE_HUB_CMD="$T/bin/hub-41s" LANE_CI_CMD="echo 0" LANE_QUOTA_CMD=echo SPOOL_VENDOR_CLIS_CMD="echo claude,grok"
+export BOX_PICK_CNF="$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x SPL_PRIVATE_CNF="$T/none.yaml" SPL_PRIVATE_WARN=0
+do_log() { echo "\$*"; }; do_require_bin() { return 0; }
+source "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"; do_spl_box_pick
+STUB
+chmod +x "$T/bin/hub-41s" "$T/bin/pick-41s"
+clis41s() { env -u SPOOL_VENDOR_CLIS_CMD HOME="$T/home41s" SPOOL_AGENT_USER=x bash -c '
+  source "'"$PROJ_ROOT"'/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+  spool_resolve_bins() { :; }; spool_agent_exec() { bash -c "$1"; }
+  CLAUDE_BIN=true GROK_BIN=true AGY_BIN=no-x QWEN_BIN=no-x MISTRAL_BIN=no-x CODEX_BIN=no-x; spool_vendor_clis' 2>/dev/null; }
+tick41s() { tick41h SPAWN_PLACE_PICK_CMD="$T/bin/pick-41s" CLI41="$(clis41s)" "$@"; }
+mkdir -p "$T/home41s/.grok"
+for c in 'has no grok login||40|' 'has an empty login file|empty|40|' 'has grok past its weekly mark|{"t":1}|100|' 'is the box of the brief'"'"'s ONLY line, not the pin|{"t":1}|40|Box: box-b ONLY'; do
+  IFS='|' read -r cn login wk line <<<"$c"
+  rm -f "$T/home41s/.grok/auth.json"
+  [[ -z "$login" ]] || printf '%s' "${login#empty}" >"$T/home41s/.grok/auth.json"
+  seat_clear; ES="$ES"$'\n'"$line" fall_q "$K1" grok p41s-reviewer 31 "R7 reviewer for SPL-7935, review only"
+  out="$(tick41s WK41="$wk" LAUNCH_ID=g-604)"
+  [[ ! -s "$T/launch.log" && "$(jq -r .state <<<"$(hubrow "$K1")")" == queued ]] && ! grep -q 'falls over' <<<"$out" &&
+    grep -q "ask ${K1:0:8} is pinned to sat: box sat at 296% is past its overflow mark (270%" <<<"$out" &&
+    pass "41s. a grok review seat pinned to a full sat, box-b with room $cn: held on sat, the hold line says why" ||
+    fail "41s. box-b $cn: cli=$(clis41s) launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
+done
+printf '{"t":1}' >"$T/home41s/.grok/auth.json"
+seat_clear; fall_q "$K1" grok p41s-reviewer 31 "R7 reviewer for SPL-7935, review only"
+out="$(tick41s WK41=40 LAUNCH_ID=g-605)"
+grep -qx "grok auto $T $T/briefs/p41s-reviewer.md p41s-reviewer SPAWN_BOX=box-b" "$T/launch.log" &&
+  pass "41s. CONTROL the same seat, box-b with room and signed in to grok: falls over and launches on box-b" ||
+  fail "41s. box-b signed in: cli=$(clis41s) launch=$(cat "$T/launch.log") | $(hubrow "$K1") | $out"
 seat_clear
 
 # SPL-6167 (bug round 33 row 01, rc01): a docs lane placed on an issue it

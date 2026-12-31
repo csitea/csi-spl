@@ -665,16 +665,20 @@ spool_resolve_bins() {
 # of this checkout, else .codex/auth.json (the subscription login the Codex
 # CLI writes with cli_auth_credentials_store = "file"). Codex is off on a box
 # until that file exists: no lane is placed there and spawn-codex.sh refuses.
-spool_codex_auth_marker() {
+spool_codex_auth_marker() { spool_auth_marker codex "${SPOOL_CODEX_AUTH_MARKER:-}"; }
+
+# The login file of KIND (grok, codex), relative to the agent user's home:
+# OVERRIDE, else the cnf's auth_marker.<kind>, else .<kind>/auth.json.
+spool_auth_marker() {  # KIND [OVERRIDE]
   local cnf m
-  if [ -n "${SPOOL_CODEX_AUTH_MARKER:-}" ]; then printf '%s' "$SPOOL_CODEX_AUTH_MARKER"; return 0; fi
+  if [ -n "${2:-}" ]; then printf '%s' "$2"; return 0; fi
   cnf="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../../../csi-spl-cnf/csi-spl/all.env.yaml"
-  [ -r "$cnf" ] && m="$(awk '
+  [ -r "$cnf" ] && m="$(awk -v k="$1" '
     /^[[:space:]]*auth_marker:[[:space:]]*$/ { match($0, /^[[:space:]]*/); ind = RLENGTH; on = 1; next }
     on { match($0, /^[[:space:]]*/); if (RLENGTH <= ind && $0 ~ /[^[:space:]]/) exit }
-    on && /^[[:space:]]*codex:/ { sub(/^[[:space:]]*codex:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/["'\'']/, ""); print; exit }
+    on && $1 == k ":" { sub(/^[^:]*:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/["'\'']/, ""); print; exit }
   ' "$cnf")"
-  printf '%s' "${m:-.codex/auth.json}"
+  printf '%s' "${m:-.$1/auth.json}"
 }
 
 # The kinds a lane is spawned as, one launcher scripts/spawn-<kind>.sh each:
@@ -694,8 +698,8 @@ spool_agy_login_probe() {
 # The vendor kinds THIS box can start (SPL-1649): one comma-separated line of
 # claude grok agy qwen mistral codex, each whose *_BIN `command -v` finds as the
 # agent user in its login shell - the way spool-harness.sh execs it, so a CLI
-# only the box user has does not count; codex and agy also need their login
-# marker. "" = measured, none. Exit 1 = the hop
+# only the box user has does not count; codex, agy and grok also need their
+# login. "" = measured, none. Exit 1 = the hop
 # to the agent user failed: unknown, never "none". Before it, a lane placed on
 # a box without agy ended in `agent command 'agy' not found` and three
 # watchdog restarts. SPOOL_VENDOR_CLIS_CMD replaces the probe (tests). Read by
@@ -717,6 +721,9 @@ spool_vendor_clis() {
       probe+="command -v $(printf '%q' "${!var}") >/dev/null 2>&1 "
       # codex counts only with its subscription login (spool_codex_auth_marker).
       [ "$kind" != codex ] || probe+="&& test -f \"\$HOME\"/$(printf '%q' "$(spool_codex_auth_marker)") "
+      # grok too (spool_auth_marker), and an empty file is no login: a review
+      # seat was started on a box with the program and no login (SPL-7935).
+      [ "$kind" != grok ] || probe+="&& test -s \"\$HOME\"/$(printf '%q' "$(spool_auth_marker grok "${SPOOL_GROK_AUTH_MARKER:-}")") "
       # agy counts only with its login too, either form (agy-login.inc.sh):
       # without one a lane sits at agy's login screen (SPL-5078, SPL-7886).
       [ "$kind" != agy ] || probe+="&& { $(spool_agy_login_probe); } >/dev/null "

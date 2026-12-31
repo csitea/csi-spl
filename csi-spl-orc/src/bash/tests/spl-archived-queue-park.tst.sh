@@ -57,6 +57,8 @@
 #      (the placer's spl_spawn_place_archive_topics, SPL-7213); a spool task
 #      id on a brief line is not read. RED CONTROL: origin/master before
 #      SPL-7234 reads the row's own topic only and keeps it queued.
+#  13. SPL-10315: a parked row whose issue is done (own) or diss (shared) is
+#      not restored, its line ends finished; CONTROLS: todo, shared open.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -634,6 +636,36 @@ r="$(hubrow "$D1")"
 out="$(park pc DRY_RUN=0 2>&1)"
 [[ "$(jq -r .state <<<"$(jline "$D1")")" == restored ]] &&
   pass "SPL-7234 RESTORE: the brief's topic put back -> the row is queued again" || fail "SPL-7234 restore: $out | $(jline "$D1")"
+
+# 13. SPL-10315: a finished job is not restored --------------------------------
+: >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/panes.txt"
+F1=f1f1f1f1-0000-4000-8000-000000010315 F2=f2f2f2f2-0000-4000-8000-000000010315
+F3=f3f3f3f3-0000-4000-8000-000000010315 F4=f4f4f4f4-0000-4000-8000-000000010315
+put "$F1" f1f1f1f1 row-fin-done SPL-200; put "$F2" f2f2f2f2 row-fin-todo SPL-201
+put "$F3" f3f3f3f3 row-fin-shared SPL-202; put "$F4" f4f4f4f4 row-fin-shared-open SPL-203
+printf 'Issue-Role: shared\n' | tee -a "$T/briefs/row-fin-shared.md" >>"$T/briefs/row-fin-shared-open.md"
+printf 'SPL-%s\twip\n' 200 201 202 203 >>"$T/issues.tsv"
+printf 'f1f1f1f1\nf2f2f2f2\nf3f3f3f3\nf4f4f4f4\n' >"$T/archived.txt"
+park pc DRY_RUN=0 >/dev/null 2>&1
+[[ "$(jq -r .state <<<"$(jline "$F1")")$(jq -r .state <<<"$(jline "$F2")")" == parkedparked ]] || fail "SPL-10315 setup: $(jline "$F1") $(jline "$F2")"
+sed -i -e 's/^SPL-200\twip$/SPL-200\tdone/' -e 's/^SPL-201\twip$/SPL-201\ttodo/' -e 's/^SPL-202\twip$/SPL-202\tdiss/' "$T/issues.tsv"
+: >"$T/archived.txt"; : >"$T/send.log"
+out="$(park pc DRY_RUN=1 2>&1)"
+grep -q "WOULD end ask ${F1:0:8}: its own issue SPL-200 is done" <<<"$out" && grep -q "WOULD restore ask ${F2:0:8}" <<<"$out" && ! grep -q "WOULD restore ask ${F1:0:8}" <<<"$out" &&
+  [[ "$(jq -r .state <<<"$(jline "$F1")")" == parked && ! -s "$T/send.log" ]] &&
+  pass "SPL-10315 dry run: names the row it would end, writes and tells nothing" || fail "SPL-10315 dry: $out | $(jline "$F1")"
+out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq -r '.state + " " + .issue + " " + .issue_state' <<<"$(jline "$F1")")" == "finished SPL-200 done" ]] &&
+  [[ "$(jq -c '[.[] | select(.topic == "dispatch-f1f1f1f1" and .state == "queued")] | length' "$T/hub/main.json")" == 0 ]] &&
+  grep -q "INFO ask ${F1:0:8} ended, not restored: its own issue SPL-200 is done on the hub" <<<"$out" &&
+  pass "SPL-10315 RED: a row whose own issue is done is not restored; its line ends finished with the key and state" || fail "SPL-10315 done: $out | $(jline "$F1")"
+[[ "$(jq -r .state <<<"$(jline "$F2")")" == restored && "$(jq -r .state <<<"$(hubrow "$(jq -r .new_ask <<<"$(jline "$F2")")")")" == queued ]] &&
+  pass "SPL-10315 CONTROL: its issue todo, the row is restored as before" || fail "SPL-10315 todo: $out | $(jline "$F2")"
+[[ "$(jq -r '.state + " " + .issue_state' <<<"$(jline "$F3")")" == "finished diss" && "$(jq -r .state <<<"$(jline "$F4")")" == restored ]] &&
+  pass "SPL-10315: a shared issue diss ends its row; a shared issue still open restores it" || fail "SPL-10315 shared: $out | $(jline "$F3") | $(jline "$F4")"
+park pc DRY_RUN=0 >/dev/null 2>&1
+[[ "$(grep -c "dispatch-f1f1f1f1 not put back in the queue: its issue SPL-200 is done" "$T/send.log")" == 1 && "$(jq -r .state <<<"$(jline "$F1")")" == finished ]] &&
+  pass "SPL-10315: its sender is told once; a re-run asks and tells nothing again" || fail "SPL-10315 told: $(cat "$T/send.log")"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

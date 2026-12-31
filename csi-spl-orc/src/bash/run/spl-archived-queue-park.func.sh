@@ -30,7 +30,7 @@
 # @description do_spl_spawn_enqueue: its time in line starts now, so it is
 # @description the last of its priority band (the hub orders by priority,
 # @description class, time in line). Its own dragged rank is not carried.
-# @description The journal line turns restored and names the new ask.
+# @description The journal line turns restored and names the new ask. Its brief's issue done or diss (own or shared): not restored, the line turns finished with the key and state, its sender told once (SPL-10315).
 # @description LANES (every box; ARCHIVED_PARK_ONLY=lanes runs this pass alone, on the 10 s
 # @description tick archived-seats-tick-cron.sh): a live lane here whose open lane issue
 # @description (<spool root>/<id>/lifetime/issue, no issue-end) is archived, by ONE hub
@@ -293,15 +293,17 @@ spl_park_journal_add() {  # ROW WHY BIND
   chmod g+w "$j" 2>/dev/null || true
 }
 
-# Sets the state (and the new ask) of ASK_ID's parked lines in the journal.
+# Sets the state (and the new ask) of ASK_ID's parked lines in the journal;
+# KEY and ITS STATE (an end by a finished issue) are written too when given.
 # Called under the journal lock.
-spl_park_set() {  # ASK_ID STATE NEW_ASK
+spl_park_set() {  # ASK_ID STATE NEW_ASK [KEY ITS_STATE]
   local j tmp
   j="$(spl_park_journal)"
   tmp="$(mktemp "$j.XXXXXX")" || return 1
   chmod g+rw "$tmp" 2>/dev/null || true
-  jq -c --arg i "$1" --arg s "$2" --arg n "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    'if .ask_id == $i and .state == "parked" then .state = $s | .new_ask = $n | .changed_at = $at else . end' "$j" >"$tmp" &&
+  jq -c --arg i "$1" --arg s "$2" --arg n "$3" --arg k "${4:-}" --arg ks "${5:-}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    'if .ask_id == $i and .state == "parked" then .state = $s | .new_ask = $n | .changed_at = $at
+       | if $k != "" then .issue = $k | .issue_state = $ks else . end else . end' "$j" >"$tmp" &&
     mv "$tmp" "$j" || { rm -f "$tmp"; return 1; }
 }
 
@@ -334,7 +336,7 @@ spl_park_live_again() {  # LINE
 # One per ask (the oldest line); a row whose old ask is still queued (a crash
 # between journal and decline) is in line already: its line turns in_line.
 spl_park_restore() {  # HOLDER DRY ROWS
-  local j line id n=0 rc=0
+  local j line id fin frc n=0 rc=0
   j="$(spl_park_journal)"
   [[ -s "$j" ]] || return 0
   while IFS= read -r line; do
@@ -344,11 +346,57 @@ spl_park_restore() {  # HOLDER DRY ROWS
       (( $2 )) || spl_park_locked spl_park_set "$id" in_line "$id" || rc=1
       do_log "INFO ask ${id:0:8} is live again and still in line: nothing to restore"; continue
     fi
+    frc=0; fin="$(spl_park_issue_finished "$line")" || frc=$?
+    case "$frc" in
+      0) spl_park_end "$1" "$line" "$fin" "$2" || rc=1; continue ;;
+      2) continue ;;
+    esac
     if (( $2 )); then do_log "WOULD restore ask ${id:0:8} ($(jq -r .bind <<<"$line")) at the back of its band"; n=$((n + 1)); continue; fi
     if spl_park_requeue "$1" "$line"; then n=$((n + 1)); else rc=1; fi
   done < <(jq -sc 'map(select(.state == "parked")) | unique_by(.ask_id) | .[]' "$j")
   do_log "OK $n parked row(s) $( (( $2 )) && echo 'to restore (dry run)' || echo restored)"
   return $rc
+}
+
+# "<key>\t<state>\t<own|shared>" when a journal LINE's brief names an issue
+# that is done or diss on the hub (rc 0): its job is finished, own issue or
+# shared (SPL-10315). rc 1: no brief, no key, an open or a gone issue; rc 2: the
+# state could not be read (one WARN), the row stays parked.
+# shellcheck disable=SC2034 # LI_WS_ROW / LI_WS_TENANT: set by spl_park_key_ws, read by li_hub_read
+spl_park_issue_finished() {  # LINE
+  local place brief key out="" st="" role=own LI_WS_ROW="" LI_WS_TENANT=""
+  place="$(jq -r '.placement // ""' <<<"$1")"
+  [[ -n "$place" ]] && brief="$(spl_spawn_place_brief "${place#*:}")" && [[ -n "$brief" ]] || return 1
+  key="$(li_key_from_brief "$brief")" || return 1
+  grep -qiE '^[-*_ >]*Issue[- ]Role[*_ ]*:[*_` ]*shared([^A-Za-z]|$)' "$brief" && role=shared
+  spl_park_key_ws "$key" "$(wr_tenant_of_brief "$brief")" && out="$(li_hub_read "$key")" && st="$(li_status_of "$key" <<<"$out")"
+  [[ -n "$st" ]] || ! grep -q 'not_found' <<<"$out" || return 1
+  [[ -n "$st" ]] ||
+    { do_log "WARN ask $(jq -r '.ask_id[0:8]' <<<"$1"): the status of its issue $key could not be read: stays parked" >&2; return 2; }
+  case "$st" in done|diss) ;; *) return 1 ;; esac
+  printf '%s\t%s\t%s\n' "$key" "$st" "$role"
+}
+
+# Under the lock: ASK_ID's parked line ends as finished with its issue (rc 4:
+# another run turned it meanwhile, nothing to tell).
+spl_park_finish() {  # ASK_ID KEY STATE
+  spl_park_has "$1" || return 4
+  spl_park_set "$1" finished "" "$2" "$3"
+}
+
+# A parked row whose issue is finished (FIN, spl_park_issue_finished) is not
+# restored: its journal line ends, its sender is told once, one INFO line.
+spl_park_end() {  # HOLDER LINE FIN DRY
+  local id key st role rc=0
+  id="$(jq -r '.ask_id' <<<"$2")"
+  IFS=$'\t' read -r key st role <<<"$3"
+  if (( $4 )); then do_log "WOULD end ask ${id:0:8}: its $role issue $key is $st on the hub, it is not restored"; return 0; fi
+  spl_park_locked spl_park_finish "$id" "$key" "$st" || rc=$?
+  (( rc != 4 )) || return 0
+  (( rc == 0 )) || { do_log "WARN ask ${id:0:8}: its issue $key is $st, but its journal line did not turn: the next run tries again"; return 1; }
+  spl_spawn_q_reply "$2" "$1" "not put back in the queue: its issue $key is $st on the hub, so its job is finished (SPL-10315)" ||
+    do_log "WARN ask ${id:0:8} ended, but its sender was not told"
+  do_log "INFO ask ${id:0:8} ended, not restored: its $role issue $key is $st on the hub (SPL-10315)"
 }
 
 # The new ask id of a restored row: v4-shaped from sha256(old id + parked_at),

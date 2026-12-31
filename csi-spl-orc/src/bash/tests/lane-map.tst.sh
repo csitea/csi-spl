@@ -63,9 +63,13 @@
 #      hub up is free and clears the alert; the next outage is a new alert; an
 #      epoch-only stamp from before, 15 min old, is posted again. RED on the
 #      action before it: one read, no marker, no alert
-#  15b. a read of every row has a longer try 1 in the same budget (SPL-10235):
-#      an answer that needs 8 s arrives, a hung try 1 leaves 5 s for the next;
-#      the live read keeps equal shares. RED before it: cuts 7 7 7, LOCAL-ONLY
+#  15b. a read of every row is two tries of 10 s (SPL-10312): an answer that
+#      needs 7 s arrives on try 2 when try 1 was cut; the live read keeps 3
+#      tries of 7 s. When only the every-row read fails, its alert says the
+#      check of the live lanes works; both down, or a live answer that is empty,
+#      is the hub's alert. RED before it: cuts 10 5 5, LOCAL-ONLY
+#  15c. DRY_RUN=1 posts, reopens and clears nothing and leaves the record as it
+#      is; unset or 0 sends as before (SPL-10312). RED before it: one post
 #  16. the cordon in the BOX-0 row (SPL-4380 W3): do_spl_box_cordon writes
 #      its marker on the orch holder's box only, so that box's BOX-0 row
 #      says `cordon=<box>:<until>` before live=, rewritten at once when it
@@ -709,11 +713,13 @@ read -r -a c <<<"$(cuts)"
   pass "a hub that hangs every try, bound by tries and cuts not the wall clock: 3 tries cut at most 7 s each ((24 s budget - backoff 1 2) / 3, SPL-5685), LOCAL-ONLY, exit 5 (cuts $(cuts), ${el} s)" ||
   fail "hang always (rc=$rc, reads=$(reads), cuts=$(cuts), ${el} s, alerts=$(cat "$T/alerts-hang" 2>/dev/null)): $out"
 
-# 15b. the read of every row: a longer try 1 (SPL-10235). The stub spends no
+# 15b. the read of every row: two tries of 10 s (SPL-10312). The stub spends no
 # time: a try whose cut is not above the seconds its answer needs fails as cut.
+# The live read beside the last try is not counted; HUB_LIVE is what it does.
 cat >"$T/bin/hub-needs" <<STUB
 #!/usr/bin/env bash
 case " \$* " in *" --agent "*) exec "$T/bin/hub" "\$@" ;; esac
+case "\${HUB_LIVE:-}:\$*" in down:*"--state live"*) exit 1 ;; empty:*"--state live"*) exit 0 ;; ok:*"--state live"*) exec "$T/bin/hub" "\$@" ;; esac
 echo "\$LANE_TIMEOUT" >>"\$HUB_DIR/cuts"
 read -r -a need <<<"\$HUB_NEEDS"
 n=\$(wc -l <"\$HUB_DIR/cuts")
@@ -731,15 +737,41 @@ needs() {
 }
 out="$(needs 8 LANE_ALL=1)"
 [[ "$out" == "ok 1 10" ]] && pass "every row, an answer that needs 8 s: try 1 (10 s) gets it" || fail "slow full read: $out"
-out="$(needs "60 4" LANE_ALL=1)"
-[[ "$out" == "ok 2 "*" "[5-7] ]] && pass "every row, try 1 hangs: try 2 has room for an answer that needs 4 s ($out)" || fail "hung full read: $out"
+out="$(needs "60 7" LANE_ALL=1 HUB_LIVE=ok)"
+[[ "$out" == "ok 2 10 10" ]] && pass "every row, try 1 cut: try 2 (10 s) gets an answer that needs 7 s" || fail "second full try: $out"
 out="$(needs "60 6")"
-[[ "$out" == "ok 2 7 7" ]] && pass "control: the live rows keep equal shares ($out)" || fail "live shares: $out"
-# <scope> <s to share> <tries> <max>: 24 s less the waits; 1 and 2 tries; a
-# LANE_TIMEOUT under the long share, under every share; too little to share out
-out="$(on pc 'while read -r a; do echo "$a: $(spl_lane_hub_shares $a)"; done' <<<$'live 21 3 30\nall 21 3 30\nall 24 1 30\nall 23 2 30\nall 21 3 8\nall 21 3 6\nall 3 3 30\nall -5 9 30')"
-[[ "$out" == $'live 21 3 30: 7 7\nall 21 3 30: 10 5\nall 24 1 30: 24 24\nall 23 2 30: 15 8\nall 21 3 8: 8 6\nall 21 3 6: 6 6\nall 3 3 30: 1 1\nall -5 9 30: 1 1' ]] &&
-  pass "the shares fit what there is to share, at most LANE_TIMEOUT each; too little to share is 1 s a try, as before" || fail "shares: $out"
+[[ "$out" == "ok 2 7 7" ]] && pass "control: the live rows keep equal shares of 3 tries ($out)" || fail "live shares: $out"
+out="$(needs 60 LANE_ALL=1 HUB_LIVE=ok LANE_TIMEOUT=6) $(needs 60 LANE_ALL=1 HUB_LIVE=ok LANE_HUB_BUDGET=2)"
+[[ "$out" == "unreachable 2 6 6 unreachable 2 1 1" ]] && pass "a try is at most LANE_TIMEOUT, at least 1 s" || fail "share bounds: $out"
+# only the every-row read fails: what the live read beside it did is in the alert
+nalert() {
+  rm -rf "$T/alert-dir-needs" "$T/alerts-n"
+  needs 60 LANE_ALL=1 LANE_ALERT_CMD="tee -a $T/alerts-n" HUB_LIVE="$1" >/dev/null; cat "$T/alerts-n"
+}
+out="$(nalert ok)"
+[[ "$out" == *"the list of every lane row did not arrive"*"the check of the live lanes works"* && "$out" != *LOCAL-ONLY* && "$out" != *do_check_hub_deploy* ]] &&
+  pass "every row fails, the live read works: the alert says so, no LOCAL-ONLY for --check" || fail "live-works alert: $out"
+for c in down empty; do
+  out="$(nalert "$c")"
+  [[ "$out" == *"no complete answer from the hub"*LOCAL-ONLY*do_check_hub_deploy* && "$out" != *"live lanes works"* ]] &&
+    pass "control: the live read is $c too: the hub's alert as before" || fail "live $c alert: $out"
+done
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/hub-empty"; chmod +x "$T/bin/hub-empty"
+out="$(on pc do_spl_lane_map "${F[@]}" LANE_HUB_CMD="$T/bin/hub-empty" LANE_ALERT_CMD=true LANE_ALERT_DIR="$T/alert-dir-needs" LANE_FORMAT=json | tail -1 | jq -r .hub)"
+[[ "$out" == unreachable ]] && pass "an empty answer (rc 0) is no answer, never 'no lanes'" || fail "empty answer: $out"
+
+# 15c. a dry run sends no alert (SPL-10312)
+dn_log="$T/dry.log"; dn_rec="$T/alert-dir-dry/lane-map.hub-down.box-desk"
+printf '#!/bin/sh\necho "$LANE_ALERT_OP" >>"%s"; echo m-1\n' "$dn_log" >"$T/bin/alert-op"; chmod +x "$T/bin/alert-op"
+dmap() { on pc do_spl_lane_map "${F[@]}" LANE_ALERT_CMD="$T/bin/alert-op" LANE_ALERT_DIR="$T/alert-dir-dry" "$@"; }
+dops() { paste -sd, "$dn_log" 2>/dev/null; }
+out="$(dmap HUB_DOWN=1 DRY_RUN=1)"
+[[ -z "$(dops)" && ! -e "$dn_rec" && "$out" == *"DRY_RUN the lane-map alert of box-desk is not sent: **ALERT**"* ]] &&
+  pass "DRY_RUN=1, the hub down: the alert is printed, not posted, no record" || fail "dry post: $(dops) / $out"
+dmap HUB_DOWN=1 >/dev/null; s1="$(dops)"; dmap DRY_RUN=1 >/dev/null
+[[ "$s1" == post && "$(dops)" == post && -s "$dn_rec" ]] && pass "DRY_RUN unset posts as before; a dry read that works clears nothing, the record stays" || fail "dry clear: $s1 / $(dops)"
+dmap DRY_RUN=0 >/dev/null; dmap HUB_DOWN=1 DRY_RUN=1 >/dev/null; s1="$(dops)"; dmap HUB_DOWN=1 DRY_RUN=0 >/dev/null
+[[ "$s1" == post,clear && "$(dops)" == post,clear,reopen ]] && pass "a dry return re-opens nothing; DRY_RUN=0 clears and re-opens" || fail "dry reopen: $s1 / $(dops)"
 
 # 16. the cordon in the BOX-0 row
 FUT=$(( $(date +%s) + 3600 ))

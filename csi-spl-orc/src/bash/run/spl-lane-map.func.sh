@@ -57,9 +57,10 @@
 # @param LANE_REPO_DIRS (optional) - space-separated repos whose local worktrees join the map; default the repo holding this tree
 # @param LANE_WT_JOBS (optional) - how many lane worktrees --check reads at a time, default 8
 # @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `lane <args>`, prints the hub's answer
-# @param LANE_HUB_TRIES / LANE_HUB_BACKOFF / LANE_HUB_BUDGET (optional) - the hub read: tries (default 3), seconds between them (default "1 2"), total seconds (default 24: 7 s a try; 10, 5, 5 s for a read of every row)
+# @param LANE_HUB_TRIES / LANE_HUB_BACKOFF / LANE_HUB_BUDGET (optional) - the hub read: tries (default 3; 2 for a read of every row), seconds between them (default "1 2"), total seconds (default 24: 7 s a try; 10 s for a read of every row)
 # @param LANE_HTTPS_CMD (optional, tests) - replaces the plain https request to the hub beside the last try; exit 0: the hub answered
 # @param LANE_ALERT_GAP_S (optional) - seconds, default 900: an open alert record with no post id is posted again after it; an alert back within it of its clear edits the cleared post back to open (SPL-10267), later is a new post
+# @param DRY_RUN (optional) - set and not 0: an alert (post, reopen, clear) is printed, not sent, and its record stays as it is (SPL-10312); unset or 0 sends it
 # @param LANE_ALERT_DIR (optional) - where the alert's per-box stamp lives, default <spool root>/dispatch
 # @param LANE_ALERT_AGENT (optional) - the alert's author, default lease.conf LEASE_ORCH
 # @param LANE_ALERT_CMD (optional, tests) - replaces the #alerts post, its clear and its reopen: LANE_ALERT_OP=post|clear|reopen, LANE_ALERT_MSG, the text on stdin
@@ -209,9 +210,10 @@ spl_lane_conf() {
 # the next ones (SPL-3503: the whole budget on try 1 was "1 tries"). The default 24 s
 # gives 7 s a try (SPL-5685): 15 s gave 4 s, at the home box's dial p99 of 3952 ms (n=7229,
 # max 11.7 s); the real read took 1.1..2.2 s on a fleet box (n=32, 2026-10-26).
-# A read of every row gives try 1 a longer share, out of the others' (SPL-10235,
-# spl_lane_hub_shares): 10, 5 and 5 s. On the home box (5 % packet loss) that read
-# took 3.6 s at the median, 6.7 s at most (n=20, 2026-12-30), too near 7 s.
+# A read of every row is 2 tries of 10 s in the same budget (SPL-10312; before,
+# 10, 5 and 5 s): on the home box (3 % packet loss) it took 7.3 to 18.6 s (n=6,
+# 2026-12-31, 1.5 MB), so a 5 s try could hardly end. Its last try has the live
+# read beside it: LANE_HUB_LIVE_OK=1 when that one answered.
 # LANE_HUB_TRY: the try that answered (0: none); LANE_HUB_TRIED: the tries made;
 # LANE_HUB_SECS: the seconds the read took; LANE_HUB_WHY: what the last failed
 # try did (its rc and its last stderr line). Each failed try is logged with its
@@ -221,9 +223,11 @@ spl_lane_conf() {
 # LANE_ALL=1, SPL-4630), so spl_lane_merge drops a worktree with no row and no
 # pane, with LANE_DONE=1 too; 0 when no try answered: the local map stays whole.
 spl_lane_hub_read() {
-  local tries="${LANE_HUB_TRIES:-3}" budget="${LANE_HUB_BUDGET:-24}" max="${LANE_TIMEOUT:-30}" start=$SECONDS left n out wait
-  local first share waits=0 w cut rc errf web=""
+  local scope tries budget="${LANE_HUB_BUDGET:-24}" max="${LANE_TIMEOUT:-30}" start=$SECONDS left n out wait
+  local share waits=0 w cut rc errf web="" live=""
   local -a back st=()
+  scope="$(spl_lane_read_scope)"
+  tries="${LANE_HUB_TRIES:-$([[ "$scope" == all ]] && echo 2 || echo 3)}"
   read -r -a back <<<"${LANE_HUB_BACKOFF:-1 2}"
   [[ "$tries" =~ ^[1-9][0-9]*$ ]] || tries=3
   [[ "$budget" =~ ^[1-9][0-9]*$ ]] || budget=24
@@ -233,18 +237,22 @@ spl_lane_hub_read() {
     [[ "$w" =~ ^[0-9]+$ ]] || w=1
     waits=$(( waits + w ))
   done
-  read -r first share <<<"$(spl_lane_hub_shares "$(spl_lane_read_scope)" $(( budget - waits )) "$tries" "$max")"
-  LANE_HUB_JSON="" LANE_HUB_TRY=0 LANE_HUB_TRIED=0 LANE_HUB_SECS=0 LANE_HUB_WHY="no try made" LANE_HUB_LIVE=0 LANE_HUB_WEB=0
-  [[ "$(spl_lane_read_scope)" == all ]] || st=(--state live)
+  share=$(( (budget - waits) / tries ))
+  [[ "$scope" == all ]] && share=$(( share - 1 )) # the 1 s `timeout -k 1` may add to a hung try
+  (( share >= 1 )) || share=1
+  (( share <= max )) || share=$max
+  LANE_HUB_JSON="" LANE_HUB_TRY=0 LANE_HUB_TRIED=0 LANE_HUB_SECS=0 LANE_HUB_WHY="no try made" LANE_HUB_LIVE=0 LANE_HUB_WEB=0 LANE_HUB_LIVE_OK=0
+  [[ "$scope" == all ]] || st=(--state live)
   errf="$(mktemp)" || errf=/dev/null
   for (( n = 1; n <= tries; n++ )); do
     left=$(( budget - (SECONDS - start) ))
     (( left > 0 )) || break
-    LANE_HUB_TRIED=$n cut=$(( n == 1 ? first : share )) rc=0
+    LANE_HUB_TRIED=$n cut=$share rc=0
     (( cut <= left )) || cut=$left
     (( n < tries )) || { spl_lane_hub_web "$cut" & web=$!; }
+    (( n < tries )) || [[ "$scope" == live ]] || { spl_lane_hub_live "$cut" >/dev/null 2>&1 & live=$!; }
     out="$(LANE_TIMEOUT=$cut spl_lane_hub --fleet "$LANE_FLEET" "${st[@]}" 2>"$errf")" || rc=$?
-    if (( rc == 0 )) && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$out"; then
+    if (( rc == 0 )) && spl_lane_is_list "$out"; then
       LANE_HUB_JSON="$out" LANE_HUB_TRY=$n LANE_HUB_SECS=$(( SECONDS - start )) LANE_HUB_LIVE=$(( ${LANE_ALL:-0} != 1 ))
       [[ "$errf" == /dev/null ]] || rm -f "$errf"
       return 0
@@ -258,29 +266,18 @@ spl_lane_hub_read() {
     sleep "$wait"
   done
   [[ -z "$web" ]] || { wait "$web" && LANE_HUB_WEB=1; }
+  [[ -z "$live" ]] || { wait "$live" && LANE_HUB_LIVE_OK=1; }
   LANE_HUB_SECS=$(( SECONDS - start ))
   [[ "$errf" == /dev/null ]] || rm -f "$errf"
   return 1
 }
 
-# spl_lane_hub_shares <live|all> <s to share> <tries> <max s>: "<try 1's cut>
-# <each later try's cut>". live: equal shares. all: try 1 counts as two tries,
-# less the 1 s `timeout -k 1` may add to a hung one. Try 1, not a later one: a
-# slow read that is alive then ends in its own time, with no cut try before it.
-# Equal shares too with one try, or when the rest is too small to share out.
-spl_lane_hub_shares() {
-  local work="$2" tries="$3" max="$4" first share
-  share=$(( work / tries ))
-  (( share >= 1 )) || share=1
-  (( share <= max )) || share=$max
-  first=$share
-  if [[ "$1" == all ]] && (( tries > 1 && work > tries )); then
-    first=$(( work - work / (tries + 1) * (tries - 1) - 1 ))
-    (( first <= max )) || first=$max
-    if (( first > share )); then share=$(( (work - first) / (tries - 1) )); else first=$share; fi
-  fi
-  echo "$first $share"
-}
+# 0 = <answer> is a whole lane list. An empty one is none: `jq -e` of 1.6 ends
+# with 0 on an empty input (SPL-8001), and "no answer" read as "no lanes".
+spl_lane_is_list() { [[ "$1" == *[![:space:]]* ]] && jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$1"; }
+
+# spl_lane_hub_live <s>: 0 when the hub sends the live rows in <s> seconds.
+spl_lane_hub_live() { local o; o="$(LANE_TIMEOUT=$1 spl_lane_hub --fleet "$LANE_FLEET" --state live)" && spl_lane_is_list "$o"; }
 
 # spl_lane_hub_web <s>: 0 when the hub answers one plain https request in <s>
 # seconds. It runs beside the last try, so it takes nothing from the budget.
@@ -390,7 +387,14 @@ spl_lane_hub_down_alert() {
 # spl_lane_alert_raise NAME TEXT SCOPE ALERT_KIND: the one open alert NAME of this box,
 # its record <alert dir>/NAME.<box> (the hub-down alert, spl_lane_compare_tick's).
 # SCOPE is the record's line 5; empty, the record has four lines.
-spl_lane_alert_raise() { spl_lane_alert_locked "$1" spl_lane_alert_raise_locked "$@"; }
+spl_lane_alert_raise() {
+  spl_lane_alert_dry && { do_log "DRY_RUN the ${1%%.*} alert of $LANE_BOX is not sent: $2"; return 0; }
+  spl_lane_alert_locked "$1" spl_lane_alert_raise_locked "$@"
+}
+
+# 0 = the caller runs dry (DRY_RUN set, not 0): no alert is sent, no record
+# written, so a dry run neither posts nor holds back a real one (SPL-10312).
+spl_lane_alert_dry() { [[ "${DRY_RUN:-0}" != 0 ]]; }
 
 # spl_lane_alert_locked NAME FUNC ARGS...: FUNC under an flock of
 # <alert dir>/NAME.<box>.lock, so a raise and a clear of one alarm never
@@ -486,11 +490,15 @@ spl_lane_alert_post_bg() {
 # The alert's text: "<box> offline, not the hub" when the last try said this
 # machine has no DNS or no route (spl_lane_box_offline), "slow network of
 # <box>" when the hub answered plain https (spl_lane_hub_slow), else the hub's.
+# First of all: the live read worked beside the failed read of every row, so
+# `--check` works there and nothing is down (SPL-10312).
 spl_lane_hub_down_text() {
   local tail="(last try ${LANE_HUB_WHY:-unknown}; fleet $LANE_FLEET), so the lane map and \`lane-map.sh --check\` there see that machine only and say LOCAL-ONLY (exit 5, not free)."
   local end
   end="One alert per outage, edited to Cleared when the hub answers again (the next complete read of the $(spl_lane_read_scope) rows)."
-  if spl_lane_hub_offline; then
+  if [[ "${LANE_HUB_LIVE_OK:-0}" == 1 ]]; then
+    echo "**ALERT** lane map on $LANE_BOX: the list of every lane row did not arrive in ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries (last try ${LANE_HUB_WHY:-unknown}; fleet $LANE_FLEET); the check of the live lanes works (\`lane-map.sh --check\`). Only \`lane-map.sh --all\` and \`--done\` there see that machine alone. Do: check the network of $LANE_BOX, the hub answers. $end"
+  elif spl_lane_hub_offline; then
     echo "**ALERT** lane map on $LANE_BOX: $LANE_BOX offline, not the hub: no DNS or no route for ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries $tail Do: check the network of $LANE_BOX (link, resolv.conf, sleep). $end"
   elif spl_lane_hub_slow; then
     echo "**ALERT** lane map on $LANE_BOX: slow network of $LANE_BOX, not the hub: the hub answered a plain https request, but no lane read in ${LANE_HUB_SECS:-?} s, $LANE_HUB_TRIED tries $tail Do: check the network of $LANE_BOX (link, DNS server). $end"
@@ -531,7 +539,10 @@ spl_lane_alert_same_scope() {
 spl_lane_hub_up_clear() { spl_lane_alert_clear lane-map.hub-down; }
 
 # spl_lane_alert_clear NAME: the open alert NAME of this box, cleared.
-spl_lane_alert_clear() { spl_lane_alert_locked "$1" spl_lane_alert_clear_locked "$@"; }
+spl_lane_alert_clear() {
+  spl_lane_alert_dry || { spl_lane_alert_locked "$1" spl_lane_alert_clear_locked "$@"; return; }
+  [[ ! -s "${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}/$1.$LANE_BOX" ]] || do_log "DRY_RUN the ${1%%.*} alert of $LANE_BOX stays open: its clear is not sent"
+}
 spl_lane_alert_clear_locked() {
   local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now again=""
   f="$dir/$1.$LANE_BOX"

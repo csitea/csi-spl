@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -99,24 +100,35 @@ func (s *Server) issueCommentQuery(w http.ResponseWriter, r *http.Request, tenan
 	if q.TopicMsgQuery, ok = s.topicQuery(w, r, tenant, i.TaskID, hum); !ok {
 		return q, modView{}, false
 	}
-	lv, err := s.lockViewFor(r.Context(), tenant, hum)
 	var mod modView
-	if err == nil {
-		mod, err = s.moderation(r.Context(), tenant, hum)
-	}
-	if err != nil {
+	var err error
+	if q.HideBoxes, q.HideMsgs, mod, err = s.readerHides(r.Context(), tenant, hum); err != nil {
 		s.issueCommentsErr(w, i.Key(), err)
 		return q, mod, false
 	}
+	return q, mod, true
+}
+
+// readerHides is what hides messages from hum: the boxes locked to someone
+// else and the messages a moderator hid that hum does not see. The comments
+// and the issue history (SPL-10291) share it.
+func (s *Server) readerHides(ctx context.Context, tenant, hum string) (boxes, msgs []string, mod modView, err error) {
+	lv, err := s.lockViewFor(ctx, tenant, hum)
+	if err == nil {
+		mod, err = s.moderation(ctx, tenant, hum)
+	}
+	if err != nil {
+		return nil, nil, mod, err
+	}
 	for b := range lv.locks {
-		q.HideBoxes = append(q.HideBoxes, b)
+		boxes = append(boxes, b)
 	}
 	for id := range mod.hidden {
 		if mod.drops(id) {
-			q.HideMsgs = append(q.HideMsgs, id)
+			msgs = append(msgs, id)
 		}
 	}
-	return q, mod, true
+	return boxes, msgs, mod, nil
 }
 
 // issueCommentsOut is rows as the topic read of the issue's topic task serves

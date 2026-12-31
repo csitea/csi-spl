@@ -461,8 +461,8 @@ out="$(offtick sat 2 SPAWN_SHARE_DISPATCH=c-003@sat)"
 [[ "$(notes)" == 1 ]] && grep -q "told before, from another box" <<<"$out" &&
   pass "SPL-10170: the lease moved to a box with no ledger: the hub's marker keeps it at one" || fail "SPL-10170 lease move: $(cat "$T/notes") | $out"
 offrow "$N2" off2 "${ES/7c0de153-0000-4000-8000-000000003170/$D2}"
-offtick pc 3 >/dev/null
-[[ "$(notes)" == 2 && "$(tail -1 "$T/notes")" == "csitea $D2 "* ]] && pass "SPL-10170: a second row on the same box has its own note, in its own discussion" || fail "SPL-10170 two rows: $(cat "$T/notes")"
+sed -i '/^# /d; /^Issue:/d' "$T/briefs/off2.md"; offtick pc 3 >/dev/null
+[[ "$(notes)" == 2 && "$(tail -1 "$T/notes")" == "csitea $D2 "*"- The job: off2 - The machine"* ]] && pass "SPL-10170: a second row on the same box has its own note, in its own discussion; no title or key: its queue name" || fail "SPL-10170 two rows: $(cat "$T/notes")"
 seen 25; offtick pc 2 >/dev/null
 [[ "$(notes)" == 4 ]] && pass "SPL-10170: the box was back and went off again: a new outage, one new note per row" || fail "SPL-10170 new outage: $(cat "$T/notes")"
 # guards, each on a new outage: a cordoned box, an After: hold, no lease here, a withdrawn row

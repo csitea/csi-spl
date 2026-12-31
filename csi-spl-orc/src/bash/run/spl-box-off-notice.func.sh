@@ -75,7 +75,7 @@ spl_box_off_row() {  # HOLDER OWNER GRACE DRY LANES ROW
   ! grep -qs "^$cid"$'\t' "$f" || return 0
   spl_spawn_place_brief_r "${place#*:}"; brief="$REPLY"
   [[ "$disc" =~ $uuid ]] || disc="$(spl_brief_discussions "$brief" | sed -n 1p)"
-  body="$(spl_box_off_body "$2" "$box" "$since" "$brief")"
+  body="$(spl_box_off_body "$2" "$box" "$since" "$brief" "${place#*:}")"
   if [[ "$4" == 1 ]]; then do_log "INFO DRY_RUN would post in ${disc:-no discussion}: $body"; return 0; fi
   if [[ -z "$disc" ]]; then spl_box_off_told "$f" "$cid" "$id" "$box" "$since" "no discussion, nothing sent"; return 0; fi
   out="$(spl_asks_hub put --fleet "$LANE_FLEET" --role box-off --id "$cid" --kind task --from "$1" --topic "box-off-${id:0:8}" \
@@ -100,7 +100,9 @@ spl_box_off_told() {  # FILE MARKER ASK_ID BOX SINCE WHAT
 
 # The note, the same text on every try. The brief's heading names the job; one
 # the desk's post checks could refuse (a clock time, a hex id, "placed") is left out.
-spl_box_off_body() {  # OWNER BOX SINCE BRIEF
+# With neither heading nor issue key (no brief on this box) its queue name does:
+# two rows never share a text, which the hub would take for a repeat (rc 7).
+spl_box_off_body() {  # OWNER BOX SINCE BRIEF SLUG
   local title="" key="" job
   if [[ -r "${4:-}" ]]; then
     title="$(grep -m1 '^# ' "$4" | sed -E 's/^# +//; s/^Lane brief: *//; s/ *\([A-Z][A-Z0-9]*-[0-9]+\)$//; s/[@`{}]//g' | cut -c1-160)"
@@ -109,7 +111,7 @@ spl_box_off_body() {  # OWNER BOX SINCE BRIEF
   ! grep -qiE '[0-9]:[0-9]{2}|\b[0-9a-f]{8}\b|\bplaced\b|\b[0-9]{1,2} ?[ap]m\b' <<<"$title" || title=""
   job="${title:+\"$title\"}${key:+${title:+ (}$key${title:+)}}"
   printf '@%s A job waits for a machine that is off.\n\n- The job: %s\n- The machine: %s, last heard from at %s\n\nThe job may run only on that machine, so it is not moved to another one. It starts by itself when the machine is back.' \
-    "$1" "${job:-a queued job of this discussion}" "$2" "$3"
+    "$1" "${job:-${5#"hand-$2-"}}" "$2" "$3"
 }
 
 # The note into DISC of workspace WS, as the lease holder's seat; do_spl_desk_reply's rc.

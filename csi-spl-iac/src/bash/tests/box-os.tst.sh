@@ -35,6 +35,12 @@
 #             left out; an unreadable namespace
 #             refuses; after the session restarts, the fstab file applies
 #
+#         11. SPL-8055: the hang-restart files. The watchdog drop-in is n/a
+#             without /dev/watchdog0 (apply and drift, nothing written), and
+#             with it an older drop-in is DRIFT, backed up and replaced; a
+#             `-key` sysctl the kernel lacks is n/a, a plain one is missing;
+#             every sysctl file sets exactly the keys it checks
+#
 #          CONTROLS: case 7 must go red when one byte of an installed file
 #          changes, when a sysctl is reset and when a token is unset (drift
 #          caught); cases 1 and 3 go red against an apply that ignores
@@ -97,6 +103,20 @@ h4seed() {
     'ws-acme:x:1600:1600::/h:/bin/sh' 'ghrunner:x:1700:1700::/h:/bin/sh' >"$R/etc/passwd"
   printf 'UUID=r / ext4 defaults 0 1\nproc /proc proc defaults 0 0\n' >"$R/etc/fstab"
   printf 'sysfs /sys sysfs rw 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n' >"$R/proc/mounts"
+}
+# hangseed: a watchdog device and the kernel's defaults of the hang switches
+hangseed() {
+  local k
+  mkdir -p "$R/dev" "$R/proc/sys/kernel"; : >"$R/dev/watchdog0"
+  for k in panic softlockup_panic hardlockup_panic panic_on_oops hung_task_panic hung_task_check_interval_secs; do echo 0 >"$R/proc/sys/kernel/$k"; done
+  echo 10 >"$R/proc/sys/kernel/watchdog_thresh"; echo 120 >"$R/proc/sys/kernel/hung_task_timeout_secs"
+}
+# hanglive: the live values after the hang files' `sysctl -p`
+hanglive() {
+  local f k v
+  for f in sysctl-hang-restart.conf sysctl-hung-task.conf; do
+    while read -r k _ v; do echo "$v" >"$R/proc/sys/${k//.//}"; done < <(grep -v '^#' "$IAC_DIR/cnf/box-os/$f")
+  done
 }
 rootsum() { find "$R" -type f -exec md5sum {} + | sort | md5sum; }
 FST=fstab-proc-hidepid.conf GRP=group-spool-agents.tsv
@@ -164,7 +184,7 @@ newroot 7
 mkdir -p "$R/proc/sys/kernel/yama" "$R/proc/sys/fs" "$R/proc/sys/vm" "$R/var/tmp/csi-spl-gate-slots"
 echo 0 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 0 >"$R/proc/sys/fs/suid_dumpable"; echo 60 >"$R/proc/sys/vm/swappiness"
 chmod 0777 "$R/var/tmp/csi-spl-gate-slots"
-h4seed
+h4seed; hangseed
 sum0="$(find "$R" -type f -exec md5sum {} + | sort | md5sum)"
 out="$(STUB_PKGS=unattended-upgrades do_box_os_drift 2>&1)"; rc=$?
 expect "7 bare box rc 3" '[[ $rc == 3 ]]'
@@ -174,7 +194,7 @@ expect "7 drift is read-only" '[[ "$(find "$R" -type f -exec md5sum {} + | sort 
 all="$(box_os_files | tr '\n' ',')"
 STUB_PKGS="unattended-upgrades systemd-coredump" DRY_RUN=0 BOX_OS_FILES="${all%,}" do_box_os_apply >/dev/null 2>&1; rc=$?
 expect "7 apply of every pc file rc 0" '[[ $rc == 0 ]]'
-echo 2 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 10 >"$R/proc/sys/vm/swappiness"
+echo 2 >"$R/proc/sys/kernel/yama/ptrace_scope"; echo 10 >"$R/proc/sys/vm/swappiness"; hanglive
 printf 'proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=invisible,gid=977 0 0\n' >"$R/proc/mounts"
 out="$(STUB_PKGS="unattended-upgrades systemd-coredump" do_box_os_drift 2>&1)"; rc=$?
 expect "7 baseline box: rc 0, every line ok" '[[ $rc == 0 && -z "$(grep -v -E "^ok " <<<"$out")" ]]'
@@ -264,6 +284,28 @@ fakeproc 201 1501 "977 1501" "$HNS" claude
 out="$(DRY_RUN=0 BOX_OS_FILES=$FST do_box_os_apply 2>&1)"; rc=$?
 expect "10 after the session restart the fstab file applies alone" '[[ $rc == 0 ]] && grep -qx "proc /proc proc defaults,nosuid,nodev,noexec,hidepid=invisible,gid=977 0 0" "$R/etc/fstab"'
 expect "10 the fstab rewrite leaves no temp file" '[[ -z "$(find "$R/etc" -name "fstab.box-os.*")" ]]'
+
+# 11. SPL-8055: a box that hangs restarts by itself
+WD=systemd-watchdog.conf WDT=/etc/systemd/system.conf.d/60-spl-watchdog.conf HR=sysctl-hang-restart.conf
+newroot 11; hangseed; rm "$R/dev/watchdog0"; sum0="$(rootsum)"
+out="$(BOX_CLASS=satellite DRY_RUN=0 BOX_OS_FILES=$WD do_box_os_apply 2>&1)"; rc=$?
+expect "11 no watchdog device: apply says n/a, rc 0, nothing written" '[[ $rc == 0 && "$out" == *"$WDT: n/a (no /dev/watchdog0 on this box)"* && "$(rootsum)" == "$sum0" ]]'
+out="$(BOX_CLASS=satellite do_box_os_drift 2>&1)"
+expect "11 no watchdog device: drift says n/a, not missing" '[[ "$out" == *"n/a file $WDT (no /dev/watchdog0 on this box)"* && "$out" != *"missing file $WDT"* ]]'
+hangseed; mkdir -p "$R${WDT%/*}"; printf '[Manager]\nRuntimeWatchdogSec=30\n' >"$R$WDT"
+out="$(BOX_OS_FILES=$WD do_box_os_apply 2>&1)"
+expect "11 an older drop-in: DRIFT, both values, the reload" '[[ "$out" == *"$WDT: DRIFT"* && "$out" == *"-RuntimeWatchdogSec=30"* && "$out" == *"+RuntimeWatchdogSec=5min"* && "$out" == *"would run: systemctl daemon-reload"* ]]'
+DRY_RUN=0 BOX_OS_FILES=$WD do_box_os_apply >/dev/null 2>&1; rc=$?
+expect "11 applied, the older one backed up" '[[ $rc == 0 ]] && grep -qx "RuntimeWatchdogSec=5min" "$R$WDT" && grep -qx "RuntimeWatchdogSec=30" "$R"/var/lib/csi-spl/box-os/backup/*"$WDT"'
+out="$(DRY_RUN=0 BOX_OS_FILES=$WD do_box_os_apply 2>&1)"
+expect "11 a second run prints OK, writes nothing" '[[ "$out" == *"$WDT: OK"* && $(wc -l <"$R/var/lib/csi-spl/box-os/journal.tsv") == 1 ]]'
+rm "$R/proc/sys/kernel/hardlockup_panic" "$R/proc/sys/kernel/softlockup_panic"
+out="$(do_box_os_drift 2>&1)"
+expect "11 an optional key the kernel lacks is n/a" '[[ "$out" == *"n/a sysctl kernel.hardlockup_panic want=1 have=absent"* ]]'
+expect "11 CONTROL a plain key the kernel lacks is missing" '[[ "$out" == *"missing sysctl kernel.softlockup_panic want=1 have=absent"* ]]'
+for f in "$IAC_DIR"/cnf/box-os/sysctl-*.conf; do
+  expect "11 ${f##*/} sets exactly the keys it checks" '[[ "$(box_os_meta "$f" sysctl | sed "s/^-//")" == "$(grep -v "^#" "$f" | sed "s/ = /=/")" ]]'
+done
 
 # 8. no class
 rm -f "$SPOOL_BOX_ENV"

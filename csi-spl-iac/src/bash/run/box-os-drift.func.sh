@@ -7,7 +7,8 @@
 # @description   ok|drift|missing sysctl <key> want=<v> have=<v>
 # @description   ok|drift|missing mode <path as written> want=<mode> [have=<mode user:group>]
 # @description   missing pkg <pkg> (<baseline file>), missing token <NAME> (<baseline file>)
-# @description   n/a file <target> (<pkg> not installed)
+# @description   n/a file <target> (<pkg> not installed | no <path> on this box)
+# @description   n/a sysctl <key> want=<v> have=absent (a `-key` the kernel lacks)
 # @description   ok|missing|n/a group <group> member <user as written> (<file>)
 # @description   ok|drift group <group> forbidden=<count> (<file>)
 # @description   ok|drift|missing fstab <mount point> (<file>)
@@ -26,11 +27,13 @@
 
 # _box_os_drift_sysctl <rendered> : one line per @box-os-sysctl key=value; rc 3 on drift
 _box_os_drift_sysctl() {
-  local kv key want have rc=0
+  local kv key want have opt rc=0
   while IFS= read -r kv; do
     [[ "$kv" == *=* ]] || continue
+    opt=0; [[ "$kv" == -* ]] && { opt=1; kv="${kv#-}"; }
     key="${kv%%=*}" want="${kv#*=}"
     if [[ ! -r "${BOX_OS_ROOT:-}/proc/sys/${key//./\/}" ]]; then
+      if [[ "$opt" == 1 ]]; then echo "n/a sysctl $key want=$want have=absent"; continue; fi
       echo "missing sysctl $key want=$want have=absent"; rc=3; continue
     fi
     have="$(tr -s '[:space:]' ' ' <"${BOX_OS_ROOT:-}/proc/sys/${key//./\/}")"; have="${have% }"
@@ -44,8 +47,8 @@ _box_os_drift_sysctl() {
 _box_os_drift_file() {
   local target dest p mode own st rc=0
   target="$(box_os_meta "$2" target | tail -n1)"; dest="${BOX_OS_ROOT:-}$target"
-  p="$(box_os_meta "$2" if-pkg | tail -n1)"
-  if [[ -n "$p" ]] && ! box_os_pkg_ok "$p"; then echo "n/a file $target ($p not installed)"; return 0; fi
+  p="$(box_os_na "$2")"
+  if [[ -n "$p" ]]; then echo "n/a file $target ($p)"; return 0; fi
   for p in $(box_os_meta "$2" requires-pkg); do
     box_os_pkg_ok "$p" || { echo "missing pkg $p ($1)"; rc=3; }
   done

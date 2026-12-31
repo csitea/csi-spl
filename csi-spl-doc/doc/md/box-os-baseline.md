@@ -117,12 +117,53 @@ a hang within two days. On a full disk journald keeps less by itself
 (`SystemKeepFree`). An older drop-in on a box keeps its value until the action
 runs there with `DRY_RUN=0`.
 
+### 1.8 A box that hangs restarts by itself (SPL-8055)
+
+The owner's pick (msg `bf4ceab7`). Read-only readings of 2026-12-31, one per
+box: the pc box since its boot on 28 December, the satellite box since 27
+December.
+
+| switch | decision | why |
+|---|---|---|
+| `kernel.panic=10` | on | at 0 (the pc box) a panic stops the box for good; the satellite box had 10 from its image |
+| `kernel.softlockup_panic=1` | on, at 60 s (`watchdog_thresh=30`) | a CPU that runs no other task for 60 s is dead, not busy. `/proc/sys/kernel/tainted` is 0 on both: no soft lockup since boot, at the default 20 s |
+| `kernel.hardlockup_panic=1` | on, at 30 s | a CPU that takes no interrupt. The detector is off on the satellite box (`kernel.nmi_watchdog=0`), so there it does nothing |
+| `kernel.panic_on_oops=1` | on | the killed task may leave kernel locks held, a hang later. `tainted=0`: no oops on either since boot |
+| `kernel.hung_task_panic=1` | on, at 20 min, in its own file so it can be left out | ONE task blocked on I/O that long restarts the box. `kernel.hung_task_warnings` falls by one per report and is still 10 on both: no task was blocked even 120 s in 3 and 4.5 days, a tenth of the limit. One boot per box, not proof for a worse disk day |
+| `RuntimeWatchdogSec=5min` | on where `/dev/watchdog0` exists | systemd feeds the hardware timer; when it cannot, the hardware resets the box. The satellite box has no such device: n/a |
+
+Dry run, then one file per GO (`systemd-watchdog.conf` for the pc box only):
+
+```bash
+cd csi-spl-iac && sudo env BOX_CLASS=<class> BOX_OS_FILES=sysctl-hang-restart.conf,sysctl-hung-task.conf,systemd-watchdog.conf ./run -a do_box_os_apply
+```
+
+After the watchdog file, `systemctl show -p RuntimeWatchdogUSec` reads `5min`.
+Copying a backup back is an undo for a file that existed; for a new one, remove
+it, then set its keys back with `sysctl -w` (or `systemctl daemon-reload`).
+
+**What these switches do not catch.** They run inside the kernel, so a kernel
+that is frozen as a whole, or a VM its host has stopped or starved, never gets
+to them. The pc box still has its hardware timer for that; the satellite box
+has nothing inside it. They can also miss a box that thrashes: with swap full
+and the disk throttled, each task may still run a little now and then, so no
+CPU is locked up and no task counts as hung, yet nobody can log in. The hang of
+the satellite box on 22 December (07:09Z to 10:35Z) was noted as "swap full, IO
+blocked"; its log is gone, so whether a switch would have fired is not known. For the satellite box both cases need
+someone outside it: `do_gcp_vm_reset_if_benched`
+([vm-auto-reset.md](../../specs/057-satellite/vm-auto-reset.md)) resets it from
+another box, and it is off (`env.box.vm_reset.enabled: false`) until the owner
+turns it on.
+
 ## 2. The files
 
 | file | classes | why | target |
 |---|---|---|---|
 | `sysctl-hardening.conf` | pc, satellite | H3: `kernel.yama.ptrace_scope=2`, `fs.suid_dumpable=0` (the seat check's ptrace and suid_dumpable) | `/etc/sysctl.d/60-spl-hardening.conf` |
 | `sysctl-vm.conf` | pc | R2: `vm.swappiness=10` | `/etc/sysctl.d/60-swappiness.conf` (the file R2 wrote by hand) |
+| `sysctl-hang-restart.conf` | pc, satellite | SPL-8055 (1.8): a lockup or an oops panics, a panic restarts after 10 s | `/etc/sysctl.d/60-spl-hang-restart.conf` |
+| `sysctl-hung-task.conf` | pc, satellite | SPL-8055 (1.8): a task blocked for 20 min panics | `/etc/sysctl.d/61-spl-hung-task.conf` |
+| `systemd-watchdog.conf` | pc, satellite, only where `/dev/watchdog0` exists | SPL-8055 (1.8): the hardware watchdog, 5 min | `/etc/systemd/system.conf.d/60-spl-watchdog.conf` |
 | `limits-core.conf` | pc, satellite | H3: hard core limit 0 | `/etc/security/limits.d/60-spl-core.conf` |
 | `coredump.conf` | pc, satellite, only where `systemd-coredump` is installed | H3: `Storage=none` | `/etc/systemd/coredump.conf.d/60-spl-nocore.conf` |
 | `apt-auto-upgrades.conf` | pc, satellite | H2: unattended upgrades on | `/etc/apt/apt.conf.d/20auto-upgrades` |
@@ -150,7 +191,8 @@ one per line, behind the file's own comment prefix (`#`, or `//` for apt):
 | `@box-os-check <command>` | run on the rendered copy (its target path replaced) before the install; a failure refuses |
 | `@box-os-requires-pkg <pkg>` | refused while the package is not installed; drift says `missing pkg` |
 | `@box-os-if-pkg <pkg>` | `n/a` while the package is not installed |
-| `@box-os-sysctl <key>=<value>` | the drift check also reads the live value under `/proc/sys` |
+| `@box-os-if-path <abs path>` | `n/a` while the path does not exist (a device the box lacks) |
+| `@box-os-sysctl <key>=<value>` | the drift check also reads the live value under `/proc/sys`; `-<key>=<value>`: `n/a`, not missing, on a kernel without the key |
 | `@box-os-kind modes` | a modes table instead of a file: rows of classes, path, octal mode, `user:group` (`-` = not checked), why |
 | `@box-os-kind groups` | a membership table: rows of classes, group, member, need (`required`, or `if-user` = only where that user exists), why. It only adds members; groups kind files run first in an apply |
 | `@box-os-forbid-user <user>`, `@box-os-forbid-prefix-cnf <key>` | (groups) a member that is this user, or starts with the cnf's `env.box.<key>`, refuses the file and every file that requires the group; counted, never named |

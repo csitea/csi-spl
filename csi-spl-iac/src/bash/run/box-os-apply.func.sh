@@ -77,8 +77,8 @@ _box_os_apply_gate() {
   if ! box_os_targets_class "$2" "$3"; then
     echo "  REFUSED: $1 targets [$(box_os_meta "$2" classes | tr '\n' ' ')] not $3"; return 3
   fi
-  p="$(box_os_meta "$2" if-pkg | tail -n1)"
-  if [[ -n "$p" ]] && ! box_os_pkg_ok "$p"; then echo "  n/a: package $p is not installed"; return 2; fi
+  p="$(box_os_na "$2")"
+  [[ -z "$p" ]] || { echo "  n/a: $p"; return 2; }
   for p in $(box_os_meta "$2" requires-pkg); do
     box_os_pkg_ok "$p" && continue
     echo "  REFUSED: needs package $p first: cd csi-spl-iac && BOX_PKG=$p BOX_PKG_REASON='box OS baseline' ./run -a do_box_pkg_install"
@@ -125,9 +125,9 @@ _box_os_apply_file() {
     if [[ "$3" == 1 ]]; then echo "== $1: skip (not for class $2)"; rm -f "$rnd"; return 0; fi
     echo "== $1:"; _box_os_apply_gate "$1" "$rnd" "$2"; rm -f "$rnd"; return 3
   fi
-  p="$(box_os_meta "$rnd" if-pkg | tail -n1)"
-  if [[ -n "$p" ]] && ! box_os_pkg_ok "$p"; then
-    echo "== $1 -> $target: n/a (package $p is not installed)"; rm -f "$rnd"; return 0
+  p="$(box_os_na "$rnd")"
+  if [[ -n "$p" ]]; then
+    echo "== $1 -> $target: n/a ($p)"; rm -f "$rnd"; return 0
   fi
   st="$(_box_os_apply_state "$rnd" "$dest")"
   echo "== $1 -> $target: $st"

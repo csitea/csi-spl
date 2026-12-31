@@ -91,6 +91,14 @@ box_os_pkg_ok() {
   [[ "$s" == ii* ]]
 }
 
+# box_os_na <rendered file>: why the file does not apply on this box (an
+# @box-os-if-pkg not installed, an @box-os-if-path absent); empty when it does
+box_os_na() {
+  local v
+  for v in $(box_os_meta "$1" if-pkg); do box_os_pkg_ok "$v" || { echo "$v not installed"; return 0; }; done
+  for v in $(box_os_meta "$1" if-path); do [[ -e "${BOX_OS_ROOT:-}$v" ]] || { echo "no $v on this box"; return 0; }; done
+}
+
 # box_os_stat <path>: "<octal mode> <user>:<group>" of path, empty if absent
 box_os_stat() {
   [[ -e "$1" ]] || return 0

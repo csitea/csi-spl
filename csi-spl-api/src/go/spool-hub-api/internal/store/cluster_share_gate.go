@@ -1,0 +1,132 @@
+package store
+
+import (
+	"time"
+
+	"github.com/csitea/csi-spl/spool-hub-api/internal/agentid"
+)
+
+// The measure of the cluster share (spec 199 2.3 and 2.6, row B1b part 2a,
+// SPL-7152): what each workspace uses of the shared boxes now, and which
+// workspaces wait. No caller yet: part 2b asks it inside SetRoster.
+
+// ClusterShareUse is one workspace's, or one unit's, part of the cluster in %.
+// Estimated: a box in it sent no fresh lane usage (2.3, rollout fallback).
+type ClusterShareUse struct {
+	CPUPct, RAMPct, PendingPct float64
+	Estimated                  bool
+}
+
+// UsedPct is Used of 2.3: the resource pressed hardest, plus Pending.
+func (u ClusterShareUse) UsedPct() float64 { return max(u.CPUPct, u.RAMPct) + u.PendingPct }
+
+func (u ClusterShareUse) plus(d ClusterShareUse) ClusterShareUse {
+	return ClusterShareUse{u.CPUPct + d.CPUPct, u.RAMPct + d.RAMPct, u.PendingPct + d.PendingPct, u.Estimated || d.Estimated}
+}
+
+// ClusterShareMeasure is the answer. Pool false: no shared box, no capacity,
+// or no rdb 0450 yet; nothing was measured and the caller admits everyone.
+type ClusterShareMeasure struct {
+	Pool       bool
+	Board      ClusterShareBoard
+	Workspaces map[string]ClusterShareUse
+	Units      map[string]ClusterShareUse // by Board.Unit: G is one
+	Waiting    []ClusterShareWaiting      // the caller adds the one being seated
+}
+
+// Load is what Board.Verdict takes. It is by unit, so G's Used is the larger
+// of its summed CPU and its summed RAM, not the sum of its members' larger ones.
+func (m ClusterShareMeasure) Load() ClusterShareLoad {
+	l := ClusterShareLoad{UsedPct: map[string]float64{}, Waiting: m.Waiting}
+	for unit, u := range m.Units {
+		l.UsedPct[unit] = u.UsedPct()
+	}
+	return l
+}
+
+// shareBox is a pool box's newest fresh box_stats sample.
+type shareBox struct {
+	Box                            string
+	CPUs, BusyCores, MemKB, UsedKB float64
+}
+
+// shareLane is an open fleet lane or a live roster seat. A lane row holds no
+// start: Since is its last write, so only an agent its box's tick does not
+// know can be a new one.
+type shareLane struct {
+	Box, AgentID, Tenant string // Tenant "" = the operator's own work
+	Since                time.Time
+	Paused               bool
+}
+
+// clusterShareReads is what a store reads for the measure.
+type clusterShareReads struct {
+	boxes []shareBox
+	// usage is each box's latest fresh tick. A newer box_stats row without
+	// samples does not end it: a Refresh of the page writes one (box_refresh.go).
+	usage           []BoxLaneUsage
+	lanes           []shareLane // the fleet lanes, then the seats
+	estCores, estKB float64     // the lane estimate
+	schedules       []ClusterShareSchedule
+	waiting         []ClusterShareWaiting
+}
+
+// measure sums r over the pool, never per box. op is the operator workspace.
+func (r clusterShareReads) measure(op string, now time.Time) (ClusterShareMeasure, error) {
+	board, err := ClusterSharesAt(r.schedules, now)
+	m := ClusterShareMeasure{Board: board, Waiting: r.waiting,
+		Workspaces: map[string]ClusterShareUse{}, Units: map[string]ClusterShareUse{}}
+	pool, cpus, mem := map[string]shareBox{}, 0.0, 0.0
+	for _, b := range r.boxes {
+		pool[b.Box] = b
+		cpus, mem = cpus+b.CPUs, mem+b.MemKB
+	}
+	if err != nil || cpus <= 0 || mem <= 0 {
+		return m, err
+	}
+	m.Pool = true
+	add := func(ws string, d ClusterShareUse) {
+		if ws == "" {
+			ws = op
+		}
+		m.Workspaces[ws] = m.Workspaces[ws].plus(d)
+		m.Units[board.Unit(ws)] = m.Units[board.Unit(ws)].plus(d)
+	}
+	ticks, sampled := map[string]time.Time{}, map[[2]string]bool{}
+	for _, u := range r.usage {
+		ticks[u.Box], sampled[[2]string{u.Box, u.AgentID}] = u.At, true
+		if _, ok := pool[u.Box]; ok && !agentid.IsRoleSeat(u.AgentID) {
+			add(u.WorkTenant, ClusterShareUse{CPUPct: 100 * float64(u.CPUCores) / cpus, RAMPct: 100 * float64(u.RSSKB+u.SwapKB) / mem})
+		}
+	}
+	lanes, onBox := poolLanes(r.lanes, pool)
+	pending := 100 * max(r.estCores/cpus, r.estKB/mem)
+	for _, l := range lanes {
+		b, tick := pool[l.Box], ticks[l.Box]
+		switch {
+		case tick.IsZero(): // no fresh usage: an equal part of what the box is busy with
+			n := onBox[l.Box]
+			add(l.Tenant, ClusterShareUse{CPUPct: 100 * b.BusyCores / n / cpus, RAMPct: 100 * b.UsedKB / n / mem, Estimated: true})
+		case !l.Paused && l.Since.After(tick) && !sampled[[2]string{l.Box, l.AgentID}]:
+			add(l.Tenant, ClusterShareUse{PendingPct: pending})
+		}
+	}
+	return m, nil
+}
+
+// poolLanes is the lanes on the pool's boxes, each agent once (its fleet lane
+// before its seat) and no role seat, and how many each box has.
+func poolLanes(all []shareLane, pool map[string]shareBox) ([]shareLane, map[string]float64) {
+	var out []shareLane
+	seen, n := map[[2]string]bool{}, map[string]float64{}
+	for _, l := range all {
+		k := [2]string{l.Box, l.AgentID}
+		if _, ok := pool[l.Box]; !ok || seen[k] || agentid.IsRoleSeat(l.AgentID) {
+			continue
+		}
+		seen[k] = true
+		n[l.Box]++
+		out = append(out, l)
+	}
+	return out, n
+}

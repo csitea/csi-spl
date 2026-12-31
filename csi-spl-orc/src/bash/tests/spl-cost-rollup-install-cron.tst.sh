@@ -3,7 +3,7 @@
 # Purpose: do_spl_cost_rollup_install_cron (spec 123 section 4.5) with a stub
 # crontab and a stub cnf. Every check has a failing control.
 #   1. the dry run prints the diff and changes nothing
-#   2. install: ONE line at cnf env.cost.rollup_utc in box local time, tagged
+#   2. install: ONE line at cnf env.cost.rollup_utc in UTC (cron-zone-gate.sh on an hourly tick), tagged
 #      `# csi-spl:cost-rollup-dev`, running do_spl_cost_rollup_daily with ENV
 #      and DRY_RUN=0 under flock; other lines kept
 #   3. a second install changes nothing; another env gets its own line
@@ -29,20 +29,20 @@ cron() {
     COST_ROLLUP_CRON_LOG_DIR="$T/log" "$@" 2>&1
 }
 tagged() { grep -c " # csi-spl:cost-rollup${1-"-dev"}\$" "$CT"; }
-local_sched="$(TZ=Europe/Helsinki date -d "$(date -u +%F) 02:00 UTC" '+%-M %-H * * *')"
+gate="$PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh UTC '0 2 * * *' "
 
 # 1. dry run
 cp "$CT" "$T/ct.0"
 out="$(cron)"; rc=$?
-[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.0" && grep -q '^PLAN cron' <<<"$out" && grep -qF "  +$local_sched cd " <<<"$out" \
+[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.0" && grep -q '^PLAN cron' <<<"$out" && grep -qF "  +0 * * * * cd " <<<"$out" \
   && pass "1. the dry run prints the diff and changes nothing" || fail "1. ($rc: $out)"
 
 # 2. install
 out="$(cron DRY_RUN=0)"; rc=$?
 line="$(grep ' # csi-spl:cost-rollup-dev$' "$CT")"
-[ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && [[ "$line" == "$local_sched cd $PROJ_ROOT && "* ]] && [[ "$local_sched" != "0 2 * * *" ]] \
+[ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && [[ "$line" == "0 * * * * cd $PROJ_ROOT && "*" ${gate}flock -n "* ]] \
   && [[ "$line" == *"flock -n $T/log/cost-rollup-dev.lock env ENV=dev DRY_RUN=0 ./run -a do_spl_cost_rollup_daily >> $T/log/cron-dev.out 2>&1 # csi-spl:cost-rollup-dev" ]] \
-  && pass "2. one line at 02:00 UTC in box local time ($local_sched) running the rollup under flock" || fail "2. ($rc: $out; $line)"
+  && pass "2. one line at 02:00 UTC on any box clock, running the rollup under flock" || fail "2. ($rc: $out; $line)"
 grep -q 'other:job$' "$CT" && grep -q 'cost-rollup-dev-not-this$' "$CT" && [ -d "$T/log" ] \
   && pass "2. ...the other lines kept (a longer tag too), the log dir made" || fail "2. others ($(cat "$CT"))"
 
@@ -62,6 +62,10 @@ printf 'env:\n  cost:\n    rollup_utc: "03:30"\n' >"$T/cnf.yaml"
 out="$(cron COST_ROLLUP_CRON_ACTION=check)"
 grep -q 'not the cnf time now' <<<"$out" && pass "4. check names a line that is not at the cnf time" || fail "4. drift ($out)"
 printf 'env:\n  cost:\n    rollup_utc: "02:00"\n' >"$T/cnf.yaml"
+
+sed -i -E 's/^0 \* (.*cd .*) [^ ]*cron-zone-gate.sh UTC .0 2 \* \* \*. (.*cost-rollup-dev)$/0 4 \1 \2/' "$CT"
+out="$(cron COST_ROLLUP_CRON_ACTION=check)"
+grep -q '^0 4 .*:cost-rollup-dev$' "$CT" && grep -q 'an older box-time line' <<<"$out" && pass "4. check names an older box-time line" || fail "4. older line ($out)"
 
 # 5. remove
 out="$(cron DRY_RUN=0 COST_ROLLUP_CRON_ACTION=remove)"; rc=$?

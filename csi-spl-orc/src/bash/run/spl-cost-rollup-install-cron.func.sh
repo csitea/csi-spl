@@ -5,11 +5,11 @@
 # @description user's crontab running `ENV=<env> DRY_RUN=0 ./run -a
 # @description do_spl_cost_rollup_daily` from the main checkout, daily at cnf
 # @description env.cost.rollup_utc (UTC, start 02:00), under flock so two runs
-# @description never overlap. cron reads box local time: the UTC time is
-# @description turned into the box's local hour and minute at install, so a
-# @description daylight saving change moves the run by an hour until the next
-# @description install (check names it); the rollup always reads the previous
-# @description UTC day. Tagged `# <org>-<app>:cost-rollup` for prd and
+# @description never overlap. cron reads box local time, so the line ticks
+# @description every hour and cron-zone-gate.sh runs the job in the UTC hour
+# @description only (spec 207 rule 5): a daylight saving change or the box's
+# @description zone never moves it. check names an older box-time line. The
+# @description rollup always reads the previous UTC day. Tagged `# <org>-<app>:cost-rollup` for prd and
 # @description `# <org>-<app>:cost-rollup-<env>` elsewhere, matched only as the
 # @description whole END of a line, so no other job is touched; idempotent.
 # @description From a linked worktree the install is refused. Dry run unless
@@ -17,7 +17,7 @@
 # @description operator's (the brief of spec 123 lane 4: never from a lane).
 # @param ENV - needed for install: dev or prd, baked into the line
 # @param COST_ROLLUP_CRON_ACTION (optional) - install (default) | remove | check
-# @param COST_ROLLUP_CRON_SCHEDULE (optional) - five cron fields, replaces the cnf time
+# @param COST_ROLLUP_CRON_SCHEDULE (optional) - five cron fields in UTC, replaces the cnf time
 # @param COST_SOURCES (optional) - space-separated source names baked into
 # @param   the line (the rollup's COST_SOURCES, replacing cnf env.cost.sources
 # @param   on this box): a box that does not read the billing export, e.g.
@@ -33,7 +33,7 @@
 #------------------------------------------------------------------------------
 do_spl_cost_rollup_install_cron() {
   local dry="${DRY_RUN:-1}" act="${COST_ROLLUP_CRON_ACTION:-install}" ct="${COST_ROLLUP_CRONTAB:-crontab}"
-  local sched="${COST_ROLLUP_CRON_SCHEDULE:-}" srcs="${COST_SOURCES:-}" org_app tag logdir want
+  local sched="${COST_ROLLUP_CRON_SCHEDULE:-}" srcs="${COST_SOURCES:-}" org_app tag logdir want gate
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|remove|check) ;; *) do_log "FATAL COST_ROLLUP_CRON_ACTION must be install, remove or check, got: '$act'"; return 1 ;; esac
   spl_require_cloud_env || return 1
@@ -50,7 +50,7 @@ do_spl_cost_rollup_install_cron() {
     [[ -n "$want" ]] || { do_log "FAIL the cost rollup cron is NOT installed (no line tagged $tag): no day is rolled up"; return 1; }
     echo "$want"
     sched="$(spl_cost_rollup_cron_schedule)" || { printf '%s\n' "$sched"; return 1; }
-    [[ "$want" == "$sched "* ]] || do_log "INFO the installed time is not the cnf time now ($sched): a daylight saving change or a new cnf; re-install"
+    [[ "$(cron_zone_line_sched "$want")" == "$sched UTC" ]] || do_log "INFO the installed time is not the cnf time now ($sched UTC): an older box-time line or a new cnf; re-install"
     do_log "OK the cost rollup cron is installed"; return 0
   fi
   if [[ "$act" == install ]]; then
@@ -59,19 +59,20 @@ do_spl_cost_rollup_install_cron() {
     [[ "$sched" =~ ^[0-9*,/-]+( [0-9*,/-]+){4}$ ]] || { do_log "FATAL COST_ROLLUP_CRON_SCHEDULE must be five cron fields, got: '$sched'"; return 1; }
     [[ -z "$srcs" || "$srcs" =~ ^[a-z][a-z0-9_]*( [a-z][a-z0-9_]*)*$ ]] || { do_log "FATAL COST_SOURCES must be source names separated by one space, got: '$srcs'"; return 1; }
   fi
+  gate="$(cron_zone_gate_pre "$PROJ_PATH" UTC "$sched")" || return 1
   # cron's PATH is /usr/bin:/bin; $HOME is expanded by the job's shell
-  want="$sched cd $PROJ_PATH && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$HOME/.local/bin flock -n $logdir/cost-rollup-$ENV.lock env ENV=$ENV${srcs:+ COST_SOURCES='$srcs'} DRY_RUN=0 ./run -a do_spl_cost_rollup_daily >> $logdir/cron-$ENV.out 2>&1 # $tag"
+  want="$(cron_zone_tick "$sched") cd $PROJ_PATH && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$HOME/.local/bin ${gate}flock -n $logdir/cost-rollup-$ENV.lock env ENV=$ENV${srcs:+ COST_SOURCES='$srcs'} DRY_RUN=0 ./run -a do_spl_cost_rollup_daily >> $logdir/cron-$ENV.out 2>&1 # $tag"
   [[ "$act" == install ]] || want=""
   cron_drop_tagged_line "$ct" "$tag" "$dry" "$logdir" "$want" || return $(( $? == 2 ? 0 : 1 ))
-  do_log "OK the cost rollup cron is $([[ "$act" == install ]] && echo "installed ($sched box local, ENV=$ENV${srcs:+, COST_SOURCES=$srcs})" || echo removed)"
+  do_log "OK the cost rollup cron is $([[ "$act" == install ]] && echo "installed ($sched UTC, ENV=$ENV${srcs:+, COST_SOURCES=$srcs})" || echo removed)"
 }
 
 # spl_cost_rollup_cron_schedule: the five cron fields of cnf env.cost.rollup_utc
-# (HH:MM, UTC) in the box's local time, today.
+# (HH:MM), in UTC.
 spl_cost_rollup_cron_schedule() {
   local utc
   do_spl_cloud_cnf || return 1
   utc="$(yq -r '.env.cost.rollup_utc // ""' "$SPL_CNF")"
   [[ "$utc" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { do_log "FATAL env.cost.rollup_utc must be HH:MM (UTC), got: '$utc'"; return 1; }
-  date -d "$(date -u +%F) $utc UTC" '+%-M %-H * * *'
+  printf '%d %d * * *\n' "$((10#${utc#*:}))" "$((10#${utc%:*}))"
 }

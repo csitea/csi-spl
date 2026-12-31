@@ -11,9 +11,10 @@
 # @description do_spl_cost_labels_translate` from the main checkout, daily at
 # @description cnf env.cost.labels_translate_utc (UTC, start 03:00, after the
 # @description 02:00 rollup), under flock so two runs never overlap. cron reads
-# @description box local time: the UTC time is turned into the box's local
-# @description hour and minute at install, so a daylight saving change moves
-# @description the run by an hour until the next install (check names it).
+# @description box local time, so the line ticks every hour and
+# @description cron-zone-gate.sh runs the job in the UTC hour only (spec 207
+# @description rule 5): a daylight saving change or the box's zone never moves
+# @description it. check names an older box-time line.
 # @description Tagged `# <org>-<app>:cost-labels-translate` for prd and
 # @description `# <org>-<app>:cost-labels-translate-<env>` elsewhere, matched
 # @description only as the whole END of a line, so no other job is touched;
@@ -26,7 +27,7 @@
 # @description waits for the owner's go (spec 123 section 16.6.7), never from a lane.
 # @param ENV - needed for install: dev or prd, baked into the line
 # @param COST_LABELS_TRANSLATE_CRON_ACTION (optional) - install (default) | remove | check
-# @param COST_LABELS_TRANSLATE_CRON_SCHEDULE (optional) - five cron fields, replaces the cnf time
+# @param COST_LABELS_TRANSLATE_CRON_SCHEDULE (optional) - five cron fields in UTC, replaces the cnf time
 # @param COST_LABELS_TRANSLATE_CRON_LOG_DIR (optional) - default <var>/<org>/<org>-<app>/cost-labels-translate
 # @param COST_LABELS_TRANSLATE_CRONTAB (optional, tests) - the running user's crontab command, default crontab
 # @param COST_LABELS_TRANSLATE_SUDO (optional, tests) - the sudo for another agent user, default sudo -n
@@ -39,7 +40,7 @@
 #------------------------------------------------------------------------------
 do_spl_cost_labels_translate_install_cron() {
   local dry="${DRY_RUN:-1}" act="${COST_LABELS_TRANSLATE_CRON_ACTION:-install}" ct="${COST_LABELS_TRANSLATE_CRONTAB:-crontab}"
-  local sched="${COST_LABELS_TRANSLATE_CRON_SCHEDULE:-}" org_app tag logdir want agent act_ct ahome rc
+  local sched="${COST_LABELS_TRANSLATE_CRON_SCHEDULE:-}" org_app tag logdir want agent act_ct ahome rc gate at
   local sudo_="${COST_LABELS_TRANSLATE_SUDO:-sudo -n}" box_env="${SPOOL_BOX_ENV-${SPOOL_ROOT:-/var/spool-hub}/box.env}"
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|remove|check) ;; *) do_log "FATAL COST_LABELS_TRANSLATE_CRON_ACTION must be install, remove or check, got: '$act'"; return 1 ;; esac
@@ -69,16 +70,18 @@ do_spl_cost_labels_translate_install_cron() {
     [[ -n "$want" ]] || { do_log "FAIL the cost labels translate cron is NOT installed (no line tagged $tag): no night review of the machine drafts"; return 1; }
     echo "$want"
     sched="$(spl_cost_labels_translate_cron_schedule)" || { printf '%s\n' "$sched"; return 1; }
-    [[ "$want" == "$sched "* ]] || do_log "INFO the installed time is not the cnf time now ($sched): a daylight saving change or a new cnf; re-install"
-    do_log "OK the cost labels translate cron is installed, schedule '${want%% cd *}' box local (the cnf time is '$sched')"; return 0
+    at="$(cron_zone_line_sched "$want")" || at="${want%% cd *} box local"
+    [[ "$at" == "$sched UTC" ]] || do_log "INFO the installed time is not the cnf time now ($sched UTC): an older box-time line or a new cnf; re-install"
+    do_log "OK the cost labels translate cron is installed, schedule '$at' (the cnf time is '$sched UTC')"; return 0
   fi
   if [[ "$act" == install ]]; then
     cron_refuse_linked_worktree "$dry" "${COST_LABELS_TRANSLATE_ALLOW_WORKTREE:-0}" || return 1
     [[ -n "$sched" ]] || sched="$(spl_cost_labels_translate_cron_schedule)" || { printf '%s\n' "$sched"; return 1; }
     [[ "$sched" =~ ^[0-9*,/-]+( [0-9*,/-]+){4}$ ]] || { do_log "FATAL COST_LABELS_TRANSLATE_CRON_SCHEDULE must be five cron fields, got: '$sched'"; return 1; }
   fi
+  gate="$(cron_zone_gate_pre "$PROJ_PATH" UTC "$sched")" || return 1
   # cron's PATH is /usr/bin:/bin; agy is in the agent user's ~/.local/bin, resolved for THAT user
-  want="$sched cd $PROJ_PATH && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$ahome/.local/bin flock -n $logdir/cost-labels-translate-$ENV.lock env ENV=$ENV DRY_RUN=0 ./run -a do_spl_cost_labels_translate >> $logdir/cron-$ENV.out 2>&1 # $tag"
+  want="$(cron_zone_tick "$sched") cd $PROJ_PATH && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$ahome/.local/bin ${gate}flock -n $logdir/cost-labels-translate-$ENV.lock env ENV=$ENV DRY_RUN=0 ./run -a do_spl_cost_labels_translate >> $logdir/cron-$ENV.out 2>&1 # $tag"
   [[ "$act" == install ]] || want=""
   if [[ "$dry" == 0 && -n "$want" && "$act_ct" != "$ct" && ! -d "$logdir" ]]; then
     $sudo_ -u "$agent" -- mkdir -p "$logdir" || { do_log "FATAL cannot create $logdir as $agent"; return 1; }
@@ -90,15 +93,15 @@ do_spl_cost_labels_translate_install_cron() {
     cron_drop_tagged_line "$ct" "$tag" "$dry" "$logdir" "" || (( $? == 2 )) || return 1
   fi
   [[ "$dry" == 1 ]] && return 0
-  do_log "OK the cost labels translate cron is $([[ "$act" == install ]] && echo "installed ($sched box local, ENV=$ENV)" || echo removed) in the crontab of $agent"
+  do_log "OK the cost labels translate cron is $([[ "$act" == install ]] && echo "installed ($sched UTC, ENV=$ENV)" || echo removed) in the crontab of $agent"
 }
 
 # spl_cost_labels_translate_cron_schedule: the five cron fields of cnf
-# env.cost.labels_translate_utc (HH:MM, UTC) in the box's local time, today.
+# env.cost.labels_translate_utc (HH:MM), in UTC.
 spl_cost_labels_translate_cron_schedule() {
   local utc
   do_spl_cloud_cnf || return 1
   utc="$(yq -r '.env.cost.labels_translate_utc // ""' "$SPL_CNF")"
   [[ "$utc" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { do_log "FATAL env.cost.labels_translate_utc must be HH:MM (UTC), got: '$utc'"; return 1; }
-  date -d "$(date -u +%F) $utc UTC" '+%-M %-H * * *'
+  printf '%d %d * * *\n' "$((10#${utc#*:}))" "$((10#${utc%:*}))"
 }

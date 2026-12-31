@@ -6,7 +6,7 @@
 # @description   1. apt-get install sysstat when dpkg says it is not installed
 # @description   2. ENABLED="true" in /etc/default/sysstat (debian-sa1 reads it)
 # @description   3. HISTORY=28 in /etc/sysstat/sysstat (the days of sa files kept)
-# @description   4. a sysstat-collect.timer drop-in pinning OnCalendar=*:00/10
+# @description   4. a sysstat-collect.timer drop-in pinning OnCalendar=*:00/10 UTC
 # @description      (the packaged default today; the drop-in keeps it 10 min)
 # @description   5. enable --now sysstat.service and its collect / summary /
 # @description      rotate timers
@@ -16,12 +16,12 @@
 # @description Read the samples back with do_report_box_sar.
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param SYSSTAT_HISTORY (optional) - days of sa files kept, default 28
-# @param SYSSTAT_ONCALENDAR (optional) - the collect timer, default *:00/10
+# @param SYSSTAT_ONCALENDAR (optional) - the collect timer, default *:00/10 UTC
 # @example ./run -a do_setup_box_sysstat
 # @example DRY_RUN=0 ./run -a do_setup_box_sysstat
 #------------------------------------------------------------------------------
 do_setup_box_sysstat() {
-  local dry="${DRY_RUN:-1}" hist="${SYSSTAT_HISTORY:-28}" cal="${SYSSTAT_ONCALENDAR:-*:00/10}"
+  local dry="${DRY_RUN:-1}" hist="${SYSSTAT_HISTORY:-28}" cal="${SYSSTAT_ONCALENDAR:-*:00/10 UTC}"
   local sudo="${SYSSTAT_SUDO-sudo}" etc="${SYSSTAT_ETC:-/etc}"
   local def="$etc/default/sysstat" conf="$etc/sysstat/sysstat"
   local dropin="$etc/systemd/system/sysstat-collect.timer.d/csi-spl.conf"

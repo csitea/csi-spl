@@ -32,6 +32,10 @@
 # @description BOX_CRONS_ROLES names one of them: elsewhere install and check
 # @description skip it (one SKIP line) and keep a line of it already there;
 # @description BOX_CRONS_ONLY naming it installs it anyway. remove acts on all.
+# @description A row whose schedule names an hour or a day must name its zone (the
+# @description `zone` field, spec 207 rule 5): its line ticks every hour and
+# @description cron-zone-gate.sh runs the job at that time of the zone, on a box in
+# @description any zone. Such a row with no zone, or an unknown one, is refused.
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
@@ -61,12 +65,14 @@
 # spl_cron_lines_fit: the 1000-char line guard of every crontab install (SPL-8957)
 declare -F spl_cron_lines_fit >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-cron-lock.func.sh"
+declare -F cron_zone_gate_pre >/dev/null ||
+  source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/cron-tagged-line.func.sh"
 
 do_install_box_crons() {
   local dry="${DRY_RUN:-1}" act="${BOX_CRONS_ACTION:-install}" only="${BOX_CRONS_ONLY:-}"
   local state="${BOX_CRONS_STATE_DIR:-}" ct="${BOX_CRONS_CRONTAB:-crontab}"
   local man="${BOX_CRONS_MANIFEST:-$PROJ_PATH/cnf/box-crons/box-crons.manifest}"
-  local -a names=() scheds=() scripts=() logs=() repls=() ases=() roles=() sel=() oos=() bsel=() dsel=()
+  local -a names=() scheds=() scripts=() logs=() repls=() ases=() roles=() zones=() sel=() oos=() bsel=() dsel=()
   local i missing="" du dct
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|check|remove) ;; *) do_log "FATAL BOX_CRONS_ACTION must be install, check or remove, got: '$act'"; return 1 ;; esac
@@ -267,9 +273,10 @@ box_crons_apply() {
 # box_crons_line <index> - the crontab line of one row. An @reboot row runs
 # behind the boot gate (spl_cron_boot_gate): cron's @reboot pass comes before
 # the nofail binds that hold the script and the log (drill 8, 2026-10-09).
-# Every other row runs behind cron-no-stack.sh on its own lock (SPL-4495)
+# Every other row runs behind cron-no-stack.sh on its own lock (SPL-4495), a
+# row with a zone behind cron-zone-gate.sh first (SPL-7992)
 box_crons_line() {
-  local i="$1" pre="" tag="csi-spl:box-cron:${names[$1]}"
+  local i="$1" pre="" gate="" sched="${scheds[$1]}" tag="csi-spl:box-cron:${names[$1]}"
   if [[ "${scheds[$i]}" == @reboot ]]; then
     declare -F spl_cron_boot_gate >/dev/null ||
       source "$(dirname "${BASH_SOURCE[0]}")/spl-desk-install-service.func.sh"
@@ -278,37 +285,55 @@ box_crons_line() {
     declare -F spl_cron_no_stack_pre >/dev/null ||
       source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-desk-cron-lock.func.sh"
     pre="$(spl_cron_no_stack_pre "$PROJ_PATH" "$state/$(dirname "${logs[$i]}")/${names[$i]}.cron.lock")" || return 1
+    if [[ -n "${zones[$i]}" ]]; then
+      gate="$(cron_zone_gate_pre "$PROJ_PATH" "${zones[$i]}" "$sched")" || return 1
+      sched="$(cron_zone_tick "$sched")"
+    fi
   fi
   printf "%s %s/bin/bash '%s' >> '%s' 2>&1 # %s\n" \
-    "${scheds[$i]}" "$pre" "$PROJ_PATH/${scripts[$i]}" "$state/${logs[$i]}" "$tag"
+    "$sched" "$gate$pre" "$PROJ_PATH/${scripts[$i]}" "$state/${logs[$i]}" "$tag"
 }
 
-# box_crons_read_manifest <file> - fills names/scheds/scripts/logs/repls/ases
-# of the caller; one malformed row refuses the whole manifest
+# box_crons_read_manifest <file> - fills names/scheds/scripts/logs/repls/ases/
+# roles/zones of the caller; one malformed row refuses the whole manifest
 box_crons_read_manifest() {
-  local f="$1" line n=0 name sched script log repl as rl extra j
+  local f="$1" line n=0 name sched script log repl as rl zone extra j
   [[ -r "$f" ]] || { do_log "FATAL cannot read the manifest $f"; return 1; }
   while IFS= read -r line || [[ -n "$line" ]]; do
     n=$((n + 1))
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-    IFS='|' read -r name sched script log repl as rl extra <<<"$line"
+    IFS='|' read -r name sched script log repl as rl zone extra <<<"$line"
     name="$(box_crons_trim "$name")"; sched="$(box_crons_trim "$sched")"; script="$(box_crons_trim "$script")"
     log="$(box_crons_trim "$log")"; repl="$(box_crons_trim "$repl")"; as="$(box_crons_trim "$as")"
-    rl="${rl//[[:space:]]/}"
-    [[ -z "$extra" ]] || { do_log "FATAL manifest line $n: more than 7 fields"; return 1; }
+    rl="${rl//[[:space:]]/}"; zone="$(box_crons_trim "$zone")"
+    [[ -z "$extra" ]] || { do_log "FATAL manifest line $n: more than 8 fields"; return 1; }
     [[ -z "$rl" || "$rl" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { do_log "FATAL manifest line $n: roles must be comma-separated [a-z0-9-]+, got '$rl'"; return 1; }
     [[ -z "$as" || "$as" =~ ^desk(:rsp|:any)?$ ]] || { do_log "FATAL manifest line $n: as must be empty, desk, desk:rsp or desk:any, got '$as'"; return 1; }
     [[ "$name" =~ ^[a-z0-9-]+$ ]] || { do_log "FATAL manifest line $n: bad name '$name'"; return 1; }
     [[ "$sched" == @reboot || "$sched" =~ ^[^[:space:]]+([[:space:]]+[^[:space:]]+){4}$ ]] \
       || { do_log "FATAL manifest line $n: schedule must be 5 cron fields or @reboot, got '$sched'"; return 1; }
+    box_crons_zone_ok "$n" "$sched" "$zone" || return 1
     for j in "$script" "$log"; do
       [[ -n "$j" && "$j" != /* && "$j" != *..* && "$j" != *"'"* && "$j" =~ ^[^[:space:]]+$ ]] \
         || { do_log "FATAL manifest line $n: '$j' must be a relative path with no blank, quote or .."; return 1; }
     done
     for j in "${names[@]}"; do [[ "$j" == "$name" ]] && { do_log "FATAL manifest line $n: duplicate name $name"; return 1; }; done
-    names+=("$name"); scheds+=("$sched"); scripts+=("$script"); logs+=("$log"); repls+=("$repl"); ases+=("$as"); roles+=("$rl")
+    names+=("$name"); scheds+=("$sched"); scripts+=("$script"); logs+=("$log"); repls+=("$repl"); ases+=("$as"); roles+=("$rl"); zones+=("$zone")
   done <"$f"
   (( ${#names[@]} )) || { do_log "FATAL the manifest $f has no row"; return 1; }
+}
+
+# box_crons_zone_ok <line no> <schedule> <zone> - an hour or day schedule names
+# its zone, any other schedule none (every hour is the same hour in each zone)
+box_crons_zone_ok() {
+  local n="$1" h dom mon dow
+  read -r _ h dom mon dow <<<"$2"
+  if [[ "$2" == @reboot || "$h $dom $mon $dow" == "* * * *" ]]; then
+    [[ -z "$3" ]] || { do_log "FATAL manifest line $n: zone '$3' on a schedule that names no hour or day"; return 1; }
+    return 0
+  fi
+  [[ -n "$3" ]] || { do_log "FATAL manifest line $n: an hour or day schedule must name its zone (field 8, e.g. UTC)"; return 1; }
+  cron_zone_gate_pre "" "$3" "$2" >/dev/null 2>&1 || { do_log "FATAL manifest line $n: unknown time zone '$3'"; return 1; }
 }
 
 box_crons_trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }

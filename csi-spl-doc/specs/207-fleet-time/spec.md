@@ -101,6 +101,12 @@ On `jq-1.6` (boxes still on Debian 12 / `jq-1.6`), `fromdateiso8601` and `fromda
   `git grep -n 'date -d "\$(date -u +%F) \$utc UTC"' csi-spl-orc/src/bash/run | wc -l` -> 2
 - `setup-box-sysstat.func.sh` pins `OnCalendar=*:00/10` without `UTC`:
   `git grep -n 'SYSSTAT_ONCALENDAR:-\*:00/10' csi-spl-orc/src/bash/run/setup-box-sysstat.func.sh | wc -l` -> 1
+- T15 (SPL-7992) fixed the manifest rows (20 by then), the two cost crons, `spl-box-update-install-cron.func.sh` and the sysstat timer. An hour/day job is now an hourly tick through `csi-spl-orc/src/bash/scripts/cron-zone-gate.sh <zone> '<schedule>'`, which starts it only at that hour and day of the zone:
+  - `box-crons.manifest` has an eighth field, `zone`; `do_install_box_crons` refuses an hour/day row without one. Rows that ran at the box's wall clock name `Europe/Helsinki` (same time as before on a box in that zone); rows meant for a UTC instant, and the two-hourly `orch-prompt-tick`, name `UTC`.
+  - The box update runs at 00:00 and 12:00 UTC (box time before), so it stays 12 hours apart across a clock change.
+  - `rel-reboot-required` reads its advisory hour in its row's zone (`CRON_ZONE_GATE_TZ` to `REBOOT_CHECK_TZ`).
+  - The cron snitch reads the gate's schedule, not the tick, for the job's period.
+  - A box carries the new lines after its next `do_install_box_crons`, cost cron and box update cron install.
 
 ## 3. Refactoring rows (epic SPL-7966)
 

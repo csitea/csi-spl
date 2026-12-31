@@ -348,6 +348,7 @@ _chs_read_lines() {
   local tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
   local f='([^[:space:]]+)[[:space:]]+'
   local five_re="^[[:space:]]*$f$f$f$f$f(.*)$" at_re="^[[:space:]]*(@[^[:space:]]+)[[:space:]]+(.*)$"
+  local gate_re="cron-zone-gate\.sh [^ ]+ '([^']+)' "
   local -A overrides=()
   for ov in ${CRON_HB_PERIOD_OVERRIDES:-}; do overrides[${ov%%=*}]="${ov#*=}"; done
   _CHS_TAGS=() _CHS_SCHEDS=() _CHS_PERIODS=() _CHS_LOGS=() _CHS_JOBS=()
@@ -365,6 +366,8 @@ _chs_read_lines() {
     else
       continue
     fi
+    # an hourly tick through cron-zone-gate.sh runs at the gate's schedule
+    [[ "$cmd" =~ $gate_re ]] && read -r f1 f2 f3 f4 f5 <<<"${BASH_REMATCH[1]}"
     case "$f1" in
       @reboot) period=boot ;;
       @hourly) period=3600 ;;

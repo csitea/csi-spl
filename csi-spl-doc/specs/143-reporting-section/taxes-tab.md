@@ -161,7 +161,7 @@ How often does the page refresh?
 | S2 | hub `tax.go`, wire `tax.go`, `openapi.json`; cnf `SPOOL_HUB_TAX_WORKSPACE: "csitea"` | hub `tax_test.go` (doors, other workspaces, ingest, cnf off) on Postgres; `tax_internal_test.go` |
 | S3 | WUI `utils/reporting-tax.mjs`, `pages/reporting/costs/taxes.vue`, the label in `utils/reporting-costs.mjs` (`taxOnly`), 19 locales | `tests/unit/reporting-tax.test.mjs`, `reporting-costs.test.mjs`; e2e `reporting-costs-taxes.test.mjs` |
 | S4 | orc `do_spl_tax_sync` | `spl-tax-sync.tst.sh` (an invented index) |
-| S5 | orc box-cron row `tax-sync` (`43 4-7 * * 3`, runs at 04:43Z), `src/bash/scripts/tax-sync-cron.sh` (SPL-6899) | `tax-sync-cron.tst.sh` (red control: a failed dev no longer stops prd); `install-box-crons.tst.sh` case 1 |
+| S5 | orc box-cron row `tax-sync` (`43 4 * * 3`, zone `UTC`), `src/bash/scripts/tax-sync-cron.sh` (SPL-6899) | `tax-sync-cron.tst.sh` (red control: a failed dev no longer stops prd); `install-box-crons.tst.sh` case 1 |
 
 What the hub computes for the page, from the newest snapshot of the year
 and the one before it (`taxOverview`):

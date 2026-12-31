@@ -89,7 +89,7 @@ out="$(run DRY_RUN=0)"
 [ "$(n)" = 0 ] && pass "5. an agy_fallback model counts as named" || fail "5. ($(cat "$T/posts"))"
 
 # 6
-grep -qE '^agent-model-audit +\| 17 6 \* \* \* +\| src/bash/scripts/agent-model-audit-cron.sh +\| agent-model-audit/cron.log \| +\| desk$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
+grep -qE '^agent-model-audit +\| 17 6 \* \* \* +\| src/bash/scripts/agent-model-audit-cron.sh +\| agent-model-audit/cron.log \| +\| desk \| \| Europe/Helsinki$' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" &&
   [ -x "$PROJ_ROOT/src/bash/scripts/agent-model-audit-cron.sh" ] &&
   pass "6. the manifest row runs the cron script daily" || fail "6. manifest row"
 

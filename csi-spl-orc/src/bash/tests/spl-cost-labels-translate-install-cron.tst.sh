@@ -39,20 +39,20 @@ cron() {
     COST_LABELS_TRANSLATE_CRON_LOG_DIR="$T/log" "$@" 2>&1
 }
 tagged() { grep -c " # csi-spl:cost-labels-translate${1-"-dev"}\$" "$CT"; }
-local_sched="$(TZ=Europe/Helsinki date -d "$(date -u +%F) 03:00 UTC" '+%-M %-H * * *')"
+gate="$PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh UTC '0 3 * * *' "
 
 # 1. dry run
 cp "$CT" "$T/ct.0"
 out="$(cron)"; rc=$?
-[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.0" && grep -q '^PLAN cron' <<<"$out" && grep -qF "  +$local_sched cd " <<<"$out" \
+[ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.0" && grep -q '^PLAN cron' <<<"$out" && grep -qF "  +0 * * * * cd " <<<"$out" \
   && pass "1. the dry run prints the diff and changes nothing" || fail "1. ($rc: $out)"
 
 # 2. install
 out="$(cron DRY_RUN=0)"; rc=$?
 line="$(grep ' # csi-spl:cost-labels-translate-dev$' "$CT")"
-[ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && [[ "$line" == "$local_sched cd $PROJ_ROOT && "* ]] && [[ "$local_sched" != "0 3 * * *" ]] \
+[ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && [[ "$line" == "0 * * * * cd $PROJ_ROOT && "*" ${gate}flock -n "* ]] \
   && [[ "$line" == *"flock -n $T/log/cost-labels-translate-dev.lock env ENV=dev DRY_RUN=0 ./run -a do_spl_cost_labels_translate >> $T/log/cron-dev.out 2>&1 # csi-spl:cost-labels-translate-dev" ]] \
-  && pass "2. one line at 03:00 UTC in box local time ($local_sched) running the translate under flock" || fail "2. ($rc: $out; $line)"
+  && pass "2. one line at 03:00 UTC on any box clock, running the translate under flock" || fail "2. ($rc: $out; $line)"
 grep -q 'other:job$' "$CT" && grep -q 'cost-labels-translate-dev-not-this$' "$CT" && grep -q 'cost-rollup-dev$' "$CT" && [ -d "$T/log" ] \
   && pass "2. ...the other lines kept (a longer tag and the rollup too), the log dir made" || fail "2. others ($(cat "$CT"))"
 
@@ -62,7 +62,7 @@ out="$(cron DRY_RUN=0)"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(tagged)" = 1 ] && cmp -s "$CT" "$T/ct.1" && grep -q 'OK cron: nothing to change' <<<"$out" \
   && pass "3. install twice = one line, the crontab unchanged" || fail "3. a second install changed the crontab: $(tagged) tagged line(s) ($out)"
 out="$(cron DRY_RUN=0 COST_LABELS_TRANSLATE_CRON_SCHEDULE='15 4 * * *')"
-[ "$(tagged)" = 1 ] && grep -q '^15 4 \* \* \* cd .* # csi-spl:cost-labels-translate-dev$' "$CT" \
+[ "$(tagged)" = 1 ] && grep -q "^15 \* \* \* \* cd .*cron-zone-gate.sh UTC '15 4 \* \* \*' .* # csi-spl:cost-labels-translate-dev\$" "$CT" \
   && pass "3. a new time replaces the line, still one" || fail "3. new time ($(cat "$CT"))"
 out="$(cron DRY_RUN=0)"
 out="$(cron DRY_RUN=0 ENV=prd)"
@@ -71,8 +71,8 @@ out="$(cron DRY_RUN=0 ENV=prd)"
 
 # 4. check names the schedule
 out="$(cron COST_LABELS_TRANSLATE_CRON_ACTION=check)"; rc=$?
-[ "$rc" -eq 0 ] && grep -qF "OK the cost labels translate cron is installed, schedule '$local_sched' box local" <<<"$out" && ! grep -q 'not the cnf time' <<<"$out" \
-  && pass "4. check passes and names the schedule ($local_sched)" || fail "4. ($rc: $out)"
+[ "$rc" -eq 0 ] && grep -qF "OK the cost labels translate cron is installed, schedule '0 3 * * * UTC'" <<<"$out" && ! grep -q 'not the cnf time' <<<"$out" \
+  && pass "4. check passes and names the schedule (03:00 UTC)" || fail "4. ($rc: $out)"
 cnf_time "04:30"
 out="$(cron COST_LABELS_TRANSLATE_CRON_ACTION=check)"
 grep -q 'not the cnf time now' <<<"$out" && pass "4. check names a line that is not at the cnf time" || fail "4. drift ($out)"
@@ -130,7 +130,7 @@ ctag() { grep -c " # csi-spl:cost-labels-translate-dev\$" "$1"; }
 cp "$CT" "$T/ct.3"; cp "$CT2" "$T/ct2.0"
 out="$(ocron)"; rc=$?
 [ "$rc" -eq 0 ] && cmp -s "$CT" "$T/ct.3" && cmp -s "$CT2" "$T/ct2.0" && [ ! -e "$T/log-o" ] && grep -q "INFO the crontab of the agent user $other" <<<"$out" \
-  && grep -qF "  +$local_sched cd " <<<"$out" && grep -qF -- "  -0 1 * * * stale # csi-spl:cost-labels-translate-dev" <<<"$out" \
+  && grep -qF "  +0 * * * * cd " <<<"$out" && grep -qF -- "  -0 1 * * * stale # csi-spl:cost-labels-translate-dev" <<<"$out" \
   && pass "8(d). the dry run prints both diffs (the agent's + line, the running user's - line) and writes nothing" || fail "8(d). ($rc: $out)"
 out="$(ocron COST_LABELS_TRANSLATE_CRON_ACTION=check)"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'also in the running user' <<<"$out" \
@@ -138,7 +138,7 @@ out="$(ocron COST_LABELS_TRANSLATE_CRON_ACTION=check)"; rc=$?
 out="$(ocron DRY_RUN=0)"; rc=$?
 line="$(grep ' # csi-spl:cost-labels-translate-dev$' "$CT2")"
 [ "$rc" -eq 0 ] && [ "$(ctag "$CT2")" = 1 ] && grep -q '^@reboot /usr/bin/true$' "$CT2" && grep -q "^crontab -u $other /" "$T/sudo.log" \
-  && [[ "$line" == *":/bin:$o_home/.local/bin flock -n $T/log-o/"* ]] && [[ "$line" != *'$HOME'* ]] \
+  && [[ "$line" == *":/bin:$o_home/.local/bin ${gate}flock -n $T/log-o/"* ]] && [[ "$line" != *'$HOME'* ]] \
   && pass "8(a). the line is in the agent user's crontab (crontab -u $other), PATH ends in $o_home/.local/bin" || fail "8(a). ($rc: $(cat "$T/sudo.log"): $out; agent crontab: $(cat "$CT2"))"
 [ "$(ctag "$CT")" = 0 ] && grep -q 'other:job$' "$CT" && [ -d "$T/log-o" ] && grep -q "^-u $other -- mkdir -p $T/log-o\$" "$T/sudo.log" \
   && pass "8(b). the stale line left the running user's crontab, its other line kept; the log dir made as $other" || fail "8(b). (running user's crontab: $(cat "$CT"); $(cat "$T/sudo.log"))"

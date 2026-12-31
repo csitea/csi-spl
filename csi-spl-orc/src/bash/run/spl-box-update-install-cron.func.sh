@@ -5,8 +5,9 @@
 # @description line in the box user's crontab running
 # @description `ENV=<env> DRY_RUN=0 ./run -a do_spl_box_update` from the main
 # @description checkout at BOX_UPDATE_CRON_SCHEDULE, default `0 0,12 * * *`
-# @description (box local time: 00:00 and 12:00), under flock so two runs
-# @description never overlap. Tagged `# <org>-<app>:box-update`, matched only
+# @description in UTC (00:00Z and 12:00Z), whatever the box's zone: the line
+# @description ticks every hour, cron-zone-gate.sh runs the job in those hours
+# @description only (spec 207 rule 5). Under flock so two runs never overlap. Tagged `# <org>-<app>:box-update`, matched only
 # @description as the whole END of a line, so no other job is touched;
 # @description idempotent (the tagged line is replaced in place). From a
 # @description linked worktree the install is refused (its path vanishes with
@@ -14,7 +15,7 @@
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param ENV - needed for install: dev or prd, baked into the line
 # @param BOX_UPDATE_CRON_ACTION (optional) - install (default) | remove | check
-# @param BOX_UPDATE_CRON_SCHEDULE (optional) - five cron fields, default "0 0,12 * * *"
+# @param BOX_UPDATE_CRON_SCHEDULE (optional) - five cron fields in UTC, default "0 0,12 * * *"
 # @param BOX_UPDATE_CRON_LOG_DIR (optional) - default /var/<org>/<org>-<app>/box-update
 # @param BOX_UPDATE_CRONTAB (optional, tests) - the crontab command, default crontab
 # @param BOX_UPDATE_ALLOW_WORKTREE (optional, tests) - 1 accepts a linked worktree
@@ -25,7 +26,7 @@
 #------------------------------------------------------------------------------
 do_spl_box_update_install_cron() {
   local dry="${DRY_RUN:-1}" act="${BOX_UPDATE_CRON_ACTION:-install}" ct="${BOX_UPDATE_CRONTAB:-crontab}"
-  local sched="${BOX_UPDATE_CRON_SCHEDULE:-0 0,12 * * *}" org_app tag logdir want
+  local sched="${BOX_UPDATE_CRON_SCHEDULE:-0 0,12 * * *}" org_app tag logdir want gate
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|remove|check) ;; *) do_log "FATAL BOX_UPDATE_CRON_ACTION must be install, remove or check, got: '$act'"; return 1 ;; esac
   [[ "$sched" =~ ^[0-9*,/-]+( [0-9*,/-]+){4}$ ]] || { do_log "FATAL BOX_UPDATE_CRON_SCHEDULE must be five cron fields, got: '$sched'"; return 1; }
@@ -46,11 +47,12 @@ do_spl_box_update_install_cron() {
     spl_require_cloud_env || return 1
     cron_refuse_linked_worktree "$dry" "${BOX_UPDATE_ALLOW_WORKTREE:-0}" || return 1
   fi
+  gate="$(cron_zone_gate_pre "$PROJ_PATH" UTC "$sched")" || return 1
   # cron's PATH is /usr/bin:/bin; $HOME is expanded by the job's shell
-  want="$sched cd $PROJ_PATH && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$HOME/.local/bin flock -n $logdir/box-update.lock env ENV=${ENV:-} DRY_RUN=0 ./run -a do_spl_box_update >> $logdir/cron.out 2>&1 # $tag"
+  want="$(cron_zone_tick "$sched") cd $PROJ_PATH && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$HOME/.local/bin ${gate}flock -n $logdir/box-update.lock env ENV=${ENV:-} DRY_RUN=0 ./run -a do_spl_box_update >> $logdir/cron.out 2>&1 # $tag"
   [[ "$act" == install ]] || want=""
   cron_drop_tagged_line "$ct" "$tag" "$dry" "$logdir" "$want" || return $(( $? == 2 ? 0 : 1 ))
-  do_log "OK the box update cron is $([[ "$act" == install ]] && echo "installed ($sched, ENV=$ENV)" || echo removed)"
+  do_log "OK the box update cron is $([[ "$act" == install ]] && echo "installed ($sched UTC, ENV=$ENV)" || echo removed)"
 }
 
 # box_update_cron_tagged <tag>: the stdin lines ending in " # <tag>"

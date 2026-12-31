@@ -8,9 +8,9 @@
 # of cnf/box-crons/box-crons.manifest (`# csi-spl:box-cron:tax-sync`). A
 # cron job reads no profile: the PATH is set here.
 #
-# One UTC time for every box (SPL-9637): cron reads the box clock, so the row
-# fires at 04:43..07:43 box time (a box at UTC+0..+3) and only the run in the
-# UTC hour 04 of a Wednesday goes on. With a box-time row two boxes an hour
+# One UTC time for every box (SPL-9637): the row names its zone (UTC,
+# cron-zone-gate.sh), so it fires at 04:43Z of a Wednesday on every box, and
+# only a run in that UTC hour goes on. With a box-time row two boxes an hour
 # apart would each file.
 #
 # Never on two boxes (SPL-9637): on a standby box (box.env BOX_CRONS_ROLES

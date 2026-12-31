@@ -94,7 +94,7 @@ reset_case; out="$(tick DRY_RUN=0 SEND_RC=13)"; rc=$?
 
 # 8. the wiring
 M="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"
-grep -qE '^orch-prompt-tick +\| 13 \*/2 \* \* \* +\| src/bash/scripts/orch-prompt-tick-cron.sh +\| orch-prompt-tick/cron.log +\| +\| desk$' "$M" \
+grep -qE '^orch-prompt-tick +\| 13 \*/2 \* \* \* +\| src/bash/scripts/orch-prompt-tick-cron.sh +\| orch-prompt-tick/cron.log +\| +\| desk \| \| UTC$' "$M" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/orch-prompt-tick-cron.sh" ] && pass "8. the manifest row runs the cron script every 2 hours, marked desk" || fail "8. manifest row"
 grep -q 'TEMPORARY.*SPL-2398' <<<"$(grep -B3 '^orch-prompt-tick ' "$M" | tr '\n' ' ')" && pass "8. the row is marked TEMPORARY, its replacement named" || fail "8. TEMPORARY comment"
 

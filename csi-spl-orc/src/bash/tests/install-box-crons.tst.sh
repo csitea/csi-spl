@@ -103,9 +103,9 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && grep -q "^  +@reboot i=0; until .* BOOT start csi-spl:box-cron:box-sessions-boot .*/bin/bash '$PROJ_ROOT/src/bash/features/box-sessions/scripts/sessions-boot.sh' >> '$V/box-sessions/boot.log' 2>&1 # csi-spl:box-cron:box-sessions-boot$" <<<"$out" \
   && grep -q "^  +@reboot i=0; until .* BOOT start csi-spl:box-cron:browser-profiles-boot .*/bin/bash '$PROJ_ROOT/src/bash/scripts/browser-profiles-boot-cron.sh' >> '$V/browser-profiles/boot.log' 2>&1 # csi-spl:box-cron:browser-profiles-boot$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/browser-profiles-boot-cron.sh" ] \
-  && grep -q "^  +17 7 \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/msg-unreadable/msg-unreadable.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/msg-unreadable-cron.sh' >> '$V/msg-unreadable/cron.log' 2>&1 # csi-spl:box-cron:msg-unreadable$" <<<"$out" \
+  && grep -q "^  +17 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '17 7 \* \* \*' $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/msg-unreadable/msg-unreadable.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/msg-unreadable-cron.sh' >> '$V/msg-unreadable/cron.log' 2>&1 # csi-spl:box-cron:msg-unreadable$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/msg-unreadable-cron.sh" ] \
-  && grep -q "^  +41 2 \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/box-state/box-state-backup.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/box-state-backup-cron.sh' >> '$V/box-state/backup.log' 2>&1 # csi-spl:box-cron:box-state-backup$" <<<"$out" \
+  && grep -q "^  +41 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '41 2 \* \* \*' $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/box-state/box-state-backup.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/box-state-backup-cron.sh' >> '$V/box-state/backup.log' 2>&1 # csi-spl:box-cron:box-state-backup$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/box-state-backup-cron.sh" ] \
   && grep -q "^  +\*/10 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/ci-red-note/ci-red-note.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/ci-red-note-cron.sh' >> '$V/ci-red-note/cron.log' 2>&1 # csi-spl:box-cron:ci-red-note$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/ci-red-note-cron.sh" ] \
@@ -121,7 +121,7 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/owner-digest-cron.sh" ] \
   && grep -q "^  +1-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/issue-close-landed/issue-close-landed.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/issue-close-landed-cron.sh' >> '$V/issue-close-landed/cron.log' 2>&1 # csi-spl:box-cron:issue-close-landed$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/issue-close-landed-cron.sh" ] \
-  && grep -q "^  +53 6 \* \* 1 $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/issue-key-rate/issue-key-rate.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/issue-key-rate-cron.sh' >> '$V/issue-key-rate/cron.log' 2>&1 # csi-spl:box-cron:issue-key-rate$" <<<"$out" \
+  && grep -q "^  +53 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '53 6 \* \* 1' $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/issue-key-rate/issue-key-rate.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/issue-key-rate-cron.sh' >> '$V/issue-key-rate/cron.log' 2>&1 # csi-spl:box-cron:issue-key-rate$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/issue-key-rate-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/gc/gc.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/gc-cron.sh' >> '$V/gc/cron.log' 2>&1 # csi-spl:box-cron:gc$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/gc-cron.sh" ] \
@@ -133,9 +133,9 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/file-stream-follow-cron.sh" ] \
   && grep -q "^  +3-59/5 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/topic-status-card/topic-status-card.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/topic-status-card-cron.sh' >> '$V/topic-status-card/cron.log' 2>&1 # csi-spl:box-cron:topic-status-card$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/topic-status-card-cron.sh" ] \
-  && grep -q "^  +37 16 \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/fx-rates-fetch/fx-rates-fetch.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh' >> '$V/fx-rates-fetch/cron.log' 2>&1 # csi-spl:box-cron:fx-rates-fetch$" <<<"$out" \
+  && grep -q "^  +37 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '37 16 \* \* \*' $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/fx-rates-fetch/fx-rates-fetch.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh' >> '$V/fx-rates-fetch/cron.log' 2>&1 # csi-spl:box-cron:fx-rates-fetch$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/fx-rates-fetch-cron.sh" ] \
-  && grep -q "^  +43 4-7 \* \* 3 $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/tax-sync/tax-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh' >> '$V/tax-sync/cron.log' 2>&1 # csi-spl:box-cron:tax-sync$" <<<"$out" \
+  && grep -q "^  +43 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh UTC '43 4 \* \* 3' $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/tax-sync/tax-sync.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh' >> '$V/tax-sync/cron.log' 2>&1 # csi-spl:box-cron:tax-sync$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/tax-sync-cron.sh" ] \
   && grep -q "^  +\* \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/push-orphan-check/push-orphan-check.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/push-orphan-check-cron.sh' >> '$V/push-orphan-check/cron.log' 2>&1 # csi-spl:box-cron:push-orphan-check$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/push-orphan-check-cron.sh" ] \
@@ -153,7 +153,7 @@ out="$(SNIPPET='do_install_box_crons' in_orc BOX_CRONS_CRONTAB="$T/fake-crontab"
   && [ -x "$PROJ_ROOT/src/bash/scripts/paused-seats-free-cron.sh" ] \
   && grep -q "^  +\*/2 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/lane-self-check/lane-self-check.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/lane-self-check-cron.sh' >> '$V/lane-self-check/cron.log' 2>&1 # csi-spl:box-cron:lane-self-check$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/lane-self-check-cron.sh" ] \
-  && grep -q "^  +17 4 1 \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/vendor-terms-check/vendor-terms-check.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/vendor-terms-check-cron.sh' >> '$V/vendor-terms-check/cron.log' 2>&1 # csi-spl:box-cron:vendor-terms-check$" <<<"$out" \
+  && grep -q "^  +17 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '17 4 1 \* \*' $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/vendor-terms-check/vendor-terms-check.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/vendor-terms-check-cron.sh' >> '$V/vendor-terms-check/cron.log' 2>&1 # csi-spl:box-cron:vendor-terms-check$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/vendor-terms-check-cron.sh" ] \
   && grep -q "^  +\*/15 \* \* \* \* $PROJ_ROOT/src/bash/scripts/cron-no-stack.sh $V/zombie-topics/zombie-topics.cron.lock /bin/bash '$PROJ_ROOT/src/bash/scripts/zombie-topics-cron.sh' >> '$V/zombie-topics/cron.log' 2>&1 # csi-spl:box-cron:zombie-topics$" <<<"$out" \
   && [ -x "$PROJ_ROOT/src/bash/scripts/zombie-topics-cron.sh" ] \
@@ -190,7 +190,7 @@ out="$(inst DRY_RUN=0)"; rc=$?
 [ "$(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT" | grep -c "$E/" )" = 1 ] && grep -q 'dotfiles/scripts/wifi-up.sh' "$CT" \
   && pass "3. ...no engine job left but the unlisted one" || fail "3. engine lines left: $(grep "$E/" "$CT")"
 cmp -s <(grep -v ' # csi-spl:box-cron:[a-z0-9-]*$' "$CT") "$T/crontab.kept" && pass "3. ...every other line kept, in order" || fail "3. other lines changed"
-grep -q "^\*/15 8-19 \* \* \* $O/src/bash/scripts/cron-no-stack.sh $T/state/graft/graft-index-refresh.cron.lock /bin/bash '$O/src/bash/features/graft/scripts/graft-cron.sh' >> '$T/state/graft/cron.log' 2>&1 # csi-spl:box-cron:graft-index-refresh$" "$CT" \
+grep -q "^\*/15 \* \* \* \* $O/src/bash/scripts/cron-zone-gate.sh Europe/Helsinki '\*/15 8-19 \* \* \*' $O/src/bash/scripts/cron-no-stack.sh $T/state/graft/graft-index-refresh.cron.lock /bin/bash '$O/src/bash/features/graft/scripts/graft-cron.sh' >> '$T/state/graft/cron.log' 2>&1 # csi-spl:box-cron:graft-index-refresh$" "$CT" \
   && [ -d "$T/state/box-sessions" ] && pass "3. ...run from csi-spl, logs under the state dir" || fail "3. line shape ($(cat "$CT"))"
 out="$(inst DRY_RUN=0)"
 grep -q 'OK cron: nothing to change' <<<"$out" && pass "3. a second install is a no-op" || fail "3. second install ($out)"
@@ -436,7 +436,7 @@ out="$(unset BOX_CRONS_ROLES; inst SPOOL_BOX_ENV="$T/box12.env")"; rc=$?
   && grep -q '^SKIP box-cron:reverse-tunnel (roles tunnel; this box.s BOX_CRONS_ROLES: finance)' <<<"$out" \
   && pass "12e. box.env BOX_CRONS_ROLES=finance: tax-sync and outlook-import planned, reverse-tunnel SKIP" || fail "12e. box.env roles (rc $rc: $out)"
 out="$(inst BOX_CRONS_ROLES=tunnel,finance-standby)"; rc=$?
-[ "$rc" -eq 0 ] && grep -q '^  +43 4-7 .* # csi-spl:box-cron:tax-sync$' <<<"$out" \
+[ "$rc" -eq 0 ] && grep -q "^  +43 \* \* \* \* .* UTC '43 4 \* \* 3' .* # csi-spl:box-cron:tax-sync\$" <<<"$out" \
   && ! grep -qE '^  \+.* # csi-spl:box-cron:(outlook-import|cost-check-poke)$' <<<"$out" \
   && pass "12f. role finance-standby: tax-sync planned, outlook-import and cost-check-poke not (SPL-9637)" || fail "12f. standby role (rc $rc: $out)"
 printf 'x | * * * * * | src/bash/scripts/gc-cron.sh | x.log | | | Bad_Role\n' >"$T/bad12.manifest"
@@ -448,8 +448,7 @@ out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 # 13. SPL-8759: the four seat-wake rows (role home: the owner's home box only,
 # 12a) wake seat c-115 once at each gig-reply deadline (owner HUM-10, csitea
 # bd1eb943, msg 5ee0d47d). The rows: their names carry the task id, each runs
-# seat-wake-cron.sh, and its hours span the UTC instant of the list's wake at
-# a box clock of UTC+0..+2. The script, on a stub send and a fixture box:
+# seat-wake-cron.sh in zone UTC, first at the list's wake. The script, on a stub send and a fixture box:
 # before the instant nothing; at it ONE send, exactly the brief's command; a
 # re-run nothing (the sent mark); past the window or a LATER YEAR nothing (one
 # SKIP line each: the one-shot guard); a failed send no mark (rc 1), retried,
@@ -458,11 +457,11 @@ out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 WAKE_TASK=3a2fc7b5-c6c7-5e41-928a-5b767bf02287
 WAKE_TAIL="deadline passed; check for an answer, move to diss (FAILED) or answered"
 MAN="$PROJ_ROOT/cnf/box-crons/box-crons.manifest" WL="$PROJ_ROOT/cnf/box-crons/seat-wakes.list"
-rows13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-/ && $1 !~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $7}' "$MAN")"
-want13="seat-wake-3a2fc7b5-csi229|55 18-20 22 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
-seat-wake-3a2fc7b5-csi230|53 15-17 24 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
-seat-wake-3a2fc7b5-csi226-228|15 12-14 26 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home
-seat-wake-3a2fc7b5-csi225|37 6-8 27 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home"
+rows13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-/ && $1 !~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $7 "|" $8}' "$MAN")"
+want13="seat-wake-3a2fc7b5-csi229|55 18-20 22 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC
+seat-wake-3a2fc7b5-csi230|53 15-17 24 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC
+seat-wake-3a2fc7b5-csi226-228|15 12-14 26 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC
+seat-wake-3a2fc7b5-csi225|37 6-8 27 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC"
 [ "$rows13" = "$want13" ] && [ -x "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" ] \
   && pass "13a. the four seat-wake rows: the schedules, the script, role home only" || fail "13a. rows (got: $rows13)"
 ats13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ && $1 !~ /^[[:space:]]*daily/ {gsub(/[[:space:]]/, "", $1); print $1}' "$WL")"
@@ -470,12 +469,10 @@ bad=""; n=0
 while IFS='|' read -r _ sched _; do
   n=$((n + 1)); at="$(sed -n "${n}p" <<<"$ats13")"
   read -r m h dom mon _ <<<"$sched"
-  for off in 0 1 2; do
-    read -r lm lh ld lmo < <(TZ="Etc/GMT-$off" date -d "$at" '+%-M %-H %-d %-m')
-    [ "$lm" = "$m" ] && [ "$ld" = "$dom" ] && [ "$lmo" = "$mon" ] && ((lh >= ${h%-*} && lh <= ${h#*-})) || bad+=" $at@UTC+$off"
-  done
+  read -r lm lh ld lmo < <(date -u -d "$at" '+%-M %-H %-d %-m')
+  [ "$lm $lh $ld $lmo" = "$m ${h%-*} $dom $mon" ] || bad+=" $at"
 done <<<"$rows13"
-[ "$n" = 4 ] && [ -z "$bad" ] && pass "13b. each row fires at its list wake's UTC instant on a box clock of UTC+0, +1 or +2" || fail "13b. schedule misses:$bad (n=$n)"
+[ "$n" = 4 ] && [ -z "$bad" ] && pass "13b. each row's first UTC hour is its list wake's instant (case 18: on any box clock)" || fail "13b. schedule misses:$bad (n=$n)"
 [ "$(grep -c "| c-115 | $WAKE_TASK | WAKE CSI-2[0-9 CSI-]*: $WAKE_TAIL\$" "$WL")" = 4 ] \
   && pass "13c. the list holds the four wakes to c-115 on task 3a2fc7b5" || fail "13c. list ($(cat "$WL"))"
 
@@ -533,33 +530,20 @@ out="$(SEND_RC=6 wake "$T229")"; rc=$?
 # time does not move them): each slot is sent at most once per day (the mark
 # carries the local date and the slot), only in [slot, slot + 60 min), never a
 # backlog. The row: c-856, task 4e841f17-..., 08:00 12:00 16:00 20:00
-# Helsinki; its manifest trigger (role home) fires inside every slot's window
-# at a box clock of UTC+0..+2, winter and summer.
+# Helsinki; its manifest trigger (role home, zone Europe/Helsinki) fires inside
+# every slot's window.
 GIG_TASK=4e841f17-78b9-59eb-bdd0-54bdbcc48eb1
 GIG_BODY="WAKE gig check: run your 4-hourly check now (SPL-9207)"
 grep -qxF "daily@Europe/Helsinki 08:00 12:00 16:00 20:00 | c-856 | $GIG_TASK | $GIG_BODY" "$WL" \
   && [ "$(grep -c '^[[:space:]]*daily' "$WL")" = 1 ] \
   && pass "13n. the list holds ONE daily row: c-856, task 4e841f17-..., 08/12/16/20 Helsinki, the brief's body" || fail "13n. daily row ($(grep daily "$WL"))"
-row13o="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7}' "$MAN")"
+row13o="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7 "|" $8}' "$MAN")"
 bad=""
 read -r dm dh _ <<<"$(cut -d'|' -f2 <<<"$row13o")"
 [[ "$dm" == */* && "$dh" == *-* ]] || bad+=" schedule-shape:$dm.$dh"
-for day in 2026-12-24 2027-06-24; do
-  for slot in 08:00 12:00 16:00 20:00; do
-    [ -z "$bad" ] || break 2
-    s="$(TZ=Europe/Helsinki date -d "$day $slot" +%s)"
-    for off in 0 1 2; do
-      hit=0
-      for ((t = s; t < s + 3600; t += 60)); do
-        read -r lm lh < <(TZ="Etc/GMT-$off" date -d "@$t" '+%-M %-H')
-        ((lm % ${dm#*/} == 0 && lh >= ${dh%-*} && lh <= ${dh#*-})) && { hit=1; break; }
-      done
-      ((hit)) || bad+=" $day.$slot@UTC+$off"
-    done
-  done
-done
-[ "$row13o" = "seat-wake-daily-4e841f17-gig|*/10 5-20 * * *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|||home" ] && [ -z "$bad" ] \
-  && pass "13o. the daily trigger row (role home) fires inside each slot's 60 min at a box clock of UTC+0/+1/+2, winter and summer" \
+for h in 8 12 16 20; do ((h >= ${dh%-*} && h <= ${dh#*-})) || bad+=" slot-hour:$h"; done
+[ "$row13o" = "seat-wake-daily-4e841f17-gig|*/10 8-20 * * *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|||home|Europe/Helsinki" ] && [ -z "$bad" ] \
+  && pass "13o. the daily trigger row (role home) fires inside each slot's 60 min, in Helsinki hours" \
   || fail "13o. daily trigger (row: $row13o; misses:$bad)"
 SB="$T/daily13"; mkdir -p "$SB/spool/dispatch"
 printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
@@ -623,26 +607,18 @@ out="$(slotwake 03:30 '2027-03-28 04:05')"
 # 14. SPL-8833: the cost-check-poke row (role finance: the box that keeps the
 # owner's books, 12e) wakes seat c-077 every Monday 05:00Z to run the weekly
 # cost check C1 (owner HUM-10, csitea #laskut 76bdacd9, answer 4a9dbf8a). The
-# row: its schedule spans 05:00Z on a Monday at a box clock of UTC+0..+2, a
+# row: Monday 05:00 in zone UTC, a
 # finance box plans the exact crontab line. The script, on a stub send and a
 # fixture box: Monday 05:00Z ONE send, exactly the brief's command; the other
 # triggers (06Z, 07Z) and another weekday nothing; a failed send rc 1,
 # spool-send.sh 5/6/7 (delivered, poke skipped) rc 0; no box tag refused.
-rows14="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 == "cost-check-poke") print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7}' "$MAN")"
-[ "$rows14" = "cost-check-poke|0 5-7 * * 1|src/bash/scripts/cost-check-poke-cron.sh|cost-check-poke/cron.log|||finance" ] \
+rows14="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 == "cost-check-poke") print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7 "|" $8}' "$MAN")"
+[ "$rows14" = "cost-check-poke|0 5 * * 1|src/bash/scripts/cost-check-poke-cron.sh|cost-check-poke/cron.log|||finance|UTC" ] \
   && [ -x "$PROJ_ROOT/src/bash/scripts/cost-check-poke-cron.sh" ] \
-  && pass "14a. the cost-check-poke row: Mondays 0 5-7, the script, role finance only" || fail "14a. row (got: $rows14)"
-bad=""
-for at in 2026-12-28T05:00Z 2027-06-28T05:00Z; do
-  for off in 0 1 2; do
-    read -r lm lh lw < <(TZ="Etc/GMT-$off" date -d "$at" '+%-M %-H %u')
-    [ "$lm" = 0 ] && [ "$lw" = 1 ] && ((lh >= 5 && lh <= 7)) || bad+=" $at@UTC+$off"
-  done
-done
-[ -z "$bad" ] && pass "14b. the row fires at Monday 05:00Z on a box clock of UTC+0, +1 or +2 (winter and summer)" || fail "14b. schedule misses:$bad"
+  && pass "14a. the cost-check-poke row: Mondays 05:00 UTC, the script, role finance only" || fail "14a. row (got: $rows14)"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=finance)"; rc=$?
-[ "$rc" = 0 ] && grep -qxF "  +0 5-7 * * 1 $O/src/bash/scripts/cron-no-stack.sh $T/state/cost-check-poke/cost-check-poke.cron.lock /bin/bash '$O/src/bash/scripts/cost-check-poke-cron.sh' >> '$T/state/cost-check-poke/cron.log' 2>&1 # csi-spl:box-cron:cost-check-poke" <<<"$out" \
+[ "$rc" = 0 ] && grep -qxF "  +0 * * * * $O/src/bash/scripts/cron-zone-gate.sh UTC '0 5 * * 1' $O/src/bash/scripts/cron-no-stack.sh $T/state/cost-check-poke/cost-check-poke.cron.lock /bin/bash '$O/src/bash/scripts/cost-check-poke-cron.sh' >> '$T/state/cost-check-poke/cron.log' 2>&1 # csi-spl:box-cron:cost-check-poke" <<<"$out" \
   && pass "14c. a finance box plans the exact cost-check-poke crontab line" || fail "14c. plan (rc $rc: $(grep cost-check-poke <<<"$out"))"
 
 SB="$T/poke14"; mkdir -p "$SB/spool/dispatch"
@@ -659,7 +635,7 @@ printf '%s\n' --from c-001 --to c-077@box-a --kind task --task dd708965-794a-582
   || fail "14d. send (rc $rc: $out; args: $(cat "$SB/args" 2>/dev/null))"
 for at in 2026-12-28T06:00Z 2026-12-28T07:00Z 2026-12-29T05:00Z; do out+="$(poke "$at")"$'\n'; done
 [ "$(pcalls)" = 1 ] && [ "$(grep -c 'OK not Monday 05Z' <<<"$out")" = 3 ] \
-  && pass "14e. the row's other triggers (06Z, 07Z) and a Tuesday 05Z: nothing sent" || fail "14e. extra sends (calls $(pcalls): $out)"
+  && pass "14e. any other hour (06Z, 07Z) and a Tuesday 05Z: nothing sent" || fail "14e. extra sends (calls $(pcalls): $out)"
 out="$(SEND_RC=13 poke 2026-12-28T05:00Z)"; rc=$?
 [ "$rc" = 1 ] && grep -q 'FAIL --to c-077@box-a: spool-send.sh rc 13' <<<"$out" \
   && pass "14f. a failed send: FAIL line, rc 1" || fail "14f. fail (rc $rc: $out)"
@@ -746,6 +722,75 @@ s17="$(spread "$T/all-at-0.manifest")"
 worst="$(awk '{ c[$1]++ } END { w = 0; for (k in c) if (c[k] > w) w = c[k]; print w }' <<<"$s17")"
 [ "$worst" -gt "$SPREAD_MAX" ] && pass "17d. red control: every 5-min row back at minute 0 is caught ($worst in one minute)" \
   || fail "17d. red control not caught (worst $worst)"
+
+# 18. SPL-7992 (spec 207 rule 5): an hour/day row names its zone, so it starts
+# at the same instants on a box in any zone, winter and summer: the gate runs
+# at each hourly tick of a few days, the box clock in TZ.
+grep -vE '^[[:space:]]*(#|$)' "$MAN" | awk -F'|' '{split($2, f, " ")} f[1] != "@reboot" && (f[2] f[3] f[4] f[5]) != "****" {z = $8; gsub(/ /, "", z); if (z == "") print $1}' >"$T/nozone"
+[ ! -s "$T/nozone" ] && pass "18a. every hour/day row of the real manifest names its zone" || fail "18a. no zone: $(cat "$T/nozone")"
+# fires <schedule> <zone> <from, UTC date> <days> <box TZ>: the UTC instants of the ticks the gate lets through
+fires() {
+  local sched="$1" t s
+  s="$(date -u -d "$3 00:00" +%s)"
+  for ((t = s + 60 * ${sched%% *}; t < s + $4 * 86400; t += 3600)); do
+    TZ="$5" CRON_ZONE_GATE_NOW="$t" "$PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh" "$2" "$sched" date -u -d "@$t" +%FT%H:%MZ
+  done | tr '\n' ' '
+}
+bad=""
+for box in UTC Europe/Helsinki America/New_York; do
+  [ "$(fires '17 7 * * *' Europe/Helsinki 2027-03-27 3 "$box")" = "2027-03-27T05:17Z 2027-03-28T04:17Z 2027-03-29T04:17Z " ] || bad+=" spring@$box"
+  [ "$(fires '17 7 * * *' Europe/Helsinki 2027-10-30 3 "$box")" = "2027-10-30T04:17Z 2027-10-31T05:17Z 2027-11-01T05:17Z " ] || bad+=" autumn@$box"
+  [ "$(fires '43 4 * * 3' UTC 2027-03-22 14 "$box")" = "2027-03-24T04:43Z 2027-03-31T04:43Z " ] || bad+=" weekly-utc@$box"
+  [ "$(fires '17 4 1 * *' Europe/Helsinki 2027-03-31 2 "$box")" = "2027-04-01T01:17Z " ] || bad+=" monthly@$box"
+done
+[ -z "$bad" ] && pass "18b. the gate starts a job at the same instants on a box in UTC, Helsinki or New York, across both clock changes" || fail "18b. zone:$bad"
+gz() { CRON_ZONE_GATE_NOW="$(date -u -d "$1" +%s)" "$PROJ_ROOT/src/bash/scripts/cron-zone-gate.sh" "$2" "$3" "${@:4}" 2>&1; }
+bad=""
+# case <want: run|no|bad> <UTC instant> <zone> <schedule>; 2027-01-03 is a Sunday
+while IFS='|' read -r want at zone sched; do
+  out="$(gz "$at" "$zone" "$sched" echo ran)"; rc=$?
+  case "$want" in run) [ "$rc$out" = 0ran ] ;; no) [ "$rc$out" = 0 ] ;; bad) [ "$rc" = 2 ] && [[ "$out" == *FATAL* ]] ;; esac || bad+=" [$want $at $zone $sched: $rc $out]"
+done <<'CASES'
+run|2027-01-03T08:09Z|UTC|0 8 * * 0
+run|2027-01-03T08:00Z|UTC|0 8 * * 7
+run|2027-01-03T08:00Z|UTC|0 8 * * 5-7
+no|2027-01-03T08:00Z|UTC|0 8 * * 1-6
+run|2027-01-03T08:00Z|UTC|0 */2 * * *
+no|2027-01-03T09:00Z|UTC|0 */2 * * *
+run|2027-01-03T12:00Z|UTC|0 0,12 * * *
+no|2027-01-03T01:00Z|UTC|0 0,12 * * *
+no|2027-01-03T18:00Z|UTC|0 8 * * *
+run|2027-01-03T08:00Z|UTC|0 8 9 * 0
+run|2027-01-03T08:00Z|UTC|0 8 3 * 1
+no|2027-01-03T08:00Z|UTC|0 8 9 * 1
+no|2027-01-03T08:00Z|UTC|0 8 3 2 *
+run|2027-01-02T22:30Z|Europe/Helsinki|30 0 3 * *
+bad|2027-01-03T08:00Z|Mars/Base|0 8 * * *
+bad|2027-01-03T08:00Z|../zoneinfo/UTC|0 8 * * *
+bad|2027-01-03T08:00Z|UTC|0 8 * *
+bad|2027-01-03T08:00Z|UTC|0 8 * * * *
+bad|2027-01-03T08:00Z|UTC|0 24 * * *
+bad|2027-01-03T08:00Z|UTC|0 08x * * *
+bad|2027-01-03T08:00Z|UTC|0 1 * * mon
+CASES
+[ -z "$bad" ] && pass "18c. the gate's fields: lists, steps, ranges, Sunday as 0 and 7, day or weekday, a late start; a bad zone or schedule is refused (rc 2), nothing run" || fail "18c.$bad"
+out="$(TZ=America/New_York gz 2027-01-03T08:00Z Europe/Helsinki '0 10 * * *' sh -c 'echo "$TZ $CRON_ZONE_GATE_TZ"; exit 7')"; rc=$?
+[ "$rc $out" = "7 America/New_York Europe/Helsinki" ] && pass "18d. the job keeps the box's TZ, is told the zone, and its exit code comes back" || fail "18d. (rc $rc: $out)"
+bad=""
+while IFS='|' read -r sched zone want; do
+  printf 'job | %s | x.sh | x.log | | | | %s\n' "$sched" "$zone" >"$T/zone.manifest"
+  out="$(inst BOX_CRONS_MANIFEST="$T/zone.manifest")"; rc=$?
+  [ "$rc" -ne 0 ] && grep -q "$want" <<<"$out" || bad+=" [$sched|$zone: rc $rc]"
+done <<'CASES'
+0 8 * * *||must name its zone
+0 * * * 1||must name its zone
+0 8 * * *|Mars/Base|unknown time zone
+*/5 * * * *|UTC|names no hour or day
+@reboot|UTC|names no hour or day
+CASES
+[ -z "$bad" ] && pass "18e. an hour/day row with no or an unknown zone, and a zone on any other row, refuse the manifest" || fail "18e.$bad"
+[ "$(CRON_ZONE_GATE_TZ=Europe/Helsinki bash -c 'exec() { echo "$REBOOT_CHECK_TZ"; }; source "$1"' _ "$PROJ_ROOT/src/bash/scripts/rel-reboot-required-cron.sh")" = Europe/Helsinki ] \
+  && pass "18f. rel-reboot-required reads its advisory hour in its row's zone" || fail "18f. REBOOT_CHECK_TZ not passed"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -59,8 +59,8 @@ out="$(setup DRY_RUN=0)"; rc=$?
 [ "$(cat "$E/sysstat/sysstat")" = "$(printf '# keep\nHISTORY=28\nCOMPRESSAFTER=10')" ] \
   && pass "1. HISTORY=28 in place, every other line kept" || fail "1. sysstat conf: $(cat "$E/sysstat/sysstat")"
 D="$E/systemd/system/sysstat-collect.timer.d/csi-spl.conf"
-grep -qx 'OnCalendar=' "$D" && grep -qx 'OnCalendar=\*:00/10' "$D" && grep -q '^systemctl daemon-reload$' "$CL" \
-  && pass "1. the drop-in resets and pins OnCalendar=*:00/10, daemon-reload" || fail "1. drop-in ($(cat "$D" 2>&1))"
+grep -qx 'OnCalendar=' "$D" && grep -qx 'OnCalendar=\*:00/10 UTC' "$D" && grep -q '^systemctl daemon-reload$' "$CL" \
+  && pass "1. the drop-in resets and pins OnCalendar=*:00/10 UTC, daemon-reload" || fail "1. drop-in ($(cat "$D" 2>&1))"
 for u in sysstat.service sysstat-collect.timer sysstat-summary.timer sysstat-rotate.timer; do
   grep -qx "systemctl enable --now $u" "$CL" || fail "1. not enabled: $u"
 done

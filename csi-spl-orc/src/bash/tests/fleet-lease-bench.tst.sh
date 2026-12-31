@@ -78,6 +78,7 @@
 #  could reach the live /var/spool-hub.
 #------------------------------------------------------------------------------
 set -uo pipefail
+export SPOOL_TEST=1  # SPL-10288: off, as in the suite: the real ./run jobs the lease starts beside its tick
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJ_ROOT=$(cd "$TEST_DIR/../../.." && pwd)
 # shellcheck source=wait-event.inc.sh

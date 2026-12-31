@@ -1174,7 +1174,7 @@ green ran both parts again at its land, on the same patch: on one box over
 7 days, 74 orc and 53 orc-features land runs (37.1 h) repeated a review
 PASS, and the content cache re-used none of them because the rebase had
 brought in other lanes' orc files. Now a review run's PASS of a part in
-`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api wui wui-e2e`) writes a record to
+`PRE_PUSH_CARRY_PARTS` (default `orc orc-features api api-pg wui wui-e2e`) writes a record to
 `PRE_PUSH_CARRY` (default `<PRE_PUSH_CACHE>.carry`): the part, tier, orc
 scope, gate code, merge-base, head, and the `git patch-id --verbatim` of
 each commit. The land run (`PRE_PUSH_REF=master`) logs the part
@@ -1209,6 +1209,12 @@ changes under the part's paths (`_pp_paths`) or its outside inputs
 (`_pp_carry_ext`, `_pp_carry_scanned`: what its tests read but no change selects
 it by) runs the part. A `wui` or `wui-e2e` record also names node and pnpm, and
 `wui`'s its scope: another one runs the part.
+
+`api-pg`, the hub Postgres tests (SPL-10281), is carried by `api`'s rules:
+the same paths and outside inputs. Before, it was in no list, so every land
+that touched the store, auth or `csi-spl-rdb` ran it again after
+`do_spl_review_ready` had run it green on the same patch: 2193 s of a 2825 s
+land gate (SPL-7152, n=1). Test: `check-pre-push-carry-share.tst.sh` case 13.
 
 | part | paths | outside inputs, and who reads them |
 |---|---|---|

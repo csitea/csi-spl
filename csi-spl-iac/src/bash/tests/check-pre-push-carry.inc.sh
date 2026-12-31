@@ -68,6 +68,7 @@ gate() {  # [env...] -> rc; this run's verdict lines in $LOG
         _pp_part_orc() { echo orc >>"$RUNS"; grep -q good "$1/csi-spl-orc/flag"; }
         _pp_part_orc_features() { echo orc-features >>"$RUNS"; grep -q good "$1/csi-spl-orc/flag"; }
         _pp_part_api() { echo api >>"$RUNS"; }
+        _pp_part_api_pg() { echo api-pg >>"$RUNS"; }
         _pp_part_wui() { echo wui >>"$RUNS"; }
         _pp_part_wui_e2e() { echo wui-e2e >>"$RUNS"; }
         [[ -z "${E2E_STUB:-}" ]] || _ppe_parts() { parts+=" wui-e2e"; }

@@ -157,7 +157,7 @@ try {
     await go(`/fi/search?q=${encodeURIComponent(q)}`)
     const row = `[data-test=search-results] [data-test=search-row][data-type=docs][data-key="docs:${top}"]`
     await p.waitForSelector(row, { visible: true, timeout: STEP }).then((e) => e.click())
-    await p.waitForFunction((d) => location.pathname.endsWith('/workspace/docs') && location.search.includes(d), { timeout: STEP }, doc).catch(() => null)
+    await p.waitForFunction((d) => location.pathname.endsWith('/workspace/docs') && location.search.includes(d) && typeof window.__wsDocTreeCall === 'function', { timeout: STEP }, doc)
     return p.evaluate(() => location.pathname)
   }
   const { id: only, root: onlyTop } = await hub('POST', '', { title: 'E2E Alone' })

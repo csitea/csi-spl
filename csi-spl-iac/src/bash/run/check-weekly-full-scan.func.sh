@@ -21,7 +21,8 @@
 # @description MISSED WEEK: GitHub no longer runs these weekly, so a Friday the
 # @description box was down must be visible. When an earlier report exists but
 # @description the one from 7 days before is missing, <date>.missed.txt holds a
-# @description one-line alert, which the cron posts too.
+# @description one-line alert, which the cron posts too. Not when that week has a
+# @description <date>.other-box: the cron left it, another box scanned (SPL-9627).
 # @description DRY_RUN=1 (the default) prints the plan and scans nothing.
 # @param DRY_RUN (optional) - 1 (default) prints the plan; 0 scans
 # @param WEEKLY_SCAN_DIR (optional) - default ~/.cache/csi-spl/weekly-scan
@@ -133,12 +134,13 @@ _wfs_plan() {  # <report-dir> <date> <web-root>
   do_log "OK DRY_RUN nothing was scanned. Re-run with DRY_RUN=0."
 }
 
-# MISSED WEEK: an earlier report exists but the one from 7 days before does not.
+# MISSED WEEK: an earlier report exists but the one from 7 days before does not,
+# nor the cron's marker that another box had that week's scan.
 _wfs_missed() {  # <report-dir> <date>
   local dir="$1" date="$2" prev_week
   prev_week="$(date -u -d "$date -7 days" +%F 2>/dev/null || true)"
   rm -f "$dir/$date.missed.txt"
-  if [[ -n "$prev_week" && ! -f "$dir/$prev_week.md" ]] \
+  if [[ -n "$prev_week" && ! -f "$dir/$prev_week.md" && ! -f "$dir/$prev_week.other-box" ]] \
      && find "$dir" -maxdepth 1 -name '????-??-??.md' ! -name "$date.md" 2>/dev/null | grep . >/dev/null; then
     echo "Weekly full scan did NOT run on $prev_week: no report on the box (box down or cron missing?) -- this week's run follows." >"$dir/$date.missed.txt"
     do_log "WARN the weekly full scan of $prev_week did not run (no $dir/$prev_week.md)"

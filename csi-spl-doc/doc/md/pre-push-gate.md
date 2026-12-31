@@ -1323,7 +1323,13 @@ of those scanners over the WHOLE scope, plus checkov, gosec, semgrep,
 govulncheck, trivy, OSV, gitleaks history and pnpm audit, for csi-spl and
 csi-web: `./run -a do_check_weekly_full_scan` (DRY_RUN=1 prints the plan).
 The report is `~/.cache/csi-spl/weekly-scan/<date>.md`, and a short summary
-goes to #spool-hub-ops as OPS-01. The cron line is
+goes to #spool-hub-ops of the hub in box.env `SPOOL_FLEET_ENV` (else prd).
+Every machine may carry the cron line; only the box of the dispatch lease
+holder scans and posts (SPL-9627), as `c-685` on the desk `box-ci` where the
+box has it, else as the lease holder on the box's own desk. Any other box
+leaves `<date>.other-box` in the report folder, so that week is not reported
+as missed when it scans later. With no readable lease a box does not scan
+(exit 1). The cron line is
 `./run -a do_install_weekly_full_scan_cron` (DRY_RUN=1 prints the crontab
 diff; exact end-of-line tag `# csi-spl:weekly-full-scan`). GitHub keeps a
 weekly schedule of these scanners only for CodeQL (60) and DAST (68). The

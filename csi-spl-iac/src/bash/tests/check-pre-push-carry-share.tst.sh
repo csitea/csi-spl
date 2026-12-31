@@ -26,7 +26,8 @@
 #    12. no outside path a test of the part names is missing from both lists
 #        (_pp_paths, _pp_carry_ext); CONTROL: one taken out is named
 #    13. api-pg (SPL-10281): carried like api; runs when master touched its
-#        paths or an outside input; CONTROL: out of PRE_PUSH_CARRY_PARTS it runs
+#        paths, an outside input or a script that names GOMODCACHE; CONTROLS:
+#        that script without the name: carried; out of PRE_PUSH_CARRY_PARTS it runs
 #------------------------------------------------------------------------------
 set -uo pipefail
 # shellcheck source=SCRIPTDIR/check-pre-push-carry.inc.sh
@@ -271,16 +272,21 @@ wui-e2e $HUB/internal/hub/openapi.json
 EOF
 
 # 13. the Postgres tests: the lane changes the store, so the diff selects api-pg
-pg_new() {  # <trunk path>: review runs api-pg green, then master gains <trunk path>
+pg_new() {  # <trunk path> [text]: review runs api-pg green, then master gains <trunk path>
   start; mkdir -p "$R/$HUB/internal/store"; echo x >"$R/$HUB/internal/store/a.go"
   git -C "$R" add -A; git -C "$R" commit -qm "lane: store"
-  boxed a review PRE_PUSH_REVIEW_PARTS="api api-pg"; trunk "$1" x; forget; : >"$RUNS"; }
+  boxed a review PRE_PUSH_REVIEW_PARTS="api api-pg"; trunk "$1" "${2:-x}"; forget; : >"$RUNS"; }
 pg_new csi-spl-doc/b.md; boxed b land
 eq "13. master touches no api-pg input: carried" yes "$(carried api-pg)"
 eq "13. ... api-pg did not run" 0 "$(runs api-pg)"
 for f in csi-spl-api/b.go csi-spl-rdb/b.sql docker-compose.yml; do
   pg_new "$f"; boxed b land; eq "13. master touches $f: api-pg runs" "1 input touched by $f" "$(runs api-pg) $(why api-pg)"
 done
+f=csi-spl-utl/src/bash/scripts/b.sh  # under no path or outside input of api-pg: only the text scan sees it
+pg_new "$f" "go env GOMODCACHE"; boxed b land
+eq "13. master's script names GOMODCACHE: api-pg runs" "1 input touched by $f" "$(runs api-pg) $(why api-pg)"
+pg_new "$f" "go env GOCACHE"; boxed b land
+eq "13. CONTROL: the same script without GOMODCACHE: carried" "0 yes" "$(runs api-pg) $(carried api-pg)"
 pg_new csi-spl-doc/b.md; boxed b land PRE_PUSH_CARRY_PARTS="orc api"
 eq "13. CONTROL: api-pg out of PRE_PUSH_CARRY_PARTS: it runs" 1 "$(runs api-pg)"
 # shellcheck source=/dev/null

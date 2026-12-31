@@ -20,7 +20,8 @@
 #      in place of the space: refused
 #   9. a `hand` key (SPOOL_BOX_GATE_SLOTS): in box.env check is green and names it
 #      without its value, an apply leaves it as it is, a box file with it is
-#      refused; an unknown key next to it is still EXTRA, FAIL
+#      refused; an unknown key next to it is still EXTRA, FAIL. The search for a
+#      printed value skips the temp folder's name and still catches the value
 #  10. the keys of the directive and box-os features: good values taken, bad ones
 #      refused, the value never printed
 #------------------------------------------------------------------------------
@@ -44,6 +45,10 @@ fresh() {
   { echo '# first box'; must box-a; echo BOX_CRONS_ROLES=tunnel; } >"$O/boxes/first/spool.env"; must box-b >"$O/boxes/second/spool.env"
   { echo '# local'; must box-a | sed 's/=t9/=t1/'; echo EXTRA_KEY=x; } >"$BE"
 }
+
+# shows <regex>: $out holds it outside the name of $T. mktemp picks that name at
+# random, so it can hold any short value ("73") that the action never printed.
+shows() { grep -qE -- "$1" <<<"${out//"$T"/<T>}"; }
 
 fresh; cp "$BE" "$T/orig"
 out="$(act)"; rc=$?
@@ -76,7 +81,7 @@ out="$(act DRY_RUN=0 SPL_BOX_OVERLAY_BOX=second)"; rc=$?
 
 no() { # <label> <grep> [env...]
   local l="$1" g="$2"; shift 2; cp "$BE" "$T/orig"; out="$(act DRY_RUN=0 "$@")"; rc=$?
-  [[ $rc -eq 2 && ! -s "$CT" ]] && grep -q -- "$g" <<<"$out" && cmp -s "$BE" "$T/orig" && ! grep -q s3cret <<<"$out" && pass "5. $l: refused" || fail "5. $l (rc $rc: $out)"
+  [[ $rc -eq 2 && ! -s "$CT" ]] && grep -q -- "$g" <<<"$out" && cmp -s "$BE" "$T/orig" && ! shows s3cret && pass "5. $l: refused" || fail "5. $l (rc $rc: $out)"
 }
 F="$O/boxes/first/spool.env"
 fresh; no "no overlay" 'SPL_BOX_OVERLAY must name' SPL_BOX_OVERLAY=
@@ -128,7 +133,7 @@ done
 # The folders' reader splits on a plain space only: a TAB would lose both folders.
 for kv in $'FILE_STREAMS_HUBS=dev\tprd' $'FILE_STREAMS_FOLDERS=/var/log\t/srv/s3cret'; do
   k="${kv%%=*}"; v="${kv#*=}"; fresh; echo "$kv" >>"$F"; out="$(act BOX_CONFIG_CMD=check-all)"; rc=$?
-  [[ $rc -eq 1 ]] && grep -q "the value of $k does not match" <<<"$out" && ! grep -qF -e "$v" -e s3cret <<<"$out" \
+  [[ $rc -eq 1 ]] && grep -q "the value of $k does not match" <<<"$out" && ! shows "$v|s3cret" \
     && pass "8. $k, a TAB between two values: check-all refuses it, value not printed" || fail "8. $k TAB (rc $rc: $out)"
 done
 
@@ -139,13 +144,18 @@ out="$(act DRY_RUN=0)"; rc=$?
 [[ $rc -eq 0 ]] && grep -qx SPOOL_FLEET_TENANT=t9 "$BE" && [[ "$(grep SPOOL_BOX_GATE_SLOTS "$BE")" == SPOOL_BOX_GATE_SLOTS=73 ]] \
   && pass "9. apply: the file's keys written, the hand key as it was" || fail "9. apply (rc $rc: $out | $(cat "$BE"))"
 out="$(act BOX_CONFIG_CMD=check)"; rc=$?
-[[ $rc -eq 0 ]] && grep -qx 'box-config: HAND SPOOL_BOX_GATE_SLOTS' <<<"$out" && ! grep -qE 'EXTRA|73' <<<"$out" \
+[[ $rc -eq 0 ]] && grep -qx 'box-config: HAND SPOOL_BOX_GATE_SLOTS' <<<"$out" && ! shows 'EXTRA|73' \
   && pass "9. check: green, the hand key named without its value" || fail "9. check (rc $rc: $out)"
 echo SPOOL_BOX_GATE_SLOTS_X=1 >>"$BE"; out="$(act BOX_CONFIG_CMD=check)"; rc=$?
 [[ $rc -eq 1 ]] && grep -q 'EXTRA SPOOL_BOX_GATE_SLOTS_X is' <<<"$out" && ! grep -q 'EXTRA SPOOL_BOX_GATE_SLOTS is' <<<"$out" \
   && pass "9. an unknown key next to it: still EXTRA, FAIL" || fail "9. unknown (rc $rc: $out)"
 fresh; echo SPOOL_BOX_GATE_SLOTS=73 >>"$F"; no "a hand key (9)" 'SPOOL_BOX_GATE_SLOTS is set by hand on the box'
-grep -q 73 <<<"$out" && fail "9. the refusal prints the value: $out" || pass "9. the refusal does not print the value"
+shows 73 && fail "9. the refusal prints the value: $out" || pass "9. the refusal does not print the value"
+out="box-config: OK this box is as $T/tmp.8gS8aj073K/box.env says"
+T="$T/tmp.8gS8aj073K" shows 73 && fail "9. 73 in the temp folder's name counts as printed" || pass "9. 73 in the temp folder's name is not a printed value"
+for v in 73 SPOOL_BOX_GATE_SLOTS=73 "box-config: HAND SPOOL_BOX_GATE_SLOTS is 73 in $T/tmp.8gS8aj073K/box.env"; do
+  out="$v"; T="$T/tmp.8gS8aj073K" shows 73 && pass "9. a printed value is caught: '${v/"$T"/<T>}'" || fail "9. a printed value is missed: '$v'"
+done
 
 f40="$(printf 'A1%.0s' {1..20})"; f64="$(printf 'B2%.0s' {1..32})"
 # One box dir per value and one check-all: a start of the action per value is slow.
@@ -190,7 +200,7 @@ BOX_OS_DESK_HOME|
 BOX_OS_BOX_USER|S3cret,s3cret
 BOX_OS_AGENT_USER|s3cret:root
 K
-[[ $rc -eq 1 ]] && grep -qx "box-config: FAIL ${#KS[@]} box file(s) read" <<<"$out" && ! grep -qE 's3cret|A1A1|a1a1' <<<"$out" \
+[[ $rc -eq 1 ]] && grep -qx "box-config: FAIL ${#KS[@]} box file(s) read" <<<"$out" && ! shows 's3cret|A1A1|a1a1' \
   && pass "10. check-all FAILs on the bad values and prints none" || fail "10. bad (rc $rc: $out)"
 for i in "${!KS[@]}"; do
   grep -qE "/bad$i/+spool.env: the value of ${KS[$i]} does not match" <<<"$out" \

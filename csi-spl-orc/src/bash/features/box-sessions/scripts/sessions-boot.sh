@@ -19,7 +19,8 @@
 #      map: each agent's own session, worktree and user). Empty = skipped.
 #   4. VERIFY: every saved shell window and every saved `agent` seat (by its id
 #      in a window name) is present, re-checked for BOX_SESSIONS_VERIFY_SEC.
-#      `exited` rows are not expected back.
+#      `exited` rows are not expected back, nor is a seat retired since the
+#      save (seat_retired; one INFO line each).
 # Exit 0 only when 4 passes; else non-zero and <state dir>/boot-FAILED naming
 # what is missing. A run that passes removes the marker.
 #
@@ -112,6 +113,16 @@ fi
 
 # ── 2. the shell windows ────────────────────────────────────────────────────
 win_present() { btmux list-windows -t "=$1" -F '#{window_name}' 2>/dev/null | grep -xF -- "$2" >/dev/null; }
+# seat_retired ID: 0 when ID has a row in registry.retired.tsv and nothing
+# says it lives on or was spawned again: no registry.tsv row, no identity
+# record (agent-id-retire.sh moves both). Box reboot 2026-12-14 (SPL-7936):
+# g-012, retired after the last save, made a good boot end FAILED.
+seat_retired() {
+  local r="${SPOOL_ROOT:-/var/spool-hub}"
+  [ ! -e "$r/agents/$1.json" ] || return 1
+  awk -F'\t' -v i="$1" '$1 == i { f = 1; exit } END { exit !f }' "$r/registry.tsv" 2>/dev/null && return 1
+  awk -F'\t' -v i="$1" '$1 == i { f = 1; exit } END { exit !f }' "$r/registry.retired.tsv" 2>/dev/null
+}
 declare -a WANT_WIN=() WANT_ID=()
 shells=0; made=0; retiring=0
 if [ ! -r "$BS_STATE" ]; then
@@ -120,7 +131,9 @@ elif [ -z "$FAIL" ]; then
   while IFS=$'\t' read -r s _i nm c _a kind id; do
     case "$s" in ""|"#"*) continue ;; esac
     case "$kind" in
-      agent) WANT_ID+=("$id"); continue ;;
+      agent)
+        if seat_retired "$id"; then log "INFO seat $id is retired: not expected back"; else WANT_ID+=("$id"); fi
+        continue ;;
       shell) ;;
       *) continue ;;
     esac

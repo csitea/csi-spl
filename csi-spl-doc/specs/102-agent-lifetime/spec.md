@@ -778,6 +778,25 @@ passed its drill (tasks T014) their cron line is removed, and the scripts
 stay only as a manual tool that also takes the id lock (claude-2: two
 automatic paths are the R-b race again). 093 6.2's suspend guard stays.
 
+While the `@reboot` restore stays, two rules hold (SPL-7936; both seen at one
+box's reboot of 2026-12-14):
+
+- **A retired seat is not expected back.** `sessions-boot.sh` wants every
+  `agent` row of the last saved `state.tsv`, except an id with a row in
+  `registry.retired.tsv` and neither a `registry.tsv` row nor an
+  `agents/<id>.json` record: one INFO line in `boot.log`, no FAILED, no
+  `boot-FAILED` marker. A seat spawned again on the id has one of those two
+  and is wanted; any other seat that is not back is FAILED as ever.
+- **A lane never starts in the shared checkout.** A lane whose recorded
+  worktree lies in a repository's main worktree (a dir under it and a symlink
+  to it too) starts in that repository's linked worktree named for its id,
+  when there is one and its session can be resumed there (a claude or grok
+  session is kept per directory); else that lane is a REFUSE line that names
+  it, the others go on, and the boot's verify counts it as not back. A role
+  seat (001..003) may run there and is not refused.
+
+Tests: `test-box-sessions.sh` 5a, `test-agent-boot-restore.sh` 7.
+
 ### 10.2 Down, and the fence
 
 - **Box beat**: every box's watchdog writes one row per tick into a new hub

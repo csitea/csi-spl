@@ -20,6 +20,8 @@
 # @description non-zero. A record is REFUSED,
 # @description named and skipped - never guessed - when its session is unknown
 # @description or on two records, already running, its worktree is gone, or
+# @description it is a lane recorded in a repository's main worktree with no
+# @description linked worktree of its own to start in (SPL-7936), or
 # @description its transcript is not under its worktree's project dir or
 # @description belongs to another agent. Two exceptions to "session unknown":
 # @description an m- lane continues its worktree's last vibe session, and a role

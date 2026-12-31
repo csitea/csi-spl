@@ -21,6 +21,11 @@
 #      "CLE-001" not "CLE-001@sat"): with no tag in the environment, as under
 #      cron, box.env's SPOOL_BOX_TAG names the window "<ID>@<tag>", reaches
 #      the adapter, and the real claude adapter passes --name '<ID>@<tag>'
+#   7. (SPL-7936, a box reboot 2026-12-14: c-006 came back IN the shared
+#      checkout) a lane recorded in a repository's main worktree, by its path,
+#      a dir under it or a symlink, is not started there: in its own linked
+#      worktree when there is one, else REFUSE; the other seats and a role
+#      seat start as ever
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -39,6 +44,7 @@ tm() { tmux -S "$SPOOL_TMUX_SOCKET" "$@"; }
 cat > "$A/restore-claude.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s\n' "\$1" "\${SPOOL_AGENT_USER:-unset}" >> "$T_TMP/started"
+printf '%s in %s\n' "\$1" "\$2" >> "$T_TMP/started-in"
 printf '%s|%s\n' "\$1" "\${SPOOL_BOX_TAG:-unset}" >> "$T_TMP/started-tag"
 cd "\$2" || exit 1
 export HOME="$HB" SPOOL_AGENT_ID="\$1"
@@ -156,6 +162,26 @@ eq "6. the adapter gets the box tag" "CLE-61|sat" "$(cat "$T_TMP/started-tag" 2>
 hasnt "6. the reconcile strips nothing" "-> 'CLE-61" "$(printf '%s\n' "$out" | grep '^RENAMED' | grep -v "> 'CLE-61@sat")"
 out="$(env -u SPOOL_BOX_TAG -u BOX_TAG RESTORE_PRINT=1 CLAUDE_BIN=claude bash "$T_SCRIPTS/restore-claude.sh" CLE-61 "$W/CLE-61" s-61 2>&1)"
 has "6. the real claude adapter passes --name '<ID>@<tag>'" "--name 'CLE-61@sat' --dangerously-skip-permissions --resume s-61" "$out"
+tm kill-server 2>/dev/null; sleep 0.3
+
+# --- 7 ----------------------------------------------------------------------------
+M="$T_TMP/shared-main"; mkdir -p "$M/sub"; ln -s "$M" "$T_TMP/link"
+git init -q "$M" && git -C "$M" -c user.name="FirstName LastName" -c user.email=dev@example.com commit -q --allow-empty -m init
+git -C "$M" worktree add -q "$T_TMP/m-wt/CLE-65" -b b65
+rec() {  # ID WORKTREE [TRANSCRIPT-DIR]: a record like CLE-61's, its transcript in the agent user's home
+  local p; p="$HA/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"${3:-$2}")"
+  jq --arg i "$1" --arg w "$2" '.id=$i | .worktree=$w | .session_id="s-"+$i' "$SPOOL_ROOT/agents/CLE-61.json" > "$SPOOL_ROOT/agents/$1.json"
+  mkdir -p "$p"; printf '{"type":"agent-name","agentName":"%s"}\n' "$1" > "$p/s-$1.jsonl"
+}
+rec61; rec CLE-62 "$M"; rec CLE-63 "$M/sub"; rec CLE-64 "$T_TMP/link"; rec CLE-003 "$M"; rec CLE-65 "$M" "$T_TMP/m-wt/CLE-65"
+rm -f "$T_TMP/started-in"
+out="$(act DRY_RUN=0)"
+eq "7. started: the lane with its own dir, the one with its own worktree (there), the role seat" \
+  "CLE-003 in $M,CLE-61 in $W/CLE-61,CLE-65 in $T_TMP/m-wt/CLE-65" "$(LC_ALL=C sort "$T_TMP/started-in" 2>/dev/null | paste -sd,)"
+for i in CLE-62 CLE-63 CLE-64; do
+  has "7. $i is refused, by name" "REFUSE  $i: its recorded worktree" "$out"
+done
+has "7. ... naming the shared checkout" "is in the shared checkout $M, and it has no worktree of its own" "$out"
 tm kill-server 2>/dev/null
 
 t_done

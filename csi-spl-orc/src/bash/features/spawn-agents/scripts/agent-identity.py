@@ -55,6 +55,7 @@ stay, so a restore can start that session again under its own id.
 
 import argparse
 import calendar
+import glob
 import hashlib
 import subprocess
 import json
@@ -1356,6 +1357,35 @@ def resume_refusal(i, sid, wt, kind, ctx):
     return "", ""
 
 
+def shared_checkout(user, wt):
+    """The top of the repository whose MAIN worktree holds WT (.git is a dir
+    there, a file in a linked worktree); '' for a linked worktree or no repo.
+    USER is asked only where WT is closed to us."""
+    hop = not os.path.isdir(wt)
+    d = os.path.realpath(wt)
+    while d != "/":
+        g = os.path.join(d, ".git")
+        if os.path.isdir(g) or (hop and exists_as(user, g, "-d")):
+            return d
+        if os.path.exists(g) or (hop and exists_as(user, g)):
+            return ""
+        d = os.path.dirname(d)
+    return ""
+
+
+def own_worktree(i, main):
+    """The linked worktree of MAIN named for id i, '' when there is none."""
+    for f in sorted(glob.glob(os.path.join(main, ".git", "worktrees", "*", "gitdir"))):
+        try:
+            with open(f) as fh:
+                d = os.path.dirname(fh.read().strip())
+        except OSError:
+            continue
+        if os.path.basename(d) == i and os.path.isdir(d):
+            return d
+    return ""
+
+
 def print_restore_line(args, r, sid_n, running):
     """The RESTORE or REFUSE line of one candidate record."""
     i, sid, wt, kind, ran = (
@@ -1367,6 +1397,18 @@ def print_restore_line(args, r, sid_n, running):
     )
     user = args.agent_user or ran
     why, copy_from = "", ""
+    # A lane never starts in the checkout every seat reads (SPL-7936: c-006
+    # did, box reboot 2026-12-14). A role seat may: spl_rotate_workdir.
+    main = "" if not wt or ROLE_SEAT_RE.match(i) else shared_checkout(user, wt)
+    if main:
+        own = own_worktree(i, main)
+        if not own:
+            print(
+                "REFUSE\t%s\tits recorded worktree %s is in the shared checkout %s, and it has no worktree of its own"
+                % (i, wt, main)
+            )
+            return
+        wt = own
     handoff = os.path.join(os.path.dirname(os.path.abspath(args.dir)), i, "handoff.md")
     if not sid and (kind == "mistral" or ROLE_SEAT_RE.match(i)):
         sid = "-"

@@ -20,8 +20,9 @@ unset TMUX TMUX_PANE SPOOL_TMUX_SOCKET BOX_SESSIONS_AGENT_RESTORE_CMD
 T="$(mktemp -d)"
 SOCK_DIR="$T/sock"; SOCK="$SOCK_DIR/default"
 export BOX_SESSIONS_DIR="$T/state" BOX_SESSIONS_TMUX_SOCKET="$SOCK" HOME="$T/home"
+export SPOOL_ROOT="$T/spool"  # the retired and live seat records sessions-boot.sh reads
 export BOX_SESSIONS_SOCKET_WAIT=2 BOX_SESSIONS_LOCK_WAIT=2 BOX_SESSIONS_VERIFY_SEC=0
-mkdir -p "$HOME" "$T/notes" "$T/logs" "$SOCK_DIR"; chmod 700 "$SOCK_DIR"
+mkdir -p "$HOME" "$SPOOL_ROOT/agents" "$T/notes" "$T/logs" "$SOCK_DIR"; chmod 700 "$SOCK_DIR"
 tm() { tmux -u -S "$SOCK" "$@"; }
 cleanup() { tm kill-server 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
@@ -123,6 +124,29 @@ eq "retiring: boot exits 0" 0 "$rv"
 hasnt "retiring: the window is not made" "retiring" "$(windows)"
 has "retiring: the skip is logged" "a rotation's retiring window" "$boot"
 hasnt "retiring: verify does not want it" "retiring;" "$boot"
+
+# ── 5a. a retired seat is not a seat to bring back (SPL-7936) ──────────────
+# box reboot 2026-12-14: state.tsv, saved a minute before, still named g-012,
+# retired since; all 13 wanted seats came back and the boot ended FAILED.
+q() { printf '%s\tgrok\t%%1\t/w\t20261213T214416Z' "$1"; }  # a registry row
+boot_ret() {  # sets boot, rv
+  tm kill-server 2>/dev/null; sleep 0.3
+  BOX_SESSIONS_VERIFY_SEC=0 BOX_SESSIONS_AGENT_RESTORE_CMD="$STUB_OK" bash "$SCRIPTS/sessions-boot.sh" --foreground --state "$T/seats.tsv" > "$T/boot7.out" 2>&1; rv=$?
+  boot="$(cat "$T/boot7.out")"
+}
+cp "$snap" "$T/seats.tsv"; printf 'main\t8\tg-012@box lane\t/w\t0\tagent\tg-012\n' >> "$T/seats.tsv"
+printf '%s\t20261214T013320Z\tc-001\n' "$(q g-012)" "$(q g-044)" > "$SPOOL_ROOT/registry.retired.tsv"  # g-044: retired, no state row
+boot_ret
+eq "retired seat: boot exits 0" 0 "$rv"
+[ -e "$BOX_SESSIONS_DIR/boot-FAILED" ] && nok "retired seat: no marker" || ok "retired seat: no marker"
+eq "retired seat: one INFO line names it" 1 "$(grep -c 'INFO seat g-012 is retired' <<<"$boot")"
+has "retired seat: verify wants the other seat only" "and 1 agent seats present" "$boot"
+q g-012 > "$SPOOL_ROOT/registry.tsv"; boot_ret
+has "retired, then spawned again (registry row): still wanted" "FAILED: not back after 0s: seat g-012;" "$boot"
+rm -f "$SPOOL_ROOT/registry.tsv"; echo '{}' > "$SPOOL_ROOT/agents/g-012.json"; boot_ret
+has "retired, then recorded again (identity record): still wanted" "FAILED: not back after 0s: seat g-012;" "$boot"
+rm -f "$SPOOL_ROOT/agents/g-012.json" "$SPOOL_ROOT/registry.retired.tsv"; boot_ret
+has "no retired row: a seat that is not back is FAILED" "FAILED: not back after 0s: seat g-012;" "$boot"
 
 # ── 5c. no override: the state dir is the run lib's spl_var_app_subdir ────
 # r77-02 (SPL-6104): BOX_SESSIONS_DIR unset, SPL_VAR_APP_DIR=$T/var (it wins

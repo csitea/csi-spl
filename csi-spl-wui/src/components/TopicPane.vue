@@ -225,8 +225,27 @@ const moveCtx = computed(() => ({
   opener: String(topic.target?.rootMsgId || ''),
   topic: String(topic.parentTaskId || ''),
 }))
+/* SPL-9390: the rows a promote took out of this pane, for its Undo: in a long
+   topic the re-read does not reach an old reply */
+const promoted = new Map<string, SpoolMessage>()
+watch(() => topic.parentTaskId, () => promoted.clear())
+function dropPromoted(msgId: string) {
+  const row = liveRows.value.find((r) => r.msg_id === msgId)
+  if (row) promoted.set(msgId, row)
+  onDeleted({ msg_id: msgId })
+}
 const offMoved = useMove().onMoved((f, m) => {
   const id = String(topic.parentTaskId || '')
+  const pf = m.promoteFrame(f)
+  if (pf) {
+    if (pf.type === 'topic_demoted') {
+      const back = pf.msg_ids.flatMap((i) => promoted.get(i) || [])
+      liveRows.value = mergeById(liveRows.value, back).rows as SpoolMessage[]
+    }
+    m.applyPromoteToStores(pf, { pane: { taskId: id, drop: dropPromoted } })
+    if (id && pf.task_id === id) void catchUp()
+    return
+  }
   // 714c7028: a merge / unmerge touching this pane's topic re-reads it (the rows
   // changed task in one transaction; a hand-patch would drift).
   const mf = m.mergeFrame(f)

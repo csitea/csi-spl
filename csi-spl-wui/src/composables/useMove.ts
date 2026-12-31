@@ -36,6 +36,8 @@ const toast = shallowRef<MoveToast | null>(null)
 const mergeAsk = shallowRef<MergeAsk | null>(null)
 const movedListeners = new Set<MovedListener>()
 let toastSeq = 0
+/* SPL-9390: the messages whose promote waits for its answer; a second one is not sent */
+const promoting = new Set<string>()
 
 /** The move logic itself loads on the first move or move frame (specs/027 initial-JS budget). */
 const loadApply = () => import('~/utils/move-apply.mjs')
@@ -202,6 +204,10 @@ export function useMove() {
   /** Move / merge; `title` names the target topic in the toast (a channel names itself). */
   async function run(req: MoveRequest, title = ''): Promise<boolean> {
     drag.value = null
+    if (req.kind === 'promote') {
+      if (promoting.has(req.msgId)) return false
+      promoting.add(req.msgId)
+    }
     try {
       const answer = await callMove(api, req)
       await dispatch({ ...answer, type: answerFrameType(answer.kind) })
@@ -210,6 +216,8 @@ export function useMove() {
     } catch (e) {
       await failMove(i18n, e, req.kind)
       return false
+    } finally {
+      if (req.kind === 'promote') promoting.delete(req.msgId)
     }
   }
 

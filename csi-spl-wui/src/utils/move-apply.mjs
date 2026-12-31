@@ -219,11 +219,21 @@ export function promoteFrameFromAnswer(answer) {
 }
 
 /**
+ * SPL-9390: the channel feed's copies of the promoted rows. An open pane shows
+ * the feed's replies of its topic too (rowsForRightPane), so they take their
+ * new place at once: a move of the reply, which opens the topic it lands in.
+ */
+function promoteRows(rows, frame, f) {
+  const up = f.type === 'topic_promoted'
+  const out = applyMoveRows(rows, { ...frame, ...f, type: 'message_moved', moved: up })
+  return up && out !== rows ? out.map((r) => (r && String(r.msg_id) === f.msg_id ? { ...r, is_parent: 1 } : r)) : out
+}
+
+/**
  * A promote (or its undo) applied to every store that can hold its rows. A
  * promote splits one reply out of its topic into a NEW topic of the same
- * channel, so - like a merge - the safe, idempotent reflection is to drop the
- * moved rows from the source pane and re-READ the affected topic/channel from
- * the hub, not to reshuffle rows by hand. Returns the normalized frame, or null
+ * channel: the moved rows leave every pane but the new topic's, and the
+ * affected topic/channel is read again from the hub. Returns the normalized frame, or null
  * for anything that is not a promote.
  */
 export function applyPromoteToStores(frame, { channel, main, pane, viewer, getTopic } = {}) {
@@ -236,6 +246,7 @@ export function applyPromoteToStores(frame, { channel, main, pane, viewer, getTo
     if (next.length !== viewer.topics.length) viewer.topics = next
   }
   if (channel) {
+    channel.messages = promoteRows(channel.messages, frame, f)
     const here = chan(channel.active)
     if (here && here === f.channel) void channel.catchUp()
   }
@@ -244,10 +255,11 @@ export function applyPromoteToStores(frame, { channel, main, pane, viewer, getTo
     const t = String(s.taskId)
     // the pane the rows land in (the new topic on a promote, the restored
     // source on an undo, both f.task_id) re-reads its window; the pane they
-    // left (f.from_task) drops them.
-    if (t === f.task_id && typeof getTopic === 'function') {
-      refetchAndAdmit(s, t, getTopic)
-    } else if (t === f.from_task && typeof s.drop === 'function') {
+    // left drops them (a promote of a line under a reply names that reply as
+    // from_task, not the pane's topic: every other pane drops what it holds).
+    if (t === f.task_id) {
+      if (typeof getTopic === 'function') refetchAndAdmit(s, t, getTopic)
+    } else if ((f.type === 'topic_promoted' || t === f.from_task) && typeof s.drop === 'function') {
       for (const id of ids) s.drop(id)
     }
   }

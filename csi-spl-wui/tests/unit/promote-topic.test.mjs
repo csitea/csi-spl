@@ -81,6 +81,25 @@ describe('a promote applied to the stores on screen', () => {
     assert.deepEqual(dropped, ['r1', 'x1'], 'the promoted rows left their old topic')
     assert.equal(caught, 1, 'the active channel re-read')
   })
+  it('SPL-9390: the channel feed\'s copies take their new place at once, and go home on the undo', () => {
+    const held = [reply(), { msg_id: 'x1', task_id: 'r1', parent_task_id: 't1', is_parent: 0, channel: 'devel' }, reply({ msg_id: 'r2' })]
+    const channel = { active: 'devel', messages: held, catchUp: () => {} }
+    const place = () => channel.messages.map((m) => [m.msg_id, m.task_id, m.parent_task_id || null, m.is_parent])
+    const before = place()
+    applyPromoteToStores(promoted, { channel })
+    assert.deepEqual(place(), [['r1', 'tNEW', null, 1], ['x1', 'r1', 'tNEW', 0], ['r2', 't1', null, 0]])
+    applyPromoteToStores({ ...promoted, type: 'topic_demoted', task_id: 't1', from_task: 'tNEW' }, { channel })
+    assert.deepEqual(place(), before)
+  })
+  it('SPL-9390: a promoted line under a reply (from_task = that reply) leaves the open pane; the new topic keeps it', () => {
+    const drops = (taskId) => {
+      const dropped = []
+      applyPromoteToStores({ ...promoted, from_task: 'r0', msg_ids: ['r1'] }, { pane: { taskId, drop: (id) => dropped.push(id) } })
+      return dropped
+    }
+    assert.deepEqual(drops('t1'), ['r1'])
+    assert.deepEqual(drops('tNEW'), [])
+  })
   it('undo drops the new topic from the topics list and re-reads the restored source; a move frame is ignored', () => {
     const viewer = { topics: [{ task_id: 'tNEW' }, { task_id: 't2' }] }
     const admitted = []

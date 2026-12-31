@@ -486,6 +486,42 @@ cases, and the box map cases of 5.6), `desk-live-proof.tst.sh` case 10
 (`LIVE_REPO` through the map) and `spl-issue-close-landed.tst.sh` case 18,
 each with a control.
 
+### 5.7 Moving issues to another workspace (SPL-10083)
+
+`ISSUE_KEY=<k1,k2> TO_TENANT=<ws> [FROM_TENANT=<ws>] [TO_EPIC=<key>] ./run -a do_spl_issue_move`
+(csi-spl-orc) plans the move of issues into another workspace. Part 2 of 4:
+it reads and plans, and writes nothing to any hub; `DRY_RUN=0` is refused in
+one line until part 3 (the copy) lands.
+
+- **The read is whole.** Every field of the issue, the six Definition of Done
+  fields (`dod_ac`, `dod_review`, `dod_go`, `dod_checks`, `dod_trace`,
+  `dod_deploy`) included, and every post of its discussion, oldest first,
+  with its author. The plan prints one line per key (status, kind, epic,
+  posts, `dod n/6`, the fields that hold a value, title), then one line per
+  post (author, time, length).
+- **The read is proven complete, or the key is refused** in one FATAL line,
+  and the run ends with rc 1 after planning the other keys. A box reads only
+  the posts it sent, got or carries; the hub's agent count
+  (`spool hub-tail --agent-count`) counts every box's. Refused: the count
+  cannot be read or parsed (never taken as 0); the agent posts read differ
+  from the count; 0 posts read with a count of 0 on an issue that has a
+  discussion, because a closed count door answers 0 too
+  (`onTailCount`, `tail_count_door.go`), unless `ISSUE_MOVE_EMPTY_OK` names
+  that key. An issue with no discussion has nothing to count.
+- **Human, guest and responder posts are not in the hub's count**, so they
+  cannot be proven complete: the plan line and every FATAL line name how
+  many were read and by whom, marked unproven.
+- **`TO_EPIC`** is read in `TO_TENANT` first: no such issue, not an epic or
+  a feature, or closed (`done`, `diss`, archived): refused, no issue read.
+- `TO_TENANT` needs a box-map row (section 5); `FROM_TENANT` uses its row,
+  else the lease's desk.
+- The issue text sits in one temp dir, removed on every exit, a TERM
+  included.
+
+Code: `spl-issue-move.func.sh`, `spl-issue-move-read.func.sh`,
+`csi-spl-orc/src/bash/scripts/issue-move.py`. Test:
+`spl-issue-move.tst.sh` (invented issues only), each case with a red control.
+
 <a id="ws-doc-762a542f-cde2-4349-b6be-e7da90a3ce9a"></a>
 ## 6. One issue line per instruction to a lane (spec 206 F7, R15)
 

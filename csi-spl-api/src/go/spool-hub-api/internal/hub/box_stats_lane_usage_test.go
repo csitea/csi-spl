@@ -227,3 +227,118 @@ func TestBoxStatsLaneUsageWriters(t *testing.T) {
 		t.Error("the sweep took a fresh tick")
 	}
 }
+
+// seatReads counts the reads of a box's seats; they fail while down.
+type seatReads struct {
+	n    atomic.Int64
+	down atomic.Bool
+}
+
+func (r *seatReads) read(ctx context.Context, st store.BoxSeats, box string, since time.Time) ([]store.BoxSeat, error) {
+	if r.n.Add(1); r.down.Load() {
+		return nil, errors.New("roster down")
+	}
+	return st.SeatsOfBox(ctx, box, since)
+}
+
+type seatsMemory struct {
+	*store.Memory
+	r *seatReads
+}
+
+type seatsPostgres struct {
+	*store.Postgres
+	r *seatReads
+}
+
+func (s seatsMemory) SeatsOfBox(ctx context.Context, box string, since time.Time) ([]store.BoxSeat, error) {
+	return s.r.read(ctx, s.Memory, box, since)
+}
+
+func (s seatsPostgres) SeatsOfBox(ctx context.Context, box string, since time.Time) ([]store.BoxSeat, error) {
+	return s.r.read(ctx, s.Postgres, box, since)
+}
+
+// An agent that only a workspace's own desk seats is that workspace's. RED
+// CONTROLS (recorded in the commit): on origin/master's hub c-621 is stamped
+// ""; with the box left out of the read c-622 is stamped w1.
+func TestBoxStatsLaneUsageDeskSeat(t *testing.T) {
+	seats := &seatReads{}
+	r := newWSLanesRig(t, func(o *hub.Options) {
+		switch st := o.Store.(type) {
+		case *store.Memory:
+			o.Store = seatsMemory{st, seats}
+		case *store.Postgres:
+			o.Store = seatsPostgres{st, seats}
+		}
+	})
+	ctx, bx, now := context.Background(), r.opBox.id, time.Now()
+	desk := func(ws, id string, agents ...string) {
+		t.Helper()
+		r.e.pin(ws, r.e.box(ws, id))
+		if err := errors.Join(r.e.st.SetRoster(ctx, ws, id, agents, now), r.e.st.TouchBox(ctx, ws, id, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desk(r.w1, bx, "c-621", "c-623", "c-624", "c-625", "c-626", "c-002")
+	desk(r.w1, "x-"+bx, "c-622")
+	desk(r.w2, bx, "c-623")
+	if err := errors.Join(r.e.st.SetRoster(ctx, r.op, bx, []string{"c-624", "c-699"}, now), r.e.st.TouchBox(ctx, r.op, bx, now)); err != nil {
+		t.Fatal(err)
+	}
+	laneAt(t, r.fleetTokensRig, "c-625", bx, r.t2, "", now)
+	laneAt(t, r.fleetTokensRig, "c-626", bx, r.opTopic, "", now)
+	want := map[string]string{
+		"c-621": r.w1,
+		"c-622": "",   // seated on another box only
+		"c-623": "",   // two workspaces: never a guess
+		"c-624": r.w1, // the operator's desk seats it too
+		"c-625": r.w2, // its lane's topic wins
+		"c-626": "",   // so does a topic of the operator's own
+		"c-002": "",   // a role seat
+		"c-699": "",   // the operator's desk alone
+	}
+	put := func(why string, want map[string]string) {
+		t.Helper()
+		var ls []string
+		for a := range want {
+			ls = append(ls, lu(a))
+		}
+		seats.n.Store(0)
+		if n, no := putLanes(t, r.opBox, bx, "["+strings.Join(ls, ",")+"]"); n != len(want) || no != "" {
+			t.Fatalf("%s: stored %d, refused %q, want %d", why, n, no, len(want))
+		}
+		if n := seats.n.Load(); n != 1 {
+			t.Errorf("%s: the seats were read %d times, want once per put", why, n)
+		}
+		got := usageOf(t, r.e.st, bx)
+		for a, w := range want {
+			if got[a].WorkTenant != w {
+				t.Errorf("%s: %s stamped %q, want %q", why, a, got[a].WorkTenant, w)
+			}
+		}
+	}
+	put("seats", want)
+
+	// The token stamp does not look at the seats.
+	m := r.sameDay().Truncate(time.Minute).Add(-2 * time.Minute)
+	if _, err := r.push(t, r.opBox, tokSample{agent: "c-621", vendor: "claude", minute: m, in: 10}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := r.e.st.(store.FleetTokenStore).ListBuckets(ctx, m, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	booked := "no row"
+	for _, b := range rows {
+		if b.BoxTag == bx && b.AgentID == "c-621" {
+			booked = b.WorkTenant
+		}
+	}
+	if booked != "" {
+		t.Errorf("tokens of c-621 booked to %q, want the operator's own", booked)
+	}
+
+	seats.down.Store(true)
+	put("roster down", map[string]string{"c-621": "", "c-625": r.w2})
+}

@@ -63,6 +63,16 @@ func (s *Server) stampWorkTenants(ctx context.Context, op, box string, samples [
 // the workspace an agent's lane at box works for: "" for the operator's own
 // work, no lane, no topic or a failed topic lookup.
 func (s *Server) boxLaneWorkspaces(ctx context.Context, op, box string) (func(agent string) string, error) {
+	topic, err := s.boxLaneTopics(ctx, op, box)
+	if err != nil {
+		return nil, err
+	}
+	return func(agent string) string { return s.laneTopicWorkspace(ctx, op, topic[agent]) }, nil
+}
+
+// boxLaneTopics is the topic of each agent's lane at box, from one read of the
+// operator's lane map; a lane with no topic is not in it.
+func (s *Server) boxLaneTopics(ctx context.Context, op, box string) (map[string]string, error) {
 	topic := map[string]string{}
 	if fl, ok := s.o.Store.(store.FleetLanes); ok {
 		lanes, err := fl.ListFleetLanes(ctx, op, fleetLanesFleet, s.o.Now())
@@ -75,14 +85,18 @@ func (s *Server) boxLaneWorkspaces(ctx context.Context, op, box string) (func(ag
 			}
 		}
 	}
-	return func(agent string) string {
-		if t := topic[agent]; t != "" {
-			if ws := s.topicWorkspace(ctx, op, t); store.ValidWorkTenant(ws) {
-				return ws
-			}
+	return topic, nil
+}
+
+// laneTopicWorkspace is the workspace a lane on topic t works for ("" as
+// boxLaneWorkspaces says).
+func (s *Server) laneTopicWorkspace(ctx context.Context, op, t string) string {
+	if t != "" {
+		if ws := s.topicWorkspace(ctx, op, t); store.ValidWorkTenant(ws) {
+			return ws
 		}
-		return ""
-	}, nil
+	}
+	return ""
 }
 
 // topicWorkspace is the workspace other than op that holds topic, "" for op

@@ -158,6 +158,44 @@ func TestAgentTopicList(t *testing.T) {
 	}
 }
 
+// Spec 025 box-owner-lock.md path 4 for an agent: the lock admits its own box
+// and its peers (agentLockView), the lobby stays. One topic a page: a page whose
+// row is left out still names the next one. RED CONTROLS: drop lv.keepTopics in
+// agentTopicPage, its lobby, or lockAdmitsBox in agentLockView.
+func TestAgentTopicListBoxLock(t *testing.T) {
+	r := newViewRig(t)
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
+	want := func(what string, b *box, as, channel string, want ...string) {
+		t.Helper()
+		var ids []string
+		in, next := action.TopicsArgs{As: as, Channel: channel, Limit: 1}, new(string)
+		for n := 0; next != nil && n < 10; n++ {
+			in.Before = *next
+			p, err := agentTopicRig{a: b}.read(t, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, next = append(ids, topicIDs(p)...), p.Next
+		}
+		if !slices.Equal(ids, want) || next != nil {
+			t.Errorf("%s: %v, want %v", what, ids, want)
+		}
+	}
+	want("another box", r.sh, "CLE-02", "ops", r.shTask)
+	want("the locked box", r.own, "CLE-01", "ops", r.xTask, r.shTask, r.ownTask)
+	m := putRow(t, r.e, r.tid, lobby, store.ChannelLobby, "HUM-1", "ALL-0", "hello all", now)
+	m.MsgID, m.FromBox, m.FromID = uuidV4(), "box-own", "CLE-01"
+	if _, err := r.e.st.InsertMessage(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.st.InviteChannelAgent(ctx, r.tid, store.ChannelLobby, "box-sh", "CLE-02", now); err != nil {
+		t.Fatal(err)
+	}
+	want("the lobby", r.sh, "CLE-02", store.ChannelLobby, lobby)
+	lockTo(t, r.e, r.tid, r.sh, r.admin, "box-own")
+	want("a peer box", r.own, "CLE-01", "ops", r.xTask, r.shTask, r.ownTask)
+}
+
 // Tenant isolation (FORCE RLS under Postgres): a second tenant with the same
 // channel, the same box id and the same seated agent lists only its own
 // topics, and the first tenant's are not among them.

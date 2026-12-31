@@ -272,6 +272,8 @@ is cited.
   is a moderator (`moderatePerm`), whose export keeps them, as their WUI
   read does; outside the demo workspace nothing is filtered. P1 applies it
   in `topicExportRows`.
+- The box owner lock (specs/025 `box-owner-lock.md`) applies to every row
+  too (`hiddenByLock`), as on the topic page: the topic door exempts the lobby.
 - Answer `200`: the PDF bytes, `Content-Type: application/pdf`,
   `Content-Disposition: attachment; filename="<name of 7.1.4>"`, headers
   `X-Spool-Rows: <n>`, `X-Spool-Pictures: <n>`.

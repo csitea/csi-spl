@@ -3,6 +3,7 @@ package hub_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/rbac"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
@@ -190,6 +192,43 @@ func TestTopicSelectStarScope(t *testing.T) {
 	if !slices.Equal(bulkIDs(a.Topics), []string{r.locked}) || a.Topics[0].Title != lockedTitle {
 		t.Errorf("the lock owner's wombat: %s, want the locked topic", a.raw)
 	}
+}
+
+// specs/077 T016 in the selection and in an agent's topic list, as in the
+// member's: a topic whose opening message is hidden is left out; a moderator
+// still selects it. RED CONTROLS: drop dropsTopic in resolveTopicSelector, or
+// mod.keepTopics in agentTopicPage.
+func TestTopicSelectModeratorHidden(t *testing.T) {
+	m := newModRig(t)
+	b := m.e.box(m.demo, "box-b", "CLE-08")
+	m.e.pin(m.demo, b)
+	if err := m.e.st.InviteChannelAgent(context.Background(), m.demo, store.ChannelLobby, "box-b", "CLE-08", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(who, hum string, want ...string) {
+		t.Helper()
+		c := dialMember(t, m.e, m.demo, "x", hum)
+		for _, f := range []map[string]any{selectFrame([]string{"*"}), selectFrame([]string{m.markB, "opening"}), selectFrame(nil, m.t1, m.t2)} {
+			if a := bulkCall(t, c, "topic_selected", f); !a.OK || !slices.Equal(bulkIDs(a.Topics), sortIDs(want...)) {
+				t.Errorf("%s, %v %v: %s, want %v", who, f["patterns"], f["task_ids"], a.raw, want)
+			}
+		}
+	}
+	agent := func(want ...string) {
+		t.Helper()
+		p, err := agentTopicRig{a: b}.read(t, action.TopicsArgs{As: "CLE-08", Channel: store.ChannelLobby})
+		if got := topicIDs(p); err != nil || !slices.Equal(sortIDs(got...), sortIDs(want...)) {
+			t.Errorf("an agent: %v %v, want %v", got, err, want)
+		}
+	}
+	check("nothing hidden", m.dev, m.t1, m.t2) // CONTROL
+	agent(m.t1, m.t2)
+	if code, _ := call(t, m.e, m.demo, http.MethodPut, "/v1/messages/"+m.head+"/hidden", m.admin, nil); code != http.StatusOK {
+		t.Fatalf("hide the opening line: %d", code)
+	}
+	check("a member", m.dev, m.t1)
+	check("a moderator", m.admin, m.t1, m.t2)
+	agent(m.t1)
 }
 
 // Patterns are case-insensitive and unanchored; `^` anchors; two patterns

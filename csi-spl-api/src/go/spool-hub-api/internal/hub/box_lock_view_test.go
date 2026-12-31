@@ -73,8 +73,9 @@ func newViewRig(t *testing.T) *viewRig {
 	return r
 }
 
-// lockTo locks box b of tid to owner (a signed lock row, store side).
-func lockTo(t *testing.T, e *env, tid string, b *box, owner string) {
+// lockTo locks box b of tid to owner (a signed lock row, store side), with
+// the peer boxes given.
+func lockTo(t *testing.T, e *env, tid string, b *box, owner string, peers ...string) {
 	t.Helper()
 	kbox, err := sign.LoadPrivate(b.cfg.KeysDir, b.id)
 	if err != nil {
@@ -82,7 +83,7 @@ func lockTo(t *testing.T, e *env, tid string, b *box, owner string) {
 	}
 	_, klock, _ := ed25519.GenerateKey(nil)
 	l := store.BoxLock{TenantID: tid, BoxID: b.id, LockPubKey: lb64(klock.Public().(ed25519.PublicKey)),
-		BoxPubKey: lb64(kbox.Public().(ed25519.PublicKey)), Owners: []string{owner}, HidePosts: true, Version: 1}
+		BoxPubKey: lb64(kbox.Public().(ed25519.PublicKey)), Owners: []string{owner}, PeerBoxes: peers, HidePosts: true, Version: 1}
 	l.SignedBody = store.BoxLockBody(l)
 	l.Signature = lb64(ed25519.Sign(klock, []byte(l.SignedBody)))
 	if err := e.st.(store.BoxLockStore).CreateBoxLock(context.Background(), l, owner, time.Now()); err != nil {

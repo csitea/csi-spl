@@ -124,25 +124,35 @@ func (s *Server) agentSection(ctx context.Context, se store.Searcher, tenant str
 	return section{Results: []any{}, notice: noticeAgentSectionClosed}, nil
 }
 
-// agentHides is what the locks and the demo workspace's moderation hide from
-// box: a row from or to a box locked to someone else, and all of a topic that
-// touches one. The lobby room is every member's: there only the messages go,
-// and the room itself is no topic hit (m.MsgID ""), its count being of all of
-// them. A lock admits its own box and its peers, as for the pins (lockKeepPins).
-func (s *Server) agentHides(ctx context.Context, tenant, box string) (func(search.Msg, string) (bool, error), error) {
+// agentLockView is lockViewFor for an agent's box: a lock admits its own box and
+// its peers, as for the pins (lockKeepPins).
+func (s *Server) agentLockView(ctx context.Context, tenant, box string) (lockView, error) {
 	all, err := s.tenantLocks(ctx, tenant)
 	if err != nil {
-		return nil, err
-	}
-	mod, err := s.moderation(ctx, tenant, "")
-	if err != nil {
-		return nil, err
+		return lockView{}, err
 	}
 	v := lockView{locks: map[string]*store.BoxLock{}}
 	for b, l := range all {
 		if !lockAdmitsBox(l, box) {
 			v.locks[b] = l
 		}
+	}
+	return v, nil
+}
+
+// agentHides is what the locks and the demo workspace's moderation hide from
+// box: a row from or to a box locked to someone else, and all of a topic that
+// touches one. The lobby room is every member's: there only the messages go,
+// and the room itself is no topic hit (m.MsgID ""), its count being of all of
+// them. The locks are agentLockView's.
+func (s *Server) agentHides(ctx context.Context, tenant, box string) (func(search.Msg, string) (bool, error), error) {
+	v, err := s.agentLockView(ctx, tenant, box)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := s.moderation(ctx, tenant, "")
+	if err != nil {
+		return nil, err
 	}
 	topics := map[string]bool{}
 	return func(m search.Msg, title string) (bool, error) {

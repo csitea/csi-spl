@@ -22,7 +22,7 @@
 #                                       go-build-<lane> caches of lanes not live
 #   docker     prune-docker-images.sh   unused images + build cache older than BOX_SWEEP_DOCKER_UNTIL,
 #                                       then the build cache down to its cap
-#   journal    journal-sweep.sh         systemd journal down to BOX_SWEEP_JOURNAL_MAX (default 500M)
+#   journal    journal-sweep.sh         systemd journal down to BOX_SWEEP_JOURNAL_MAX (default 2G)
 #   runners    runner-sweep.sh          idle runners only: _work/_temp files and _diag/*.log older
 #                                       than BOX_SWEEP_RUNNER_AGE days (default 2); never
 #                                       _work/<repo>, .runner or .credentials*
@@ -106,7 +106,7 @@
 #   BOX_SWEEP_HOME_SCRATCH default 0: the homescratch step is skipped; 1 runs it with DRY_RUN,
 #                          under BOX_SWEEP_GATE=1 at most once in 1440 min, counted from its
 #                          last start, a failed one too ($lock.home-scratch.<DRY_RUN>)
-#   BOX_SWEEP_JOURNAL_MAX  default 500M (journalctl --vacuum-size)
+#   BOX_SWEEP_JOURNAL_MAX  default 2G (journalctl --vacuum-size)
 #   BOX_SWEEP_RUNNER_ROOT  default /srv/gh-runner
 #   BOX_SWEEP_RUNNER_AGE   default 2 (days); idle runners only
 #   BOX_SWEEP_RUNLOG_ROOTS default "$HOME/var/log" (run-log-sweep.sh's RUN_LOG_SWEEP_ROOTS),
@@ -176,7 +176,7 @@ low_pct="${BOX_SWEEP_LOW_FREE_PCT:-15}" crit_pct="${BOX_SWEEP_CRIT_FREE_PCT:-7}"
 gate="${BOX_SWEEP_GATE:-0}" every="${BOX_SWEEP_EVERY_MIN:-240}"
 drop_pct="${BOX_SWEEP_DROP_PCT:-5}" drop_win="${BOX_SWEEP_DROP_WINDOW_MIN:-35}"
 send="${BOX_SWEEP_SEND:-$orc/src/bash/features/spawn-agents/scripts/spool-send.sh}"
-journal_max="${BOX_SWEEP_JOURNAL_MAX:-500M}"
+journal_max="${BOX_SWEEP_JOURNAL_MAX:-2G}"
 runner_root="${BOX_SWEEP_RUNNER_ROOT:-/srv/gh-runner}"
 runner_age="${BOX_SWEEP_RUNNER_AGE:-2}"
 runlog_roots="${BOX_SWEEP_RUNLOG_ROOTS:-$HOME/var/log}" runlog_age="${BOX_SWEEP_RUNLOG_AGE_H:-72}"
@@ -316,7 +316,7 @@ for v in "$cap_pct" "$low_pct" "$crit_pct" "$every" "$drop_pct" "$drop_win" "$go
     "$runlog_age" "${BOX_SWEEP_LOW_RUNLOG_AGE_H:-24}" "${BOX_SWEEP_CRIT_RUNLOG_AGE_H:-6}"; do
   [[ "$v" =~ ^[0-9]+$ ]] || { say "FAIL the free %, age and interval limits must be whole numbers, got '$v'"; exit 2; }
 done
-[[ "$journal_max" =~ ^[0-9]+[KMGT]?$ ]] || { say "FAIL BOX_SWEEP_JOURNAL_MAX must be a size like 500M, got '$journal_max'"; exit 2; }
+[[ "$journal_max" =~ ^[0-9]+[KMGT]?$ ]] || { say "FAIL BOX_SWEEP_JOURNAL_MAX must be a size like 2G, got '$journal_max'"; exit 2; }
 [[ "$gate" == 0 || "$gate" == 1 ]] || { say "FAIL BOX_SWEEP_GATE must be 0 or 1, got '$gate'"; exit 2; }
 seat_scratch="${BOX_SWEEP_SEAT_SCRATCH:-0}"
 [[ "$seat_scratch" == 0 || "$seat_scratch" == 1 ]] || { say "FAIL BOX_SWEEP_SEAT_SCRATCH must be 0 or 1, got '$seat_scratch'"; exit 2; }

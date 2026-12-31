@@ -25,7 +25,7 @@ export BOX_SWEEP_JOURNALD_CAT="$T/fake/jd-cat"
 
 out="$(DRY_RUN=1 BOX_SWEEP_STEPS=journal BOX_SWEEP_LOCK="$T/j.lock" BOX_SWEEP_MOUNTS="$T" BOX_SWEEP_NOTE=0 bash "$SW" 2>&1)"
 rc=$?
-[ "$rc" = 0 ] && grep -q 'PLAN journalctl --vacuum-size=500M' <<<"$out" \
+[ "$rc" = 0 ] && grep -q 'PLAN journalctl --vacuum-size=2G' <<<"$out" \
   && ! grep -q 'DONE journalctl' <<<"$out" \
   && pass "0. the sweep dry-runs step journal (red on origin/master: unknown step)" \
   || fail "0. sweep journal (rc $rc: $out)"
@@ -80,20 +80,20 @@ plan() {
 }
 same() { [ "$2" = "$3" ] && pass "$1" || fail "$1 (got '$2', want '$3')"; }
 
-same "4. a raised cap (2G) is the vacuum size over the default 500M" "$(plan 'SystemMaxUse=2G')" 2G
-same "4. the last assignment wins, as in journald" "$(plan 'SystemMaxUse=4G\nSystemMaxUse=1G')" 1G
+same "4. a raised cap (4G) is the vacuum size over the default 2G" "$(plan 'SystemMaxUse=4G')" 4G
+same "4. the last assignment wins, as in journald" "$(plan 'SystemMaxUse=9G\nSystemMaxUse=4G')" 4G
 : >"$JCTL_LOG"; : >"$SUDO_LOG"
 out="$(JD_OUT='[Journal]\nSystemMaxUse=2G' PATH="$F/bin:$PATH" DRY_RUN=0 BOX_SWEEP_JOURNAL_MAX=200M bash "$JS" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$SUDO_LOG")" = "journalctl --vacuum-size=2G" ] \
   && pass "4. a live run never vacuums below the cap, an explicit lower max included" \
   || fail "4. live cap (rc $rc: $out / sudo=$(cat "$SUDO_LOG"))"
 
-same "5. CONTROL: no SystemMaxUse keeps 500M" "$(plan '[Journal]')" 500M
-same "5. CONTROL: a cap equal to the max keeps 500M" "$(plan 'SystemMaxUse=500M')" 500M
-same "5. CONTROL: a lower cap keeps 500M" "$(plan 'SystemMaxUse=200M')" 500M
-same "5. CONTROL: a commented cap is no cap" "$(plan '#SystemMaxUse=2G')" 500M
-same "5. CONTROL: an empty assignment resets the cap" "$(plan 'SystemMaxUse=2G\nSystemMaxUse=')" 500M
-same "5. CONTROL: another key is no cap" "$(plan 'RuntimeMaxUse=2G')" 500M
+same "5. CONTROL: no SystemMaxUse keeps 2G" "$(plan '[Journal]')" 2G
+same "5. CONTROL: a cap equal to the max keeps 2G" "$(plan 'SystemMaxUse=2G')" 2G
+same "5. CONTROL: a lower cap keeps 2G" "$(plan 'SystemMaxUse=500M')" 2G
+same "5. CONTROL: a commented cap is no cap" "$(plan '#SystemMaxUse=4G')" 2G
+same "5. CONTROL: an empty assignment resets the cap" "$(plan 'SystemMaxUse=4G\nSystemMaxUse=')" 2G
+same "5. CONTROL: another key is no cap" "$(plan 'RuntimeMaxUse=4G')" 2G
 same "5. CONTROL: an explicit max above the cap stays" "$(plan 'SystemMaxUse=1G' BOX_SWEEP_JOURNAL_MAX=3G)" 3G
 
 for bad in lots 2Q -1G '2G; rm' '1.2.3G'; do
@@ -107,10 +107,10 @@ done
 out="$(JD_OUT='SystemMaxUse=9G' JD_RC=1 PATH="$F/bin:$PATH" DRY_RUN=0 BOX_SWEEP_JOURNAL_MAX=200M bash "$JS" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$SUDO_LOG")" = "journalctl --vacuum-size=200M" ] \
   && pass "6. a failed config read keeps the max and the sweep runs" || fail "6. failed read (rc $rc: $out / sudo=$(cat "$SUDO_LOG"))"
-same "6. a missing reader keeps the max" "$(plan 'SystemMaxUse=9G' BOX_SWEEP_JOURNALD_CAT="$T/fake/no-such")" 500M
+same "6. a missing reader keeps the max" "$(plan 'SystemMaxUse=9G' BOX_SWEEP_JOURNALD_CAT="$T/fake/no-such")" 2G
 mkdir -p "$F/noawk"; ln -s /usr/bin/date "$F/noawk/date"; ln -s "$F/bin/journalctl" "$F/noawk/journalctl"; ln -s /usr/bin/sed "$F/noawk/sed"
 out="$(JD_OUT='SystemMaxUse=9G' PATH="$F/noawk" /usr/bin/bash "$JS" 2>&1)"; rc=$?
-[ "$rc" = 0 ] && grep -q 'PLAN journalctl --vacuum-size=500M' <<<"$out" \
+[ "$rc" = 0 ] && grep -q 'PLAN journalctl --vacuum-size=2G' <<<"$out" \
   && pass "6. a box with no awk keeps the max" || fail "6. no awk (rc $rc: $out)"
 
 echo "journal-sweep: ${fails} failure(s)"

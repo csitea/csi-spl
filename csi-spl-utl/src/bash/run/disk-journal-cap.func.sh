@@ -2,7 +2,7 @@
 #------------------------------------------------------------------------------
 # @description Install the systemd journald size cap drop-in
 # @description <root>/etc/systemd/journald.conf.d/60-disk-hygiene.conf
-# @description ([Journal] SystemMaxUse=500M, SystemMaxFileSize=100M), so journald
+# @description ([Journal] SystemMaxUse=2G, SystemMaxFileSize=100M), so journald
 # @description holds the journal bounded between box sweeps. Disk hygiene round
 # @description row 02, feat(hyg-02-journald-caps), SPL-2234 (Refs: SPL-2111).
 # @description Dry run unless DRY_RUN=0: prints the file it would write and its
@@ -17,7 +17,7 @@
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param JOURNAL_CAP_OP (optional) - apply (default) or check
 # @param JOURNAL_CAP_ROOT (optional) - the root the /etc path lives under, default /
-# @param JOURNAL_CAP_MAX_USE (optional) - SystemMaxUse, default 500M
+# @param JOURNAL_CAP_MAX_USE (optional) - SystemMaxUse, default 2G
 # @param JOURNAL_CAP_MAX_FILE (optional) - SystemMaxFileSize, default 100M
 # @example ./run -a do_disk_journal_cap
 # @example JOURNAL_CAP_OP=check ./run -a do_disk_journal_cap
@@ -72,14 +72,14 @@ journal_cap_check_file() {
 do_disk_journal_cap() {
   local dry="${DRY_RUN:-1}" op="${JOURNAL_CAP_OP:-apply}"
   local root="${JOURNAL_CAP_ROOT:-/}"
-  local max_use="${JOURNAL_CAP_MAX_USE:-500M}" max_file="${JOURNAL_CAP_MAX_FILE:-100M}"
+  local max_use="${JOURNAL_CAP_MAX_USE:-2G}" max_file="${JOURNAL_CAP_MAX_FILE:-100M}"
   local dir file new rc
   root="${root%/}"
   dir="$root/etc/systemd/journald.conf.d"
   file="$dir/60-disk-hygiene.conf"
 
   [[ "$dry" == 0 || "$dry" == 1 ]] || { echo "FAIL DRY_RUN must be 0 or 1, got '$dry'"; return 2; }
-  journal_cap_size_ok "$max_use" || { echo "FAIL JOURNAL_CAP_MAX_USE must be a size like 500M, got '$max_use'"; return 2; }
+  journal_cap_size_ok "$max_use" || { echo "FAIL JOURNAL_CAP_MAX_USE must be a size like 2G, got '$max_use'"; return 2; }
   journal_cap_size_ok "$max_file" || { echo "FAIL JOURNAL_CAP_MAX_FILE must be a size like 100M, got '$max_file'"; return 2; }
 
   if [[ "$op" == check ]]; then

@@ -47,7 +47,7 @@ dropin() { echo "$1/etc/systemd/journald.conf.d/60-disk-hygiene.conf"; }
 # Case 1: dry run with no drop-in
 R=$(new_root 1)
 out=$(unset DRY_RUN; JOURNAL_CAP_ROOT=$R do_disk_journal_cap 2>&1); rc=$?
-if [[ $rc -eq 0 && "$out" == *"FILE $(dropin "$R")"* && "$out" == *"+SystemMaxUse=500M"* \
+if [[ $rc -eq 0 && "$out" == *"FILE $(dropin "$R")"* && "$out" == *"+SystemMaxUse=2G"* \
       && "$out" == *"+SystemMaxFileSize=100M"* && "$out" == *"PLAN would write"* && ! -e "$(dropin "$R")" ]]; then
   pass "1. DRY_RUN=1 prints the file and its diff, writes nothing"
 else
@@ -59,7 +59,7 @@ R=$(new_root 2)
 : > "$CALLS"
 out=$(DRY_RUN=0 JOURNAL_CAP_ROOT=$R do_disk_journal_cap 2>&1); rc=$?
 if [[ $rc -eq 0 && -f "$(dropin "$R")" && "$out" == *"WROTE"* && "$out" == *"SKIP restart"* \
-      && "$out" == *"PASS drop-in"* ]] && grep -qx 'SystemMaxUse=500M' "$(dropin "$R")" \
+      && "$out" == *"PASS drop-in"* ]] && grep -qx 'SystemMaxUse=2G' "$(dropin "$R")" \
       && grep -qx 'SystemMaxFileSize=100M' "$(dropin "$R")" && ! grep -qE '^(sudo|systemctl) ' "$CALLS"; then
   pass "2. DRY_RUN=0 under a temp root writes the drop-in, no sudo, no restart"
 else
@@ -78,11 +78,11 @@ fi
 # Case 4: differing drop-in, dry run shows the diff and keeps the file
 R=$(new_root 4)
 mkdir -p "$(dirname "$(dropin "$R")")"
-printf '[Journal]\nSystemMaxUse=1G\nSystemMaxFileSize=100M\n' > "$(dropin "$R")"
+printf '[Journal]\nSystemMaxUse=500M\nSystemMaxFileSize=100M\n' > "$(dropin "$R")"
 cp "$(dropin "$R")" "$T/case4.orig"
 out=$(DRY_RUN=1 JOURNAL_CAP_ROOT=$R do_disk_journal_cap 2>&1); rc=$?
-if [[ $rc -eq 0 && "$out" == *"-SystemMaxUse=1G"* && "$out" == *"+SystemMaxUse=500M"* ]] && cmp -s "$(dropin "$R")" "$T/case4.orig"; then
-  pass "4. diff against the box shows old and new, file untouched"
+if [[ $rc -eq 0 && "$out" == *"-SystemMaxUse=500M"* && "$out" == *"+SystemMaxUse=2G"* ]] && cmp -s "$(dropin "$R")" "$T/case4.orig"; then
+  pass "4. an older 500M drop-in: the diff shows 500M -> 2G, file untouched"
 else
   fail "4. diff (rc=$rc, out=$out)"
 fi
@@ -92,7 +92,7 @@ R=$(new_root 5)
 mkdir -p "$(dirname "$(dropin "$R")")"
 printf '[Journal]\nSystemMaxUse=lots\nSystemMaxFileSize=100M\n' > "$(dropin "$R")"
 red=$(JOURNAL_CAP_OP=check JOURNAL_CAP_ROOT=$R do_disk_journal_cap 2>&1); red_rc=$?
-printf '[Journal]\nSystemMaxUse=500M\nSystemMaxFileSize=100M\n' > "$(dropin "$R")"
+printf '[Journal]\nSystemMaxUse=2G\nSystemMaxFileSize=100M\n' > "$(dropin "$R")"
 green=$(JOURNAL_CAP_OP=check JOURNAL_CAP_ROOT=$R do_disk_journal_cap 2>&1); green_rc=$?
 echo "  red  (rc=$red_rc): $(grep -E '^(FAIL|OK|PASS)' <<< "$red" | tr '\n' ' ')"
 echo "  green(rc=$green_rc): $(grep -E '^(FAIL|OK|PASS)' <<< "$green" | tr '\n' ' ')"
@@ -103,7 +103,7 @@ else
 fi
 
 # Case 6: a key missing
-printf '[Journal]\nSystemMaxUse=500M\n' > "$(dropin "$R")"
+printf '[Journal]\nSystemMaxUse=2G\n' > "$(dropin "$R")"
 out=$(JOURNAL_CAP_OP=check JOURNAL_CAP_ROOT=$R do_disk_journal_cap 2>&1); rc=$?
 if [[ $rc -eq 1 && "$out" == *"SystemMaxFileSize not set under [Journal]"* ]]; then
   pass "6. drop-in missing SystemMaxFileSize fails the check"

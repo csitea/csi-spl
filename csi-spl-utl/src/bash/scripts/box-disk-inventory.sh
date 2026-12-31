@@ -103,7 +103,7 @@ row_journald() {
   [[ -n "$s" ]] || { add "$1" 0 0 - "journalctl gave no size"; return; }
   b="$(numfmt --from=iec "$s" 2>/dev/null || echo 0)"
   local oldest
-  oldest="$("${sudo_cmd[@]}" "$jctl_bin" -q --no-pager -o short-iso 2>/dev/null | head -n 1 | cut -c1-10)"  # sigpipe-ok: the first line of a 500MB journal; only the output is read, never the status
+  oldest="$("${sudo_cmd[@]}" "$jctl_bin" -q --no-pager -o short-iso 2>/dev/null | head -n 1 | cut -c1-10)"  # sigpipe-ok: the first line of a 2 GB journal; only the output is read, never the status
   local files
   files="$("${sudo_cmd[@]}" find /var/log/journal /run/log/journal -name '*.journal*' 2>/dev/null | wc -l)"
   local cap

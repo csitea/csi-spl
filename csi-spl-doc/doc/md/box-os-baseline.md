@@ -107,6 +107,16 @@ A process keeps the groups it started with: a seat or tmux server started
 before its user joined the group needs a restart (the gate's census finds
 it and refuses the remount until then).
 
+### 1.7 How far back the log reaches
+
+The journal is capped at 2 GB on every box (`do_disk_journal_cap`,
+`SystemMaxUse=2G`; the disk sweep's `BOX_SWEEP_JOURNAL_MAX` has the same
+default). At the rate of 2026-12-31 that is about 52 hours on the satellite box
+(523 MB held 13.2 h) and 57 on the pc box (496 MB held 13.7 h): read the log of
+a hang within two days. On a full disk journald keeps less by itself
+(`SystemKeepFree`). An older drop-in on a box keeps its value until the action
+runs there with `DRY_RUN=0`.
+
 ## 2. The files
 
 | file | classes | why | target |

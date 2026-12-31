@@ -35,7 +35,7 @@
 # @param BOX_SWEEP_STEPS (optional) - default "sessions tmp worktrees workdirs seatscratch go docker journal runners runlogs vartmp logs homescratch"
 # @param BOX_SWEEP_SEAT_SCRATCH (optional) - 0 (default): the seatscratch step is skipped; 1: it runs with DRY_RUN
 # @param BOX_SWEEP_HOME_SCRATCH (optional) - 0 (default): the homescratch step is skipped; 1: it runs with DRY_RUN, under BOX_SWEEP_GATE=1 at most once a day
-# @param BOX_SWEEP_JOURNAL_MAX (optional) - default 500M
+# @param BOX_SWEEP_JOURNAL_MAX (optional) - default 2G
 # @param BOX_SWEEP_RUNNER_ROOT (optional) - default /srv/gh-runner
 # @param BOX_SWEEP_RUNNER_AGE (optional) - default 2 (days)
 # @param BOX_SWEEP_RUNLOG_AGE_H (optional) - default 72; LOW_ / CRIT_RUNLOG_AGE_H 24 / 6

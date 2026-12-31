@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # journal-sweep.sh - vacuum the systemd journal to BOX_SWEEP_JOURNAL_MAX
-# (default 500M) with `journalctl --vacuum-size`. Dry run unless DRY_RUN=0.
+# (default 2G) with `journalctl --vacuum-size`. Dry run unless DRY_RUN=0.
 # Prints the journal size in bytes before, and after a live vacuum.
 # A dry run never calls sudo. A live run uses `sudo -n` so cron cannot block
 # on a password prompt.
@@ -11,7 +11,7 @@
 set -uo pipefail
 
 dry="${DRY_RUN:-1}"
-max="${BOX_SWEEP_JOURNAL_MAX:-500M}"
+max="${BOX_SWEEP_JOURNAL_MAX:-2G}"
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -73,7 +73,7 @@ size_above() {
 }
 
 [[ "$dry" == 0 || "$dry" == 1 ]] || { say "FAIL DRY_RUN must be 0 or 1, got '$dry'"; exit 2; }
-[[ "$max" =~ ^[0-9]+[KMGT]?$ ]] || { say "FAIL BOX_SWEEP_JOURNAL_MAX must be a size like 500M, got '$max'"; exit 2; }
+[[ "$max" =~ ^[0-9]+[KMGT]?$ ]] || { say "FAIL BOX_SWEEP_JOURNAL_MAX must be a size like 2G, got '$max'"; exit 2; }
 
 cap="$(journald_cap)"
 if [[ -n "$cap" && ! "$cap" =~ ^[0-9]+(\.[0-9]+)?[BKMGTPE]?$ ]]; then

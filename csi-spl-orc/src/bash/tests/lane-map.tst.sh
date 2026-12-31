@@ -130,6 +130,12 @@
 #      (a PATH shim counts them), and the JSON is byte-identical to the
 #      scan it replaced, also one job at a time (LANE_WT_JOBS=1). RED on the
 #      functions before it: 28 calls (two per row of this box)
+#  25. a flapping alarm re-opens its post (SPL-10267): raise, clear, raise
+#      inside LANE_ALERT_GAP_S is one post and edits; outside it, a new post;
+#      no usable id, a failed edit, a clock gone back: a new post; a 4-line
+#      record from before clears as before; the reopen keeps the scope rule;
+#      a raise and a clear at once leave record and post agreeing. RED on
+#      origin/master 66fd2ca481: post,clear,post
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -649,7 +655,7 @@ out="$(on pc 'LANE_CHECK=z/nobody-owns-this do_spl_lane_map' "${F[@]}" "${A[@]}"
   pass "control: the same check with the hub up reads the fleet (no LOCAL-ONLY, c-150@sat unknown) and clears the open alert" || fail "control check hub up (rc=$rc): $out"
 # one open alert per outage (SPL-5685): 15 min later the same outage raises
 # no second note; the hub's next answer edits that post to Cleared; the next
-# outage is a new note. RED on the action before it: 2 notes after 15 min
+# outage inside the gap edits that post back to open (SPL-10267, case 25). RED on the action before it: 2 notes after 15 min
 # (one per LANE_ALERT_GAP_S, 12 for one night of the home box without a link).
 age_alert() { local f="$T/alert-dir/lane-map.hub-down.box-desk"; { echo "$(( $(date +%s) - 901 ))"; tail -n +2 "$f"; } >"$f.new" && mv "$f.new" "$f"; }
 on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 >/dev/null
@@ -658,12 +664,12 @@ on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 >/dev/null
 [[ "$(grep -c '^\*\*ALERT' "$T/alerts")" -eq 2 && ! -e "$T/alert-dir/lane-map.hub-down.sat" ]] &&
   pass "a new outage, 15 min later: still ONE alert for it (2 in all, open until it clears); the record is per box" || fail "alerts per outage: $(grep -c '^\*\*ALERT' "$T/alerts") ($(cat "$T/alerts"))"
 on pc do_spl_lane_map "${F[@]}" "${A[@]}" >/dev/null
-[[ "$(grep -c '^Cleared .* min open, nothing to do. Was: \*\*ALERT\*\* lane map on box-desk' "$T/alerts")" -eq 2 && ! -e "$T/alert-dir/lane-map.hub-down.box-desk" ]] &&
+[[ "$(grep -c '^Cleared .* min open, nothing to do\..*Was: \*\*ALERT\*\* lane map on box-desk' "$T/alerts")" -eq 2 && ! -e "$T/alert-dir/lane-map.hub-down.box-desk" ]] &&
   pass "the hub answers: the open alert is edited to Cleared, its record goes" || fail "clear: $(cat "$T/alerts")"
 on pc do_spl_lane_map "${F[@]}" "${A[@]}" >/dev/null
 on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 >/dev/null
 [[ "$(grep -c '^\*\*ALERT' "$T/alerts")" -eq 3 && "$(grep -c '^Cleared' "$T/alerts")" -eq 2 ]] &&
-  pass "control: a second hub read clears nothing more; the next outage is a new alert (3 outages, 3 alerts)" || fail "next outage: $(cat "$T/alerts")"
+  pass "control: a second hub read clears nothing more; the next outage inside 15 min edits the same post back (case 25), the stub's 3rd body" || fail "next outage: $(cat "$T/alerts")"
 echo "$(( $(date +%s) - 901 ))" >"$T/alert-dir/lane-map.hub-down.box-desk"
 on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 >/dev/null
 [[ "$(grep -c '^\*\*ALERT' "$T/alerts")" -eq 4 ]] &&
@@ -1215,6 +1221,54 @@ out="$(on pc do_spl_lane_map "${F[@]}" LANE_HUB_CMD="$T/bin/hub-arch" HUB_DOWN=1
   fail "archived read, hub down: $(cat -A <<<"$out")"
 out="$(on pc do_spl_lane_map LANE_ARCHIVED_TOPICS="$AT_L" 2>&1)"; rc=$?
 [[ $rc -eq 1 && "$out" == *"no fleet hub"* ]] && pass "...no fleet: refused, exit 1" || fail "archived read, no fleet (rc=$rc): $out"
+
+# 25. a flapping alarm re-opens its post (SPL-10267). The stub logs
+# "<op> <post id>"; a post prints m-<n>; $AL/edit-fails fails a reopen.
+cat >"$T/bin/alert-log" <<'STUB'
+#!/usr/bin/env bash
+body="$(cat)"; echo "$LANE_ALERT_OP ${LANE_ALERT_MSG:-}" >>"$AL/log"
+[[ "$LANE_ALERT_OP" == post ]] && { id="m-$(grep -c '^post' "$AL/log")"; echo "$body" >"$AL/body.$id"; echo "$id"; exit 0; }
+[[ "$LANE_ALERT_OP" == reopen && -e "$AL/edit-fails" ]] && exit 1
+echo "$body" >"$AL/body.$LANE_ALERT_MSG"
+STUB
+chmod +x "$T/bin/alert-log"
+AL="$T/al"; rec="$AL/dir/lane-compare.box-desk"
+al() { on pc "LANE_BOX=box-desk; $1" LANE_ALERT_CMD="$T/bin/alert-log" LANE_ALERT_DIR="$AL/dir" AL="$AL" "${@:2}" >>"$AL/out" 2>&1; }
+ops() { paste -sd, "$AL/log" 2>/dev/null; }
+al_reset() { rm -rf "$AL"; mkdir -p "$AL"; }
+R='spl_lane_alert_raise lane-compare "**ALERT** x" "" k'; C='spl_lane_alert_clear lane-compare'
+al_reset; al "$R; $C; $R"
+[[ "$(ops)" == "post ,clear m-1,reopen m-1" && "$(sed -n 2p "$rec")" == m-1 && "$(head -1 "$AL/body.m-1")" == "**ALERT** x" &&
+  "$(tail -1 "$AL/body.m-1")" == "Came back "*"Z, 0 min after it cleared: back 1 time(s) since it was posted." ]] &&
+  pass "raise, clear, raise inside the gap: one post, edited back to open, the record open on it" || fail "reopen: $(ops) / $(cat "$AL/body.m-1" 2>/dev/null)"
+al "$C; $R; $C"
+[[ "$(ops)" == "post ,clear m-1,reopen m-1,clear m-1,reopen m-1,clear m-1" && ! -e "$rec" && "$(sed -n 4p "$rec.cleared")" == 2 &&
+  "$(cat "$AL/body.m-1")" == "Cleared "*"It came back 2 time(s) after a clear. Was: **ALERT** x" ]] &&
+  pass "...flapping on: the same post each time, the count in it (back 2 times), cleared last" || fail "flap: $(ops) / $(cat "$AL/body.m-1")"
+al_reset; al "$R; $C"; sed -i "1s/.*/$(( $(date +%s) - 901 ))/" "$rec.cleared"; al "$R"
+[[ "$(ops)" == "post ,clear m-1,post " ]] && pass "control: back after the gap is a new post, as before" || fail "outside gap: $(ops)"
+al_reset; al "$R; $C"; sed -i "1s/.*/$(( $(date +%s) + 600 ))/" "$rec.cleared"; al "$R"
+[[ "$(ops)" == "post ,clear m-1,post " ]] && pass "a clock gone back (the clear in the future): a new post" || fail "clock back: $(ops)"
+al_reset; al "$R; $C"; touch "$AL/edit-fails"; al "$R"
+[[ "$(ops)" == "post ,clear m-1,reopen m-1,post " && "$(sed -n 2p "$rec")" == m-2 && ! -e "$rec.cleared" && "$(cat "$AL/out")" == *"could not be edited: a new post"* ]] &&
+  pass "the edit fails: logged, a new post, no record left on the cleared one" || fail "edit fails: $(ops) / $(cat "$AL/out")"
+al_reset; al "$R" LANE_ALERT_CMD=false; al "$C; $R"
+[[ "$(ops)" == "post " && ! -e "$rec.cleared" ]] && pass "a post that got no id (unposted): its clear leaves nothing, the next raise is a new post" || fail "unposted: $(ops)"
+al_reset; mkdir -p "$AL/dir"; printf '%s\n\n%s\n%s\n' "$(date +%s)" c-001 "**ALERT** x" >"$rec"; al "$C; $R"
+[[ "$(ops)" == "" && -s "$rec" && ! -e "$rec.cleared" ]] && pass "a clear while the post is still pending keeps the record, no leftover, no second post" || fail "pending: $(ops)"
+al_reset; mkdir -p "$AL/dir"; printf '%s\n%s\n%s\n%s\n' "$(date +%s)" m-7 c-001 "**ALERT** x" >"$rec"; al "$C; $R"
+[[ "$(ops)" == "clear m-7,reopen m-7" ]] && pass "a 4-line record from before clears as before, and a return re-opens it" || fail "old record: $(ops)"
+HR="$AL/dir/lane-map.hub-down.box-desk"
+al_reset; al 'spl_lane_alert_raise lane-map.hub-down "**ALERT** y" all k; spl_lane_hub_up_clear; spl_lane_alert_raise lane-map.hub-down "**ALERT** y" live k'
+al 'spl_lane_alert_same_scope && spl_lane_hub_up_clear' LANE_ALL=1
+[[ "$(ops)" == "post ,clear m-1,reopen m-1" && "$(sed -n 5p "$HR")" == live ]] &&
+  pass "the scope rule holds (SPL-9379): re-opened by a live read, an every-row read does not clear it" || fail "scope: $(ops) / $(cat "$HR")"
+al_reset; al "$R; $C; $R"
+for i in 1 2 3 4 5 6; do al "$C" & al "$R" & wait; done
+last="$(tail -1 "$AL/log")"
+if [[ -e "$rec" ]]; then [[ "$last" == "reopen m-1" || "$last" == "post "* ]]; else [[ "$last" == "clear m-1" ]]; fi &&
+  [[ "$(grep -c '^post' "$AL/log")" -eq 1 ]] && pass "a raise and a clear at once, 6 rounds: one post, the record agrees with its last edit ($last)" ||
+  fail "parallel: $(ops), record $(cat "$rec" 2>/dev/null)"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "lane-map: all passed"; exit 0; fi

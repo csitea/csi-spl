@@ -59,10 +59,10 @@
 # @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `lane <args>`, prints the hub's answer
 # @param LANE_HUB_TRIES / LANE_HUB_BACKOFF / LANE_HUB_BUDGET (optional) - the hub read: tries (default 3), seconds between them (default "1 2"), total seconds (default 24: 7 s a try; 10, 5, 5 s for a read of every row)
 # @param LANE_HTTPS_CMD (optional, tests) - replaces the plain https request to the hub beside the last try; exit 0: the hub answered
-# @param LANE_ALERT_GAP_S (optional) - an open alert record with no post id is posted again after this many seconds, default 900
+# @param LANE_ALERT_GAP_S (optional) - seconds, default 900: an open alert record with no post id is posted again after it; an alert back within it of its clear edits the cleared post back to open (SPL-10267), later is a new post
 # @param LANE_ALERT_DIR (optional) - where the alert's per-box stamp lives, default <spool root>/dispatch
 # @param LANE_ALERT_AGENT (optional) - the alert's author, default lease.conf LEASE_ORCH
-# @param LANE_ALERT_CMD (optional, tests) - replaces the #alerts post and its clear: LANE_ALERT_OP=post|clear, LANE_ALERT_MSG, the text on stdin
+# @param LANE_ALERT_CMD (optional, tests) - replaces the #alerts post, its clear and its reopen: LANE_ALERT_OP=post|clear|reopen, LANE_ALERT_MSG, the text on stdin
 # @param LANE_BOX_ROW_S (optional) - rewrite this box's BOX-0 load row when it is this old, default 300 s
 # @param LANE_BOX_ROW_MAX_S (optional) - a box's BOX-0 row older than this is not read, default 3600 s
 # @param LANE_PANES_CMD (optional, tests) - replaces the tmux read: prints `<pane_dead> <window name>` lines
@@ -371,10 +371,13 @@ spl_lane_local_only_line() {
 # one box in 15 min of one outage (SPL-9379). An answer over the frame limit
 # (spl_lane_hub_cut) raises nothing: the hub answered. A record with no post id
 # older than LANE_ALERT_GAP_S (default 900 s: the post failed, or an
-# epoch-only stamp from before) is posted again. A record that cannot be
+# epoch-only stamp from before) is posted again. A clear leaves
+# <record>.cleared; the same alert back within LANE_ALERT_GAP_S of it edits
+# that post back to open, no new post (spl_lane_alert_reopen, SPL-10267: 3
+# posts in 2 min of one flapping read). A record that cannot be
 # written posts nothing. The post runs in the background: the hub just
 # failed, and the map must not wait on it. LANE_ALERT_CMD (tests) replaces it,
-# in this shell: LANE_ALERT_OP=post|clear, LANE_ALERT_MSG the post id, the
+# in this shell: LANE_ALERT_OP=post|clear|reopen, LANE_ALERT_MSG the post id, the
 # text on stdin; a post prints the post id as its last line.
 spl_lane_hub_down_alert() {
   if spl_lane_hub_cut; then
@@ -397,6 +400,7 @@ spl_lane_alert_raise() {
     do_log "INFO the ${1%%.*} alert of $LANE_BOX is open since $(( now - last )) s ago (post ${msg:-pending}): no second one until it clears"
     return 0
   fi
+  [[ ! -e "$f" ]] && spl_lane_alert_reopen "$1" "$f" "$now" "$text" "$scope" && return 0
   who="${LANE_ALERT_AGENT:-${LEASE_ORCH:-}}"
   if ! { mkdir -p "$dir" && printf '%s\n\n%s\n%s\n%s' "$now" "$who" "$text" "${scope:+$scope$'\n'}" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; } 2>/dev/null; then
     rm -f "$f.tmp.$$" 2>/dev/null
@@ -415,6 +419,44 @@ spl_lane_alert_raise() {
     ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" "${4:-}" 7>&- 8>&- & ) 2>/dev/null
   fi
   do_log "ALERT the ${1%%.*} alert of $LANE_BOX is raised; it stays open, no second one, until $([[ -n "$scope" ]] && echo "a complete $scope-rows read clears it" || echo "it clears")"
+}
+
+# spl_lane_alert_reopen NAME RECORD NOW TEXT SCOPE (SPL-10267): an alarm back
+# within LANE_ALERT_GAP_S of its clear edits that cleared post back to TEXT plus
+# one line (back when, how many times) and opens RECORD again with that post's
+# id, so the next clear edits the same post: 0. The clear's leftover
+# <record>.cleared holds: clear epoch, post id, author, times back. None, no
+# post id, older than the gap, a clock gone back: 1, the caller posts a new
+# one. A failed edit leaves no record and no leftover (logged): 1, a new post.
+spl_lane_alert_reopen() {
+  local c="$2.cleared" at="" msg="" by="" n="" body
+  [[ -r "$c" ]] || return 1
+  { IFS= read -r at; IFS= read -r msg; IFS= read -r by; IFS= read -r n; } <"$c" || true
+  [[ "$at" =~ ^[0-9]+$ && -n "$msg" && "$msg" != unposted ]] && (( $3 >= at && $3 - at < ${LANE_ALERT_GAP_S:-900} )) || return 1
+  n=$(( ${n//[^0-9]/} + 1 ))
+  body="$4"$'\n\n'"Came back $(date -u -d "@$3" +%Y-%m-%dT%H:%M:%SZ), $(( ($3 - at) / 60 )) min after it cleared: back $n time(s) since it was posted."
+  if [[ -n "${LANE_ALERT_CMD:-}" ]]; then
+    # shellcheck disable=SC2086 # a command line, split on purpose
+    LANE_ALERT_OP=reopen LANE_ALERT_MSG="$msg" $LANE_ALERT_CMD <<<"$body" >/dev/null 2>&1 ||
+      { rm -f "$c"; do_log "WARN the ${1%%.*} alert of $LANE_BOX came back, but post $msg could not be edited: a new post"; return 1; }
+  fi
+  { printf '%s\n%s\n%s\n%s\n' "$at" "$msg" "$by" "$n" >"$c.tmp.$$" && mv -f "$c.tmp.$$" "$c" &&
+    printf '%s\n%s\n%s\n%s\n%s' "$3" "$msg" "$by" "$4" "${5:+$5$'\n'}" >"$2.tmp.$$" && mv -f "$2.tmp.$$" "$2"; } 2>/dev/null ||
+    { rm -f "$2.tmp.$$" "$c.tmp.$$" "$c"; do_log "WARN cannot write $2: the ${1%%.*} alert came back, a new post"; return 1; }
+  [[ -n "${LANE_ALERT_CMD:-}" ]] || ( spl_lane_alert_reopen_bg "$2" "$3" "$msg" "$by" "$body" 7>&- 8>&- & ) 2>/dev/null
+  do_log "ALERT the ${1%%.*} alert of $LANE_BOX came back $(( ($3 - at) / 60 )) min after its clear: post $msg edited back to open (back $n time(s)), no new post"
+}
+
+# spl_lane_alert_reopen_bg <record> <epoch> <post id> <author> <body>: the edit;
+# when it fails and the record is still this reopen's, the record and its
+# leftover go, so no record claims an alarm nobody sees.
+spl_lane_alert_reopen_bg() {
+  local out
+  out="$(dirname "$1")/lane-map.hub-down.out"
+  ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$4" MSG_ID="$3" DESK_BODY="$5" DRY_RUN=0 \
+    timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_edit </dev/null >>"$out" 2>&1 && return 0
+  [[ "$(sed -n 1,2p "$1" 2>/dev/null)" == "$2"$'\n'"$3" ]] && rm -f "$1" "$1.cleared"
+  echo "WARN the reopen edit of post $3 failed: its record dropped, the next failed read posts a new one" >>"$out"
 }
 
 # spl_lane_alert_post_bg <record> <epoch> <author> <text> <alert kind>: the #alerts post,
@@ -477,7 +519,7 @@ spl_lane_hub_up_clear() { spl_lane_alert_clear lane-map.hub-down; }
 
 # spl_lane_alert_clear NAME: the open alert NAME of this box, cleared.
 spl_lane_alert_clear() {
-  local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now
+  local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now again=""
   f="$dir/$1.$LANE_BOX"
   [[ -s "$f" ]] || return 0
   { IFS= read -r at; IFS= read -r msg; IFS= read -r by; IFS= read -r text; } <"$f"
@@ -489,7 +531,10 @@ spl_lane_alert_clear() {
   fi
   rm -f "$f"
   [[ -n "$msg" && "$msg" != unposted ]] || { do_log "INFO the ${1%%.*} alert of $LANE_BOX had no post to clear"; return 0; }
-  body="Cleared $(date -u +%Y-%m-%dT%H:%M:%SZ) after $(( (now - at) / 60 )) min open, nothing to do. Was: $text"
+  [[ "$(sed -n 2p "$f.cleared" 2>/dev/null)" == "$msg" ]] && again="$(sed -n '4{s/[^0-9]//g;p}' "$f.cleared")"
+  { printf '%s\n%s\n%s\n%s\n' "$now" "$msg" "$by" "${again:-0}" >"$f.cleared.$$" && mv -f "$f.cleared.$$" "$f.cleared"; } 2>/dev/null || do_log "WARN cannot write $f.cleared: a return within the gap is a new post"
+  [[ "$again" == 0 ]] && again=""
+  body="Cleared $(date -u +%Y-%m-%dT%H:%M:%SZ) after $(( (now - at) / 60 )) min open, nothing to do.${again:+ It came back $again time(s) after a clear.} Was: $text"
   if [[ -n "${LANE_ALERT_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     LANE_ALERT_OP=clear LANE_ALERT_MSG="$msg" $LANE_ALERT_CMD <<<"$body" >/dev/null 2>&1 || do_log "WARN the ${1%%.*} alert clear command failed"

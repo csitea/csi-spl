@@ -57,7 +57,9 @@ tick() {
 ids() { local i; for i in $(seq "$1" "$2"); do printf 'c-%03d%s ' "$i" "${3:-}"; done; }
 alerts() { grep -c "^$1 " "$T/alerts" 2>/dev/null || true; }
 ST="$T/al/lane-compare.box-a.json"
-reset() { rm -f "$T/al/lane-compare.box-a" "$ST"; : >"$T/alerts"; }
+# each case is a new alarm: its clear's leftover goes too (a return within
+# LANE_ALERT_GAP_S of a clear re-opens that post, SPL-10267)
+reset() { rm -f "$T/al/lane-compare.box-a" "$T/al/lane-compare.box-a.cleared" "$ST"; : >"$T/alerts"; }
 
 # 1. in order
 reset; world "$(ids 101 103)" "$(ids 101 103) ad-hoc" "$(ids 101 102 :live) c-103:paused c-104:paused c-105:done"; tick

@@ -336,19 +336,25 @@ printf 'Kind: specs_and_docs\nAuthor: m-718@box-desk\nRead-only panel seat on th
 # a- lane. A review row (Kind: review, or "review" in the brief's name or
 # first heading) HOLDS, queued, one INFO line with the reset, and blocks no
 # other row; a non-review docs row launches claude; a stale banner = agy in.
+# The review row is one by its heading only (ui-b8): a slug ending -r7 is a
+# review seat (SPL-9118), and the enqueue refuses mistral on it.
 Q1=bbbb0001-0000-4000-8000-000000000001; Q2=bbbb0002-0000-4000-8000-000000000002
 WD13="$T/pc/spool/dispatch/wd"
 mkdir -p "$WD13/ctx.3/a-860"
 printf '> Read and follow your seed\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13h53m38s.\nError ID: x-1\n' >"$WD13/ctx.3/a-860/pane"
-printf '# Lane brief: the cross-vendor R7 reviewer of row B8\nKind: specs_and_docs\nfiles csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" >"$T/briefs/ui-r7.md"
+printf '# Lane brief: the cross-vendor R7 reviewer of row B8\nKind: specs_and_docs\nfiles csi-spl-wui/src/pages/docs.vue\n%s\n' "$ES" | tee "$T/briefs/ui-r7.md" >"$T/briefs/ui-b8.md"
 printf 'Kind: specs_and_docs\nRewrite the help text in csi-spl-wui/src/pages/help.vue\n%s\n' "$ES" >"$T/briefs/ui-help.md"
 put "$Q1" c-002@box-desk dispatch-placer-agy-quota "SPAWN REQUEST ui r7"
-on pc do_spl_spawn_enqueue ASK_ID="$Q1" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-r7 >/dev/null 2>&1
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$Q1" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-r7 2>&1)"; rc=$?
+[[ $rc -ne 0 && "$(jq -r .state <<<"$(hubrow "$Q1")")" == open ]] &&
+  grep -q "FATAL SPAWN_PLACE=mistral:ui-r7 refused: mistral sits on no review (review seat ui-r7" <<<"$out" &&
+  pass "SPL-9118: a mistral placement on a -r7 slug is refused at the enqueue, not queued" || fail "mistral on -r7: rc=$rc $out"
+out="$(on pc do_spl_spawn_enqueue ASK_ID="$Q1" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-b8 2>&1)" || fail "enqueue of the review row mistral:ui-b8: $out"
 put "$Q2" c-002@box-desk dispatch-placer-agy-quota "SPAWN REQUEST ui help"
 on pc do_spl_spawn_enqueue ASK_ID="$Q2" SPAWN_CLASS=bug SPAWN_PLACE=mistral:ui-help >/dev/null 2>&1
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place LAUNCH_ID=c-511 2>&1)"
-[[ "$(jq -r .state <<<"$(hubrow "$Q1")")" == queued ]] && ! grep -q "ui-r7" "$T/launch.log" &&
+[[ "$(jq -r .state <<<"$(hubrow "$Q1")")" == queued ]] && ! grep -q "ui-b8" "$T/launch.log" &&
   grep -q "INFO hold: ask ${Q1:0:8}: a review row stays cross-vendor (SPL-2942), and agy is out of quota until 20[0-9-]*T[0-9:]*Z (a-860 banner" <<<"$out" &&
   grep -q "^${Q1}"$'\t'".*agy is out of quota until" "$T/pc/spool/asks/.place.wait" &&
   pass "SPL-3018: agy out + a review row: held, queued, not launched, the reset named" || fail "agy out review: $out | $(cat "$T/launch.log")"
@@ -369,7 +375,7 @@ touch -d '14 hours ago' "$WD13/ctx.3/a-860/pane"
 rm -f "$T/pc/spool/asks/.place.last"; : >"$T/launch.log"
 out="$(on pc do_spl_spawn_place LAUNCH_ID=a-513 2>&1)"
 [[ "$(jq -r .reason <<<"$(hubrow "$Q1")")" == "placed: a-513@box-desk" ]] &&
-  grep -q "^agy auto $T $T/briefs/ui-r7.md ui-r7$" "$T/launch.log" && ! grep -q "^${Q1}"$'\t' "$T/pc/spool/asks/.place.wait" &&
+  grep -q "^agy auto $T $T/briefs/ui-b8.md ui-b8$" "$T/launch.log" && ! grep -q "^${Q1}"$'\t' "$T/pc/spool/asks/.place.wait" &&
   pass "SPL-3018 control: a banner past its reset = agy in: the review row launches agy" || fail "agy in: $out | $(cat "$T/launch.log")"
 rm -rf "$WD13"
 

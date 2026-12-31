@@ -38,6 +38,7 @@
 #      ends it too
 #  14. the card of an issue (spl_spawn_q_issue_card) is its description plus
 #      its set fields (SPL-9355, spec 135 14.5); a failed get is no card
+#  15. an ask id already closed (SPL-10311): the hub's refusal, nothing filed
 # The idle filler's read of issue_key: spl-spawn-fill.tst.sh case 14.
 #   PLACE_PROJ_ROOT=<csi-spl-orc of another tree> runs it on that code.
 #------------------------------------------------------------------------------
@@ -124,7 +125,7 @@ if op == "holds":
 for r in rows:
     if r["ask_id"] != kv["id"]: continue
     if r["state"] not in OPEN:
-        print("hub refused: ask_closed (409): already %s by %s: %s" % (r["state"], r["closed_by"], r["reason"]), file=sys.stderr); sys.exit(1)
+        print("spool: hub refused: ask_closed (already %s by %s: %s)" % (r["state"], r["closed_by"], r["reason"]), file=sys.stderr); sys.exit(1)
     if op == "ack":
         if r["state"] == "acked" and r["acked_by"] != kv["by"]:
             print("hub refused: ask_held (409): acked by %s" % r["acked_by"], file=sys.stderr); sys.exit(1)
@@ -417,6 +418,45 @@ got="$(card14 '{"key":"SPL-1","description":"- scope: the topic","attr_anchor":"
   [[ "$(card14 '{"key":"SPL-1","description":"","attr_context":"why"}')" == *"Context / Why: why" ]] &&
   ! card14 '{"key":"SPL-1","description":""}' >/dev/null && ! card14 '' >/dev/null &&
   pass "14. the card is the description plus the set fields; no text or a failed get is no card" || fail "14. card: $got"
+
+# 15. an ask id already closed (SPL-10311) ----------------------------------------------------
+# The night's review enqueues one id every 15 min from a brief written again
+# without its key: a closed row files nothing. SPL-10311: 3 issues before.
+tick15() {  # ID SLUG [env...]: 3 ticks -> "<rcs> <issues filed> <briefs changed>"
+  local n rcs="" diff=0
+  : >"$T/file.log"; : >"$T/tick.out"
+  for n in 1 2 3; do
+    brief box-a "$2"; cp "$B/$2.md" "$T/before"
+    enq "$@"; rcs+="$?"; cat "$T/enq.out" >>"$T/tick.out"
+    cmp -s "$T/before" "$B/$2.md" || diff=$((diff + 1))
+  done
+  echo "$rcs $(filed) $diff"
+}
+shut() { HUB_DIR="$T/hub" "$T/bin/hub" ask "$1" --fleet main --id "$2" --by c-009@box-b --reason 'not tonight' >/dev/null; }
+n=30
+for how in "done done" "decline declined" "dead dead"; do
+  ask "$(id $n)" "night-$n"; shut "${how% *}" "$(id $n)"
+  got="$(tick15 "$(id $n)" "night-$n")"
+  [[ "$got" == "333 0 0" && "$(field "$(id $n)" state)" == "${how#* }" ]] &&
+    [[ "$(grep -c "^WARN ask 8780$(printf %04d $n): spool: hub refused: ask_closed (already ${how#* } by c-009@box-b: not tonight)$" "$T/tick.out")" == 3 ]] &&
+    pass "15. a ${how#* } ask, 3 ticks: rc 3 and the hub's own line each, no issue, the brief as it was" || fail "15. ${how#* }: $got $(cat "$T/tick.out")"
+  n=$((n + 1))
+done
+got="$(tick15 "$(id 30)" night-30 DRY_RUN=1)"
+[[ "$got" == "333 0 0" ]] && ! grep -q 'would' "$T/tick.out" && pass "15. ... DRY_RUN=1 refuses it the same, files nothing" || fail "15. dry: $got $(cat "$T/tick.out")"
+ask "$(id 33)" night-30; : >"$T/file.log"; brief box-a night-30; enq "$(id 33)" night-30; rc=$?
+[[ $rc == 0 && "$(filed)" == 1 && "$(field "$(id 33)" state)" == queued ]] &&
+  pass "15. CONTROL: the same slug under a new ask id is queued, its issue filed" || fail "15. new id: rc=$rc filed=$(filed) $(cat "$T/enq.out")"
+HUB_DIR="$T/hub" "$T/bin/hub" ask ack --fleet main --id "$(id 33)" --by c-001@box-a >/dev/null
+got="$(tick15 "$(id 33)" night-30)"
+[[ "${got#* }" == "0 3" ]] && grep -qx "Issue: $(field "$(id 33)" issue_key)" "$B/night-30.md" &&
+  pass "15. CONTROL: a row placed and running: its key goes back into the brief, nothing filed" || fail "15. placed: $got $(cat "$T/tick.out")"
+# the hub goes silent after the enqueue's first reads: refused, nothing filed
+ask "$(id 34)" night-34; : >"$T/file.log"; brief box-a night-34; cp "$B/night-34.md" "$T/before"
+on box-a 'spl_spawn_q_enqueue_after() { touch "$HUB_DIR/down"; }; do_spl_spawn_enqueue' ASK_ID="$(id 34)" SPAWN_CLASS=bug SPAWN_PLACE=claude:night-34 >"$T/enq.out" 2>&1; rc=$?
+rm -f "$T/hub/down"
+[[ $rc == 1 && "$(filed)" == 0 ]] && grep -q 'FATAL ask not queued: the hub did not answer' "$T/enq.out" && cmp -s "$T/before" "$B/night-34.md" &&
+  pass "15. a hub that does not answer the read: refused, nothing filed, the brief as it was" || fail "15. down: rc=$rc filed=$(filed) $(cat "$T/enq.out")"
 
 echo "spl-spawn-queue-issue: $fails failure(s)"
 (( fails == 0 ))

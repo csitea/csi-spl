@@ -484,7 +484,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     spl_spawn_links_row "$id" "$brief" "$place" || return 1  # SPL-9316: a live discussion, on the hub row
     # After:, Issue-Role: and the row's issue (SPL-8780), under one lock, all or nothing
     declare -F spl_spawn_q_enqueue_brief >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-queue-issue.func.sh"
-    spl_spawn_q_issue_load && spl_spawn_q_issue_locked spl_spawn_q_enqueue_brief "$id" "$by" "$place" "$brief" || return 1
+    spl_spawn_q_issue_load && spl_spawn_q_issue_locked spl_spawn_q_enqueue_brief "$id" "$by" "$place" "$brief" || return  # 3 = closed
   fi
   if (( ${SPL_SPAWN_Q_DRY:-0} )); then  # before the queue op: no row, no issue key, no brief blob (SPL-8520) on the hub
     spl_spawn_q_enqueue_dry "$id" "$by" "$place" "$class" "$flag" "$bymsg"

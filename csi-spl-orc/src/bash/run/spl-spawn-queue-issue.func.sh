@@ -31,7 +31,7 @@ spl_spawn_q_issue_locked() {
 
 # What an enqueue writes into its row's brief, all or nothing (SPL-8780): the
 # After: line (spec 157 4.2), Issue-Role: shared (SPL-6167) and the issue. A
-# refusal puts the brief back as it was.
+# refusal puts the brief back as it was. 3 = the ask is closed (SPL-10311).
 spl_spawn_q_enqueue_brief() {  # ID BY PLACE BRIEF
   local undo="" rc=0 row
   if [[ -n "$4" ]] && (( ! ${SPL_SPAWN_Q_DRY:-0} )); then undo="$(mktemp)" && cp "$4" "$undo" || return 1; fi
@@ -41,8 +41,7 @@ spl_spawn_q_enqueue_brief() {  # ID BY PLACE BRIEF
     [[ -z "$4" ]] || spl_spawn_q_enqueue_shared "$1" "$4"  # SPL-6167
     # a brief with no key: the hub's row may know it, the journal's keeps none
     if [[ -z "$4" ]] || ! li_key_from_brief "$4" >/dev/null; then
-      if row="$(spl_spawn_q_rows)"; then row="$(jq -c --arg i "$1" 'first(.[] | select(.ask_id == $i)) // {}' <<<"$row")"
-      else do_log "FATAL ask not queued: the hub did not answer whether its row has an issue already (SPL-8780)" >&2; rc=1; fi
+      row="$(spl_spawn_q_enqueue_row "$1")" || rc=$?
     fi
     (( rc )) || spl_spawn_q_issue "${row:-"{}"}" "$2" "$3" "$4" || rc=1
   fi
@@ -51,6 +50,21 @@ spl_spawn_q_enqueue_brief() {  # ID BY PLACE BRIEF
     rm -f "$undo"
   fi
   return "$rc"
+}
+
+# The waiting row of ask ID on stdout ({} = none), from one hub read of every
+# state. 3 = the ask is closed: refused with the hub's own line before an issue
+# is filed for it, else each retry files one more (SPL-10311). 1 = no answer.
+spl_spawn_q_enqueue_row() {  # ID
+  local row shut
+  row="$(spl_asks_hub list --fleet "$LANE_FLEET" --role orch --all 2>"${ASKS_ERR:-/dev/null}")" &&
+    row="$(jq -ec --arg i "$1" '.asks | arrays | first(.[] | select(.ask_id == $i)) // {}' <<<"$row" 2>/dev/null)" ||
+    { do_log "FATAL ask not queued: the hub did not answer whether its row has an issue already (SPL-8780)" >&2; return 1; }
+  # the open states: store.FleetAsk.Open
+  shut="$(jq -r 'select(.ask_id and (.state | IN("open", "acked", "queued", "paused", "needs_owner") | not))
+    | "already \(.state) by \(.closed_by // ""): \(.reason // "")"' <<<"$row")"
+  [[ -z "$shut" ]] || { do_log "WARN ask ${1:0:8}: spool: hub refused: ask_closed ($shut)" >&2; return 3; }
+  jq -c 'if .state == "queued" or (.state == "acked" and (.enqueued_at // "") != "") then . else {} end' <<<"$row"
 }
 
 # No queued row without an issue: 0 = BRIEF names the row's issue. The key it

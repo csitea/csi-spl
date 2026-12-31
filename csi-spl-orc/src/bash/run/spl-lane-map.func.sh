@@ -390,7 +390,20 @@ spl_lane_hub_down_alert() {
 # spl_lane_alert_raise NAME TEXT SCOPE ALERT_KIND: the one open alert NAME of this box,
 # its record <alert dir>/NAME.<box> (the hub-down alert, spl_lane_compare_tick's).
 # SCOPE is the record's line 5; empty, the record has four lines.
-spl_lane_alert_raise() {
+spl_lane_alert_raise() { spl_lane_alert_locked "$1" spl_lane_alert_raise_locked "$@"; }
+
+# spl_lane_alert_locked NAME FUNC ARGS...: FUNC under an flock of
+# <alert dir>/NAME.<box>.lock, so a raise and a clear of one alarm never
+# interleave (SPL-10267: a clear between a raise's reads left a Cleared post
+# under an open record). Background edits close fd 9. No lock: run as before.
+spl_lane_alert_locked() {
+  local lk="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}/$1.$LANE_BOX.lock" fn="$2"
+  shift 2
+  { mkdir -p "$(dirname "$lk")" && : >>"$lk"; } 2>/dev/null || { "$fn" "$@"; return; }
+  { flock -w "${LANE_ALERT_LOCK_S:-30}" 9 || do_log "WARN no lock on $lk in ${LANE_ALERT_LOCK_S:-30} s: going on without it"; "$fn" "$@"; } 9>>"$lk"
+}
+
+spl_lane_alert_raise_locked() {
   local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" gap="${LANE_ALERT_GAP_S:-900}" f last=0 msg="" now text="$2" scope="${3:-}" who
   f="$dir/$1.$LANE_BOX"
   now="$(date +%s)"
@@ -416,7 +429,7 @@ spl_lane_alert_raise() {
     spl_lane_alert_msg_put "$f" "$now" unposted
     return 0
   else
-    ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" "${4:-}" 7>&- 8>&- & ) 2>/dev/null
+    ( spl_lane_alert_post_bg "$f" "$now" "$who" "$text" "${4:-}" 7>&- 8>&- 9>&- & ) 2>/dev/null
   fi
   do_log "ALERT the ${1%%.*} alert of $LANE_BOX is raised; it stays open, no second one, until $([[ -n "$scope" ]] && echo "a complete $scope-rows read clears it" || echo "it clears")"
 }
@@ -443,7 +456,7 @@ spl_lane_alert_reopen() {
   { printf '%s\n%s\n%s\n%s\n' "$at" "$msg" "$by" "$n" >"$c.tmp.$$" && mv -f "$c.tmp.$$" "$c" &&
     printf '%s\n%s\n%s\n%s\n%s' "$3" "$msg" "$by" "$4" "${5:+$5$'\n'}" >"$2.tmp.$$" && mv -f "$2.tmp.$$" "$2"; } 2>/dev/null ||
     { rm -f "$2.tmp.$$" "$c.tmp.$$" "$c"; do_log "WARN cannot write $2: the ${1%%.*} alert came back, a new post"; return 1; }
-  [[ -n "${LANE_ALERT_CMD:-}" ]] || ( spl_lane_alert_reopen_bg "$2" "$3" "$msg" "$by" "$body" 7>&- 8>&- & ) 2>/dev/null
+  [[ -n "${LANE_ALERT_CMD:-}" ]] || ( spl_lane_alert_reopen_bg "$2" "$3" "$msg" "$by" "$body" 7>&- 8>&- 9>&- & ) 2>/dev/null
   do_log "ALERT the ${1%%.*} alert of $LANE_BOX came back $(( ($3 - at) / 60 )) min after its clear: post $msg edited back to open (back $n time(s)), no new post"
 }
 
@@ -518,7 +531,8 @@ spl_lane_alert_same_scope() {
 spl_lane_hub_up_clear() { spl_lane_alert_clear lane-map.hub-down; }
 
 # spl_lane_alert_clear NAME: the open alert NAME of this box, cleared.
-spl_lane_alert_clear() {
+spl_lane_alert_clear() { spl_lane_alert_locked "$1" spl_lane_alert_clear_locked "$@"; }
+spl_lane_alert_clear_locked() {
   local dir="${LANE_ALERT_DIR:-${SPOOL_ROOT:-/var/spool-hub}/dispatch}" f at="" msg="" by="" text="" body now again=""
   f="$dir/$1.$LANE_BOX"
   [[ -s "$f" ]] || return 0
@@ -540,7 +554,7 @@ spl_lane_alert_clear() {
     LANE_ALERT_OP=clear LANE_ALERT_MSG="$msg" $LANE_ALERT_CMD <<<"$body" >/dev/null 2>&1 || do_log "WARN the ${1%%.*} alert clear command failed"
   else
     ( ENV="$LANE_ENV" TENANT_ID="$LANE_TENANT" DESK_BOX="$LANE_DESK_BOX" DESK_AGENT="$by" MSG_ID="$msg" DESK_BODY="$body" DRY_RUN=0 \
-        timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_edit </dev/null >>"$dir/lane-map.hub-down.out" 2>&1 7>&- 8>&- & ) 2>/dev/null
+        timeout "${LANE_ALERT_TIMEOUT:-120}" "${PROJ_PATH:-.}/run" -a do_spl_desk_edit </dev/null >>"$dir/lane-map.hub-down.out" 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null
   fi
   do_log "OK the ${1%%.*} alert of $LANE_BOX cleared (post $msg edited, no new post)"
 }

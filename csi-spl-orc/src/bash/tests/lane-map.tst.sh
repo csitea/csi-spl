@@ -1264,11 +1264,15 @@ al 'spl_lane_alert_same_scope && spl_lane_hub_up_clear' LANE_ALL=1
 [[ "$(ops)" == "post ,clear m-1,reopen m-1" && "$(sed -n 5p "$HR")" == live ]] &&
   pass "the scope rule holds (SPL-9379): re-opened by a live read, an every-row read does not clear it" || fail "scope: $(ops) / $(cat "$HR")"
 al_reset; al "$R; $C; $R"
-for i in 1 2 3 4 5 6; do al "$C" & al "$R" & wait; done
+for _ in $(seq 20); do al "$C" & al "$R" & wait; done
 last="$(tail -1 "$AL/log")"
 if [[ -e "$rec" ]]; then [[ "$last" == "reopen m-1" || "$last" == "post "* ]]; else [[ "$last" == "clear m-1" ]]; fi &&
-  [[ "$(grep -c '^post' "$AL/log")" -eq 1 ]] && pass "a raise and a clear at once, 6 rounds: one post, the record agrees with its last edit ($last)" ||
+  [[ "$(grep -c '^post' "$AL/log")" -eq 1 ]] && pass "a raise and a clear at once, 20 rounds (one flock per alarm): one post, the record agrees with its last edit ($last)" ||
   fail "parallel: $(ops), record $(cat "$rec" 2>/dev/null)"
+al_reset; al "$R"; s0=$SECONDS
+{ flock 9; al "$C" LANE_ALERT_LOCK_S=2; } 9>>"$rec.lock"
+[[ "$(cat "$AL/out")" == *"no lock on $rec.lock in 2 s"* && $(( SECONDS - s0 )) -ge 2 && "$(ops)" == "post ,clear m-1" ]] &&
+  pass "a clear waits on the alarm's lock while another read holds it (2 s, then goes on, logged)" || fail "lock: $(ops) / $(cat "$AL/out")"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "lane-map: all passed"; exit 0; fi

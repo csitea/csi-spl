@@ -75,6 +75,10 @@ type issueJSON struct {
 	// archived issue sets them, both present; a live issue leaves them out.
 	Archived   *bool `json:"archived,omitempty"`
 	AutoClosed *bool `json:"auto_closed,omitempty"`
+	// PriorityByMember (SPL-10195 part 6): a member changed this issue's
+	// priority at least once. Only the agents' list sets it, true or false;
+	// every other read leaves it out (the alert tick reads absent as set).
+	PriorityByMember *bool `json:"priority_by_member,omitempty"`
 	// The 11 fields and Attrs, the required attributes by their line names
 	// (issue_required_attrs.go): IssueAttrDefault where there is no value, so
 	// a read never shows one null. A list row has neither (SPL-9290), an epic

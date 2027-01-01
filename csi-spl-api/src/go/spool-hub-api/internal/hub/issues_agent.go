@@ -110,7 +110,35 @@ func (s *Server) agentListIssues(ctx context.Context, tenant, as, query string) 
 	if ie != nil {
 		return nil, ie
 	}
-	return s.listIssues(ctx, tenant, fl)
+	out, ie := s.listIssues(ctx, tenant, fl)
+	if ie != nil {
+		return nil, ie
+	}
+	s.markPriorityByMember(ctx, tenant, out["issues"].([]issueJSON))
+	return out, nil
+}
+
+// markPriorityByMember sets PriorityByMember on each row of one page, with
+// one read (SPL-10195 part 6). A failed read leaves it out: the list still
+// answers, and the alert tick raises nothing.
+func (s *Server) markPriorityByMember(ctx context.Context, tenant string, page []issueJSON) {
+	pm, ok := s.o.Store.(store.IssuePriorityMembers)
+	if !ok || len(page) == 0 {
+		return
+	}
+	ns := make([]int, len(page))
+	for k, i := range page {
+		ns[k] = i.Number
+	}
+	by, err := pm.IssuePriorityByMember(ctx, tenant, ns)
+	if err != nil {
+		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("issue priority by member")
+		return
+	}
+	for k := range page {
+		v := by[page[k].Number]
+		page[k].PriorityByMember = &v
+	}
 }
 
 // agentCreateIssue is create: the issue object of issues-v1 §3.

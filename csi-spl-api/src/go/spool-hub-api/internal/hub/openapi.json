@@ -467,6 +467,10 @@
             "minimum": 1,
             "type": "integer"
           },
+          "priority_by_member": {
+            "description": "SPL-10195 part 6: a member (HUM-<n>) changed this issue's priority at least once; only the agents' list sets it (true or false), every other read leaves it out",
+            "type": "boolean"
+          },
           "reviewer": {
             "description": "SPL-7177 (rdb 0347): who reviews the issue: the R7 seat, an agent id or <ID>@<box>, or a member HUM-<n> of the workspace (rdb 0422, SPL-9229); \"\" = none. Set by the actions that queue an R7 seat; earlier reviewers are in the history.",
             "type": "string"

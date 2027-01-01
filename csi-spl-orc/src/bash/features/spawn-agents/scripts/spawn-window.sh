@@ -74,7 +74,7 @@
 # below; codex: or no login, CODEX OFF), 14 this box cannot resolve the hub
 # API host (HUB DNS below),
 # 15 the owner-order ledger refused, or the brief its orders go into is not
-# writable (OWNER ORDERS below), 16 another placer holds or already placed
+# writable, or orders would go to a hosted workspace (OWNER ORDERS below), 16 another placer holds or already placed
 # this spawn request (ASK CLAIM below), here or on the box the spawn went to
 # (spawn-remote exit 16: no exit 8 and no start here instead), 17 the
 # CLI does not take the cnf model (MODEL REFUSED, spec 184 section 11), 18
@@ -1260,14 +1260,50 @@ sw_seat() {  # WORKDIR BRIEF
 # run changes no brief: it prints the PLAN line, and SPAWN_OWNER_ORDERS_PREVIEW
 # =<file> receives the brief as the spawn would write it (tests). The count
 # goes to the journal row (owner_orders=<n>).
+# An agy lane that runs as a hosted workspace's own user (SPL-10387) gets no
+# order: its brief is copied into that workspace's home. A brief that already
+# carries the section is refused, on a respawn the recorded one, which is what
+# is copied then; so is a start while the box's claims do not read.
 SW_OWNER_ORDERS=0
+# sw_ws_hosted BRIEF: 0 = such a lane, by the box's claim (the launcher starts
+# it as that user or refuses it), 1 = any other, 2 = the claims do not read
+sw_ws_hosted() (
+  [ "$KIND" = agy ] || exit 1
+  # shellcheck source=../lib/workspace-repo.inc.sh
+  . "$HERE/../lib/workspace-repo.inc.sh" || exit 2
+  # shellcheck source=../lib/ws-lane-user.inc.sh
+  . "$HERE/../lib/ws-lane-user.inc.sh" || exit 2
+  t="$(wr_tenant_of_brief "$1")" || exit 1
+  _wlu_bases || exit 2
+  while read -r w _ h; do
+    # a start from the workspace's own spool root reads that root's ledger
+    [ "$w" != "$t" ] || [ "$SPOOL_ROOT" = "$h/spool" ] || exit 0
+  done < <(_wlu_hosted)
+  exit 1
+)
+# sw_ws_orders_refusal BRIEF WS: 0 and the reason on stdout = refuse the start
+sw_ws_orders_refusal() {
+  local f="$1" rec="${SPOOL_ROOT}/${TITLE}/lifetime/brief.md"
+  [ "$2" != 2 ] || { echo "the workspaces hosted on this box do not read (cnf env.box), so whether its brief goes into a workspace's home is unknown"; return 0; }
+  { [ "${SPAWN_REUSE_ID:-0}" != 1 ] || [ ! -s "$rec" ]; } || f="$rec"
+  [ "$2" = 0 ] && grep -qxF "$OO_HEADING" "$f" 2>/dev/null || return 1
+  echo "${f} carries this box's owner orders, and this lane runs as a hosted workspace's own user: take the section 'Owner orders on these paths' out of it, then start the lane again"
+}
 sw_owner_orders() {  # WORKDIR BRIEF
-  local brief="${2:-}" sec
-  [ -n "$brief" ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
+  local brief="${2:-}" sec ws=0 why note=""
+  [ -n "$brief" ] || return 0
   # shellcheck source=../lib/owner-orders.inc.sh
   . "$HERE/../lib/owner-orders.inc.sh"
+  sw_ws_hosted "$brief" || ws=$?
+  if why="$(sw_ws_orders_refusal "$brief" "$ws")"; then
+    echo "spawn-window: REFUSED ${TITLE}: ${why}" >&2
+    return 15
+  fi
+  [ "${SPAWN_REUSE_ID:-0}" != 1 ] || return 0
   sec="$(mktemp)" || return 15
-  if ! oo_section "$brief" "$sec"; then
+  if [ "$ws" = 0 ]; then
+    OO_COUNT=0 OO_ALREADY=0 note=" (this lane runs as a hosted workspace's own user: this box's owner orders stay out of its brief)"
+  elif ! oo_section "$brief" "$sec"; then
     rm -f "$sec"
     echo "spawn-window: REFUSED ${TITLE}: the owner-order ledger refused (above); a lane does not start without the owner's orders on its paths. Fix the ledger: cd csi-spl-orc && ORDER_CMD=list ./run -a do_spl_owner_order" >&2
     return 15
@@ -1281,7 +1317,7 @@ sw_owner_orders() {  # WORKDIR BRIEF
     return 15
   fi
   rm -f "$sec"
-  local note=""; [ "$OO_ALREADY" != 1 ] || note=" (the brief already carries the section)"
+  [ "$OO_ALREADY" != 1 ] || note=" (the brief already carries the section)"
   # A real spawn's stdout is "<ID> <PANE>" for its callers: the line goes to stderr.
   if [ "$DRY" = 1 ]; then printf 'PLAN %-10s %s\n' owner-orders "${OO_COUNT} copied -> ${brief}${note}"
   else printf 'PLAN %-10s %s\n' owner-orders "${OO_COUNT} copied -> ${brief}${note}" >&2; fi

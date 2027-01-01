@@ -300,6 +300,8 @@ beside the box's own claim file.
   A channel rules doc is copied only when the channel is `<W>`'s (SPL-10384).
 - Its worktree is made by `<W>`'s user beside `<W>`'s checkout in that home. A
   checkout outside that home is refused; a plain directory is used as it is.
+- Its brief gets no owner order from this box's ledgers (spec 168), and a
+  brief that already carries that section is refused (SPL-10387).
 - Refused, with the reason: `<W>` has no agy sign-in or no agy CLI on the box,
   the user has another home, or the start is set to another hosted
   workspace's user. Nobody but `<W>` starts a lane as `<W>`'s OS user.

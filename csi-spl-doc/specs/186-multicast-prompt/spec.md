@@ -470,10 +470,12 @@ Measured on `387370a79`:
   left out of Multicast by the bar, 7.1.6), and
   not hidden from the author by the box owner lock (row B5: a topic that
   touches a box locked to someone else reads as absent, `topicDoor`,
-  `internal/hub/privacy.go:145-150`; on a list,
-  `lockViewFor(...).keepTopics`, `internal/hub/view.go:776-781` and
-  `box_lock_view.go:313-333`, the lobby exempt). The lobby and `general`
-  are in scope (R1). A hidden topic is never resolved, so its title never
+  `internal/hub/privacy.go:145-150`; here through `listRules`,
+  `internal/hub/topic_list_rules.go`: every message of the topic counts,
+  as on the page, one read a page; the lobby stays, with an empty title
+  that no pattern matches when its first listed line is on a locked
+  box), nor by the demo workspace's moderation (as the topic list). The
+  lobby and `general` are in scope (R1). A hidden topic is never resolved, so its title never
   comes back in any answer: a pattern is not a title oracle.
 - The targets are the union of the ticked topics and every in-scope topic a
   pattern matches, deduplicated by `task_id`. A ticked topic out of scope

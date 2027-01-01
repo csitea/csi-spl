@@ -100,7 +100,9 @@ func agentTopicQuery(query string) (store.TopicQuery, bool) {
 }
 
 // agentTopicPage reads one page for agent as on box: an empty page unless
-// the agent is seated in the channel on that box.
+// the agent is seated in the channel on that box. Its rows follow the topic
+// page (listRules, with the agent's lock view); next is of the page as
+// read, before rows are left out.
 func (s *Server) agentTopicPage(ctx context.Context, tenant, box, as string, sq store.TopicQuery) (agentTopicPage, error) {
 	page := agentTopicPage{Channel: sq.Channel, Topics: []agentTopic{}}
 	seats, err := s.o.Store.ChannelMembers(ctx, tenant, sq.Channel)
@@ -113,12 +115,22 @@ func (s *Server) agentTopicPage(ctx context.Context, tenant, box, as string, sq 
 		return page, err
 	}
 	out, next := topicsPage(rows, sq.Limit)
+	lv, err := s.agentLockView(ctx, tenant, box)
+	if err != nil {
+		return page, err
+	}
 	mod, err := s.moderation(ctx, tenant, "")
 	if err != nil {
 		return page, err
 	}
-	for _, t := range mod.keepTopics(out) {
-		page.Topics = append(page.Topics, agentTopic{TaskID: t.TaskID, Subject: t.Subject, LastTS: t.LastTS})
+	lr, err := s.readListRules(ctx, tenant, lv, mod, rows[:len(out)])
+	if err != nil {
+		return page, err
+	}
+	for _, t := range out {
+		if subj, _, keep := lr.row(t.TaskID, t.Subject); keep {
+			page.Topics = append(page.Topics, agentTopic{TaskID: t.TaskID, Subject: subj, LastTS: t.LastTS})
+		}
 	}
 	page.Next = next
 	return page, nil

@@ -90,13 +90,13 @@ func parseTopicSelector(action string, taskIDs, patterns []string) (topicSelecto
 }
 
 // keeps reports whether a topic in scope is selected: ticked, `*`, or a
-// pattern matching its title.
-func (sel topicSelector) keeps(task, title string) bool {
+// pattern matching its title when matchable.
+func (sel topicSelector) keeps(task, title string, matchable bool) bool {
 	if sel.all || sel.ticks[task] {
 		return true
 	}
 	for _, re := range sel.res {
-		if re.MatchString(title) {
+		if matchable && re.MatchString(title) {
 			return true
 		}
 	}
@@ -116,11 +116,12 @@ func rowTitle(row store.TopicRow) string {
 
 // resolveTopicSelector is sel's explicit list for member in tenant. Scope
 // (4.2): the channel topics of channels member may read, not archived, not
-// an issue's (NoIssues, nor the issues channel), not hidden by the box owner
-// lock (row B5, the lobby exempt: checked on the store row before its title
-// is read), and none at all when member's role lacks the action's
-// permission. Ticks alone read only those topics; `*` or a pattern pages
-// the whole scope, viewLimitMax a page, to the end.
+// an issue's (NoIssues, nor the issues channel), none the topic page would
+// not open for member (listRules: the box owner lock, row B5, and the demo
+// moderation; the lobby stays, its title as listRules leaves it), and none
+// at all when member's role lacks the action's permission. Ticks alone
+// read only those topics; `*` or a pattern pages the whole scope,
+// viewLimitMax a page, to the end; each page read passes listRules.
 func (s *Server) resolveTopicSelector(ctx context.Context, tenant, member string, sel topicSelector) ([]selectedTopic, error) {
 	out := []selectedTopic{}
 	if !s.allowed(ctx, member, tenant, selectActions[sel.action]) {
@@ -134,15 +135,24 @@ func (s *Server) resolveTopicSelector(ctx context.Context, tenant, member string
 	if err != nil {
 		return nil, err
 	}
+	mod, err := s.moderation(ctx, tenant, member)
+	if err != nil {
+		return nil, err
+	}
 	q := store.TopicQuery{Reader: member, ReaderChannels: chans, NoIssues: true, Lobby: s.o.LobbyTaskID,
 		Limit: viewLimitMax, Now: s.o.Now()}
-	keep := func(row store.TopicRow) {
-		if row.Channel == "" || row.Channel == store.ChannelIssues || s.lockHidesRow(lv, row) {
-			return
+	keep := func(rows []store.TopicRow) error {
+		lr, err := s.readListRules(ctx, tenant, lv, mod, rows)
+		if err != nil {
+			return err
 		}
-		if title := rowTitle(row); sel.keeps(row.TaskID, title) {
-			out = append(out, selectedTopic{TaskID: row.TaskID, Channel: row.Channel, Title: title})
+		for _, row := range rows {
+			title, blank, ok := lr.row(row.TaskID, rowTitle(row))
+			if ok && row.Channel != "" && row.Channel != store.ChannelIssues && sel.keeps(row.TaskID, title, !blank) {
+				out = append(out, selectedTopic{TaskID: row.TaskID, Channel: row.Channel, Title: title})
+			}
 		}
+		return nil
 	}
 	if sel.all || len(sel.res) > 0 {
 		err = s.pageTopics(ctx, tenant, q, keep)
@@ -155,22 +165,8 @@ func (s *Server) resolveTopicSelector(ctx context.Context, tenant, member string
 	return out, nil
 }
 
-// lockHidesRow is keepTopics' loop on a store row: a seat of a box locked to
-// someone else hides the topic, the lobby excepted.
-func (s *Server) lockHidesRow(lv lockView, row store.TopicRow) bool {
-	if !lv.any() || (s.o.LobbyTaskID != "" && row.TaskID == s.o.LobbyTaskID) {
-		return false
-	}
-	for _, p := range row.Parties {
-		if lv.hidesSeat(p) {
-			return true
-		}
-	}
-	return false
-}
-
 // pageTopics walks q newest first, a page of q.Limit at a time, to the end.
-func (s *Server) pageTopics(ctx context.Context, tenant string, q store.TopicQuery, keep func(store.TopicRow)) error {
+func (s *Server) pageTopics(ctx context.Context, tenant string, q store.TopicQuery, keep func([]store.TopicRow) error) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -179,8 +175,8 @@ func (s *Server) pageTopics(ctx context.Context, tenant string, q store.TopicQue
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
-			keep(row)
+		if err := keep(rows); err != nil {
+			return err
 		}
 		if len(rows) < q.Limit {
 			return nil
@@ -194,7 +190,7 @@ func (s *Server) pageTopics(ctx context.Context, tenant string, q store.TopicQue
 // ids a read; each passes every other filter of q or is left out. A tick
 // that is not a UUID names no topic and is never read: Postgres casts the
 // list to uuid[] and would fail the whole read.
-func (s *Server) tickedTopics(ctx context.Context, tenant string, q store.TopicQuery, ticks map[string]bool, keep func(store.TopicRow)) error {
+func (s *Server) tickedTopics(ctx context.Context, tenant string, q store.TopicQuery, ticks map[string]bool, keep func([]store.TopicRow) error) error {
 	ids := make([]string, 0, len(ticks))
 	for id := range ticks {
 		if uuidRe.MatchString(id) {
@@ -211,8 +207,8 @@ func (s *Server) tickedTopics(ctx context.Context, tenant string, q store.TopicQ
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
-			keep(row)
+		if err := keep(rows); err != nil {
+			return err
 		}
 	}
 	return nil

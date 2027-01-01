@@ -5,7 +5,8 @@
 # @description owner poll 4f78f5f4 answer A, msg 443558a7: "A lane held by its
 # @description work window: Is closed at the hold start (handoff and worktree
 # @description kept) and restored when its window opens"). One tick, every
-# @description minute from lane-rotate-cron.sh, under its own lock:
+# @description minute from work-window-cron.sh (its own row, SPL-10332, and
+# @description before the rotation in lane-rotate-cron.sh), under its own lock:
 # @description   CLOSE   - a live agent of this box (a vendor CLI carrying
 # @description             SPOOL_AGENT_ID, spl_lane_rotate_scan), no role
 # @description             seat, under no human hold, whose own brief

@@ -140,7 +140,7 @@ desk-issue-list-hop.tst.sh 6
 desk-live-proof.tst.sh 48
 desk-mirror-actions.tst.sh 10
 desk-moved-skip.tst.sh 18
-desk-move.tst.sh 299
+desk-move.tst.sh 81
 desk-notice-pane.tst.sh 6
 desk-od-never-muted.tst.sh 6
 desk-owners.tst.sh 4

@@ -74,6 +74,9 @@
 #      nothing; a back with a hook pruning on the TARGET path while the copy is
 #      verified passes, and the move's target marker is gone after it.
 #      RED CONTROL: origin/master 675236324's two files fail 18.1, 18.2, 18.3
+#  19. the cost, counted in processes, never seconds (SPL-10288): one desk's
+#      move sources only the run files it needs, and none it needs is missing;
+#      the fake sidecar starts one sleep. RED CONTROL: every run file sourced
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -111,7 +114,20 @@ chmod +x "$T/stub/getent" "$T/stub/sudo"
 REAP="$T/pgroups"; : >"$REAP"
 reap() { local g; while read -r g; do [[ "$g" =~ ^[0-9]+$ && "$g" -gt 1 ]] && kill -KILL -- "-$g" 2>/dev/null; done <"$REAP"; return 0; }
 trap 'reap; rm -rf "$T"' EXIT
-printf '#!/bin/bash\nfor i in $(seq 600); do sleep 0.1; done\n' >"$T/fake-spool"
+printf '#!/bin/bash\nsleep 300\n' >"$T/fake-spool"
+
+# load.sh: every lib and only the run files the move and do_spl_desk_up reach,
+# in every shell below; all of them cost 1.2 s per run (SPL-10288). DM_RUN="" =
+# every run file. A function none of them has is written to $T/missing (case 19).
+export DM_RUN="spl-desk-move spl-desk-up spl-desk-up-boxes"
+cat >"$T/load.sh" <<EOF
+do_log() { echo "\$*"; }
+do_require_bin() { return 0; }
+command_not_found_handle() { [[ "\$1" != @(_spl|spl|spool|do)_* ]] || echo "\$1" >>"$T/missing"; return 127; }
+for f in "\$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "\$f"; done
+if [[ -z "\$DM_RUN" ]]; then for f in "\$PROJ_PATH"/src/bash/run/*.func.sh; do source "\$f"; done
+else for f in \$DM_RUN; do source "\$PROJ_PATH/src/bash/run/\$f.func.sh" || exit 3; done; fi
+EOF
 
 # The stubs of the desk actions the move drives; sourced in-process and by
 # the fake ./run of a hop. HOME tells the user apart (the hop sets it).
@@ -165,9 +181,7 @@ cat >"$T/orc/run" <<EOF
 #!/bin/bash
 set -uo pipefail
 export PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT"
-do_log() { echo "\$*"; }
-do_require_bin() { return 0; }
-for f in "\$PROJ_PATH"/lib/bash/funcs/*.func.sh "\$PROJ_PATH"/src/bash/run/*.func.sh; do source "\$f"; done
+source "$T/load.sh"
 source "$T/over.sh"
 do_spl_desk_move
 EOF
@@ -180,9 +194,7 @@ mv_run() {
     PATH="$T/stub:$PATH" SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/box.env" SPL_ORG_APP="$OA" \
     MOVE_RUN="$T/orc" MOVE_CHECK_SECS=2 MOVE_CHECK_EVERY=1 DESK_QUIESCE_SETTLE_SECS=0 PROBE_PW_FILE="$T/pw-probe" "$@" bash -c '
     set -uo pipefail
-    do_log() { echo "$*"; }
-    do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "'"$T/load.sh"'"
     source "'"$T/over.sh"'"
     do_spl_desk_move' 2>&1
 }
@@ -321,9 +333,7 @@ up_run() {
   printf '%s' "$in" | env -u SPOOL_DESK_USER PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" HOME="$BH" SPL_STATE_DIR="$T/up" SPL_ORG_APP="$OA" \
     PATH="$T/stub:$PATH" ENV=dev TENANT_ID=t1 DESK_AGENT=c-101 DRY_RUN=0 "$@" bash -c '
     set -uo pipefail
-    do_log() { echo "$*"; }
-    do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "'"$T/load.sh"'"
     spl_box_ws_guard() { return 0; }; do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid SPL_WUI_URL=https://wui.invalid; return 0; }
     spl_desk_up_caller_ok() { return 0; }; spl_host_spool() { return 0; }; spl_desk_cap_check() { return 0; }
     spl_desk_pin() { echo "PIN path=$5 mode=$(stat -c %a "$5" 2>/dev/null) body=$(cat "$5" 2>/dev/null)" >&2; echo "$5" >"'"$T/pin.path"'"; return 7; }
@@ -575,8 +585,7 @@ reset_box
 # 17.4 the verdict of one read, alone (no stub): the JSON, else the error
 pv() {
   env PROJ_PATH="$PROJ_ROOT" bash -c '
-    do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "'"$T/load.sh"'"
     _spl_dm_presence_verdict "$1" box-a c-101' _ "$1" 2>&1
 }
 for row in \
@@ -605,8 +614,7 @@ EOF2
 chmod +x "$T/fake-presence"
 pr() {
   env PROJ_PATH="$PROJ_ROOT" SPL_STATE_DIR="$T/st" TENANT_ID=ws-a DESK_BOX=box-a SPL_HUB_URL=https://hub.invalid SPL_SPOOL="$T/fake-presence" MOVE_PRESENCE_SECS=1 bash -c '
-    do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "'"$T/load.sh"'"
     out="$(_spl_dm_presence 2>&1)"; echo "rc=$? $out"; _spl_dm_presence_verdict "$out" box-a c-101' 2>&1
 }
 out="$(pr)"
@@ -691,6 +699,24 @@ rm -f "$T/find-slow"; : >"$T/hook.stop"; wait "$HPID" 2>/dev/null
 has "18.3 the move marks the target" "INFO quiesce $TGT.quiesce" "$out"
 grep -q '^held False' "$T/hook.log" && ! grep -q '^held True' "$T/hook.log" && pass "18.3 the hook wrote nothing while the target was marked" || fail "18.3 hook: $(sort "$T/hook.log" | uniq -c | tr '\n' '|')"
 [[ -z "$(find "$SRC_P/desk/ws-a" "$DST_P/desk/ws-a" -name '*.quiesce' 2>/dev/null)" ]] && pass "18.3 no quiesce marker left" || fail "18.3 a marker stayed"
+
+# --- 19. the cost (SPL-10288) ------------------------------------------------------
+[[ ! -s "$T/missing" ]] && pass "19. no run file is missing from DM_RUN" || fail "19. add to DM_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+mkdir -p "$T/shim"
+for c in dirname sleep; do
+  printf '#!/bin/sh\necho %s >>%q\nexec %q "$@"\n' "$c" "$T/starts" "$(command -v "$c")" >"$T/shim/$c"; chmod +x "$T/shim/$c"
+done
+# cost [VAR=value]...: one live desk's move (3 shells); DN, SL = the dirname and sleep starts
+cost() {
+  reset_box; : >"$T/starts"
+  out="$(mv_run PATH="$T/shim:$T/stub:$PATH" MOVE_CMD=move MOVE_DESK_USER="$DU" MOVE_DESKS=prd/ws-a/box-a DRY_RUN=0 "$@")"; rc=$?
+  DN="$(grep -cx dirname "$T/starts")" SL="$(grep -cx sleep "$T/starts")"
+}
+cost
+[[ $rc -eq 0 && "$DN" -le 20 ]] && pass "19. one move: $DN dirname (<= 20)" || fail "19. rc=$rc, $DN dirname, over 20: are all run files sourced again?"
+[[ "$SL" -le 3 ]] && pass "19. one move: $SL sleep (<= 3)" || fail "19. $SL sleep, over 3: does the fake sidecar poll again?"
+cost DM_RUN=
+[[ $rc -eq 0 && "$DN" -gt 20 ]] && pass "19. RED CONTROL: every run file sourced -> $DN dirname" || fail "19. RED CONTROL rc=$rc, $DN dirname"
 
 echo "--- 4. move output (the measure) ---"; grep -E '^(PLAN|OK moved|INFO)' <<<"$out4" | sed -n 1,12p
 [[ $fails -eq 0 ]] && echo "ALL PASS" || echo "$fails FAILED"

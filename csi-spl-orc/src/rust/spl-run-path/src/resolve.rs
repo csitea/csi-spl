@@ -284,3 +284,4 @@ mod tests {
         assert_eq!(run_dir(b"a\nb/run", b"/"), Outcome::Refuse);
     }
 }
+// control: a harmless last line

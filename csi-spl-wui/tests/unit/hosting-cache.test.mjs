@@ -23,7 +23,7 @@ const WUI = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const REPO = join(WUI, '..')
 const RENDER = join(REPO, 'csi-spl-orc/src/bash/scripts/render-wui-firebase-json.sh')
 const PUBLIC = join(WUI, 'src/public')
-const { STATIC_PUBLIC_PAGES } = await import(join(WUI, 'src/utils/public-seo.mjs'))
+const { LLMS_TXT, STATIC_PUBLIC_PAGES } = await import(join(WUI, 'src/utils/public-seo.mjs'))
 
 /** Hosting glob -> RegExp: `**`, `*` and the extglob `@(a|b)`. */
 function globRe(glob) {
@@ -64,7 +64,7 @@ const REVALIDATE = 'public, max-age=0, must-revalidate'
 /* spec 116 T7: the served X-Robots-Tag follows cnf env.wui.seo_index - prd
    indexes the public pages (every locale copy), dev indexes nothing */
 describe('Hosting X-Robots-Tag (spec 116 T7)', () => {
-  const PUBLIC_PAGES = ['/login', '/fi/login', '/help', '/help/agents', '/blog', '/blog/page/2', '/blog/2026-10-09-x', '/fi/blog/2026-10-09-x', ...STATIC_PUBLIC_PAGES]
+  const PUBLIC_PAGES = ['/login', '/fi/login', '/help', '/help/agents', '/blog', '/blog/page/2', '/blog/2026-10-09-x', '/fi/blog/2026-10-09-x', ...STATIC_PUBLIC_PAGES, LLMS_TXT]
   const APP = ['/', '/fi', '/about-x', '/fi/about', '/privacy.json', '/lobby', '/channel/general', '/dm/x', '/t/abc', '/settings', '/fi/help', '/api/v1/auth/login', '/help-md/index.md', '/200.html']
   it('prd: the public pages are index, follow; every app path stays noindex', () => {
     const doc = rendered('prd')
@@ -93,14 +93,14 @@ for (const [name, load] of [['render (deploy)', () => rendered()], ['checked-in 
     before(() => { doc = load() })
 
     it('every unhashed picture, icon and the manifest in src/public is fresh for an hour, then stale-while-revalidate', () => {
-      /* the help pages (047 W14, /help-md), the blog copy (spec 111, /blog-md), the public calendar's data (HUM-10, /pub-cal), the public docs copy (owner HUM-10 e3ce4c34, /docs-public), the roadmap's spec rows (spec 112 WUI-1, /roadmap.json), the agent installer (SPL-7293, /agent-install.sh) and the static .html pages (049 /privacy, /terms) are text a deploy changes: they revalidate, below */
-      const media = walk(PUBLIC).map((f) => '/' + relative(PUBLIC, f)).filter((p) => !p.endsWith('.js') && !p.endsWith('.sh') && !p.endsWith('.html') && !p.startsWith('/help-md/') && !p.startsWith('/blog-md/') && !p.startsWith('/pub-cal/') && !p.startsWith('/docs-public/') && p !== '/roadmap.json')
+      /* the help pages (047 W14, /help-md), the blog copy (spec 111, /blog-md), the public calendar's data (HUM-10, /pub-cal), the public docs copy (owner HUM-10 e3ce4c34, /docs-public), the roadmap's spec rows (spec 112 WUI-1, /roadmap.json), the agent installer (SPL-7293, /agent-install.sh) and the static .html pages (049 /privacy, /terms) and /llms.txt (116) are text a deploy changes: they revalidate, below */
+      const media = walk(PUBLIC).map((f) => '/' + relative(PUBLIC, f)).filter((p) => !p.endsWith('.js') && !p.endsWith('.sh') && !p.endsWith('.html') && !p.startsWith('/help-md/') && !p.startsWith('/blog-md/') && !p.startsWith('/pub-cal/') && !p.startsWith('/docs-public/') && p !== '/roadmap.json' && p !== LLMS_TXT)
       assert.ok(media.length >= 10, media.join(' '))
       for (const p of media) assert.equal(effective(doc, p), MEDIA, p)
     })
 
     it('the service worker, build.json and every page still revalidate on each load (a deploy is seen at once)', () => {
-      for (const p of ['/sw.js', '/build.json', '/200.html', '/login', '/', '/lobby', '/help-md/index.md', '/help-md/pages.json', '/blog-md/index.json', '/blog-md/en/x.html', '/pub-cal/events.json', '/roadmap.json', '/privacy.html', '/terms.html', '/agent-install.sh']) assert.equal(effective(doc, p), REVALIDATE, p)
+      for (const p of ['/sw.js', '/build.json', '/200.html', '/login', '/', '/lobby', '/help-md/index.md', '/help-md/pages.json', '/blog-md/index.json', '/blog-md/en/x.html', '/pub-cal/events.json', '/roadmap.json', '/privacy.html', '/terms.html', '/agent-install.sh', LLMS_TXT]) assert.equal(effective(doc, p), REVALIDATE, p)
     })
 
     it('hashed /_nuxt/ assets stay immutable, pictures included', () => {

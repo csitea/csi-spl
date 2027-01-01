@@ -57,8 +57,9 @@ describe('public SEO: head', () => {
     const h = publicPageHead({ path: '/fi/login?login_hint=a%40b.example', locale: 'fi', codes, defaultLocale: 'en', siteUrl: site + '/' })
     assert.ok(h)
     assert.deepEqual(h.link[0], { rel: 'canonical', href: `${site}/fi/login` })
-    assert.equal(h.link.filter((l) => l.rel === 'alternate').length, codes.length + 1)
+    assert.equal(h.link.filter((l) => l.hreflang).length, codes.length + 1)
     assert.ok(h.link.some((l) => l.hreflang === 'x-default' && l.href === `${site}/login`))
+    assert.deepEqual(h.link.filter((l) => l.type), [{ rel: 'alternate', type: 'text/plain', href: '/llms.txt' }])
     assert.ok(!JSON.stringify(h).includes('login_hint'))
     const meta = Object.fromEntries(h.meta.map((m) => [m.property || m.name, m.content]))
     assert.equal(meta['og:url'], `${site}/fi/login`)
@@ -112,7 +113,7 @@ describe('public SEO: head', () => {
 describe('public SEO: robots.txt and sitemap.xml', () => {
   it('an indexable build allows the public pages, disallows the rest, names the sitemap', () => {
     const r = buildRobotsTxt({ siteUrl: site, codes: ['bg', 'en', 'fi'], defaultLocale: 'en', indexOn: true })
-    for (const l of ['Disallow: /', 'Allow: /about', 'Allow: /privacy', 'Allow: /terms', 'Allow: /login', 'Allow: /fi/login', 'Allow: /public-calendar', 'Allow: /fi/public-calendar', 'Allow: /blog', 'Allow: /help', 'Allow: /_nuxt/', `Sitemap: ${site}/sitemap.xml`]) {
+    for (const l of ['Disallow: /', 'Allow: /about', 'Allow: /privacy', 'Allow: /terms', 'Allow: /llms.txt', 'Allow: /login', 'Allow: /fi/login', 'Allow: /public-calendar', 'Allow: /fi/public-calendar', 'Allow: /blog', 'Allow: /help', 'Allow: /_nuxt/', `Sitemap: ${site}/sitemap.xml`]) {
       assert.ok(r.split('\n').includes(l), l)
     }
     assert.ok(!/Allow: \/(lobby|channel|dm\/|t\/|settings|docs|calendar)/.test(r))

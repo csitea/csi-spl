@@ -19,6 +19,7 @@ import { buildStaleLoginHideScript } from "./src/utils/stale-login-hide-script.m
 import { expandLocaleRoutes, isLocaleRouteCopy } from "./src/utils/locale-routes.mjs"
 import { STATIC_PUBLIC_PAGES, buildRobotsTxt, buildSitemapXml, injectPublicHead, isPublicSeoPath, publicPageHead, robotsContent, sitemapEntries } from "./src/utils/public-seo.mjs"
 import { plainStatics, writeSplitCatalogues } from "./src/node/i18n/split-catalogue.mjs"
+import { llmsBlocks } from "./src/node/landing/llms-blocks.mjs"
 import { writePublicCalendar } from "./src/node/pubcal/public-calendar-data.mjs"
 import { blogExtraLocales } from "./src/node/blog/sync-blog.mjs"
 import { appFrameGroups } from "./src/node/chunks/app-frame-groups.mjs"
@@ -487,6 +488,14 @@ function publicCalendarModule() {
   console.info(`public calendar: ${n} events`)
 }
 
+// ── The landing page's section for AI bots (spec 116 section 9) ─────────
+// src/public/llms.txt is the one source: served as it is at /llms.txt, and
+// parsed here for components/LoginForBots.vue, so the two cannot differ.
+function llmsSectionModule(_: unknown, nuxt: import("@nuxt/schema").Nuxt) {
+  const file = join(nuxt.options.rootDir, "src/public/llms.txt")
+  addTemplate({ filename: "llms-blocks.mjs", getContents: () => `export const blocks = ${JSON.stringify(llmsBlocks(readFileSync(file, "utf8")))}\n` })
+}
+
 // ── The public pages search engines index (spec 116 T7) ────────────────
 // /login, /public-calendar, /help/** and /blog/** (public-seo.mjs) are `index,
 // follow` with an apex canonical on an indexable build: cnf
@@ -755,7 +764,7 @@ export default defineNuxtConfig({
 
   css: ["@/assets/css/main.css", "@/assets/css/tap-anim.css"],
 
-  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, oneEntryCssModule, blogDocumentsModule, publicCalendarModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
+  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, oneEntryCssModule, blogDocumentsModule, publicCalendarModule, llmsSectionModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
 
   hooks: {
     // Nuxt hints EVERY lazy chunk as <link rel="prefetch">, and Chrome fetches

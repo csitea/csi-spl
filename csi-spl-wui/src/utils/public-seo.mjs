@@ -28,6 +28,12 @@ export const SITE_IMAGE = '/spool-hub-emblem-1120.webp'
  * same list; tests/unit/hosting-cache.test.mjs holds the two equal).
  */
 export const STATIC_PUBLIC_PAGES = ['/about', '/privacy', '/terms']
+/**
+ * What spool-hub is, for AI bots (spec 116 section 9): src/public/llms.txt, also
+ * the section at the foot of /login. render-wui-firebase-json.sh's
+ * LLMS_TXT_SOURCE sends it `index, follow` on an indexable build.
+ */
+export const LLMS_TXT = '/llms.txt'
 const PUBLIC_RE = /^\/(?:login|public-calendar|help(?:\/[a-z0-9][a-z0-9-]*)?|blog(?:\/.*)?)$/
 
 /**
@@ -157,6 +163,7 @@ export function publicPageHead(o) {
   const link = localeLinks(login || calendar
     ? { siteUrl: site, base, canonicalCode: o.locale, langs: o.codes, defaultLocale: o.defaultLocale }
     : { siteUrl: site, base, canonicalCode: o.defaultLocale, langs: [], defaultLocale: o.defaultLocale })
+  const text = login ? [{ rel: /** @type {'alternate'} */ ('alternate'), type: 'text/plain', href: LLMS_TXT }] : []
   const meta = [
     { name: 'description', content: page.description },
     ...socialMeta({ title: `${page.title} · ${SITE_NAME}`, description: page.description, url: link[0].href, image: `${site}${SITE_IMAGE}` }),
@@ -171,7 +178,7 @@ export function publicPageHead(o) {
         ]),
       }]
     : []
-  return { title: page.title, meta, link, script }
+  return { title: page.title, meta, link: [...link, ...text], script }
 }
 
 /** @param {string} s */
@@ -229,7 +236,7 @@ export function buildRobotsTxt(o) {
     for (const p of ['/login', '/public-calendar', '/blog', '/help']) lines.push(`Allow: ${localizedPath(c, p, o.defaultLocale)}`)
   }
   for (const c of o.blogOnly || []) lines.push(`Allow: ${localizedPath(c, '/blog', o.defaultLocale)}`)
-  for (const p of STATIC_PUBLIC_PAGES) lines.push(`Allow: ${p}`)
+  for (const p of [...STATIC_PUBLIC_PAGES, LLMS_TXT]) lines.push(`Allow: ${p}`)
   for (const a of ROBOTS_ASSETS) lines.push(`Allow: ${a}`)
   lines.push('', `Sitemap: ${o.siteUrl}/sitemap.xml`, '')
   return lines.join('\n')

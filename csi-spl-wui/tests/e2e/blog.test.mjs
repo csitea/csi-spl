@@ -144,6 +144,24 @@ try {
   await server.stop()
 }
 
+/* spec 116 section 9 (SPL-10369): /llms.txt is a file of its own, and the raw
+   /login document (no script run, every language) holds its whole text in
+   #for-ai-bots, above the links row. CONTROL: a missing .txt is the app page. */
+async function forBots(get) {
+  const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+  const txt = (await get('/llms.txt')).text
+  ok('/llms.txt is the file, not the app page', /^# spool-hub\n/.test(txt) && !txt.includes('<html'), txt.slice(0, 40))
+  ok('CONTROL: a .txt with no file is not it', !(await get('/llms-nothing.txt')).text.startsWith('# spool-hub'))
+  const want = txt.split('\n').filter(Boolean).map((l) => l.replace(/^(?:#+|>|-|\d+\.) /, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/`|\*\*/g, ''))
+  for (const u of ['/login', '/fi/login', '/he/login']) {
+    const html = (await get(u)).text.replace(/<script\b[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    const at = html.indexOf('id="for-ai-bots"')
+    const section = plain(html.slice(at, html.indexOf('</section>', at)))
+    const missing = want.filter((l) => !section.includes(l))
+    ok(`${u}: #for-ai-bots holds every line of llms.txt without JavaScript, above the links`, at > 0 && want.length > 20 && !missing.length && at < html.indexOf('data-test="login-links"'), missing.slice(0, 2))
+  }
+}
+
 /* spec 116 T7: the public pages' SEO, as the build made it. robots.txt says
    which build this is: a Sitemap line = indexable (prd, NUXT_PUBLIC_SEO_INDEX=1),
    else (dev, the mock bundle) no document may be indexed. The raw document
@@ -164,6 +182,7 @@ async function publicSeo() {
   const robotsTxt = (await get('/robots.txt')).text
   ok('robots.txt is served', /^User-agent: \*$/m.test(robotsTxt), robotsTxt.slice(0, 60))
   ok('robots.txt disallows the app', /^Disallow: \/$/m.test(robotsTxt) && !/^Allow: \/(?:lobby|channel|dm|t|settings|search)\b/m.test(robotsTxt))
+  await forBots(get)
   const apex = /^Sitemap: (https:\/\/[^/\s]+)\/sitemap\.xml$/m.exec(robotsTxt)?.[1] || ''
   const posts = (await get('/blog-md/index.json').then((r) => JSON.parse(r.text || '{}'), () => ({}))).locales?.en || []
   const pub = ['/login', '/fi/login', '/public-calendar', '/fi/public-calendar', '/blog', '/help', ...posts.slice(0, 1).map((e) => `/blog/${e.id}`)]

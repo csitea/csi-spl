@@ -314,3 +314,27 @@ claude. Verdicts: all four "agree with changes". Folded by c-650.
 | c-634 | F8 label spec choices | applied (3.1 order, 3.2 count, section 4 order) |
 | c-634 | F9 same page on every host | applied (section 1) |
 | g-632 (grok) | - | not reviewed: grok weekly limit |
+
+## 9. The section for AI bots (SPL-10369)
+
+The owner, HUM-10, 2027-01-01, t1 topic 20dd8c02, msg 0127e3df: "We need a
+dedicated section for AI bots to explain exactly what the spool-hub is. And
+that should be on the non-authenticated area of the landing page of the
+spool-hub."
+
+- **Where:** `<section id="for-ai-bots">` at the foot of `/login` and its
+  language copies, under the features row and above the links row
+  (`components/LoginForBots.vue`). It is visible to everyone, never shown to
+  bots only, and it is in the prerendered HTML, so it reads without JavaScript.
+- **One source:** `csi-spl-wui/src/public/llms.txt`. It is served as it is at
+  `/llms.txt`, and the build parses it into the section
+  (`src/node/landing/llms-blocks.mjs`), so the two cannot differ. To change the
+  text, edit that file only; each statement in it rests on the code or a public
+  page. It makes no hub call (C7) and is its own chunk (C4).
+- **Found by crawlers:** robots.txt allows `/llms.txt`, Hosting sends it
+  `index, follow` on an indexable build, and the head of `/login` links it
+  (`rel="alternate"`, `type="text/plain"`).
+- **English only** on every language's page (`lang="en"`, `dir="ltr"`), as
+  `/about`, `/privacy` and `/terms` are: no translation keys.
+- The rule "one slogan and no more than 3 sentences" (section 2) stays true for
+  the top of the page: the section changes nothing above the features row.

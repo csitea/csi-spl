@@ -91,6 +91,8 @@
     <div class="login-front__more" data-test="login-front-more">
       <!-- spec 116 T4: the feature posts (its own chunk, still in the prerendered HTML) -->
       <LazyLoginFeatures />
+      <!-- spec 116 section 9: /llms.txt as a section (its own chunk, still in the prerendered HTML) -->
+      <LazyLoginForBots />
       <!-- spec 116-T5: the links row (its own chunk, still in the prerendered HTML) -->
       <LazyLoginLinks />
     </div>

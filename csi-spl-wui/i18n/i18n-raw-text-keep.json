@@ -5,6 +5,7 @@
   "spool-hub": "product name",
   "Csitea": "organisation name",
   "strategy.md": "file name",
+  "/llms.txt": "file name",
   "#lobby": "channel name, a code",
   "release-train": "branch name, a code"
 }

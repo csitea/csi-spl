@@ -417,6 +417,7 @@ Section 6.2 (row B7, planned) reads the effective list of the post's topic inste
   2. The warning form is a red "No box" with a warning sign; its title and aria-label carry the whole sentence and the pinned names.
   3. **Reads**: a discussion's own list comes with every list row (`box_pins`, D2), so a list sends no read per discussion. The channel's list takes one `GET /v1/channels/{channel}/box-pins` per channel that shows a pinned discussion, at most once in 60 s, whatever the number of badges; a list with none pinned sends none. A discussion opened from a link, which no list has told, takes one `GET /v1/topics/{task_id}/box-pins`.
   4. **Limits**: until the channel's list is read, or when that read fails, the badge names the discussion's own boxes and does not warn. Another person's change shows when the list is read again. A box that left the workspace is still named, without a mark.
+  5. **A date of another year** (SPL-10321): a Flow line older than this year prints its year (`2026-12-30 12:19`, SPL-1000), which left the badge's words 6..20 px on a desktop. There the badge keeps at least 2.5rem (icon and about 28 px of words), taken from the channel name; the floor is never more than the column less ~8.5rem, so a narrow column is no wider than before. The e2e pins the page's clock and checks a Flow line of this year and of last year.
 - Every string is a translation key in every locale (`csi-spl-wui/i18n/locales/`), language-checked with `do_spl_lang_review_gct`.
 
 ### 11.8 Build Rows
@@ -486,5 +487,6 @@ Decided here, no owner question (a later spec may reverse each):
 | v1.4.7 | Row D6 part 1 built (SPL-10183): **Pin to box…** and **Unpin** in a discussion's menus on a desktop and a phone, the dialog, the client calls and the mock. The badge is part 2. The row lists the files as built (11.7 says why three of the planned ones are untouched). |
 | v1.4.8 | Row D6 part 2 built (SPL-10223): the badge on a pinned discussion's Flow line, its card in the channel's list and the open discussion's header, with the warning form. 11.7 lists where it differs from the plan. |
 | v1.4.9 | Section 5.5 items 1 and 4 (SPL-9042): a hand pin to a box whose own limits do not read holds a lane that names a workspace, as when no limits read; the placer's pin check never sees a `WORKSPACE` line (it sets no `BOX_PICK_WORKSPACES`). |
+| v1.4.10 | 11.7 part 2 item 5 (SPL-10321): a desktop Flow line of another year keeps its badge readable beside the longer date. |
 
-<!-- version: 1.4.9 · updated: 2026-12-31 -->
+<!-- version: 1.4.10 · updated: 2027-01-01 -->

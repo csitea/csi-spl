@@ -29,8 +29,8 @@ export const e2eNow = () => Date.now() + E2E_CLOCK_OFFSET
 /** today (UTC day) on the pinned clock */
 export const E2E_TODAY = calIsoDay(E2E_NOW)
 
-/** Pin `page`'s Date to the e2e clock and its zone to `zone` (null keeps the browser's). */
-export async function pinClock(page, zone = 'UTC') {
+/** Pin `page`'s Date to the e2e clock (or to the instant `at`, ms, ticking from there) and its zone to `zone` (null keeps the browser's). */
+export async function pinClock(page, zone = 'UTC', at = null) {
   if (zone) await page.emulateTimezone(zone)
   await page.evaluateOnNewDocument((off) => {
     const Real = globalThis.Date
@@ -44,5 +44,5 @@ export async function pinClock(page, zone = 'UTC') {
     PinnedDate.now = () => Real.now() + off
     PinnedDate.e2ePinned = true
     globalThis.Date = PinnedDate
-  }, E2E_CLOCK_OFFSET)
+  }, at === null ? E2E_CLOCK_OFFSET : at - Date.now())
 }

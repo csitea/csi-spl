@@ -271,6 +271,13 @@ defineExpose({ focus, rowEl: (key: string) => {
 .side-hit__who { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .side-hit__where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; font-size: 0.75rem; }
 .side-hit__when { flex: none; margin-inline-start: auto; font-size: 0.6875rem; }
+/* SPL-10321: a date of another year (`2026-12-30 00:19`, SPL-1000) leaves the
+   place and the box badge ~50 px on a desktop Flow line; the badge keeps room
+   for its words and the place gives way. The floor shrinks with the column
+   (the rest of the head is ~8rem), so a narrow column is no wider than before */
+@media (min-width: 821px) {
+  .side-hit__head > .box-pins { min-width: clamp(14px, 100% - 8.5rem, 2.5rem); }
+}
 .side-hit__open { flex: none; padding: 0 8px; min-height: 0; font-size: 0.75rem; }
 /* SPL-6937: a 44 px target at the row's end that does not grow the row */
 .side-hit__menu { flex: none; align-self: center; width: var(--tap, 44px); height: var(--tap, 44px); min-width: var(--tap, 44px); margin-block: -12px; margin-inline-end: -8px; }

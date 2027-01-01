@@ -18,6 +18,11 @@
 //      when the line is opened
 //   7  Hebrew (right to left) and dark
 //
+// SPL-10321: the page's clock is pinned. The messages are of 2026-12-30 12:00Z;
+// every case reads them a day later, same year (`12-30 12:19`), and the Flow
+// (2) also a year on, 2027-01-01 (`2026-12-30 12:19`, SPL-1000), the longer
+// date that squeezed the desktop line's badge to 6..20 px the first days of 2027.
+//
 // Red controls (planted in the source, seen red): the badge taken out of
 // MessageCard (1), SideHitList (2), TopicPane (3); no warning form (1, 2, 3);
 // a read per badge (4); the Flow's lines noted again on every change (6).
@@ -27,6 +32,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import puppeteer from 'puppeteer-core'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
+import { pinClock } from './lib/clock.mjs'
 
 const NAV = Number(process.env.NAV_TIMEOUT ?? 90000)
 const OUT = process.env.OUT || ''
@@ -40,8 +46,9 @@ const LONG = 'box-' + 'with-a-very-long-name-'.repeat(4) + 'end'
 const BADGE = '[data-testid=topic-box-pins-badge]'
 const HEAD = `[data-test=topic-head-row2] ${BADGE}`
 
-/* two days back: an older card also shows its day, which leaves the names less room */
-const OLD = Date.now() - 48 * 3600_000
+/* an older card also shows its day (and another year's its year), which leaves the names less room */
+const OLD = Date.parse('2026-12-30T12:00:00Z')
+const CLOCKS = { 'same year': Date.parse('2026-12-31T12:00:00Z'), 'last year': Date.parse('2027-01-01T12:00:00Z') }
 const two = (n) => String(n).padStart(2, '0')
 const task = (n) => `c0de00${two(n)}-0000-4000-8000-000000000000`
 const ROWS = Array.from({ length: 20 }, (_, i) => ({
@@ -62,11 +69,12 @@ const ok = (name, pass, ev) => {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function open(view, path, seed) {
+async function open(view, path, seed, at = CLOCKS['same year']) {
   const p = await (await browser.createBrowserContext()).newPage()
   p.errors = []
   p.on('pageerror', (e) => p.errors.push(String(e).slice(0, 200)))
   await p.setViewport(view)
+  await pinClock(p, 'UTC', at)
   await p.evaluateOnNewDocument((seed) => {
     try { for (const [k, v] of Object.entries(seed)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v) } catch { /* about:blank */ }
   }, { 'spool.mock.session': JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1' }), ...seed })
@@ -120,16 +128,18 @@ async function places(name, view) {
   await shot(p, `${name}-list`)
   await done(p)
 
-  const f = await open(view, '/', store(MIXED))
-  const row = await flowRows(f)
-  ;[a, b, c] = [await badge(f, row(A)), await badge(f, row(B)), await badge(f, row(C))]
-  ok(`2 ${name}, Flow: the pinned line names its boxes`, pinned(a, 'box-a, box-b'), a)
-  ok(`2 ${name}, Flow: no shared box = the warning form`, warned(b), b)
-  ok(`2 ${name}, Flow: a long name is cut inside its row`, pinned(c, `box-a, ${LONG}`) && c.cut, c)
-  ok(`2 ${name}, Flow: an unpinned line has none`, await f.$(row(D)) && !(await f.$(`${row(D)} ${BADGE}`)))
-  await shot(f, `${name}-flow`)
-  ok(`2 ${name}: no page errors`, !p.errors.length && !f.errors.length, [p.errors, f.errors])
-  await done(f)
+  for (const [year, at] of Object.entries(CLOCKS)) {
+    const f = await open(view, '/', store(MIXED), at)
+    const row = await flowRows(f)
+    ;[a, b, c] = [await badge(f, row(A)), await badge(f, row(B)), await badge(f, row(C))]
+    ok(`2 ${name}, Flow, ${year}: the pinned line names its boxes`, pinned(a, 'box-a, box-b'), a)
+    ok(`2 ${name}, Flow, ${year}: no shared box = the warning form`, warned(b), b)
+    ok(`2 ${name}, Flow, ${year}: a long name is cut inside its row`, pinned(c, `box-a, ${LONG}`) && c.cut, c)
+    ok(`2 ${name}, Flow, ${year}: an unpinned line has none`, await f.$(row(D)) && !(await f.$(`${row(D)} ${BADGE}`)))
+    await shot(f, `${name}-flow-${year.replace(' ', '-')}`)
+    ok(`2 ${name}, ${year}: no page errors`, !p.errors.length && !f.errors.length, [p.errors, f.errors])
+    await done(f)
+  }
 
   for (const [t, what, good] of [[A, 'names its boxes', (h) => pinned(h, 'box-a, box-b')], [B, 'the warning form', (h) => warned(h)], [C, 'a long name shows whole', (h) => pinned(h, `box-a, ${LONG}`) && !h.cut]]) {
     const h = await open(view, `/channel/alerts?topic=${t}`, store(MIXED))

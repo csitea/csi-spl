@@ -221,6 +221,7 @@ spl_spawn_q_archived() {  # ROWS
 spl_spawn_q_init() {
   spl_asks_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "FATAL no fleet hub on this machine: the spawn queue lives on the hub (rdb 0180)"; return 1; }
+  ! declare -F spl_spawn_after_run_copy >/dev/null || spl_spawn_after_run_copy  # SPL-10312
   return 0
 }
 

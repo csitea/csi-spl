@@ -47,6 +47,7 @@ do_spl_fleet_stopped_alarm() {
   spl_fsa_limits || return 1
   spl_asks_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet hub here: no spawn queue to watch"; return 0; }
+  ! declare -F spl_spawn_after_run_copy >/dev/null || spl_spawn_after_run_copy  # SPL-10312
   FSA_STATE="${FLEET_STOPPED_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/csi-spl/fleet-stopped-alarm.state}"
   spl_fsa_state_read
   spl_fsa_land || { do_log "WARN master could not be read: no verdict this tick"; return 0; }

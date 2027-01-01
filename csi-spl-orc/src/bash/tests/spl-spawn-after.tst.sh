@@ -98,6 +98,9 @@
 #      the same tick: with an After: line held, with none placed; a blob that
 #      does not come: held, the WAIT line names the missing brief. These held
 #      before the fix too; CONTROL: the fetched After: key lands -> placed
+#  22. SPL-10312: three held rows on far slugs, a counting lane map. RED before:
+#      6 full reads in the queue view, 3 in the fleet-stopped alarm; now one a
+#      run, the same verdicts, no copy left. A failed read is never kept: held
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -952,6 +955,40 @@ land "fix(orc, SPL-9901): the memo's prerequisite" 60; land "docs(orc, SPL-9902)
 [[ -z "$(st21 "spl_spawn_after_landed SPL-9902")" && "$(st21 "spl_spawn_after_li; li_landed() { :; }; spl_spawn_after_landed SPL-9901")" =~ ^[0-9]+$ ]] &&
   pass "21. a docs commit closes nothing; a key is read from the file, no history walk" || fail "21. file"
 rm -f "$C"; [[ "$(st21 "SPAWN_AFTER_READONLY=1; spl_spawn_after_landed SPL-9901")" =~ ^[0-9]+$ && ! -e "$C" ]] && pass "21. the read-only view answers the same and writes nothing" || fail "21. readonly"
+
+# 22. SPL-10312: the read-only callers of one run share one copy of the lane list --
+# RED before: each held row read it again. CONTROL a silent hub: every row held, nothing kept
+HUB22="$(cat "$T/hub/main.json" 2>/dev/null)"; D22=d2d2d2d2-0000-4000-8000-000000002222; mkdir -p "$T/tmp22"
+jq -n -c --arg d "$D22" '[range(1; 4) | {ask_id: "e\(.)e2e2e2-0000-4000-8000-000000002222", placement: "claude:row-r\(.)", role: "orch", kind: "task", from: "c-002@box-desk",
+  topic: "", summary: "", discussion: $d, state: "queued", class: "bug", acked_by: "", closed_by: "", reason: "", raised_n: 0, writer_box: "box-desk", c: now, u: now, q: now}]' >"$T/hub22.json"
+for i in 1 2 3; do printf '# Lane brief: row-r%s\n%s\nAfter: slug-r%s\n' "$i" "$ES" "$i" >"$T/briefs/row-r$i.md"; done
+cat >"$T/bin/lanes22" <<'STUB'
+#!/usr/bin/env bash
+echo x >>"$LOG22"; (( $(grep -c . "$LOG22") > ${DOWN22:-0} )) || exit 1
+jq -n -c '{hub: "ok", lanes: [range(1; 4) | {agent_id: "c-98\(.)", agent_box: "box-far", branch: "c-98\(.)-slug-r\(.)", issue_key: "SPL-991\(.)", state: "wip"}]}'
+STUB
+chmod +x "$T/bin/lanes22"
+run22() {  # ACTION [env...]: OUT22 = its HELD lines, LEFT22 = the copies it left, READS22 = the full reads
+  local a="$1" f="$PROJ_ROOT/src/bash/run"; shift
+  cp "$T/hub22.json" "$T/hub/main.json"; : >"$T/log22"; rm -f "$T/spool/asks/.place.lanes"; touch "$T/spool/asks/.place.slugs"
+  OUT22="$(on "source $f/spl-spawn-after.func.sh; source $f/spl-fleet-stopped-alarm.func.sh; $a" HUB_PRIOS="{\"$D22\": 1}" LOG22="$T/log22" TMPDIR="$T/tmp22" SPAWN_AFTER_LANES_CMD="$T/bin/lanes22" \
+    FLEET_STOPPED_LOAD_PCT=50 FLEET_STOPPED_QUIET_MIN=1 FLEET_STOPPED_QUIET_MAX_MIN=2 FLEET_STOPPED_READ_FAIL_MIN=9 FLEET_STOPPED_STATE="$T/fsa22" FLEET_STOPPED_LAND_CMD="echo abcdef1 1" "$@" 2>/dev/null | grep '^HELD ')"
+  LEFT22="$(find "$T/tmp22" "$T/spool/asks" -name lanes -o -name .place.lanes)" READS22="$(grep -c . "$T/log22")"
+}
+run22 "spl_spawn_after_run_copy() { :; }; do_spl_spawn_queue"; old22="$OUT22"
+(( READS22 > 1 )) && [[ "$(grep -c 'waiting on slug-r[1-3] (SPL-991[1-3]): not landed' <<<"$old22")" == 3 ]] &&
+  pass "22. CONTROL without the run's copy: 3 rows held, $READS22 full reads" || fail "22. control: $READS22 reads | $old22"
+run22 do_spl_spawn_queue
+[[ "$READS22" == 1 && "$OUT22" == "$old22" && -z "$LEFT22" ]] && pass "22. the queue view: one full read, the same verdicts, no copy left" || fail "22. queue: $READS22 reads, left '$LEFT22' | $OUT22"
+run22 do_spl_fleet_stopped_alarm
+[[ "$READS22" == 1 && -z "$LEFT22" ]] && pass "22. the fleet-stopped alarm: one full read, no copy left" || fail "22. alarm: $READS22 reads, left '$LEFT22'"
+run22 do_spl_spawn_place
+[[ "$READS22" == 2 && "$LEFT22" == "$T/spool/asks/.place.lanes" ]] && pass "22. the placer: one read-only read, one it keeps in .place.lanes as before" || fail "22. placer: $READS22 reads, left '$LEFT22'"
+run22 do_spl_spawn_queue DOWN22=1
+[[ "$READS22" == 2 && "$OUT22" == "$old22" ]] && pass "22. the first read fails: not kept, the second answers every row" || fail "22. first fails: $READS22 reads | $OUT22"
+run22 do_spl_spawn_queue DOWN22=99
+[[ "$(grep -c 'the hub lane map did not answer$' <<<"$OUT22")" == 3 && -z "$LEFT22" ]] && pass "22. the hub silent: every row stays held" || fail "22. silent: $OUT22"
+printf '%s' "$HUB22" >"$T/hub/main.json"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

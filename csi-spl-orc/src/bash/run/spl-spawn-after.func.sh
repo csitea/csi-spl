@@ -168,16 +168,19 @@ spl_spawn_after_hub_lane() {  # SLUG
 # minutes: every held row of a tick and the ticks after it read it once, a
 # miss too (R7 c-044 W2: 2..5 lane-map runs of ~8 s per held row per tick).
 # A hub that did not answer is not kept; SPAWN_AFTER_READONLY=1 (the queue
-# view) keeps nothing either. Seam: SPAWN_AFTER_LANES_CMD prints the lane map
+# view) writes nothing there: its answer is kept for this run only
+# (spl_spawn_after_run_copy). Seam: SPAWN_AFTER_LANES_CMD prints the lane map
 # JSON (tests). _spl_after_lanes: an answer a caller (spl_spawn_after_key)
 # already read, a local of that caller.
 spl_spawn_after_lanes() {
-  local f out
+  local f out c=""
   [[ -z "${_spl_after_lanes:-}" ]] || { printf '%s\n' "$_spl_after_lanes"; return 0; }
   f="$(spool_asks_dir)/.place.lanes"
   if [[ -s "$f" ]] && (( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) < ${SPAWN_AFTER_LANES_MIN:-15} * 60 )); then
     cat "$f"; return 0
   fi
+  [[ "${SPAWN_AFTER_READONLY:-0}" != 1 || -z "${SPL_AFTER_RUN_DIR:-}" ]] || c="$SPL_AFTER_RUN_DIR/lanes"
+  if [[ -n "$c" && -s "$c" ]]; then cat "$c"; return 0; fi
   if [[ -n "${SPAWN_AFTER_LANES_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     out="$($SPAWN_AFTER_LANES_CMD 2>/dev/null)"
@@ -187,7 +190,22 @@ spl_spawn_after_lanes() {
   # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8517)
   [[ "$out" == *[![:space:]]* ]] && jq -e '.hub == "ok" and (.lanes | type == "array")' >/dev/null 2>&1 <<<"$out" || return 1
   [[ "${SPAWN_AFTER_READONLY:-0}" == 1 ]] || { printf '%s\n' "$out" >"$f.$$" && mv -f "$f.$$" "$f"; }
+  [[ -z "$c" ]] || { printf '%s\n' "$out" >"$c.$BASHPID" && mv -f "$c.$BASHPID" "$c"; } 2>/dev/null
   printf '%s\n' "$out"
+}
+
+# The read-only callers of one run share one lane list (SPL-10312: a full read
+# is ~1.5 MB, and each held row read it again). They run in subshells, so the
+# copy is a file in a temporary directory that the exit of this shell removes.
+# Call it once, in the action's own shell, never in $(...).
+spl_spawn_after_run_copy() {
+  local cur
+  [[ -z "${SPL_AFTER_RUN_DIR:-}" ]] || return 0
+  SPL_AFTER_RUN_DIR="$(mktemp -d)" || { SPL_AFTER_RUN_DIR=""; return 0; }
+  cur="$(trap -p EXIT)"
+  [[ -z "$cur" ]] || { eval "set -- $cur"; cur="$3"; }
+  # shellcheck disable=SC2064 # the directory of now, and the trap already set
+  trap "rm -rf -- ${SPL_AFTER_RUN_DIR@Q}${cur:+; $cur}" EXIT
 }
 
 # Writes KEY into column 3 of SLUG's rows placed as AGENT that have none, in

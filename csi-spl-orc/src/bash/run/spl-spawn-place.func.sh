@@ -436,6 +436,7 @@ do_spl_spawn_place() {
   local rc=0
   spl_asks_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet hub here: no spawn queue to place"; return 0; }
+  ! declare -F spl_spawn_after_run_copy >/dev/null || spl_spawn_after_run_copy  # SPL-10312
   spl_spawn_place_reasons_start
   spl_spawn_place_run || rc=$?
   spl_spawn_place_reasons_write

@@ -24,6 +24,9 @@ HOLD puts it back `p:1649`; the launch writes `.agent` `p:3069`. `gap_hold` `p:1
 for an eprio-1 head on a window or load hold, once per ask ever; `SPAWN_PREEMPT=dry` by default.
 - **`.place.slugs` / `.place.lanes`**: decide if an `After:` row is held: launches (`a:475`, read 
 `a:99`), hub lane map kept 15 min (`a:176`); neither knows it: `held ... never placed` (`a:278`).
+A read-only run (`SPAWN_AFTER_READONLY=1`) writes neither: the queue view, the placer and the 
+fleet-stopped alarm share one lane map a run, in a temporary directory that goes when the run ends 
+(`spl_spawn_after_run_copy`, SPL-10312). A failed read is not kept.
 - **`.place.p1sent` / `.place.holds`**: home rows sent as `held: waiting on` (`p:3293`, re-read at 
 15 min `p:3328`); the last map sent (`p:3242`), not re-sent unchanged.
 - **`.place.prio-hold`**: P1..P4 rows on `After:`, cordon, silent-box or quota holds (`p:665`); at 

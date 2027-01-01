@@ -16,9 +16,9 @@
 #   posts many times, so case 1's "exactly one" is the state's doing.
 #   3. An empty queue: no post through the whole replay.
 #   4. A landing ends the episode: no post inside quiet_min, a second post after.
-#   5. An emptied queue re-arms, on a channel that remembers the first post and
-#      when another machine held the role while it emptied; a load bounce alone
-#      does not (case 1).
+#   5. An emptied queue re-arms, quiet_min after it was last empty, on a channel
+#      that remembers the first post and when another machine held the role while
+#      it emptied; a load bounce alone does not (case 1).
 #   6. One box at or over the mark holds the alarm; a box with a stale sample
 #      does not count.
 #      Past the ceiling a busy box no longer holds it: one post, which says so.
@@ -40,6 +40,9 @@
 #  15. The manifest row runs the cron script every 5 min; the real cnf channel.
 #  16. The cost, counted in processes (SPL-10288): 10 replay ticks start one yq
 #      each, and a run sources only the files it needs; no needed one is missing.
+#  17. Rows held on purpose, by a work window or an After: line (SPL-10370): no
+#      post while no row may start, nor for quiet_min after one may; a quota
+#      hold, an unknown hold and an unreadable brief still count as a stop.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -101,6 +104,8 @@ reset_case() {
   cp "$FIX" "$T/samples.tsv"; queue 124
   printf 'a0\t%s\t%s\na1\t%s\t%s\n' "$(epoch 2026-11-06T16:00:00Z)" "$HOLD_TEXT" "$(epoch 2026-11-06T16:00:00Z)" "$HOLD_TEXT" >"$T/spool/asks/.place.wait"
 }
+# idle_at HH:MM: one fresh sample of an idle box.
+idle_at() { printf '2026-11-06T%s:00Z\tbox-a\t16\t1\n' "$1" >"$T/samples.tsv"; }
 n() { [ -s "$T/posts" ] && grep -c . "$T/posts" || echo 0; }
 
 OFF=FLEET_STOPPED_QUIET_MAX_MIN=100000
@@ -168,18 +173,20 @@ reset_case; printf '2026-11-06T12:00:00Z\tbox-a\t16\t1\n' >"$T/samples.tsv"
 tick 2026-11-06T12:05:00Z >/dev/null
 tick 2026-11-06T12:06:00Z >/dev/null
 [ "$(n)" = 1 ] && pass "5. stays stopped: still one post" || fail "5. repeat ($(n))"
-queue 0; tick 2026-11-06T12:07:00Z >/dev/null; queue 3; tick 2026-11-06T12:08:00Z >/dev/null
+queue 0; tick 2026-11-06T12:07:00Z >/dev/null; queue 3; idle_at 12:35; tick 2026-11-06T12:36:00Z >/dev/null
+[ "$(n)" = 1 ] && pass "5. refilled under quiet_min ago: no post yet" || fail "5. early re-arm ($(n))"
+tick 2026-11-06T12:37:00Z >/dev/null
 [ "$(n)" = 2 ] && pass "5. the queue emptied and refilled: a new episode" || fail "5. re-arm ($(n))"
 reset_case; printf '2026-11-06T12:00:00Z\tbox-a\t16\t1\n' >"$T/samples.tsv"
 tick 2026-11-06T12:05:00Z FLEET_STOPPED_CMD="$T/post-mem" >/dev/null
 queue 0; tick 2026-11-06T12:07:00Z FLEET_STOPPED_CMD="$T/post-mem" >/dev/null; queue 3
-tick 2026-11-06T12:08:00Z FLEET_STOPPED_CMD="$T/post-mem" >/dev/null
-tick 2026-11-06T12:09:00Z FLEET_STOPPED_CMD="$T/post-mem" >/dev/null
+idle_at 12:35; tick 2026-11-06T12:38:00Z FLEET_STOPPED_CMD="$T/post-mem" >/dev/null
+tick 2026-11-06T12:39:00Z FLEET_STOPPED_CMD="$T/post-mem" >/dev/null
 [ "$(n)" = 2 ] && pass "5. a channel that remembers: the refill posts again, once" || fail "5. remembers ($(n))"
 reset_case; printf '2026-11-06T12:00:00Z\tbox-a\t16\t1\n' >"$T/samples.tsv"
 echo '{"topics":[{"task_id":"x","subject":"**FLEET STOPPED** at 2026-11-06T12:05:00Z: 9 asks","last_ts":"2026-11-06T12:05:00Z"}]}' >"$T/topics.json"
 queue 0; tick 2026-11-06T12:07:00Z ASKS_HOLDER=c-901@box-b >/dev/null; queue 3
-tick 2026-11-06T12:08:00Z >/dev/null
+idle_at 12:35; tick 2026-11-06T12:38:00Z >/dev/null
 [ "$(n)" = 1 ] && pass "5. emptied while the role was elsewhere: the new holder posts" || fail "5. moved ($(n))"
 
 # 6. one busy box holds it; a stale box does not count
@@ -227,7 +234,7 @@ topic_case '**FLEET STOPPED** at 2026-11-06T09:00:00Z: 9 asks' 2026-11-06T12:00:
 tick 2026-11-06T12:05:00Z >/dev/null
 [ "$(n)" = 1 ] && pass "9. a reply today in a topic older than the landing does not tell this episode" || fail "9. reply after a landing ($(n))"
 topic_case '**FLEET STOPPED** at 2026-11-06T11:00:00Z: 9 asks' 2026-11-06T12:07:30Z
-queue 0; tick 2026-11-06T12:07:00Z >/dev/null; queue 3; tick 2026-11-06T12:08:00Z >/dev/null
+queue 0; tick 2026-11-06T12:07:00Z >/dev/null; queue 3; idle_at 12:35; tick 2026-11-06T12:38:00Z >/dev/null
 [ "$(n)" = 1 ] && pass "9. same head, a reply after the empty queue does not tell the new episode" || fail "9. reply after an empty queue ($(n))"
 topic_case 'Why did the FLEET STOPPED alarm fire yesterday?' 2026-11-06T12:00:00Z
 tick 2026-11-06T12:05:00Z >/dev/null
@@ -321,6 +328,45 @@ cost
 [ "$DIRNAME" -le 35 ] && pass "16. 10 ticks and the sourcing: $DIRNAME dirname (<= 35)" || fail "16. $DIRNAME dirname, over 35: are all run files sourced again?"
 cost IN_ORC_RUN= SPAWN_QUEUE_AGE_STEP_H=
 [ "$YQ" -gt 10 ] && [ "$DIRNAME" -gt 35 ] && pass "16. CONTROL: ageing on, all run files -> $YQ yq, $DIRNAME dirname" || fail "16. CONTROL ($YQ yq, $DIRNAME dirname)"
+
+# 17. rows held on purpose. held_case ROW...: a queue of just these rows, each a jq object.
+held_case() {
+  reset_case; idle_at 12:00
+  printf '%s\n' "$@" | jq -s '{asks: [to_entries[] | {ask_id: "a\(.key)", state: "queued", position: (.key + 1), enqueued_at: "2026-11-06T08:00:00Z"} + .value]}' >"$T/queue.json"
+}
+mkdir -p "$T/spool/dispatch/briefs"
+printf '# Lane brief: x\n\nAfter: c901-not-landed\n' >"$T/spool/dispatch/briefs/c901-waits.md"
+LANES=(SPAWN_AFTER_LANES_CMD="echo {\"hub\":\"ok\",\"lanes\":[]}")
+REFACTOR='{"class": "refactor", "placement": "claude:c901-tidy"}'
+AFTER='{"class": "bug", "placement": "claude:c901-waits"}'
+AFTER_FAR='{"class": "bug", "placement": "claude:c901-far", "hold_reason": "held: waiting on c901-not-landed: not landed"}'
+QUOTA='{"class": "bug", "placement": "claude:c901-quota", "hold_reason": "waiting: claude weekly >= 90% on box-a"}'
+held_case "$REFACTOR" "$AFTER" "$AFTER_FAR"
+out="$(tick 2026-11-06T12:05:00Z WORK_WINDOW_FORCE=held "${LANES[@]}")"
+[ "$(n)" = 0 ] && grep -q 'all 3 queued asks are held' <<<"$out" && pass "17. only held rows (window, After: here, After: on the hub): no post" || fail "17. held ($(n): $out)"
+idle_at 15:00; tick 2026-11-06T15:05:00Z WORK_WINDOW_FORCE=held "${LANES[@]}" >/dev/null
+[ "$(n)" = 0 ] && pass "17. ...nor past the 180 min ceiling" || fail "17. held, ceiling ($(n))"
+idle_at 15:06; tick 2026-11-06T15:06:00Z WORK_WINDOW_FORCE=open "${LANES[@]}" >/dev/null
+[ "$(n)" = 0 ] && pass "17. the minute after the window opens: no post" || fail "17. opened ($(n))"
+idle_at 15:34; tick 2026-11-06T15:34:00Z WORK_WINDOW_FORCE=open "${LANES[@]}" >/dev/null; held="$(n)"
+tick 2026-11-06T15:35:00Z WORK_WINDOW_FORCE=open "${LANES[@]}" >/dev/null
+[ "$held" = 0 ] && [ "$(n)" = 1 ] && grep -q '3 asks queued.*nothing landed for 364 min' "$T/posts" \
+  && pass "17. a startable row beside held ones, 30 min still: one post" || fail "17. stands ($held, $(n): $(cat "$T/posts"))"
+held_case "$REFACTOR" "$QUOTA"; tick 2026-11-06T12:05:00Z WORK_WINDOW_FORCE=held >/dev/null
+[ "$(n)" = 1 ] && pass "17. a quota hold is a real stop: posted" || fail "17. quota ($(n))"
+held_case "${QUOTA/waiting: claude weekly/some new hold}"; tick 2026-11-06T12:05:00Z >/dev/null
+[ "$(n)" = 1 ] && pass "17. a hold the alarm does not know counts as startable" || fail "17. unknown ($(n))"
+held_case "$AFTER";
+SNIPPET='spl_spawn_place_brief_r() { REPLY=/nonexistent/x.md; }; do_spl_fleet_stopped_alarm' in_orc "${COMMON[@]}" "${LANES[@]}" \
+  FLEET_STOPPED_NOW="$(epoch 2026-11-06T12:05:00Z | tee "$T/now")" >/dev/null 2>&1
+[ "$(n)" = 1 ] && pass "17. a brief that cannot be read is a fault, no hold on purpose: posted" || fail "17. unreadable ($(n))"
+held_case "$QUOTA"; printf '%s\t%s\t0\t%s\t0\n' "$HEAD_SHA" "$(epoch 2026-11-08T00:00:00Z)" "$(epoch 2026-11-08T00:00:00Z)" >"$T/st"
+tick 2026-11-06T12:05:00Z >/dev/null
+[ "$(n)" = 1 ] && pass "17. a state file from the future does not silence the alarm" || fail "17. future ($(n))"
+held_case "$REFACTOR"; tick 2026-11-06T12:05:00Z WORK_WINDOW_FORCE=held ASKS_HOLDER=c-901@box-b >/dev/null
+idle_at 12:10; tick 2026-11-06T12:10:00Z WORK_WINDOW_FORCE=open >/dev/null
+[ "$(n)" = 0 ] && pass "17. held while the role was elsewhere: the new holder waits too" || fail "17. moved ($(n))"
+[ ! -s "$MISSING" ] && pass "17. no run file is missing for the holds either" || fail "17. add the run file of: $(sort -u "$MISSING" | xargs)"
 
 [ "$fails" -eq 0 ] && { echo "OK fleet-stopped-alarm"; exit 0; }
 echo "FAILED: $fails"; exit 1

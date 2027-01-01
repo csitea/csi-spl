@@ -37,27 +37,31 @@ the placer held every new lane from 09:05Z and nothing said the whole fleet had
 stopped. `do_spl_fleet_stopped_alarm` (box-crons row `fleet-stopped-alarm`, every
 5 min) posts ONE blocker in #alerts, naming the hold, when all three are true:
 
-- the spawn queue is above 0;
+- the spawn queue holds a row that may start. A row held on purpose, by its
+  work window or its `After:` line, does not count (SPL-10370); any other hold, a
+  vendor out of quota included, is a real stop and counts;
 - every box with a fresh sample (15 min) is under
   `env.ops_alarms.fleet_stopped.load_max_pct` of its cores, by load5 / cpus. No
   fresh sample on any box is no verdict, never "all idle";
 - nothing landed for `env.ops_alarms.fleet_stopped.quiet_min`. Landed is the
-  later of the head's committer time and when this box first saw that head.
+  later of the head's committer time and when this box first saw that head. The
+  quiet time starts no earlier than the last tick with no startable row, so the
+  first `quiet_min` after a window opens or the queue refills stay silent.
 
 **The ceiling** (dispatch holder c-002, msg c8f2e34a). Past
-`env.ops_alarms.fleet_stopped.quiet_max_min` (180) with nothing landed and the
-queue above 0, it posts whatever the load, also with no fresh sample. One box
+`env.ops_alarms.fleet_stopped.quiet_max_min` (180) of that quiet time and a
+startable row, it posts whatever the load, also with no fresh sample. One box
 steadily at 41% would otherwise silence it for ever, and on 11-06 one box was at
 or over 40% in 51 of its 88 samples. The post says it fired on the ceiling, with
 a box still busy. Master had 4 gaps that long in the 14 days from 10-24 (first
 parent, 1656 commits, the queue not joined, so false alarms are not measured).
 
-**One post per episode.** An episode ends only when master moves or the queue
-empties, never when the load moves. Only the orch holder's machine posts; a new
-holder reads #alerts first, so a move of the role does not post again. A post
+**One post per episode.** An episode ends only when master moves or no queued
+row may start (the queue is empty, or all of it held on purpose), never when the
+load moves. Only the orch holder's machine posts; a new holder reads #alerts first, so a move of the role does not post again. A post
 opens `**FLEET STOPPED** at <ISO time>:`, and a topic counts as told when its title
-opens that way at a time newer than the last landing and the last empty queue. The
-title is the topic's first line, so a reply cannot move it, and a title that only
+opens that way at a time newer than the last landing and the last tick with no
+startable row. The title is the topic's first line, so a reply cannot move it, and a title that only
 holds the words does not count. Every machine tracks both, whoever holds the role.
 With no holder,
 the seat is the one this box's desk announces. After

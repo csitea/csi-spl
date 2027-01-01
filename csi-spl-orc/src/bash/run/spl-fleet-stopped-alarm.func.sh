@@ -8,13 +8,16 @@
 # @description load_max_pct of its cores (load5 / cpus, the box pick's measure)
 # @description and nothing landed on master for quiet_min; or, whatever the load
 # @description and the samples, nothing landed for quiet_max_min (a stuck process
-# @description family keeps one box busy for ever). Then ONE post in the
+# @description family keeps one box busy for ever). Rows held on purpose, by a work
+# @description window or an After: line, do not count, and the quiet time starts no
+# @description earlier than the last tick with no startable row (SPL-10370); any
+# @description other hold (a vendor out of quota) is a real stop. Then ONE post in the
 # @description ops alarm channel, naming the hold (the placer's fresh .place.wait
 # @description reasons). One post per episode: an episode ends only when master
-# @description moves or the queue empties, never when the load moves, so a load
+# @description moves or no queued row may start, never when the load moves, so a load
 # @description around the mark does not post twice. Across boxes the channel
 # @description itself is the memory: a topic titled FLEET STOPPED at a time newer
-# @description than the last landing and the last empty queue means the episode
+# @description than the last landing and the last tick with no startable row means the episode
 # @description was already told; after read_fail_max_min of failed reads a channel no longer
 # @description holds the post. "Landed" is the later
 # @description of the head's committer time and when this box first saw that
@@ -22,7 +25,7 @@
 # @description No verdict, and no post, when the hub, the samples or the fetch do
 # @description not answer. Only the machine that places (the orch holder's, as
 # @description do_spl_spawn_place) posts; another machine only tracks the head and
-# @description the empty queue.
+# @description when no row could start.
 # @description Dry run unless DRY_RUN=0: prints the post, writes nothing.
 # @param FLEET_STOPPED_LOAD_PCT (optional) - default cnf env.ops_alarms.fleet_stopped.load_max_pct
 # @param FLEET_STOPPED_QUIET_MIN (optional) - default cnf env.ops_alarms.fleet_stopped.quiet_min
@@ -41,7 +44,7 @@
 # @example DRY_RUN=0 ./run -a do_spl_fleet_stopped_alarm
 #------------------------------------------------------------------------------
 do_spl_fleet_stopped_alarm() {
-  local rows n
+  local rows n startable=1
   FSA_DRY="${DRY_RUN:-1}" FSA_NOW="${FLEET_STOPPED_NOW:-$(date +%s)}"
   [[ "$FSA_DRY" == 0 || "$FSA_DRY" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$FSA_DRY'"; return 1; }
   spl_fsa_limits || return 1
@@ -54,7 +57,7 @@ do_spl_fleet_stopped_alarm() {
   rows="$(spl_spawn_q_rows)" || { spl_fsa_state_save; do_log "WARN the hub did not answer: no verdict this tick"; return 0; }
   n="$(jq 'length' <<<"$rows")"
   # Every machine tracks this, as it does the head: the role may move here later.
-  (( n > 0 )) || { FSA_POSTED=0 FSA_EMPTIED="$FSA_NOW" FSA_READ_FAIL=0; }
+  spl_fsa_startable "$rows" || { startable=0 FSA_POSTED=0 FSA_EMPTIED="$FSA_NOW" FSA_READ_FAIL=0; }
   spl_fsa_state_save
   FSA_HOLDER="$(spl_asks_holder)"
   if [[ -n "$FSA_HOLDER" && "${FSA_HOLDER##*@}" != "$ASKS_BOX" ]]; then
@@ -62,21 +65,51 @@ do_spl_fleet_stopped_alarm() {
     return 0
   fi
   (( n > 0 )) || { do_log "INFO the spawn queue is empty: no alarm"; return 0; }
+  (( startable )) || { do_log "INFO all $n queued asks are held by a work window or an After: line: no alarm"; return 0; }
   spl_fsa_verdict "$n"
 }
 
-# The verdict on a queue of N, with the head already tracked.
+# 0 = a row of ROWS may start, or stands on a hold that is a real stop (quota,
+# room, one this does not know); 1 = the queue is empty or every row is held on
+# purpose. The placer's own verdicts decide: spl_ww_ask_held_r for the window,
+# spl_spawn_after_held for an After: line, and the hub's reason for a row whose
+# brief is not on this box. A brief that cannot be read is a fault, not a hold
+# on purpose. Stops at the first such row; a row with no class and no placement
+# has nothing to be held by.
+spl_fsa_startable() {  # ROWS
+  local row hr place list
+  # shellcheck disable=SC2034 # read by spl_ww_ask_held_r: this tick's window, not one read before
+  local SPL_WW_HELD=""
+  jq -e 'any(.[]; .state != "queued" or ((.class // "") == "" and (.placement // "") == ""))' >/dev/null <<<"$1" && return 0
+  spl_spawn_q_place_load
+  mapfile -t list < <(jq -c '.[]' <<<"$1")
+  for row in "${list[@]}"; do
+    ! spl_ww_ask_held_r "$row" || continue
+    IFS=$'\x1f' read -r place hr < <(jq -r '[(.placement // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$row")
+    spl_spawn_place_brief_r "${place#*:}"
+    if [[ -z "$REPLY" ]]; then [[ "$hr" != *"held: waiting on "* ]] || continue
+    elif [[ -r "$REPLY" ]]; then ! SPAWN_AFTER_READONLY=1 spl_spawn_after_held "$place" || continue; fi
+    return 0
+  done
+  return 1
+}
+
+# The verdict on a queue of N, with the head already tracked. The quiet time
+# runs from the later of the last landing and the last tick with no startable
+# row; the post still tells the time since the landing.
 spl_fsa_verdict() {  # N
-  local loads="" txt why
+  local loads="" txt why quiet
   FSA_AGE=$(( (FSA_NOW - FSA_LAND) / 60 ))
   (( FSA_AGE >= FSA_QUIET )) || { do_log "INFO landed ${FSA_AGE} min ago, under ${FSA_QUIET} min: no alarm"; return 0; }
+  quiet=$(( (FSA_NOW - (FSA_LAND > FSA_EMPTIED ? FSA_LAND : FSA_EMPTIED)) / 60 ))
+  (( quiet >= FSA_QUIET )) || { do_log "INFO a queued row may start since ${quiet} min, under ${FSA_QUIET} min: no alarm"; return 0; }
   loads="$(spl_fsa_loads)" || loads=""
   [[ -z "$loads" ]] || txt="$(jq -r 'map("\(.box) \(.pct | floor)%") | join(", ")' <<<"$loads")"
   why="$1 asks queued and nothing landed for ${FSA_AGE} min: fired on the ${FSA_QUIET_MAX} min ceiling, with a box still at or over ${FSA_PCT}% of its cores (${txt:-})"
   [[ -n "$loads" ]] || why="$1 asks queued and nothing landed for ${FSA_AGE} min: fired on the ${FSA_QUIET_MAX} min ceiling, with no box reporting a fresh load sample"
   if [[ -n "$loads" ]] && jq -e --argjson m "$FSA_PCT" 'all(.[]; .pct < $m)' >/dev/null <<<"$loads"; then
     why="$1 asks queued, every box is under ${FSA_PCT}% of its cores ($txt), and nothing landed for ${FSA_AGE} min"
-  elif (( FSA_AGE < FSA_QUIET_MAX )); then
+  elif (( quiet < FSA_QUIET_MAX )); then
     [[ -n "$loads" ]] || { do_log "WARN no fresh box sample: no verdict this tick"; return 0; }
     do_log "INFO a box is at or over ${FSA_PCT}% of its cores: no alarm"
     return 0
@@ -102,7 +135,7 @@ spl_fsa_limits() {
 }
 
 # The state file: head sha TAB first seen epoch TAB 1 when this episode posted
-# TAB when the queue was last seen empty TAB when the channel reads began to fail.
+# TAB when no queued row could start (or none was queued) TAB when the channel reads began to fail.
 spl_fsa_state_read() {
   FSA_HEAD="" FSA_SEEN=0 FSA_POSTED=0 FSA_EMPTIED=0 FSA_READ_FAIL=0
   [[ -r "$FSA_STATE" ]] && IFS=$'\t' read -r FSA_HEAD FSA_SEEN FSA_POSTED FSA_EMPTIED FSA_READ_FAIL <"$FSA_STATE"
@@ -110,6 +143,9 @@ spl_fsa_state_read() {
   [[ "${FSA_READ_FAIL:-}" =~ ^[0-9]+$ ]] || FSA_READ_FAIL=0
   [[ "${FSA_SEEN:-}" =~ ^[0-9]+$ ]] || FSA_SEEN=0
   [[ "${FSA_POSTED:-}" == 1 ]] || FSA_POSTED=0
+  # a time from the future (the clock was set back) would silence the alarm
+  (( FSA_EMPTIED <= FSA_NOW )) || FSA_EMPTIED=0
+  (( FSA_SEEN <= FSA_NOW )) || FSA_SEEN=0
 }
 
 spl_fsa_state_save() {
@@ -194,7 +230,7 @@ spl_fsa_read_failed() {
 }
 
 # Exit 0: a topic in CHAN opens with the post's own prefix at a time newer than
-# the last landing and the last empty queue (another machine told it, before the
+# the last landing and the last tick with no startable row (another machine told it, before the
 # lease moved). 1: none. The time comes from the title, the topic's first line,
 # which a reply cannot move; a title that only holds the words does not count.
 # 2: the read failed.

@@ -35,14 +35,18 @@
 #      mapped channel: the dry run names the rules file and exports nothing;
 #      DRY_RUN=0 exports it (non-empty) and the distil names it; a failed
 #      export is RULES FAIL, no distil, no respawn; no Channel: line, no change
-#   9. spec 184 row L5 (owner Q4 "rot", Q5 "fb"): the restart re-resolves the
+#   9. spec 184 row L5 (owner Q4 "rot"): the restart re-resolves the
 #      model from the setting in force with the lane's task kind
 #      (lifetime/category.json "tests", cnf by_kind.tests.claude opus,
 #      default.claude sonnet): the launch carries --model 'opus' ONCE and
-#      lifetime/model.txt reads opus; a model the CLI's live list does not
-#      hold starts without it, one WARN in the log and the lane journal; a
-#      respawn that starts no claude with the model is respawned ONCE more
-#      without it (one WARN); the shipped empty cnf adds nothing (case 3).
+#      lifetime/model.txt reads opus; the shipped empty cnf adds nothing
+#      (case 3). Spec 184 11.2 (SPL-7773), never the CLI default: 9b a model
+#      the CLI's live list does not hold is refused (exit 17) before anything
+#      is touched: the old claude runs on, no distil, no count, one line, one
+#      journal line, one alert (a dry run: the line only); 9c a respawn that
+#      starts no claude with the model: one refusal and one alert, then
+#      seat_fail_action, whose own respawn carries the model too; 9d a listed
+#      model, a full claude-* name and an unread list start as before.
 #      Red control: drop the category.json read -> the launch carries
 #      --model 'sonnet' and 9a fails.
 #  10. SPL-7686: the seat's recorded extra flags (lifetime/launch/extra-flags,
@@ -139,6 +143,7 @@ echo "ps $*" >>"$T/ps.log"
 [ -f "$T/ps.stray" ] && printf ' 4242 /opt/human-bin/claude --resume x\n 4243 bash -c claude-launcher\n'
 exit 0
 EOF
+printf '#!/usr/bin/env bash\ncat >>"$T/alert.log"\n' >"$T/bin/alert"
 # the action under set -E and an ERR trap;
 # do_spl_lifecycle_event is "present" (brief 03), its calls go to the run stub
 # SPL-5154, as dispatch-rotate.tst.sh: the ERR trap records a stray failing
@@ -162,7 +167,7 @@ chmod +x "$T/bin/"*
 
 export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk SPOOL_BOX_TAG=box SPOOL_BOX_USER=human-x \
   LEASE_PROC_ROOT="$T/proc" ROTATE_TMUX="$T/bin/tmux" ROTATE_RUN="$T/bin/run" ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_KILL="$T/bin/kill" \
-  ROTATE_HOLD_DIR="$H" ROTATE_TRANSCRIPT="$T/transcript.jsonl" ROTATE_WORKDIR="$T/wt" ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 \
+  ROTATE_HOLD_DIR="$H" ROTATE_TRANSCRIPT="$T/transcript.jsonl" ROTATE_WORKDIR="$T/wt" ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 SPOOL_MODEL_ALERT_CMD="$T/bin/alert" \
   LANE_START_WAIT=3 LANE_PS="$T/bin/ps" CLAUDE_BIN=/agent/home/.local/bin/claude ID=c-900
 
 world() {
@@ -391,25 +396,39 @@ l="$(launch9)"
   [[ "$l" == *"--dangerously-skip-permissions --model 'opus' \"Read $DIST"* ]] &&
   pass "9a. the restart takes the lane's kind: --model 'opus' once, after the perm flags" || fail "9a. rc=$rc launch: $l"
 [[ "$(cat "$S/c-900/lifetime/model.txt" 2>/dev/null)" == opus ]] && pass "9a. lifetime/model.txt reads opus" || fail "9a. model.txt: $(cat "$S/c-900/lifetime/model.txt" 2>&1)"
-world; rm -f "$S/c-900/lifetime/journal.log"
-printf 'env:\n  box:\n    agent_model:\n      default: {}\n      by_kind: { tests: { claude: "retired-x" } }\n' >"$T/model2.yaml"
-act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model2.yaml" CLAUDE_BIN="$T/bin/claude" >"$T/o" 2>&1; rc=$?
-l="$(launch9)"
-W9='WARN model retired-x refused by claude, started on the CLI default (not in its live list)'
-[[ $rc -eq 0 && "$l" != *--model* && "$(grep -cF "$W9" "$T/o")" == 1 && "$(grep -cF "$W9" "$S/c-900/lifetime/journal.log" 2>/dev/null)" == 1 ]] &&
-  [[ "$(cat "$S/c-900/lifetime/model.txt" 2>/dev/null)" == cli-default ]] &&
-  pass "9b. a model outside the live list: no --model, one WARN (log + journal), model.txt cli-default" || fail "9b. rc=$rc launch: $l | $(cat "$T/o")"
-world; rm -f "$S/c-900/lifetime/journal.log"; echo nostart-once >"$T/respawn.mode"
-act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
-l="$(launch9)"
-W9='WARN model opus refused by claude, started on the CLI default (no session started with it)'
-[[ $rc -eq 0 && "$(grep -c '^respawn ' "$T/tmux/log")" == 2 && "$l" != *--model* && "$(grep -cF "$W9" "$T/o")" == 1 ]] &&
-  grep -q ' DONE OK c-900 restarted' "$T/o" && [[ "$(grep -cF "$W9" "$S/c-900/lifetime/journal.log" 2>/dev/null)" == 1 ]] &&
-  pass "9c. no claude started with the model: ONE more respawn without it, one WARN, DONE" || fail "9c. rc=$rc respawns=$(grep -c '^respawn ' "$T/tmux/log") launch: $l | $(cat "$T/o")"
-world; echo nostart >"$T/respawn.mode"
-act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
-[[ "$(grep -c '^respawn ' "$T/tmux/log")" == 2 ]] && grep -q 'FALLBACK' "$T/o" &&
-  pass "9c. it fails on the default too: no third respawn, the ordinary seat_fail_action" || fail "9c. twice: respawns=$(grep -c '^respawn ' "$T/tmux/log") $(cat "$T/o")"
+J9="$S/c-900/lifetime/journal.log"
+n9() { cat "$2" 2>/dev/null | grep -cF -- "$1"; }  # TEXT FILE -> its count of lines with TEXT, 0 without a FILE
+cnf9() { printf 'env:\n  box:\n    agent_model:\n      default: {}\n      by_kind: { tests: { claude: "%s" } }\n' "$1" >"$T/model2.yaml"; }
+cnf9 retired-x
+W9='claude model refused: wanted retired-x, its live list offers: opus sonnet.'
+for dry in 1 0; do
+  world; rm -f "$J9"; echo opus >"$S/c-900/lifetime/model.txt"
+  act DRY_RUN=$dry SPOOL_AGENT_MODEL_CNF="$T/model2.yaml" CLAUDE_BIN="$T/bin/claude" >"$T/o" 2>&1; rc=$?
+  [[ $rc -eq 17 && -d "$T/proc/1001" && ! -e "$T/tmux/log" && ! -e "$H" && "$(cat "$S/c-900/lifetime/model.txt")" == opus ]] &&
+    [[ "$(n9 " GATE FAIL $W9" "$T/o")" == 1 ]] && ! grep -q ERRTRAP "$T/o" &&
+    pass "9b. DRY_RUN=$dry, a model outside the live list: exit 17, the old claude runs on, no respawn, distil or count" || fail "9b. DRY_RUN=$dry rc=$rc $(cat "$T/o" "$T/tmux/log" 2>&1)"
+  n=$((1 - dry))
+  [[ "$(n9 "$W9" "$J9")" == "$n" && "$(n9 "c-900: $W9" "$T/alert.log")" == "$n" ]] &&
+    pass "9b. DRY_RUN=$dry: $n journal line, $n alert" || fail "9b. DRY_RUN=$dry journal: $(cat "$J9" 2>&1) alert: $(cat "$T/alert.log" 2>&1)"
+done
+W9='claude model refused: wanted opus, no session started with it on its line.'
+for a in compact:1 respawn:2; do
+  world; rm -f "$J9"; echo nostart >"$T/respawn.mode"
+  act DRY_RUN=0 SEAT_FAIL_ACTION="${a%:*}" SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
+  [[ $rc -eq 1 && "$(n9 'respawn %2' "$T/tmux/log")" == "${a#*:}" && "$(launch9)" == *"--model 'opus'"* ]] && grep -q ' FALLBACK DONE ' "$T/o" &&
+    [[ "$(n9 " SPAWN FAIL $W9" "$T/o")" == 1 && "$(n9 "$W9" "$J9")" == 1 && "$(n9 "c-900: $W9" "$T/alert.log")" == 1 ]] &&
+    pass "9c. no claude started with the model, ${a%:*}: ${a#*:} respawn(s), none without it, one refusal, one alert" || fail "9c. ${a%:*}: rc=$rc $(cat "$T/tmux/log") $(launch9) | $(cat "$T/o" "$T/alert.log" 2>&1)"
+done
+world; rm -f "$J9"; echo refuse >"$T/respawn.mode"
+act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1
+! grep -q 'model refused' "$T/o" && [[ ! -e "$T/alert.log" ]] && grep -q 'submit %2 /compact' "$T/tmux/log" &&
+  pass "9c. tmux refused the respawn: not said to be the model's fault, no alert" || fail "9c. refuse: $(cat "$T/o")"
+for a in "opus $T/bin/claude" "claude-opus-9-9 $T/bin/claude" "retired-x $T/bin/none"; do
+  cnf9 "${a% *}"; world
+  act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model2.yaml" CLAUDE_BIN="${a#* }" >"$T/o" 2>&1; rc=$?
+  [[ $rc -eq 0 && "$(launch9)" == *"--model '${a% *}' "* && ! -e "$T/alert.log" ]] &&
+    pass "9d. ${a% *}, list of ${a##*/}: started with it" || fail "9d. $a: rc=$rc $(launch9) | $(cat "$T/o")"
+done
 rm -f "$S/c-900/lifetime/category.json"
 
 # --- 10. SPL-7686 extra flags -------------------------------------------------

@@ -8,7 +8,9 @@
 # @description             origin/master (it lands what is green first), and
 # @description             the task has had fewer than lane_restarts_before_split
 # @description             restarts; at that count it refuses and notes the
-# @description             orchestrator "split this task" (R-L2, exit 3)
+# @description             orchestrator "split this task" (R-L2, exit 3); a model
+# @description             the claude CLI does not take is refused (spec 184
+# @description             11.2, one alert, exit 17), the old session runs on
 # @description   DISTIL  - the lane distil (section 6: header + brief path, 1b
 # @description             NOTES tail, 1c tried and failed (required), 2 git
 # @description             and spool state, outbox / inbox, session tail; no
@@ -55,6 +57,7 @@ do_spl_lane_restart() {
   rid="$(date -u +%Y%m%dT%H%M%SZ)-$id"
   spl_lane_restart_id_lock "$id" "$rid" || return
   spl_lane_restart_gate "$rid" || return
+  spl_lane_restart_model "$rid" || return
   LANE_DISTIL="$ROTATE_HOLD_DIR/$task/$id.md"
   spl_lane_restart_rules "$id" "$rid" "$brief" || return 1
   ctx="$(spl_lane_restart_ctx_k "$tr")"
@@ -64,7 +67,7 @@ do_spl_lane_restart() {
   fi
   spl_lane_restart_write "$rid" || return 1
   export LANE_RESTART_PHASE=spawn LANE_RESTART_RID="$rid" LANE_RESTART_PID="$pid" LANE_RESTART_PANE="$pane" \
-    LANE_RESTART_WT="$wt" LANE_RESTART_TASK="$task" LANE_RESTART_CTX="$ctx" LANE_DISTIL ID="$id"
+    LANE_RESTART_WT="$wt" LANE_RESTART_TASK="$task" LANE_RESTART_CTX="$ctx" LANE_RESTART_MODEL LANE_DISTIL ID="$id"
   # respawn-pane -k ends every process of the pane: a lane restarting itself
   # would kill this script with it, so its second half runs detached
   if [[ "$(spl_rotate_claude_ancestor)" == "$pid" ]]; then
@@ -170,7 +173,8 @@ spl_lane_restart_plan() {
 
 spl_lane_restart_spawn() {
   local rid="$LANE_RESTART_RID" id="$ID" pane="$LANE_RESTART_PANE" user stray action
-  if ! spl_lane_restart_respawn "$rid" "$pane" && ! spl_lane_restart_model_quit "$rid" "$pane"; then
+  if ! spl_lane_restart_respawn "$rid" "$pane"; then
+    spl_lane_restart_model_quit "$rid"
     action="$(spl_lane_restart_fail_action)"
     spl_lane_restart_fallback "$rid" "$pane" "$LANE_SPAWN_ERR" "$action" || return 1
   fi
@@ -207,12 +211,13 @@ spl_lane_restart_window() {
 }
 
 # spl_lane_restart_respawn RID PANE: respawn-pane -k, then wait for a claude
-# carrying the id in that pane (not the old pid). Sets LANE_NEW_PID; non-zero
-# with the reason in LANE_SPAWN_ERR.
+# carrying the id in that pane (not the old pid), on LANE_RESTART_MODEL
+# (recorded in lifetime/model.txt). Sets LANE_NEW_PID; non-zero with the
+# reason in LANE_SPAWN_ERR, and LANE_RESTART_QUIT=1 when no claude came up.
 spl_lane_restart_respawn() {
-  local rid="$1" pane="$2" t0 p since
-  LANE_NEW_PID="" LANE_SPAWN_ERR="" LANE_RESTART_EXTRA=""
-  spl_lane_restart_model "$rid"
+  local rid="$1" pane="$2" t0 p since f="$SPOOL_ROOT/$ID/lifetime"
+  LANE_NEW_PID="" LANE_SPAWN_ERR="" LANE_RESTART_EXTRA="" LANE_RESTART_QUIT=0
+  { mkdir -p "$f" && printf '%s\n' "${LANE_RESTART_MODEL:-cli-default}" > "$f/model.txt"; } 2>/dev/null || true
   # the seat's recorded extra flags (SPL-7686), checked; a refused record fails
   if declare -F spool_extra_flags_read >/dev/null && ! LANE_RESTART_EXTRA="$(spool_extra_flags_read "$ID" 2>&1)"; then
     LANE_SPAWN_ERR="the recorded extra flags of $ID are refused: $LANE_RESTART_EXTRA"
@@ -231,6 +236,7 @@ spl_lane_restart_respawn() {
     done
     sleep "$ROTATE_POLL"
   done
+  LANE_RESTART_QUIT=1
   LANE_SPAWN_ERR="no claude carrying $ID started in $pane within ${LANE_START_WAIT}s"
   spl_lane_restart_window "$pane" "$since"
   spl_lane_restart_log "$rid" SPAWN FAIL "$LANE_SPAWN_ERR"
@@ -250,7 +256,7 @@ spl_lane_restart_fail_action() {
 
 # 7.3, after a failed SPAWN: compact types /compact into the old pane while its
 # process lives; respawn kills the pane's process and respawns once more from
-# the distil (0 when that worked: the caller goes on with LANE_NEW_PID). What
+# the distil, on the same LANE_RESTART_MODEL (0 when that worked: the caller goes on with LANE_NEW_PID). What
 # is left to do goes to the orchestrator in a note.
 spl_lane_restart_fallback() {
   local rid="$1" pane="$2" why="$3" action="$4" how rc=1
@@ -279,49 +285,47 @@ spl_lane_restart_fallback() {
 }
 
 # spl_lane_restart_model RID: the model the new claude starts on, resolved
-# from the setting in force (spec 184 row L5, owner Q4 "rot"), as a restore
-# does (restore-core _rs_model_pick): spool_agent_model claude with the task
-# kind of SPAWN_TASK_KIND, else lifetime/category.json .work_kind; never
-# lifetime/model.txt, a record only (7.1.4). Live check (Q3 "liv"): a model
-# the CLI's list (spool_agent_models) does not hold starts on the CLI default
-# with one WARN; no list (exit 4) skips the check; a full claude-* name passes
-# on syntax alone (G8). LANE_RESTART_MODEL_OFF=1 (the Q5 retry) = no model.
-# Sets LANE_RESTART_MODEL (model or ""); writes lifetime/model.txt.
+# ONCE, before anything is written or ended, from the setting in force (spec
+# 184 row L5, owner Q4 "rot"), as a restore does (restore-core
+# _rs_model_pick): spool_agent_model claude with the task kind of
+# SPAWN_TASK_KIND, else lifetime/category.json .work_kind; never
+# lifetime/model.txt, a record only (7.1.4). A model the CLI's live list
+# (spool_agent_models) does not hold is refused, 17 (spec 184 11.2); no list
+# (exit 4) skips the check; a full claude-* name passes on syntax alone (G8).
+# Sets LANE_RESTART_MODEL (model or "").
 spl_lane_restart_model() {
-  local k="${SPAWN_TASK_KIND:-}" m="" list f="$SPOOL_ROOT/$ID/lifetime"
+  local k="${SPAWN_TASK_KIND:-}" m list
   LANE_RESTART_MODEL=""
-  if [[ "${LANE_RESTART_MODEL_OFF:-0}" != 1 ]]; then
-    [[ -n "$k" ]] || k="$(jq -r '.work_kind // empty' "$f/category.json" 2>/dev/null || true)"
-    m="$(spool_agent_model claude "$k" 2>/dev/null)" || m=""
-  fi
-  if [[ -n "$m" ]] && { declare -F spool_agent_models >/dev/null || source "$ROTATE_FEAT/lib/agent-models.inc.sh" 2>/dev/null; } &&
-     list="$(CLAUDE_BIN="$(spl_lane_restart_bin)" spool_agent_models claude 2>/dev/null)" &&
-     ! grep -qxF -- "$m" <<<"$list" && [[ "$m" != claude-* ]]; then
-    spl_lane_restart_model_warn "$1" "$m" "not in its live list"; m=""
+  [[ -n "$k" ]] || k="$(jq -r '.work_kind // empty' "$SPOOL_ROOT/$ID/lifetime/category.json" 2>/dev/null || true)"
+  m="$(spool_agent_model claude "$k" 2>/dev/null)" || m=""
+  if [[ -n "$m" && "$m" != claude-* ]] && { declare -F spool_agent_models >/dev/null || source "$ROTATE_FEAT/lib/agent-models.inc.sh" 2>/dev/null; } &&
+     list="$(CLAUDE_BIN="$(spl_lane_restart_bin)" spool_agent_models claude 2>/dev/null)" && ! grep -qxF -- "$m" <<<"$list"; then
+    source "$ROTATE_FEAT/lib/model-guard.inc.sh"
+    spl_lane_restart_model_refuse "$1" GATE "$(spool_model_refusal claude "$m" "$list")"
+    return 17
   fi
   LANE_RESTART_MODEL="$m"
-  [[ "${DRY_RUN:-1}" == 1 ]] && return 0
-  { mkdir -p "$f" && printf '%s\n' "${m:-cli-default}" > "$f/model.txt"; } 2>/dev/null || true
 }
 
-# spl_lane_restart_model_warn RID MODEL WHY: the spec 184 4 step 6 WARN, in the
-# restart log and the lane journal (<spool root>/<id>/lifetime/journal.log).
-spl_lane_restart_model_warn() {
-  local l="WARN model $2 refused by claude, started on the CLI default ($3)" j="$SPOOL_ROOT/$ID/lifetime/journal.log"
-  spl_lane_restart_log "$1" SPAWN WARN "$l"
-  [[ "${DRY_RUN:-1}" == 1 ]] && return 0
-  { mkdir -p "${j%/*}" && printf '%s lane-restart %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$l" >> "$j"; } 2>/dev/null || true
+# spl_lane_restart_model_refuse RID PHASE LINE: LINE once in the restart log,
+# once in the lane journal (<spool root>/<id>/lifetime/journal.log) and as one
+# alert (spool_model_alert); a dry run only prints it.
+spl_lane_restart_model_refuse() {
+  local j="$SPOOL_ROOT/$ID/lifetime/journal.log"
+  spl_lane_restart_log "$1" "$2" FAIL "$3"
+  [[ "${DRY_RUN:-1}" == 0 ]] || return 0
+  { mkdir -p "${j%/*}" && printf '%s lane-restart %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" >> "$j"; } 2>/dev/null || true
+  declare -F spool_model_alert >/dev/null || source "$ROTATE_FEAT/lib/model-guard.inc.sh"
+  spool_model_alert "$ID: $3" "$ID" "$LANE_RESTART_TASK"
 }
 
-# spl_lane_restart_model_quit RID PANE: owner Q5 "fb": a respawn that started
-# no claude with a model on its line is respawned ONCE more on the CLI's own
-# default, with one WARN; 0 when that one started (LANE_NEW_PID set). 1 when
-# no model was on the line, or the second respawn failed too.
+# spl_lane_restart_model_quit RID: a respawn that brought up no claude with a
+# model on its line is said and alerted (spec 184 11.2), never started on the
+# CLI default; what happens to the lane is seat_fail_action's. Nothing when no
+# model was on the line or the respawn failed before a claude could start.
 spl_lane_restart_model_quit() {
-  local m="${LANE_RESTART_MODEL:-}"
-  [[ -n "$m" && "${LANE_RESTART_MODEL_OFF:-0}" != 1 ]] || return 1
-  spl_lane_restart_model_warn "$1" "$m" "no session started with it"
-  LANE_RESTART_MODEL_OFF=1 spl_lane_restart_respawn "$1" "$2"
+  [[ -n "${LANE_RESTART_MODEL:-}" && "$LANE_RESTART_QUIT" == 1 ]] || return 0
+  spl_lane_restart_model_refuse "$1" SPAWN "claude model refused: wanted $LANE_RESTART_MODEL, no session started with it on its line. It is not started on the CLI default (owner 5d24fb2f, SPL-7759); seat_fail_action follows"
 }
 
 # The agent user's own claude, not whatever `claude` a login PATH finds.

@@ -8,7 +8,8 @@ from it". The owner's answers (poll `ccb3a406`, msg `0d33aa83`): a model per
 vendor plus an optional one per vendor and task kind (Q1), in the cnf plus a
 per-workspace override on the WUI (Q2), the list read live from each CLI
 (Q3), new starts, rotations and restarts all take the setting in force (Q4),
-a refused model starts once more on the CLI's own default with a WARN (Q5).
+a refused model started once more on the CLI's own default (Q5; replaced by
+his order `5d24fb2f`: it refuses the start, spec 184 section 11.2).
 
 Measured on `origin/master` `e6e9b2fd8` (2026-11-28). Paths that start with
 `lib/`, `scripts/` or `tests/` are under
@@ -203,17 +204,17 @@ orchestrator's call) and a second report target; it is not done.
   dry-run plan line `adapter` ends `model=<m|cli-default>`. The chain
   launchers (`scripts/spawn-chain-core.inc.sh`) do the same.
 - **Live check** (`scripts/spawn-window.sh`, before the window opens): a
-  model the vendor's live list does not hold starts without it. A vendor
+  model the vendor's live list does not hold refuses the start. A vendor
   with no list (exit 4) skips the check and lets the CLI decide.
-- **Refused at start** (row L4): when the CLI quits at start, the pane is
-  respawned once with no setting in force, on the CLI default. A second quit
-  is an ordinary failed start. The relaunch covers claude and codex, the
-  kinds the start check reads.
+- **Refused at start**: a CLI that quits at start with the model on its line
+  is a refused start, never one more on the CLI default (spec 184 section
+  11.2).
 - **Restore, rotation, restart** (rows L3 and L5;
   `scripts/restore-core.inc.sh`, `csi-spl-orc/src/bash/run/spl-rotate-lib.func.sh`,
   `csi-spl-orc/src/bash/run/spl-lane-restart.func.sh`): each re-resolves the
   model from the setting in force at that moment, with the task kind from
-  `lifetime/category.json`, and runs the live check. A running session is
+  `lifetime/category.json`, and runs the live check; a refused model leaves
+  the old session running. A running session is
   never interrupted; a changed setting is taken at its next rotation or
   restart.
 - **Lane handover, mode B**
@@ -231,9 +232,8 @@ orchestrator's call) and a second report target; it is not done.
   or `cli-default`. Written at every start, restore included. A record,
   never an input: a restore re-resolves.
 - `<spool root>/<id>/lifetime/journal.log` and the spawn log (stderr): one
-  `WARN model <m> refused by <vendor>, started on the CLI default (<why>)`
-  line per fallback, `<why>` = `not in its live list` or
-  `the CLI quit at start`.
+  `<vendor> model refused: wanted <m>, ...` line per refusal, with one alert
+  to the orchestrator.
 - `<spool root>/agents/<id>.json`: the identity map's `model`, read from
   `--model`, grok's `-m` and mistral's `VIBE_ACTIVE_MODEL`.
 - A model with no cnf `env.box.model_prices` row stays unpriced (spec 121).
@@ -241,7 +241,7 @@ orchestrator's call) and a second report target; it is not done.
 ## 5. Tests
 
 `tests/test-spool-agent-model.sh` (the order and the words),
-`tests/test-spawn-window-model-fallback.sh` (live check and fallback),
+`tests/test-spawn-window-model-fallback.sh` (live check and refusal),
 `tests/test-agent-identity-restore-model.sh` (restore),
 `csi-spl-orc/src/bash/tests/model-launch.inc.sh` with
 `{lane-rotate,peer-restart,lane-restart}.tst.sh` (rotation and restarts),

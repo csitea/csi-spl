@@ -859,7 +859,7 @@ spl_spawn_q_reply() {  # ROW BY TEXT
     to="$(spl_spawn_place_dispatch)"
     [[ -n "$to" ]] || { do_log "WARN the note to human sender $from (topic ${topic:-none}) was NOT delivered: nobody holds the dispatch lease"; return 1; }
     spl_spawn_q_send "$2" "$to" note "$(spl_spawn_q_task "$topic")" \
-      "**SPAWN QUEUE, for a human sender:** the request of $from in topic ${topic:-none} is $3. A human has no spool inbox: post it as In progress in that topic."
+      "**SPAWN QUEUE, for a human sender:** the request of $from in topic ${topic:-none} is $3. A human has no spool inbox: post it as $([[ "$3" == PARKED* ]] && echo 'on hold, not as ')In progress in that topic."
     return
   fi
   spl_spawn_q_send "$2" "$from" note "$(spl_spawn_q_task "$topic")" "$3"

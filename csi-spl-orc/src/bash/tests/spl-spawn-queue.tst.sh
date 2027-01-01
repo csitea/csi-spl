@@ -239,6 +239,12 @@
 #      check, its Author: line naming a READY msg and no block, is refused,
 #      nothing queued; CONTROLS: the same brief with a valid block, and one
 #      with no author READY, are queued (RED: the call taken out)
+#  52. SPL-9351 (spec 153 3.44): the hub parks a row whose discussion is
+#      archived (state paused + parked in its answer): rc 0, the sender is told
+#      PARKED with the hub's reason and the ask id, no "OK ask ... queued"
+#      line, the same at a re-enqueue, a human sender's holder is not told In
+#      progress, a note not sent sets SPAWN_ENQUEUE_TOLD=0 (CONTROLS: the
+#      unarchived row is told as queued, a 409 ask_unlinked is a failure)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -359,6 +365,11 @@ for r in rows:
         r["state"], r["u"] = "queued", now
         r.setdefault("q", now)
         if kv.get("placement"): r["placement"] = kv["placement"]
+        if os.environ.get("HUB_UNLINKED"): print("hub refused: ask_unlinked (409): not queued: the hub holds no discussion %s: name a live one" % r["discussion"], file=sys.stderr); sys.exit(1)
+        if os.environ.get("HUB_ARCHIVED") and r["discussion"] == os.environ["HUB_ARCHIVED"]:  # parked, said in this answer only
+            r["state"] = "paused"; save(); positions(); o = out(r)
+            o["parked"] = "its discussion %s is archived: parked until it is unarchived" % r["discussion"]
+            print(json.dumps({"fleet": kv["fleet"], "created": False, "asks": [o]})); sys.exit(0)
     elif op == "category":
         if kv.get("category") and kv["category"] not in ("coding", "coding/hard", "review", "review/r7"):
             print("hub refused: unknown_category (400): no category %s" % kv["category"], file=sys.stderr); sys.exit(1)
@@ -3268,6 +3279,41 @@ counted tick on pc 'eval "share_0() $(declare -f spl_spawn_share | tail -n +2)";
 if [[ "$(grep -c c0-tick "$T/launch.log")" == 1 ]] && ! grep -qE 'spool|tmux|share spl_spawn_place_supply' "$T/tick.n"; then
   pass "0. a tick that launches does no hourly supply check and takes no sample of the real box (spool, tmux)"
 else fail "0. tick: $(sort "$T/tick.n" | uniq -c | paste -sd' ') | $(cat "$T/launch.log")"; fi
+
+# 52. SPL-9351: the hub parks a row whose discussion is archived ----------------------
+D52=7c0de153-0000-4000-8000-000000003170; W52="its discussion $D52 is archived: parked until it is unarchived"
+K1=52525252-0000-4000-8000-000000000001; K2=53535353-0000-4000-8000-000000000002; K3=54545454-0000-4000-8000-000000000003
+# q52 ID [env...]: one enqueue, its rc, and what it left in the two variables its callers read
+q52() {
+  local id="$1"; shift; : >"$T/send.log"
+  out="$(on pc 'do_spl_spawn_enqueue; rc=$?; echo "TOLD=[${SPAWN_ENQUEUE_TOLD-}] PARKED=[${SPAWN_ENQUEUE_PARKED-}]"; exit $rc' \
+    ASK_ID="$id" SPAWN_CLASS=bug ASK_DISCUSSION="$D52" "$@" 2>&1)"; rc=$?
+}
+parked52() {  # LABEL: the answer of a parked row, as its sender and a dispatcher read it
+  if (( rc == 0 )) && [[ "$(jq -r .state <<<"$(hubrow "$K1")")" == paused && "$(grep -c . "$T/send.log")" == 1 ]] &&
+    grep -qF "c-001 c-002 note dispatch-k52 PARKED, not in the queue: $W52 (ask ${K1:0:8}). It starts only after that discussion is unarchived" "$T/send.log" &&
+    grep -q "^PARKED ask ${K1:0:8} (bug), not in the queue: $W52" <<<"$out" && ! grep -qE 'OK ask|queued, position' <<<"$out$(sends)" &&
+    grep -qF "TOLD=[1] PARKED=[$W52]" <<<"$out"; then pass "52. $1: PARKED with the hub's reason and the ask id, rc 0, no OK ... queued line"
+  else fail "52. $1: rc=$rc $out | $(hubrow "$K1") | $(sends)"; fi
+}
+put "$K1" c-002@box-desk dispatch-k52 "SPAWN REQUEST parked"
+q52 "$K1" HUB_ARCHIVED="$D52"; parked52 "a row of an archived discussion"
+q52 "$K1" HUB_ARCHIVED="$D52"; parked52 "the same ask enqueued again"
+q52 "$K1" HUB_ARCHIVED="$D52" SPAWN_QUEUE_SEND="$T/bin/no-such-send"
+(( rc == 0 )) && grep -q "WARN ask ${K1:0:8} is parked but its sender was not told" <<<"$out" && grep -qF "TOLD=[0] PARKED=[$W52]" <<<"$out" &&
+  pass "52. a parked row whose note was not sent: one WARN, SPAWN_ENQUEUE_TOLD=0" || fail "52. not told: rc=$rc $out"
+q52 "$K1" SPAWN_ENQUEUE_PARKED=stale
+(( rc == 0 )) && grep -q "^OK ask ${K1:0:8} queued (bug): position 1 of 1" <<<"$out" && grep -qF "TOLD=[1] PARKED=[]" <<<"$out" &&
+  grep -q "^c-001 c-002 note dispatch-k52 queued, position 1 of 1, placed when the box has room (ask ${K1:0:8}; the queue: " "$T/send.log" &&
+  pass "52. control: the unarchived row is told as queued, as before" || fail "52. control: rc=$rc $out | $(sends)"
+put "$K2" HUM-10@sat "$OWNER_TOPIC" "SPAWN REQUEST parked, from the owner"
+q52 "$K2" HUB_ARCHIVED="$D52"
+(( rc == 0 )) && grep -q "^c-001 c-002 note .* is PARKED, not in the queue: .*post it as on hold, not as In progress in that topic" "$T/send.log" &&
+  pass "52. a human sender's parked row: the holder is told to post on hold, not In progress" || fail "52. human: rc=$rc $out | $(sends)"
+put "$K3" c-002@box-desk dispatch-k52 "SPAWN REQUEST refused"
+q52 "$K3" HUB_UNLINKED=1
+(( rc != 0 )) && [[ ! -s "$T/send.log" ]] && ! grep -qE 'OK ask|PARKED ask' <<<"$out" && grep -q "ask_unlinked" <<<"$out" &&
+  pass "52. control: a 409 ask_unlinked is still a failure, nobody told" || fail "52. unlinked: rc=$rc $out | $(sends)"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

@@ -21,6 +21,9 @@
 #     class): the placer keeps PRIO-01, cordon, STOP, After: and its bands;
 #   - one row `LANDER <ts> <review msg> <task> <author> <sha> <issue>
 #     <patch-id> <slug> <ask id>` in automation.log, and a note to the holder.
+# A lander the hub parked (its discussion is archived, spec 153 3.44) gets its
+# LANDER row too: the ask is stored and the unarchive queues it, so a second
+# lander of the sha would land it twice. The note says PARKED and what to do.
 # It queues nothing (one `<ts> review-go <msg> action=lander-skip why=...` row)
 # when the sha's commits are on origin/master (the sha is an ancestor, or each
 # commit's patch-id or subject and files is there: _spl_review_go_landed_match),
@@ -51,7 +54,7 @@
 spl_review_go_lander() {
   [[ "${REVIEW_GO_LANDER:-1}" == 0 ]] && return 0
   local holder="$1" mid="$2" task="$3" author="$4" abox="$5" rid="$6" sha="$7" branch="$8" abrief="$9" log="${10}" dry="${11}"
-  local repo issue cls base k pid why slug again ask dir disc
+  local repo issue cls base k pid why slug again ask dir disc SPAWN_ENQUEUE_PARKED=""
   repo="$(_spl_review_go_repo)"
   issue="$(_spl_lander_field "$abrief" Issue 'SPL-[0-9]+')"
   cls="$(_spl_lander_field "$abrief" Class '(ci|refactor|bug|feature)')"
@@ -84,8 +87,16 @@ spl_review_go_lander() {
   _spl_lander_queue "$disc" "$ask" "$slug" "$cls" "$issue" "$sha" "$task" "$holder" ||
     { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "the lander $slug was not queued (ask $ask): queue it by hand"; return 0; }
   printf 'LANDER %s %s %s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mid" "$task" "$author" "$sha" "$issue" "${pid:--}" "$slug" "$ask" >>"$log"
+  if [[ -n "$SPAWN_ENQUEUE_PARKED" ]]; then _spl_lander_parked; return 0; fi
   _spl_lander_note "$holder" "LANDER queued for $issue ${sha:0:12} (GO by review msg $mid): brief $dir/$slug.md, ask $ask. Nothing to hand-queue.${_spl_lander_lost:+ Found by the lost GO check (SPL-9514): $_spl_lander_lost.}"
   do_log "OK msg $mid: lander $slug queued for $issue ${sha:0:12} (ask $ask)"
+}
+
+# _spl_lander_parked: the holder's note for a lander the hub parked (reads the
+# locals of spl_review_go_lander).
+_spl_lander_parked() {
+  _spl_lander_note "$holder" "LANDER PARKED, not queued, for $issue ${sha:0:12} (GO by review msg $mid): $SPAWN_ENQUEUE_PARKED. Nothing lands it until you do one of two: (1) unarchive discussion $disc, the hub then queues it by itself; or (2) close the parked ask (ASK_ID=$ask ASK_STATE=declined ASK_REASON='queued by hand' ./run -a do_spl_ask_close) and queue the lander by hand as a new ask on a live discussion (brief $dir/$slug.md, change its Discussion: line).${_spl_lander_lost:+ Found by the lost GO check (SPL-9514): $_spl_lander_lost.}"
+  do_log "WARN msg $mid: lander $slug PARKED for $issue ${sha:0:12} (ask $ask): $SPAWN_ENQUEUE_PARKED"
 }
 
 # _spl_lander_field <brief> <Name> <value regex>: the first `Name: <value>`

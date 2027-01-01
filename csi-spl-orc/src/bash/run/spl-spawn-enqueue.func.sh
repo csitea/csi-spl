@@ -123,6 +123,10 @@
 # @description orchestrator (001) without the orch lease for a row pinned to
 # @description another box (one FATAL line naming the holder, nothing queued). A
 # @description lane, a human and a cron job are not asked.
+# @description A row the hub parks in place of queueing (its discussion is
+# @description archived, spec 153 3.44) is told as PARKED with the hub's reason,
+# @description never as queued; rc 0, the row is stored and comes back in line
+# @description when the discussion is unarchived (SPL-9351).
 # @param DRY_RUN (optional) - 1 prints what it would queue and writes nothing; unset (the default) or 0 queues
 # @param SPAWN_CLASS (required) - ci (a CI-red fix on trunk), refactor, bug or feature; no default, never guessed
 # @param SPAWN_URGENT (optional) - 1: a bug placed even over its band (owner-reported prd breakage; the dispatcher's call)
@@ -156,7 +160,8 @@
 #------------------------------------------------------------------------------
 
 do_spl_spawn_enqueue() {
-  local by id row pos len rc=0
+  local by id row pos len text rc=0
+  SPAWN_ENQUEUE_PARKED=""  # the hub's reason when it parked the row; a caller that reports the row reads it (spl_review_go_lander)
   # SPL-8525: read by the helpers below (dynamic scope); a work group's spl_spawn_q_enqueue never sets it
   local SPL_SPAWN_Q_DRY=0
   case "${DRY_RUN:-}" in
@@ -182,12 +187,29 @@ do_spl_spawn_enqueue() {
   (( SPL_SPAWN_Q_DRY == 0 )) || return 0
   pos="$(jq -r '.position // 0' <<<"$row")"
   len="$(jq -r '.queue_len // 0' <<<"$row")"
+  text="queued, position $pos of $len, placed when the box has room${SPAWN_AFTER:+ and $SPAWN_AFTER has landed on origin/master} (ask ${id:0:8}; the queue: \`./run -a do_spl_spawn_queue\`)"
+  SPAWN_ENQUEUE_PARKED="$(spl_spawn_q_parked "$row")"
+  [[ -z "$SPAWN_ENQUEUE_PARKED" ]] || text="PARKED, not in the queue: $SPAWN_ENQUEUE_PARKED (ask ${id:0:8}). It starts only after that discussion is unarchived: the hub then puts it back in the queue by itself"
   # SPAWN_ENQUEUE_TOLD: 0 = the sender was not told; a caller that reports it reads it (spl_review_standing_up)
   # shellcheck disable=SC2034 # read by that caller
-  if SPAWN_ENQUEUE_TOLD=1 && ! spl_spawn_q_reply "$row" "$by" "queued, position $pos of $len, placed when the box has room${SPAWN_AFTER:+ and $SPAWN_AFTER has landed on origin/master} (ask ${id:0:8}; the queue: \`./run -a do_spl_spawn_queue\`)"; then
+  if SPAWN_ENQUEUE_TOLD=1 && ! spl_spawn_q_reply "$row" "$by" "$text"; then
     SPAWN_ENQUEUE_TOLD=0
-    do_log "WARN ask ${id:0:8} is queued but its sender was not told"
+    do_log "WARN ask ${id:0:8} is $([[ -n "$SPAWN_ENQUEUE_PARKED" ]] && echo parked || echo queued) but its sender was not told"
   fi
+}
+
+# Why the hub parked ROW (a queue op's answer: state paused, the reason in
+# parked; spec 153 3.44); nothing for a queued row or an older hub's answer.
+spl_spawn_q_parked() {  # ROW
+  jq -r 'if .state == "paused" then .parked // "" | if . == "" then "the hub parked it and gave no reason" else . end else empty end' <<<"$1"
+}
+
+# The one log line of a queue op that went through. "OK ask <id> queued" is
+# what dispatchers take as proof, so a parked row never gets it.
+spl_spawn_q_enqueue_said() {  # ID CLASS FLAG PLACE ROW
+  local why; why="$(spl_spawn_q_parked "$5")"
+  if [[ -n "$why" ]]; then do_log "PARKED ask ${1:0:8} ($2${3:+, $3}), not in the queue: $why${4:+, placement $4}" >&2; return 0; fi
+  do_log "OK ask ${1:0:8} queued ($2${3:+, $3}): position $(jq -r '.position // 0' <<<"$5") of $(jq -r '.queue_len // 0' <<<"$5")${4:+, placement $4}" >&2
 }
 
 # SPL-9992: a role seat queues only while it holds its role
@@ -502,7 +524,7 @@ spl_spawn_q_enqueue() {  # ID BY PLACE CLASS URGENT(0|1) BYPASS_MSG
     declare -F spl_spawn_reviewer_set >/dev/null || source "$PROJ_PATH/src/bash/run/spl-spawn-placed.func.sh"
     spl_spawn_reviewer_set "$id" "$place" "${place#*:}"
   fi
-  do_log "OK ask ${id:0:8} queued ($class${flag:+, $flag}): position $(jq -r '.position // 0' <<<"$row") of $(jq -r '.queue_len // 0' <<<"$row")${place:+, placement $place}" >&2
+  spl_spawn_q_enqueue_said "$id" "$class" "$flag" "$place" "$row"
   printf '%s\n' "$row"
 }
 

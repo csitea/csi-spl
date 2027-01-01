@@ -53,6 +53,10 @@
 #        lander brief, whose ask is closed and whose lane is not live -> 1;
 #        its ask waiting or its lane live -> 0; the hub or the lane map
 #        unread, or an ask nobody knows -> 0, why=lander-state-unread
+#    17. a lander the hub parked (SPL-9351, its discussion is archived): the
+#        holder is told PARKED, the hub's reason and what to do, never "LANDER
+#        queued"; its LANDER row is written, so a rerun queues no second one;
+#        control: a queued lander is told as queued, whatever the shell holds
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -91,7 +95,7 @@ run() {
     do_log() { echo "$*"; }
     spl_role_seat() { echo c-001; }
     do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC disc=$ASK_DISCUSSION" >>"$CALLS"; }
-    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ -z "${FAIL_ENQUEUE:-}" ]]; }
+    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; [[ -z "${PARKED:-}" ]] || SPAWN_ENQUEUE_PARKED="$PARKED"; [[ -z "${FAIL_ENQUEUE:-}" ]]; }
     source "$0" && source "$1" || exit 97
     spl_asks_init() { :; }
     spl_asks_hub_list() { cat "$SPOOL_ROOT/asks.json" 2>/dev/null; }
@@ -398,6 +402,24 @@ hand16() { reset; printf '# Lane brief: LAND SPL-77\n\nhead %s\n' "$S2" >"$T/s/d
 hand16; c16 "$(ask queued)" "" 0 "lander-brief:hand-boxa-$SL.md" "control: a hand-written lander brief whose ask waits"
 hand16; c16 "" "$(lane 'done')" 1 "" "a hand-placed lander (no ask) whose lane ended"
 hand16; c16 "" "" 0 "lander-state-unread:hand-boxa-$SL.md" "a hand-written lander brief nobody queued yet"
+
+# --- 17. a lander the hub parked (SPL-9351) ----------------------------------------
+reset
+WHY="its discussion b3bde931-773e-4a19-ad66-6b8a1306e7e7 is archived: parked until it is unarchived"
+run "$S6" review/c-222-dry PARKED="$WHY"; rc=$?
+if (( rc == 0 )) && [[ $(count "$T/s/sent.log" "LANDER PARKED, not queued, for SPL-77 ${S6:0:12} .*$WHY") == 1 ]] &&
+  grep -q "unarchive discussion b3bde931-773e-4a19-ad66-6b8a1306e7e7, .* queue the lander by hand as a new ask on a live discussion" "$T/s/sent.log" &&
+  ! grep -qE 'LANDER queued|Nothing to hand-queue' "$T/s/sent.log" && ! grep -q "^OK msg" "$T/out" && grep -q "^WARN msg .* PARKED for SPL-77" "$T/out"; then
+  pass "17. a parked lander: the holder is told PARKED, why and what to do, never queued"
+else fail "17. parked: rc=$rc sent=$(cat "$T/s/sent.log") out=$(cat "$T/out")"; fi
+run "$S6" review/c-222-dry
+if [[ $(rows) == 1 && $(enq) == 1 ]] && grep -q "action=lander-skip sha=$S6 why=lander-row-sha" "$T/s/dispatch/automation.log"; then
+  pass "17. COUNT: a parked lander has its LANDER row: a rerun of the sha -> 0 new"
+else fail "17. rerun rows=$(rows) enq=$(enq) out=$(cat "$T/out")"; fi
+reset
+run "$S6" review/c-222-dry SPAWN_ENQUEUE_PARKED=stale
+[[ $(count "$T/s/sent.log" 'LANDER queued for SPL-77') == 1 && $(count "$T/s/sent.log" PARKED) == 0 ]] &&
+  pass "17. control: a queued lander is told as queued, a stale SPAWN_ENQUEUE_PARKED is not read" || fail "17. control: $(cat "$T/s/sent.log")"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

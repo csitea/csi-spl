@@ -18,8 +18,9 @@ import (
 // promote or a merge back into it, a visitor's embed post, and since SPL-4993
 // a fold, a kind change, a priority, a delete and a merge of the topic itself
 // (owner, msg f305bf70). A box send comes here only when it asks a ```poll
-// (SPL-8651, archivedPollRefusal): an agent that finishes after the archive
-// still reports, and Unarchive lifts the refusal with the stamp.
+// (SPL-8651, archivedPollRefusal), a box edit when it makes one (SPL-8662): an
+// agent that finishes after the archive still reports, and Unarchive lifts the
+// refusal with the stamp.
 
 const (
 	topicArchivedToken  = "topic_archived"
@@ -71,18 +72,38 @@ func (s *Server) wuiArchivedRefusal(ctx context.Context, tenant string, m *msg.M
 // does the resend of a msg_id already stored. Only a body with a poll fence
 // reads the stamp.
 func (s *Server) archivedPollRefusal(ctx context.Context, tenant string, m *msg.Message, parent, ref string) *frameRefusal {
-	if !pollform.Has(m.Body) {
+	rf := s.pollArchiveRefusal(ctx, tenant, m.Body, m.TaskID, parent, ref)
+	if rf == nil || rf.token != topicArchivedToken {
+		return rf
+	}
+	if _, _, err := s.o.Store.MessageTimes(ctx, tenant, m.MsgID); err == nil {
 		return nil
 	}
-	closed, err := s.topicClosed(ctx, tenant, m.TaskID, parent, ref)
+	return rf
+}
+
+// archivedPollEditRefusal is the same guard on a box edit (SPL-8662): stored
+// gets body, which asks a ```poll it did not ask before. A message that is a
+// poll already keeps its edits, a file rename among them.
+func (s *Server) archivedPollEditRefusal(ctx context.Context, tenant string, stored store.EditableMessage, body string) *frameRefusal {
+	if pollform.Has(stored.Body) {
+		return nil
+	}
+	return s.pollArchiveRefusal(ctx, tenant, body, stored.MsgID, stored.TaskID)
+}
+
+// pollArchiveRefusal is the one rule behind both: body asks a ```poll and one
+// of ids is closed by an archive.
+func (s *Server) pollArchiveRefusal(ctx context.Context, tenant, body string, ids ...string) *frameRefusal {
+	if !pollform.Has(body) {
+		return nil
+	}
+	closed, err := s.topicClosed(ctx, tenant, ids...)
 	if err != nil {
-		s.o.Log.Error().Err(err).Str("task_id", m.TaskID).Msg("box poll archive check")
+		s.o.Log.Error().Err(err).Strs("ids", ids).Msg("box poll archive check")
 		return &frameRefusal{"internal", http.StatusInternalServerError, "topic unavailable"}
 	}
 	if !closed {
-		return nil
-	}
-	if _, _, err := s.o.Store.MessageTimes(ctx, tenant, m.MsgID); err == nil {
 		return nil
 	}
 	return &frameRefusal{topicArchivedToken, http.StatusConflict, topicArchivedPollDetail}

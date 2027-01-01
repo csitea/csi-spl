@@ -28,9 +28,9 @@ type archivedTopic struct {
 	archive     string
 }
 
-func newArchivedTopic(t *testing.T) archivedTopic {
+func newArchivedTopic(t *testing.T, mut ...func(*hub.Options)) archivedTopic {
 	t.Helper()
-	e := archiveEnv(t)
+	e := archiveEnv(t, mut...)
 	tid, _ := e.tenant()
 	now := time.Now().UTC()
 	a := archivedTopic{e: e, tid: tid, task: uuidV4(), liveTask: uuidV4()}

@@ -260,6 +260,9 @@ func (s *Server) verifyBoxEdit(ctx context.Context, x *session, id string, m sto
 	if errA != nil || errB != nil || !bytes.Equal(a, b) {
 		return refuse("bad_edit", http.StatusBadRequest, "an edit changes the body only (or the names of files named by their sha): every other msg field must be the stored one")
 	}
+	if rf := s.archivedPollEditRefusal(ctx, x.tenant, m, inner.Body); rf != nil { // SPL-8662
+		return refuse(rf.token, rf.status, rf.detail)
+	}
 	return env, inner, rename, true
 }
 

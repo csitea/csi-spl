@@ -2,13 +2,18 @@ package hub_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket/wsjson"
+
 	"github.com/csitea/csi-spl/spool-hub-api/internal/action"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
@@ -104,4 +109,93 @@ func TestBoxPollUnderArchivedParentIsRefused(t *testing.T) {
 			t.Fatalf("the stored poll %s is gone", m.MsgID)
 		}
 	})
+}
+
+// archiveReadFails fails the archive read once armed.
+type archiveReadFails struct {
+	store.Store
+	armed atomic.Bool
+}
+
+func (s *archiveReadFails) AnyTopicArchived(ctx context.Context, tenant, lobby string, ids []string) (bool, error) {
+	if s.armed.Load() {
+		return false, errors.New("archive read fails")
+	}
+	return s.Store.AnyTopicArchived(ctx, tenant, lobby, ids)
+}
+
+// SPL-8662 (spec 041 §3.1): a box edit that turns a stored plain message into
+// a ```poll is refused in an archived topic as the box send of one is
+// (SPL-8651): no revision, no browser frame.
+// RED CONTROL: drop verifyBoxEdit's archivedPollEditRefusal call (box_edit.go)
+// -> the refused rows are stored and this fails.
+func TestBoxEditIntoPollInArchivedTopicIsRefused(t *testing.T) {
+	const editPoll = "One decision open.\n\n```poll\nGo?\n(A) Go\n(B) Wait\n```"
+	var st *archiveReadFails
+	a := newArchivedTopic(t, func(o *hub.Options) {
+		st = &archiveReadFails{Store: o.Store}
+		o.Store = st
+	})
+	ctx := context.Background()
+	b := a.e.box(a.tid, "box-a", "GRK-03")
+	a.e.pin(a.tid, b)
+	if _, err := b.c.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	post := func(task, body string) string {
+		out, err := action.SendCtx(ctx, b.cfg, action.SendArgs{From: "GRK-03", To: hub.BroadcastID, ToBox: hub.WUIBox,
+			TaskID: task, Kind: "note", Body: body, Hub: b.c})
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		return out.MsgID
+	}
+	child, asked := uuidV4(), uuidV4()
+	putCard(t, a.e, a.tid, child, a.task, "HUM-1", hub.WUIBox, 1, time.Now().UTC())
+	askedCard := putCard(t, a.e, a.tid, asked, "", "HUM-1", hub.WUIBox, 1, time.Now().UTC())
+	oldPoll, lobbyCard := post(asked, editPoll), post(lobby, "a lobby card")
+	for _, card := range []string{askedCard, lobbyCard} {
+		if code, out := call(t, a.e, a.tid, http.MethodPut, "/v1/messages/"+card+"/archive", "HUM-1", nil); code != http.StatusOK {
+			t.Fatalf("archive: %d %v", code, out)
+		}
+	}
+	w := dialMember(t, a.e, a.tid, "HUM-1", "HUM-1")
+	wsjson.Write(ctx, w, map[string]string{"type": "subscribe", "task_id": a.task}) //nolint:errcheck
+	readType(t, w, "subscribed")
+
+	cases := []struct {
+		name, id, body string
+		refused        bool
+	}{
+		{"in the archived topic", post(a.task, "plain"), editPoll, true},
+		{"in a thread on a reply of it", post(a.reply, "plain"), editPoll, true},
+		{"in a topic whose parent is archived", post(child, "plain"), editPoll, true},
+		{"an archived lobby card itself", lobbyCard, editPoll, true},
+		{"a plain edit in the archived topic", post(a.task, "plain"), "still plain", false},
+		{"a poll quoted in another fence there", post(a.task, "plain"), "````md\n" + editPoll + "\n````", false},
+		{"a message that asked before the archive", oldPoll, editPoll + "\nTypo fixed.", false},
+		{"in a live topic", post(a.liveTask, "plain"), editPoll, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			want, token := c.body, ""
+			if c.refused {
+				want, token = storedBody(t, a.e, a.tid, c.id), "topic_archived"
+			}
+			_, err := action.Edit(ctx, b.cfg, action.EditArgs{MsgID: c.id, Body: c.body, Hub: b.c})
+			if got := storedBody(t, a.e, a.tid, c.id); (err != nil) != c.refused || hubToken(err) != token || got != want {
+				t.Fatalf("got %v, stored %q; want token %q, stored %q", err, got, token, want)
+			}
+		})
+	}
+	// The first edit frame of the watched topic is the plain edit's: the
+	// refused one before it sent none.
+	if f := readType(t, w, "message_edited"); f["msg_id"] != cases[4].id {
+		t.Errorf("browser frame %v, want the plain edit %s", f, cases[4].id)
+	}
+	last := post(a.liveTask, "plain")
+	st.armed.Store(true) // RED CONTROL: answer nil on topicClosed's error in pollArchiveRefusal -> stored
+	if _, err := action.Edit(ctx, b.cfg, action.EditArgs{MsgID: last, Body: editPoll, Hub: b.c}); hubToken(err) != "internal" || storedBody(t, a.e, a.tid, last) != "plain" {
+		t.Errorf("archive unreadable: want internal and nothing stored, got %v", err)
+	}
 }

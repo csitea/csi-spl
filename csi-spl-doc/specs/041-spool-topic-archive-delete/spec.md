@@ -78,7 +78,10 @@ Two additions the same evening (relayed by CLE-001):
   topic step of `ws.go` `onSend`). The plain report, result or note of the point above
   still lands; a resend of a msg_id already stored passes. Test:
   `hub/topic_archived_poll_test.go` `TestBoxPollToArchivedTopicIsRefused` and
-  `TestBoxPollUnderArchivedParentIsRefused`.
+  `TestBoxPollUnderArchivedParentIsRefused`. A box edit that turns a stored plain
+  message there into a poll is refused the same way and stores nothing, while a message
+  that was a poll already keeps its edits (SPL-8662, `archivedPollEditRefusal`; test
+  `TestBoxEditIntoPollInArchivedTopicIsRefused`).
 - **Found again**: the **Archive** entry in the left rail (icon: Material "archive", the
   Gmail glyph) opens `/archive`: every archived card of the tenant the viewer may read,
   newest archived first, each with **Unarchive**. There is no **Delete** here: the owner's

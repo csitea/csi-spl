@@ -733,7 +733,7 @@ spl-shadow-feed.tst.sh 10
 spl-skills-i18n-render.tst.sh 0
 spl-skills-refresh.tst.sh 21
 spl-skills-secret-render.tst.sh 0
-spl-spawn-after.tst.sh 91
+spl-spawn-after.tst.sh 138
 spl-spawn-asked-by.tst.sh 1
 spl-spawn-brief-fetch.tst.sh 6
 spl-spawn-brief-missing.tst.sh 2

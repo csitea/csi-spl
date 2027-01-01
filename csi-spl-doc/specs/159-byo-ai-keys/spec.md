@@ -93,22 +93,25 @@ each workspace as its own OS user (Q-1 B, 5.1), knowing that risk (5.4).
 ### 4.1 The vendors' own words
 
 All pages were fetched on **2026-10-26**. A page's own date is given where
-it shows one. "Host" means us, running the vendor's CLI on our machines for
+it shows one. All nine were fetched again on **2027-01-01**; a quote whose
+words had changed carries that date, the others still stood there word for
+word. "Host" means us, running the vendor's CLI on our machines for
 a workspace.
 
 | kind | subscription login run by a host | the workspace's own API key run by a host | source and quote |
 |---|---|---|---|
-| `claude` | **allowed only as the end user's own sign-in, through the vendor's flow, into the unmodified CLI.** We may not collect, store or pass on the token. | **allowed**: billed to the key's owner, not resold | `https://code.claude.com/docs/en/legal-and-compliance` (no date shown): "Each end user must authenticate with their own Anthropic API key, Claude subscription plan credentials, or 3P inference provider credential"; "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, or Max plan credentials on behalf of their users."; "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow."; "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code"; "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf." |
+| `claude` | **allowed only as the end user's own sign-in, through the vendor's flow, into the unmodified CLI.** We may not collect, store or pass on the token. | **allowed**: billed to the key's owner, not resold | `https://code.claude.com/docs/en/legal-and-compliance` (no date shown; second quote 2027-01-01): "Each end user must authenticate with their own Anthropic API key, Claude subscription plan credentials, or 3P inference provider credential"; "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users."; "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow."; "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code"; "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf." |
 | `grok` | **forbidden** (consumer terms: credentials not shared) | **unclear**: the enterprise terms let a customer serve its end users, and are silent on a customer giving its key to a host | `https://x.ai/legal/terms-of-service` (last updated 2026-10-12): "You may not share your account credentials or make your account available to anyone else"; `https://x.ai/legal/terms-of-service-enterprise` (last updated 2026-08-14): "Customer will ensure that each Permitted User keeps its user credentials strictly confidential and does not share them with any unauthorized person." No page on a host running the grok CLI was found. |
 | `mistral` | **forbidden** | **forbidden without Mistral's prior written authorization**, even on the customer's key | `https://legal.mistral.ai/terms/row-consumer-terms` (effective 2026-10-12): "You may not make your account credentials available to third parties"; `https://legal.mistral.ai/terms/commercial-terms-of-service` (effective 2026-09-25), 2.2: "(i) integrate or combine Vibe with your own products you offer to third-parties including any other software, hardware, or other technology, nor grant any third party access to the Mistral AI Products without our prior written authorization" |
-| `agy` | **forbidden for third-party tools**; for the unmodified official CLI on a host's machine, **unclear** | **allowed** through the Gemini API or Vertex (a service account, as 127 5.4) | `https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md` (last commit 2026-04-10): "Directly accessing the services powering Gemini CLI [...] using third-party software, tools, or services [...] is a violation of applicable terms and policies."; `https://antigravity.google/terms` (no date shown): "Using third party software, tools, or services to access the Service [...] is a breach of this Agreement."; `https://ai.google.dev/gemini-api/terms` (effective 2026-03-23): "You may only access the Services (or make API Clients available to users) within an available region." |
-| `qwen` | **moot**: the qwen.ai login's free tier ended 2026-04-15; a coding-plan key is for its owner only | **depends on the endpoint's provider** (127 3: `OPENAI_BASE_URL`) | `https://github.com/QwenLM/qwen-code/blob/main/docs/users/support/tos-privacy.md` (last commit 2026-10-25): "free tier discontinued 2026-04-15"; "When using your own API key, you are subject to the terms and privacy policies of your chosen API provider" |
+| `agy` | **forbidden**: a login's credentials inside third-party tools, a raw model proxy, sharing one entitlement across users; **said to be permitted**: the unmodified harness through its supported interfaces; whether a host running the official CLI for a workspace is one or the other: **the owner decides** | **allowed** through the Gemini API or Vertex (a service account, as 127 5.4) | `https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md` (last commit 2026-04-10): "Directly accessing the services powering Gemini CLI [...] using third-party software, tools, or services [...] is a violation of applicable terms and policies."; `https://antigravity.google/terms` (no date shown; quotes 2027-01-01): forbidden: "Do not abuse, harm, interfere with, or disrupt the Service. This includes, but is not limited to: (a) using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party software, tools, or services outside the official Antigravity runtime; (b) modifying or bypassing the Antigravity runtime, or repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference backend; or (c) sharing, pooling, or reselling individual entitlements across multiple users."; permitted: "However, running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions)—is permitted."; `https://ai.google.dev/gemini-api/terms` (effective 2026-03-23): "You may only access the Services (or make API Clients available to users) within an available region." |
+| `qwen` | **moot**: the qwen.ai login's free tier ended 2026-04-15; a coding-plan key is for its owner only | **depends on the endpoint's provider** (127 3: `OPENAI_BASE_URL`) | `https://github.com/QwenLM/qwen-code/blob/main/docs/users/support/tos-privacy.md` (last commit 2026-12-26; first quote 2027-01-01): "Qwen Account with Subscription is separate from the legacy free Qwen OAuth allowance, which was discontinued on 2026-04-15."; "When using your own API key, you are subject to the terms and privacy policies of your chosen API provider" |
 
 Checked by hand: the five `claude` quotes and the `mistral` 2.2 (i) quote
 were re-read from the raw pages (`curl -sL` + `grep -o`, n = 1). The
 Antigravity and Gemini API quotes came through a summarising fetch; the R7
 reviewer (a-946, agy) then fetched all nine URLs of this table live and
-matched every quote (n = 1, 2026-10-26). T9 makes this a monthly action.
+matched every quote (n = 1, 2026-10-26). On 2027-01-01 the changed quotes
+were copied from the raw pages and the checker matched all 15 (n = 1). T9 makes this a monthly action.
 
 ### 4.2 What the hub offers per kind, then
 
@@ -659,10 +662,12 @@ Orc action, test, and box-crons manifest row:
 | tests & red controls | `csi-spl-orc/src/bash/tests/spl-vendor-terms-check.tst.sh` |
 
 - **URL and quote source:** dynamically parsed from section 4.1 table (9 URLs,
-  14 quotes).
+  15 quotes). A markdown link on a page counts as its visible text, an image as
+  nothing (SPL-10358).
 - **Fetch and HTTP errors:** fetched via `curl -fsL` (or custom fetcher). Network
-  timeouts or HTTP 4xx/5xx errors are classified as `not_measured`; a warning is
-  logged and no issue is opened.
+  timeouts or HTTP 4xx/5xx errors get one more try, then count as `not_measured`:
+  a `WARN could not be read` line names the address and the cause, also beside a
+  changed page, and no issue is opened for them.
 - **Deduplication guard:** issue titles use a stable vendor list without
   variable counts. Each `(url, quote)` pair receives a deterministic 12-char
   SHA-256 fingerprint embedded in the issue body. Before creating an issue,
@@ -771,5 +776,8 @@ owners decide:
   terminal login, on per vendor after its written OK, nothing stored on the
   hub. 5.1: B stays for shared workspaces; a private workspace's keys run
   only on its own VM (Q-2 A, Q-3 A). 7, 9.2, 9.4, 10, 12.1, 12.3 follow.
+- v0.3 + today's words (2027-01-01, c-424, SPL-10358): 4.1 carries the words
+  of 2027-01-01 for claude, agy and qwen; 11.2 says how the checker reads a
+  markdown link and a page that could not be read.
 
 <!-- version: 0.3.0 · updated: 2026-11-21 · last-edit: 2026-11-21T03:00:00Z -->

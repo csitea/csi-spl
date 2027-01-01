@@ -63,6 +63,7 @@ do_spl_vendor_terms_check() {
     return 0
   fi
 
+  do_log "$out"
   local title desc
   title="$(python3 "$py" get-field "$tmp/report.json" title)"
   desc="$(python3 "$py" get-field "$tmp/report.json" description)"

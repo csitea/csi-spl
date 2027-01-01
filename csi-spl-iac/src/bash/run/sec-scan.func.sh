@@ -15,6 +15,8 @@
 # @description id). A tool error is not a passing control: the scan then
 # @description proved nothing and the action fails closed.
 # @description A missing tool fails closed. It is never a skip.
+# @description A gitleaks finding is printed with its rule, file:line, commit and
+# @description the refs that hold it, never the value (SPL-10377).
 # @param SEC_SCAN (required) - go | wui | secrets | images | iac | osv | all
 # @param SEC_SCAN_ROOT (optional) - repo root; default is the parent of APP_PATH
 # @param SEC_SCAN_GO_BIN SEC_SCAN_PNPM_BIN SEC_SCAN_GITLEAKS_BIN SEC_SCAN_TRIVY_BIN
@@ -222,10 +224,32 @@ _sec_secrets_control_repo() {
   printf '%s\n' "$d"
 }
 
+# _sec_secrets_places <root> <gitleaks json report>: one line per finding, the
+# rule, file:line, commit and the refs that hold it. Only named fields of the
+# report are read, so neither the value nor its redacted match can be printed.
+_sec_secrets_places() {
+  local root="$1" rows rule place commit held="" last=""
+  rows="$(python3 -I -c 'import json, sys
+for f in json.load(open(sys.argv[1])) or []:
+    row = f["RuleID"], "%s:%s" % (f["File"], f["StartLine"]), f["Commit"] or "-"
+    print("\t".join(" ".join(c.split()) for c in row))' "$2" 2>/dev/null)" || return 1
+  sort -t$'\t' -k3 <<<"$rows" | while IFS=$'\t' read -r rule place commit; do
+    if [[ "$commit" != "$last" ]]; then
+      last="$commit"
+      held="$(git -C "$root" for-each-ref --contains "$commit" --format='%(refname:short)' 2>/dev/null \
+        | awk 'NR <= 5 { s = s (NR > 1 ? ", " : "") $0 } END { if (NR > 5) s = s " and " NR - 5 " more"; print s }')"
+    fi
+    do_log "INFO finding: $rule in $place, commit $commit, held by: ${held:-no ref (a detached HEAD)}"
+  done
+}
+
 _sec_scan_secrets() {
+  # an inherited GIT_DIR (a git hook's) beats git -C: the control's commit then
+  # lands in the caller's clone, and the scan reads that clone (SPL-10377)
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
   local bin="${SEC_SCAN_GITLEAKS_BIN:-gitleaks}"
   _sec_scan_need "$bin" || return 1
-  local root cfg ctl rc log
+  local root cfg ctl rc log places
   root=$(_sec_scan_root) || return 1
   cfg="$root/.gitleaks.toml"
   [[ -f "$cfg" ]] || { do_log "FATAL no $cfg -- a scan on the default config alone is not this gate"; return 1; }
@@ -247,26 +271,27 @@ _sec_scan_secrets() {
   fi
   rm -f "$log"
 
-  log=$(mktemp)
+  log=$(mktemp); places=$(mktemp)
   local opts="${SEC_SCAN_GITLEAKS_LOG_OPTS:---all}"
   do_log "INFO gitleaks --log-opts=$opts on $root"
   rc=0
   SEC_SCAN_PHASE=scan "$bin" detect --source "$root" --log-opts="$opts" --no-banner --redact \
-    --config "$cfg" --exit-code 1 >"$log" 2>&1 || rc=$?
+    --report-format json --report-path "$places" --config "$cfg" --exit-code 1 >"$log" 2>&1 || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     do_log "INFO gitleaks: no leaks outside the triaged allowlist"
-    rm -f "$log"
+    rm -f "$log" "$places"
     return 0
   fi
   if [[ "$rc" -eq 1 ]]; then
     do_log "FATAL gitleaks: leaks found (redacted)"
     sed 's/^/  /' "$log"
-    rm -f "$log"
+    _sec_secrets_places "$root" "$places" || do_log "WARN the gitleaks report could not be read: no place to name"
+    rm -f "$log" "$places"
     return 1
   fi
   do_log "FATAL gitleaks failed (exit $rc) -- the scan proved nothing"
   sed 's/^/  /' "$log"
-  rm -f "$log"
+  rm -f "$log" "$places"
   return 1
 }
 

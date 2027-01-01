@@ -19,6 +19,9 @@ APP_ROOT=$(cd "$PROJ_ROOT/.." && pwd)
 # provision test would add its fake tenant to it); a test that needs one
 # points SPL_PRIVATE_CNF at its own synthetic file.
 export SPL_PRIVATE_CNF="${SPL_PRIVATE_CNF_FOR_TESTS:-/nonexistent/spl-private-cnf-for-tests.yaml}"
+# SPL-10377: a git hook's GIT_DIR beats git -C, so a fixture's commit lands in
+# the caller's clone (2026-10-06). git-env-isolation.tst.sh holds every test to it.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 

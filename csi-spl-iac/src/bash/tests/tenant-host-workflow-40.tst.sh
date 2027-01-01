@@ -22,6 +22,7 @@
 #          for the dev job only is refused the way run 42377877602 was.
 #------------------------------------------------------------------------------
 set -uo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 APP_ROOT=$(cd "$TEST_DIR/../../../.." && pwd)
 WF="$APP_ROOT/.github/workflows/40_tenant-host-reconcile.yml"

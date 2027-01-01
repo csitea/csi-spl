@@ -11,6 +11,9 @@
 #     2. spl-gh-wire / gh-set-ci-vars, run alone with GIT_DIR exported (a
 #        worktree's gitdir, and a main .git), still pass and leave that repo's
 #        remote.origin.url and core.bare unchanged
+#     3. (SPL-10377) the tests whose commits landed in the shared clone that day
+#        (init, planted, pinned, tip, baseline on a branch "base") leave the
+#        caller with its one commit; every test that makes a repo is guarded
 #   CONTROL: the fixture pattern itself, with GIT_DIR set and nothing unset,
 #   does rewrite the throwaway repo (so the checks in 2 can see a leak).
 #   Every repo here is a throwaway under mktemp; GIT_DIR never points at a
@@ -33,8 +36,8 @@ git -C "$T/main" worktree add -q "$T/wt" -b wt
 WT_GITDIR="$T/main/.git/worktrees/wt"
 [[ -d "$WT_GITDIR" ]] || { echo "FAIL: no worktree gitdir $WT_GITDIR"; exit 1; }
 reset_caller() { git --git-dir="$T/main/.git" config remote.origin.url "$URL"; git --git-dir="$T/main/.git" config core.bare false; }
-caller_state() { echo "url=$(git --git-dir="$T/main/.git" config --get remote.origin.url) bare=$(git --git-dir="$T/main/.git" config --get core.bare)"; }
-CLEAN="url=$URL bare=false"
+caller_state() { echo "url=$(git --git-dir="$T/main/.git" config --get remote.origin.url) bare=$(git --git-dir="$T/main/.git" config --get core.bare) commits=$(git --git-dir="$T/main/.git" rev-list --all --count)"; }
+CLEAN="url=$URL bare=false commits=1"
 
 # --- 1. run-all-tests.sh hands its tests no GIT_* location variable ----------
 mkdir -p "$T/suite"
@@ -59,6 +62,17 @@ for t in spl-gh-wire gh-set-ci-vars; do
       || fail "2. $t with GIT_DIR=${gd#"$T"/}: rc=$rc caller $st (want $CLEAN) $(grep -m3 '^FAIL' <<<"$out")"
   done
 done
+
+# --- 3. the tests that committed into the shared clone on 2026-10-06 ---------
+for t in sec-scan setup-tpl-gen tmp-path-lint; do
+  reset_caller
+  out=$(GIT_DIR="$WT_GITDIR" GIT_PREFIX='' bash "$TEST_DIR/$t.tst.sh" 2>&1); rc=$?
+  st=$(caller_state)
+  [[ $rc -eq 0 && "$st" == "$CLEAN" ]] && pass "3. $t with GIT_DIR exported: passes, no commit in the caller" \
+    || fail "3. $t: rc=$rc caller $st (want $CLEAN) $(grep -m3 '^FAIL' <<<"$out")"
+done
+bad=$(grep -lE 'git .*\b(init|commit)\b' "$TEST_DIR"/*.tst.sh | xargs grep -LE 'test-lib\.inc\.sh|check-pre-push-carry\.inc\.sh|unset .*(GIT_DIR|!GIT_@)')
+[[ -z "$bad" ]] && pass "3. every test that makes a repo drops an inherited GIT_DIR" || fail "3. no guard: $bad"
 
 # --- CONTROL: the fixture pattern, nothing unset, does leak -------------------
 reset_caller

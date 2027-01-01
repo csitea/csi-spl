@@ -105,6 +105,14 @@ in `spl_desk_cron_diff` and `spl_desk_cron_write` and in the installers with
 their own write (`do_spl_peer_crons`, the wd starter, `do_install_box_crons`,
 `do_install_weekly_full_scan_cron`, `do_box_disk_guard_install`). Test:
 `csi-spl-orc/src/bash/tests/cron-line-length.tst.sh`.
+
+The `weekly-full-scan` rows (SPL-10377): `FAIL` is a finding, `DID NOT RUN` a
+missing tool or a failed control, `TIMEOUT` a row or lint part out of time. The
+scan looks for go in `/usr/local/go/bin` and for eslint where
+`do_install_lint_tools` puts it, never in another user's home. Its gitleaks row
+reads the refs of origin only; `SEC_SCAN=secrets ./run -a do_sec_scan` reads
+every local ref. Both name a finding's rule, file, line, commit and refs.
+
 Every other line (the box-cron
 rows, the sweeps, the reaps, the identity and login checks)
 runs from the MAIN checkout (`$APP_PATH`, on `master`; 26 crontab lines of the two box users on one box, 2026-12-15), which until SPL-8010

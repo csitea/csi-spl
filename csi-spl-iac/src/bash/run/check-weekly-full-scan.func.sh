@@ -36,6 +36,10 @@
 #------------------------------------------------------------------------------
 
 # csi-spl rows: <id> <do_sec action> [ENV=VAL ...]
+# spl-gitleaks reads what is on origin, not every local ref (SPL-10377): a local
+# branch or stash of the shared clone is not published, and once it is pushed it
+# is read here. lint-rest: lint-wui-syntax over every file took 277 s on a quiet
+# box (2027-01-01, n=1), the part default is 300 s.
 _WFS_SPL_ROWS="
 spl-shellcheck do_sec_shellcheck
 spl-actionlint do_sec_actionlint
@@ -48,9 +52,9 @@ spl-semgrep do_sec_semgrep
 spl-govulncheck do_sec_scan SEC_SCAN=go
 spl-osv do_sec_scan SEC_SCAN=osv
 spl-trivy-iac do_sec_scan SEC_SCAN=iac
-spl-gitleaks do_sec_scan SEC_SCAN=secrets
+spl-gitleaks do_sec_scan SEC_SCAN=secrets SEC_SCAN_GITLEAKS_LOG_OPTS=--remotes=origin
 spl-pnpm-audit do_sec_scan SEC_SCAN=wui
-spl-lint-rest do_check_pre_push_lint PRE_PUSH_MODE=full PRE_PUSH_LINT_ONLY=lint-syntax+lint-mdlinks+lint-compose+lint-py+lint-py-heredoc+lint-tf+lint-wui-syntax+lint-tmp-path
+spl-lint-rest do_check_pre_push_lint PRE_PUSH_MODE=full PRE_PUSH_PART_TIMEOUT=1200 PRE_PUSH_LINT_ONLY=lint-syntax+lint-mdlinks+lint-compose+lint-py+lint-py-heredoc+lint-tf+lint-wui-syntax+lint-tmp-path
 "
 # csi-web rows (no baselines: counted, compared with last week)
 _WFS_WEB_ROWS="web-shellcheck web-actionlint web-hadolint web-config-syntax web-trufflehog web-gitleaks web-typos"
@@ -106,7 +110,7 @@ _wfs_web_row() {  # <id> <web-root> <spl-root> <log>
   esac
 }
 
-# The tools a csi-web row needs (missing -> the row FAILs, it is never skipped).
+# The tools a csi-web row needs (missing -> the row says DID NOT RUN).
 _wfs_web_tools() {  # <id>
   case "$1" in
     web-shellcheck) echo shellcheck ;; web-actionlint) echo "actionlint shellcheck" ;;
@@ -193,19 +197,34 @@ _wfs_row() {  # <repo> <id> <verdict> <findings> <secs>
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$delta" "$5" "$1" >>"$tsv"
 }
 
+# The verdict of a csi-spl row. FAIL is a finding: an action whose deciding
+# (last) FATAL says that it checked nothing DID NOT RUN; so did a lint row whose
+# failed parts all miss their tool, and one whose parts only timed out is a TIMEOUT.
+_wfs_verdict() {  # <rc> <log>
+  local why parts
+  case "$1" in 0) echo PASS; return 0 ;; 124|137) echo TIMEOUT; return 0 ;; esac
+  why="$(grep '^FATAL ' "$2" | grep -v "^FATAL Command '" | tail -n 1)" || true
+  parts="$(grep '^  FAIL ' "$2")" || true
+  if [[ "$why" =~ (not on PATH|not found|prove[sd]?\ nothing|checks\ nothing|not\ a\ passing\ control|is\ not\ this\ gate) ]]; then echo "DID NOT RUN"
+  elif [[ -n "$parts" ]] && ! grep -vE 'TIMED OUT|MISSING TOOL' <<<"$parts" >/dev/null; then
+    if grep 'TIMED OUT' <<<"$parts" >/dev/null; then echo TIMEOUT; else echo "DID NOT RUN"; fi
+  else echo FAIL; fi
+}
+
 # The csi-spl rows, each its do_sec action in <tree>. Reads the caller's dir, date, tsv.
 _wfs_spl_rows() {  # <tree> <logs-dir> <row-timeout>
   local tree="$1" logs="$2" to="$3" id act rest start rc v n secs
+  # where do_install_lint_tools puts eslint; cron's PATH has no go either.
+  # RUN_LOG: a scan started on a terminal hands its decorated log form on
+  local eslint="${SEC_ESLINT_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/csi-spl/eslint}"
   while read -r id act rest; do
     [[ -n "$id" ]] && _wfs_want "$id" || continue
     do_log "INFO weekly scan: $id"
     start=$SECONDS; rc=0
     # shellcheck disable=SC2086
-    ( cd "$tree/csi-spl-iac" && timeout -k 10 "$to" env $rest ./run -a "$act" ) >"$logs/$id.log" 2>&1 || rc=$?
+    ( cd "$tree/csi-spl-iac" && PATH="$PATH:/usr/local/go/bin" SEC_ESLINT_DIR="$eslint" RUN_LOG=compact timeout -k 10 "$to" env $rest ./run -a "$act" ) >"$logs/$id.log" 2>&1 || rc=$?
     secs=$((SECONDS - start))
-    case "$rc" in 0) v=PASS ;; 124|137) v=TIMEOUT ;; *) v=FAIL ;; esac
-    # a FAIL of a do_sec action is a finding NEW against its baseline (or a
-    # missing tool / control failure, which the log names)
+    v="$(_wfs_verdict "$rc" "$logs/$id.log")"
     n="-"; [[ "$v" == PASS ]] && n=0
     _wfs_row csi-spl "$id" "$v" "$n" "$secs"
   done <<<"$_WFS_SPL_ROWS"
@@ -218,17 +237,17 @@ _wfs_web_rows() {  # <web-root> <spl-tree> <logs-dir>
     _wfs_want "$id" || continue
     start=$SECONDS
     if [[ ! -d "$web/.git" && ! -f "$web/.git" ]]; then
-      _wfs_row csi-web "$id" FAIL - 0; echo "no csi-web checkout at $web" >"$logs/$id.log"; continue
+      _wfs_row csi-web "$id" "DID NOT RUN" - 0; echo "no csi-web checkout at $web" >"$logs/$id.log"; continue
     fi
     miss=""; for t in $(_wfs_web_tools "$id"); do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
     if [[ -n "$miss" ]]; then
-      _wfs_row csi-web "$id" FAIL - 0; echo "missing tool:$miss -- cd csi-spl-iac && ./run -a do_install_lint_tools" >"$logs/$id.log"; continue
+      _wfs_row csi-web "$id" "DID NOT RUN" - 0; echo "missing tool:$miss -- cd csi-spl-iac && ./run -a do_install_lint_tools" >"$logs/$id.log"; continue
     fi
     do_log "INFO weekly scan: $id"
     if n="$(_wfs_web_row "$id" "$web" "$tree" "$logs/$id.log" | tail -1)" && [[ "$n" =~ ^[0-9]+$ ]]; then
       if [[ "$n" -eq 0 ]]; then v=PASS; else v=FINDINGS; fi
     else
-      v=FAIL; n="-"
+      v="DID NOT RUN"; n="-"
     fi
     _wfs_row csi-web "$id" "$v" "$n" "$((SECONDS - start))"
   done
@@ -241,7 +260,7 @@ _wfs_report() {  # <report-dir> <date> <tsv> <logs-dir> <spl-sha> <web-root>
   {
     echo "# Weekly full scan $date"
     echo
-    echo "csi-spl at origin/master \`$sha\`, csi-web at \`$(git -C "$web" rev-parse --short HEAD 2>/dev/null || echo '?')\`. FAIL on a csi-spl row = a finding NEW against that scanner's baseline (or a tool/control failure, see its log). csi-web has no baselines: FINDINGS rows count everything, with the change vs last week."
+    echo "csi-spl at origin/master \`$sha\`, csi-web at \`$(git -C "$web" rev-parse --short HEAD 2>/dev/null || echo '?')\`. FAIL on a csi-spl row = a finding NEW against that scanner's baseline (its log names it). DID NOT RUN = a missing tool or a failed control: nothing was checked, the log says why. csi-web has no baselines: FINDINGS rows count everything, with the change vs last week."
     echo
     echo "| repo | scanner | verdict | findings | vs last week | secs | log |"
     echo "|---|---|---|---|---|---|---|"

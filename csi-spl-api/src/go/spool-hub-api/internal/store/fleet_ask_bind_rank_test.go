@@ -63,10 +63,11 @@ func TestFleetAskBindKeepsRank(t *testing.T) {
 					}
 				}
 				for i, id := range ids {
-					put(id, "", i)
-					if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: id, Op: AskQueue, By: "c-001@box-a", Class: "bug"}, "box-a", at(i)); err != nil {
+					put(id, uuid4(), i)
+					if _, err := st.UpdateFleetAsk(ctx, tid, AskUpdate{Fleet: "main", AskID: id, Op: AskQueue, By: "c-001@box-a", Class: "bug", IssueKey: "SPL-1"}, "box-a", at(i)); err != nil {
 						t.Fatal(err)
 					}
+					unlinkOldAsk(t, st, tid, id)
 				}
 				if _, err := st.(FleetAskOrder).MoveFleetAsk(ctx, tid, AskMove{Fleet: "main", AskID: ids[3], Before: ids[0], After: ids[1], By: "c-001"}, at(10)); err != nil {
 					t.Fatal(err)

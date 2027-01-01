@@ -50,18 +50,18 @@ func askSpyRig(t *testing.T) (*env, *askReadSpy) {
 // askBookOf puts n asks of about 900 bytes, every seventh left open or queued.
 func askBookOf(t *testing.T, e *env, tid string, n int) {
 	t.Helper()
-	ctx, now, pad := context.Background(), time.Now().UTC(), strings.Repeat("x", 440)
+	ctx, now, pad, disc := context.Background(), time.Now().UTC(), strings.Repeat("x", 440), uuidV4()
 	for i := range n {
 		id, at := fmt.Sprintf("%08x-0000-4000-8000-%012x", i, i), now.Add(time.Duration(i-n)*time.Second)
 		if _, _, err := e.st.PutFleetAsk(ctx, tid, store.FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
-			From: "c-002@box-b", Topic: "t", Summary: pad}, "box-b", at); err != nil {
+			From: "c-002@box-b", Topic: "t", Discussion: disc, Summary: pad}, "box-b", at); err != nil {
 			t.Fatalf("put %d: %v", i, err)
 		}
 		u := store.AskUpdate{Fleet: "main", AskID: id, Op: store.AskDone, By: "c-001@box-b", Reason: "closed " + pad}
 		if i%14 == 0 {
 			continue // open
 		} else if i%7 == 0 {
-			u.Op, u.Reason, u.Class = store.AskQueue, "", "bug"
+			u.Op, u.Reason, u.Class, u.IssueKey = store.AskQueue, "", "bug", "SPL-1"
 		}
 		if _, err := e.st.UpdateFleetAsk(ctx, tid, u, "box-b", at); err != nil {
 			t.Fatalf("%s %d: %v", u.Op, i, err)

@@ -56,17 +56,16 @@ func TestRelinkTopicAsksKeepsRank(t *testing.T) {
 						t.Fatalf("%s: %v", op, err)
 					}
 				}
-				disc := from
-				if c.byTopic {
-					disc = ""
-				}
 				decide(from, []set{{3, 1}})
 				for i, id := range ids {
 					if _, _, err := st.PutFleetAsk(ctx, tid, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task", From: "c-002@box-b",
-						Topic: from, Summary: "SPAWN REQUEST", Discussion: disc, IssueKey: "SPL-1"}, "box-b", at(i)); err != nil {
+						Topic: from, Summary: "SPAWN REQUEST", Discussion: from, IssueKey: "SPL-1"}, "box-b", at(i)); err != nil {
 						t.Fatal(err)
 					}
 					upd(id, AskQueue, i)
+					if c.byTopic {
+						unlinkOldAsk(t, st, tid, id)
+					}
 				}
 				if _, err := st.(FleetAskOrder).MoveFleetAsk(ctx, tid, AskMove{Fleet: "main", AskID: ids[3], Before: ids[0], After: ids[1], By: "c-001"}, at(10)); err != nil {
 					t.Fatal(err)

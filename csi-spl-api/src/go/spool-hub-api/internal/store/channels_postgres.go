@@ -350,7 +350,11 @@ func (s *Postgres) viewChannelStats(ctx context.Context, tenant string, q Channe
 	// the archived-hidden read subtracts from what the unread reads set.
 	reqs := []tenantRead{cs.channelsRead(), cs.countsRead(now, reader), cs.markedUnreadRead(reads, now, reader, lobby),
 		cs.threadUnreadRead(reads, now, reader, lobby), cs.hiddenUnreadRead(reads, now, reader, lobby), cs.membersRead()}
-	if err := s.queryTenantBatch(ctx, tenant, reqs...); err != nil {
+	scope := pgScopeTenant
+	if q.Skip.any() {
+		scope = pgScopeTenantCustomPlan
+	}
+	if err := s.queryTenantBatchUnder(ctx, scope, tenant, reqs...); err != nil {
 		return nil, err
 	}
 	return cs.result(issues), nil

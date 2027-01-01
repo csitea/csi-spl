@@ -21,6 +21,9 @@
 #   8. spool-send --kind task with a Repo: line: the orders ride the body; a
 #      malformed ledger refuses the send (exit 3, nothing written); a note
 #      is never touched
+#   9. an agy lane of a workspace hosted on this box (SPL-10387): no order in
+#      its brief, a brief or a respawn's record that carries the section is
+#      refused; CONTROL: an own lane, another kind, a workspace not hosted here
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -60,7 +63,7 @@ sw() {
   local title="$1" brief="$2"; shift 2
   env -u SPAWN_REQUESTER -u LANE_FLEET -u SPAWN_BOX -u SPAWN_REUSE_ID PATH="$T_TMP/bin:$PATH" SPOOL_SESSION= \
     SPOOL_BIN=/bin/true SPAWN_START_CHECK=0 SPOOL_SHOW_PANE=0 SPAWN_BOX_PICK=0 SPAWN_SKIP_WORKTREE=1 "$@" \
-    bash "$SW" claude "$title" "$T_TMP" "$brief" >"$T_TMP/so" 2>&1
+    bash "$SW" "${SW_KIND:-claude}" "$title" "$T_TMP" "$brief" >"$T_TMP/so" 2>&1
   echo $? >"$T_TMP/rc"
 }
 dry() { sw "$1" "$2" SPAWN_DRY_RUN=1 SPAWN_OWNER_ORDERS_PREVIEW="$T_TMP/preview" "${@:3}"; }
@@ -195,5 +198,45 @@ has "8. ... saying why" "the owner-order ledger refused" "$err"
 eq "8. ... nothing written" 0 "$(find "$SPOOL_ROOT" -name '*.json' -newer "$T_TMP/mark" | wc -l)"
 bash "$SS" --from c-781 --to c-785 --kind task --body 'no repo line here' --no-poke --no-ask >/dev/null 2>&1
 eq "8. CONTROL a task without Repo: still goes (the ledger is not read)" 0 "$?"
+
+# ---- 9. an agy lane of a hosted workspace ---------------------------------------
+# made-up workspaces; the box's claim says wsa is hosted here, wsz is not
+ledgers
+export SPL_FLEET_WS_BASE="$T_TMP/fleet" SPL_WS_BASE="$T_TMP/none" AGY_BIN=/bin/true
+mkdir -p "$SPL_FLEET_WS_BASE/wsa/wsa"; echo wsa >"$SPL_FLEET_WS_BASE/wsa/claim"
+SW_KIND=agy STAY="0 copied -> $T_TMP/b9.md (this lane runs as a hosted workspace's own user"
+b9() { brief "$T_TMP/b9.md" "$@"; cp "$T_TMP/b9.md" "$T_TMP/b9.orig"; }
+same() { check "$1" cmp -s "$T_TMP/b9.md" "$T_TMP/b9.orig"; }
+b9 "Workspace: wsa" "Repo: repo-x" "Edit docs/runbooks/a.md"; sw a-911 "$T_TMP/b9.md"
+eq "9. wsa's lane, a Repo: line: started" 0 "$(cat "$T_TMP/rc")"
+same "9. ... no order in its brief"
+has "9. ... the plan says why" "$STAY" "$(cat "$T_TMP/so")"
+hasnt "9. ... and names no workspace" wsa "$(grep 'PLAN owner-orders' "$T_TMP/so")"
+# shellcheck disable=SC2016 # an awk program
+check "9. ... journal owner_orders=0" awk -F'\t' '$4 == "a-911" && $8 == "owner_orders=0" { ok = 1 } END { exit !ok }' "$J"
+b9 "Workspace: wsa" "Tidy whatever needs it."; sw a-912 "$T_TMP/b9.md"
+same "9. no Repo: line: no order either"
+dry a-913 "$T_TMP/b9.md"; check "9. a dry run's preview is the brief" cmp -s "$T_TMP/preview" "$T_TMP/b9.orig"
+echo 'not json' >>"$OD/repo-x.jsonl"; sw a-914 "$T_TMP/b9.md"
+eq "9. a broken ledger is not read for it" 0 "$(cat "$T_TMP/rc")"; ledgers
+mkdir -p "$T_TMP/noyq"; printf '#!/bin/sh\ncase "$*" in *workspace_base*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v yq)" >"$T_TMP/noyq/yq"; chmod +x "$T_TMP/noyq/yq"; rm -f "$T_TMP/preview"
+dry a-920 "$T_TMP/b9.md" SPOOL_TEST=0 SPL_FLEET_WS_BASE= SPL_WS_BASE= PATH="$T_TMP/noyq:$T_TMP/bin:$PATH"
+eq "9. the box's claims do not read: refused, exit 15" 15 "$(cat "$T_TMP/rc")"
+has "9. ... says so" "the workspaces hosted on this box do not read" "$(cat "$T_TMP/so")"
+check "9. ... before any order is written" test ! -e "$T_TMP/preview"
+b9 "Workspace: wsa" "$HEAD" "  > an old order"; sw a-915 "$T_TMP/b9.md"
+eq "9. the section already in its brief: refused, exit 15" 15 "$(cat "$T_TMP/rc")"
+has "9. ... says what to do" "take the section 'Owner orders on these paths' out" "$(cat "$T_TMP/so")"
+check "9. ... the claim is released" test ! -e "$SPOOL_ROOT/a-915"
+mkdir -p "$SPOOL_ROOT/a-916/lifetime"; cp "$T_TMP/b9.md" "$SPOOL_ROOT/a-916/lifetime/brief.md"
+b9 "Workspace: wsa" "a restart seed"; sw a-916 "$T_TMP/b9.md" SPAWN_REUSE_ID=1
+eq "9. a respawn whose recorded brief carries it: refused, exit 15" 15 "$(cat "$T_TMP/rc")"
+b9 "Repo: repo-x" "Edit docs/runbooks/a.md"; cat "$T_TMP/b6.md" >"$T_TMP/own"
+sw a-917 "$T_TMP/b9.md"
+eq "9. CONTROL an own agy lane: the same section as before" "$(sed -n "/^## Owner/,\$p" "$T_TMP/own")" "$(sed -n "/^## Owner/,\$p" "$T_TMP/b9.md")"
+b9 "Workspace: wsz" "Repo: repo-x" "Edit docs/runbooks/a.md"; sw a-918 "$T_TMP/b9.md"
+has "9. CONTROL a workspace not hosted here: copied as before" "1 copied" "$(cat "$T_TMP/so")"
+b9 "Workspace: wsa" "Repo: repo-x" "Edit docs/runbooks/a.md"; SW_KIND=claude; sw c-919 "$T_TMP/b9.md"
+has "9. CONTROL another kind of wsa: copied as before" "1 copied" "$(cat "$T_TMP/so")"
 
 t_done

@@ -26,6 +26,9 @@
 #          Split (SPL-9086, no file over ~120 s): sections 10 and 12..20 are
 #          in spl-lane-mix-rules.tst.sh, which copies this preamble and the
 #          helpers they call (verdict, the stub hub, simulate).
+#          Cost (SPL-10288): the 32-set loops and the full-source cases share
+#          one shell each, a simulation asks the picker once per distinct
+#          window; section 21 counts the processes, never the seconds.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -36,6 +39,12 @@ fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v yq >/dev/null || { echo "FAIL: no yq"; exit 1; }
+# the cost (section 21): every awk and dirname start of this whole run, one line
+# each; exported functions, so they add no process of their own
+export COST_LOG="$T/starts"
+awk() { echo awk >>"$COST_LOG"; command awk "$@"; }
+dirname() { echo dirname >>"$COST_LOG"; command dirname "$@"; }
+export -f awk dirname
 
 REAL_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
 CNF="$T/all.env.yaml"
@@ -105,7 +114,7 @@ mix() {
 # spl-lane-mix files, so it reads the same either way); section 6
 # checks that both print the same bytes.
 MIX_SRC='spl-lane-mix* spl-lane-map'
-pick() { sed -n 's/^pick=\([a-z]*\) .*/\1/p' "$T/out"; }
+pick() { sed -n 's/^pick=\([a-z]*\) .*/\1/p' "${1:-$T/out}"; }  # pick [<output file>]
 kindof() { sed -n 's/^pick=[a-z]* launcher=[^ ]* kind=\([a-z0-9_]*\) .*/\1/p' "$T/out"; }
 
 FUNC="$PROJ_ROOT/src/bash/run/spl-lane-mix.func.sh"
@@ -307,22 +316,31 @@ registry simple_coding 4 16 0
 hub '[]'
 # MIX_SRC: a pick with the action and the hub client only prints the same
 # bytes as one with every run/*.func.sh sourced (hub, local, secret, i18n)
+# The full picks share one shell that sources every file once, each pick in its
+# own subshell: full.0..3, full.4 (the hub stub finds no file), full.fn
+ON="LANE_FLEET=f1 LANE_HUB_CMD=$T/hub"
+cases=("$ON LANE_MIX_KIND=simple_coding" "LANE_MIX_KIND=tests" "$ON LANE_MIX_KIND=secret" "$ON LANE_MIX_KIND=i18n LANE_MIX_SENSITIVE=1")
+mkdir -p "$T/gone"; cp "$T/hub" "$T/gone/hub"
+printf '%s\n' "${cases[@]}" "LANE_FLEET=f1 LANE_HUB_CMD=$T/gone/hub LANE_MIX_KIND=simple_coding" >"$T/cases"
+MIX_FULL=1 mix MIX_BODY='
+  declare -F do_spl_desk_up >/dev/null && echo full >"$SPOOL_ROOT/full.fn" || echo narrow >"$SPOOL_ROOT/full.fn"
+  mapfile -t cs <"$SPOOL_ROOT/cases"
+  for i in "${!cs[@]}"; do ( export ${cs[i]}; do_spl_lane_mix ) >"$SPOOL_ROOT/full.$i" 2>&1; done'
 bad=""
-for c in "hmix LANE_MIX_KIND=simple_coding" "mix LANE_MIX_KIND=tests" "hmix LANE_MIX_KIND=secret" "hmix LANE_MIX_KIND=i18n LANE_MIX_SENSITIVE=1"; do
-  MIX_FULL=1 $c; cp "$T/out" "$T/out.full"; $c
-  cmp -s "$T/out" "$T/out.full" || bad+=" [$c]"
+for i in "${!cases[@]}"; do
+  # shellcheck disable=SC2086  # the words are the assignments
+  mix ${cases[i]}
+  [[ -n "$(pick)" ]] && cmp -s "$T/out" "$T/full.$i" || bad+=" [${cases[i]}]"
 done
-[[ -z "$bad" && -s "$T/out.full" ]] && pass "6. MIX_SRC: the narrow source picks byte-for-byte as the full one" \
+[[ -z "$bad" ]] && pass "6. MIX_SRC: the narrow source picks byte-for-byte as the full one" \
   || fail "6. MIX_SRC differs from the full source:$bad"
-mv "$T/hub.json" "$T/hub.keep"; MIX_FULL=1 hmix LANE_MIX_KIND=simple_coding; cp "$T/out" "$T/out.full"; mv "$T/hub.keep" "$T/hub.json"
 hmix LANE_MIX_KIND=simple_coding
-cmp -s "$T/out" "$T/out.full" && fail "6. control: MIX_SRC cmp cannot tell two picks apart" \
+[[ -z "$(pick "$T/full.4")" ]] || cmp -s "$T/out" "$T/full.4" && fail "6. control: MIX_SRC cmp cannot tell two picks apart" \
   || pass "6. control: a pick with the hub file gone differs, so the cmp is live"
-rm -f "$T/out.full"
 MIX_BODY='declare -F do_spl_desk_up >/dev/null && echo full || echo narrow' mix; a="$(cat "$T/out")"
-MIX_FULL=1 MIX_BODY='declare -F do_spl_desk_up >/dev/null && echo full || echo narrow' mix
-[[ "$a" == narrow && "$(cat "$T/out")" == full ]] && pass "6. control: MIX_SRC sources fewer files than MIX_FULL=1" \
-  || fail "6. control: MIX_SRC narrow=$a full=$(cat "$T/out")"
+[[ "$a" == narrow && "$(cat "$T/full.fn")" == full ]] && pass "6. control: MIX_SRC sources fewer files than MIX_FULL=1" \
+  || fail "6. control: MIX_SRC narrow=$a full=$(cat "$T/full.fn")"
+rm -rf "$T"/full.* "$T/gone" "$T/cases"
 hmix LANE_MIX_KIND=simple_coding
 [[ "$(pick)" == mistral ]] && grep -q '^instance: kinds off none, paused none (hub)$' "$T/out" && ! grep -q 'not read' "$T/out" \
   && pass "6. control: every vendor on at the hub: mistral" || fail "6. control on: $(cat "$T/out")"
@@ -421,22 +439,36 @@ hmix LANE_MIX_KIND=secret LANE_MIX_TASK=task-s
 [[ "$(pick)" == hold ]] && grep -q 'launcher=- kind=secret reason=data rule: .*queue the work and send a blocker to the orchestrator' "$T/out" \
   && pass "7. all four data-rule vendors exhausted on the secret task: hold" || fail "7. hold: $(cat "$T/out")"
 rm -rf "$T/dispatch"
-# off_ok <main> <backup> <vendors off>: the pick is one the order allows: the
+# off_ok <main> <backup> <vendors off> <output file>: the pick is one the order allows: the
 # main or the backup while one is in, else agy or grok or claude, hold only
 # with all four data-rule candidates off; never one that is off, never qwen
 off_ok() {
-  local p v; p="$(pick)"
+  local p v; p="$(pick "$4")"
   for v in "$1" "$2" agy grok claude; do [[ "$3" == *"\"$v\""* ]] || { [[ "$p" == "$v" ]]; return; }; done
   [[ "$p" == hold ]]
 }
-bad=""
+OFFS=()  # the 32 sets of vendors off
 for m in $(seq 0 31); do
   off=""; i=0
   for v in claude grok agy qwen mistral; do (( m >> i & 1 )) && off+="${off:+,}\"$v\""; i=$((i + 1)); done
-  hub "[$off]"
-  hmix LANE_MIX_KIND=secret
-  off_ok claude mistral "$off" || bad+=" [$off]:$(pick)"
+  OFFS+=("$off")
 done
+printf '%s\n' "${OFFS[@]}" >"$T/offs"
+# off_sets <main> <backup> <VAR=value>...: one pick under each of the 32 sets,
+# all from ONE shell that sources the files once (SPL-10288), each pick in its
+# own subshell so none sees another's state; prints the sets off_ok refuses
+off_sets() {
+  local main="$1" backup="$2" m; shift 2
+  rm -f "$T"/set.*
+  export -f hub
+  hmix T="$T" "$@" MIX_BODY='
+    mapfile -t offs <"$T/offs"
+    for m in "${!offs[@]}"; do hub "[${offs[m]}]"; ( do_spl_lane_mix ) >"$T/set.$m" 2>&1; done'
+  for m in "${!OFFS[@]}"; do
+    off_ok "$main" "$backup" "${OFFS[m]}" "$T/set.$m" || printf ' [%s]:%s' "${OFFS[m]}" "$(pick "$T/set.$m")"
+  done
+}
+bad="$(off_sets claude mistral LANE_MIX_KIND=secret)"
 [[ -z "$bad" ]] && pass "7. secret under all 32 combinations of vendors off: claude, mistral, agy, grok, in that order, else hold" \
   || fail "7. data rule broken:$bad"
 mix LANE_MIX_KIND=secret LANE_MIX_SPLIT_KIND='claude=100 grok=0 agy=0 qwen=0 mistral=0 backup=qwen'; rc=$?
@@ -460,13 +492,8 @@ mkdir -p "$H/.qwen"; printf '#!/bin/sh\n' >"$H/.local/bin/qwen"; chmod +x "$H/.l
 bad=""
 for row in 'claude=100 grok=0 agy=0 qwen=0 mistral=0 backup=mistral' 'claude=0 grok=100 agy=0 qwen=0 mistral=0 backup=claude' \
            'claude=0 grok=0 agy=0 qwen=0 mistral=100 backup=grok'; do
-  for m in $(seq 0 31); do
-    off=""; i=0
-    for v in claude grok agy qwen mistral; do (( m >> i & 1 )) && off+="${off:+,}\"$v\""; i=$((i + 1)); done
-    hub "[$off]"
-    hmix LANE_MIX_KIND=secret LANE_MIX_SPLIT_KIND="$row"
-    off_ok "$(grep -oE '[a-z]+=100' <<<"$row" | cut -d= -f1)" "${row##*backup=}" "$off" || bad+=" {$row}[$off]:$(pick)"
-  done
+  r="$(off_sets "$(grep -oE '[a-z]+=100' <<<"$row" | cut -d= -f1)" "${row##*backup=}" LANE_MIX_KIND=secret LANE_MIX_SPLIT_KIND="$row")"
+  [[ -z "$r" ]] || bad+=" {$row}$r"
 done
 [[ -z "$bad" ]] && pass "7. three secret rows x 32 vendors-off sets, qwen and agy installed: never qwen, agy only once main and backup are off" \
   || fail "7. data rule broken with grok rows:$bad"
@@ -502,14 +529,7 @@ hmix LANE_MIX_KIND=orchestration
 hub '["claude"]'
 hmix LANE_MIX_KIND=orchestration
 [[ "$(pick)" == grok ]] && pass "7. claude off: orchestration goes to the backup grok" || fail "7. orchestration backup: $(cat "$T/out")"
-bad=""
-for m in $(seq 0 31); do
-  off=""; i=0
-  for v in claude grok agy qwen mistral; do (( m >> i & 1 )) && off+="${off:+,}\"$v\""; i=$((i + 1)); done
-  hub "[$off]"
-  hmix LANE_MIX_KIND=orchestration
-  off_ok claude grok "$off" || bad+=" [$off]:$(pick)"
-done
+bad="$(off_sets claude grok LANE_MIX_KIND=orchestration)"
 [[ -z "$bad" ]] && pass "7. orchestration under all 32 vendors-off sets, qwen and agy installed: never qwen, agy only once claude and grok are off" \
   || fail "7. data rule broken in orchestration:$bad"
 hub '["claude"]'
@@ -566,7 +586,10 @@ mix; rc=$?
 # hold for the rows the fleet spawns by.
 # simulate <n>: do_spl_lane_mix once (row, instance setting, availability),
 # then <n> picks of the one rule in the same process, each appended to a
-# registry that keeps the last `window` rows (all the nudge reads). Prints
+# registry that keeps the last `window` rows (all the nudge reads). The rule
+# reads nothing but that window, so it is asked once per distinct sequence of
+# vendors in it and the answer is reused when the sequence returns (SPL-10288:
+# a run settles into a cycle; 1,000 asks were 3,000 forks). Prints
 # `<vendor>=<picks>` for every vendor and hold, then `eff <vendor>=<weight>`.
 simulate() {
   local n="$1"; shift
@@ -574,15 +597,20 @@ simulate() {
   mix LANE_FLEET=f1 LANE_HUB_CMD="$T/hub" SIM_N="$n" "$@" MIX_BODY='
     do_spl_lane_mix >/dev/null || exit 1
     declare -A got=([hold]=0); for v in "${LANE_MIX_VENDORS[@]}"; do got[$v]=0; done
-    win=()
+    win=() seq=() && declare -A memo=()
     for (( i = 1; i <= SIM_N; i++ )); do
-      _spl_lane_mix_actual "$LANE_MIX_REGISTRY"; _LM_TRIES=0
-      _spl_lane_mix_choose "$_LM_MAIN"
-      got[$_LM_CHOICE]=$(( got[$_LM_CHOICE] + 1 ))
-      [[ "$_LM_CHOICE" == hold ]] && continue
-      printf -v row "%s-%04d\t%s\t%%1\t/w/x\t20261003T%06dZ\tc-001\t%s" "${_LM_CHOICE:0:1}" "$i" "$_LM_CHOICE" "$i" "$_LM_KIND"
-      win+=("$row"); (( ${#win[@]} > _LM_WIN )) && win=("${win[@]:1}")
-      printf "%s\n" "${win[@]}" >"$LANE_MIX_REGISTRY"
+      key="w ${seq[*]}"
+      if [[ -z "${memo[$key]:-}" ]]; then
+        (( ${#win[@]} == 0 )) || printf "%s\n" "${win[@]}" >"$LANE_MIX_REGISTRY"
+        _spl_lane_mix_actual "$LANE_MIX_REGISTRY"; _LM_TRIES=0
+        _spl_lane_mix_choose "$_LM_MAIN"
+        memo[$key]="$_LM_CHOICE"
+      fi
+      c="${memo[$key]}"
+      got[$c]=$(( got[$c] + 1 ))
+      [[ "$c" == hold ]] && continue
+      printf -v row "%s-%04d\t%s\t%%1\t/w/x\t20261003T%06dZ\tc-001\t%s" "${c:0:1}" "$i" "$c" "$i" "$_LM_KIND"
+      win+=("$row") seq+=("$c"); (( ${#win[@]} > _LM_WIN )) && win=("${win[@]:1}") seq=("${seq[@]:1}")
     done
     for v in "${LANE_MIX_VENDORS[@]}" hold; do echo "$v=${got[$v]}"; done
     for v in "${LANE_MIX_VENDORS[@]}"; do echo "eff $v=${_LM_EFF[$v]}"; done'
@@ -610,7 +638,7 @@ t1_check() {
   echo "$bad"
 }
 # one background job per kind, each in its own dir (out, registry, hub
-# stub): 12,000 picks take about 90 s of CPU on one core
+# stub)
 pids=()
 for k in tests simple_coding complex_coding; do
   ( T="$T/t1-$k"; mkdir -p "$T"; cp "${T%/*}/hub" "$T/hub"
@@ -642,6 +670,11 @@ grep -qF '_LM_TOL * _LM_N' "$CTL/src/bash/run/spl-lane-mix.func.sh" && [[ -n "$r
   || fail "11. control: the band-gated nudge held the band: '$r' $(tail -n 3 "$T/out")"
 rm -rf "$T/ctl"
 
+# --- 21. the cost, counted in processes, never seconds (SPL-10288) ------------
+n="$(grep -cx awk "$COST_LOG")"
+(( n > 0 && n <= 1000 )) && pass "21. $n awk starts (<= 1000)" || fail "21. $n awk starts, over 1000: does a simulation ask the picker for every spawn again?"
+n="$(grep -cx dirname "$COST_LOG")"
+(( n > 0 && n <= 1040 )) && pass "21. $n dirname starts (<= 1040)" || fail "21. $n dirname starts, over 1040: does each vendors-off set or full pick source the files again?"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

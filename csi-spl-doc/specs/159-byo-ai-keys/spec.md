@@ -235,6 +235,14 @@ private workspace's keys run only on its own VM, never on a fleet box.
   12.2), with no sudoers entry and in no root-equivalent group, and starts
   a desk for that user. The desk enrols with a join token minted for that
   one box and workspace (073).
+- The same action installs the `agy` program for W's OS user, as that user
+  and in its own home, because the web-UI sign-in to agy (4.3) needs it
+  there. The cnf pin `env.box.agy_cli.version` is the lowest version it
+  accepts; a newer agy is left alone. No sign-in or setting of the fleet is
+  copied. The action then reads the version back and says when agy is
+  missing or older than the pin. A failed download does not undo the
+  hosting: it is a WARN with the command to repeat, and only W's agy sign-in
+  waits for it. Running the action again on a hosted workspace adds agy.
 - The desk start checks of 127 5.3 run as written, with **one exception by
   the owner's decision**: "no OS user on the box is root-equivalent" is not
   required on a fleet box, because the fleet's agent user is. Every other

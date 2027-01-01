@@ -22,18 +22,30 @@
 #------------------------------------------------------------------------------
 do_install_agy_cli() {
   local inst cnf pin agent home have cur rc=0 dry=()
-  _spl_agent_cli_prep agy_cli "1.3.4" "one X.Y.Z" 1 \
-    "${AGY_CLI_INSTALLER:-}" "${AGY_CLI_CNF:-}" "${AGY_CLI_AGENT_HOME:-}" || return $?
+  _spl_agy_prep || return $?
   do_log "INFO agy $pin or newer (cnf ${cnf#"$APP_PATH"/}) for the agent user $agent ($home)"
   local args=(--cli agy --cli-only "${dry[@]}") envs=(SPOOL_INSTALL_AGY_VERSION="$pin")
   _spl_agent_cli_exec "$agent" "$home" "${envs[@]}" -- bash "$inst" "${args[@]}" || rc=$?
   (( rc == 0 )) || { do_log "FAIL install.sh --cli agy exited $rc"; return "$rc"; }
   [[ "${DRY_RUN:-1}" == 1 ]] && { do_log "OK DRY_RUN=1: nothing changed"; return 0; }
-  have="$home/.local/bin/agy"
-  [[ -x "$have" ]] || have="$(_spl_agent_cli_exec "$agent" "$home" "${envs[@]}" -- bash -lc 'command -v agy' 2>/dev/null)"
+  have="$(_spl_agy_path "$agent" "$home")"
   cur="$(_spl_agent_cli_exec "$agent" "$home" "${envs[@]}" -- "${have:-agy}" --version 2>/dev/null | sed -n 1p)"
   [[ -n "$cur" ]] || { do_log "FAIL agy --version as $agent printed nothing (${have:-no agy})"; return 4; }
   do_log "OK agy $cur for $agent ($have), pin $pin"
+}
+
+# _spl_agy_prep: _spl_agent_cli_prep with agy's cnf key, default pin and overrides.
+_spl_agy_prep() {
+  _spl_agent_cli_prep agy_cli "1.3.4" "one X.Y.Z" 1 \
+    "${AGY_CLI_INSTALLER:-}" "${AGY_CLI_CNF:-}" "${AGY_CLI_AGENT_HOME:-}"
+}
+
+# _spl_agy_path <agent> <home>: the agent's agy, or nothing. Looked up as the
+# agent: a hosted workspace's home is 0700, the caller cannot see into it.
+_spl_agy_path() {
+  # shellcheck disable=SC2016  # $HOME is the agent's
+  _spl_agent_cli_exec "$1" "$2" -- bash -c \
+    'b="$HOME/.local/bin/agy"; [[ -x "$b" ]] && echo "$b" || bash -lc "command -v agy"' 2>/dev/null
 }
 
 # _spl_agent_cli_prep <cnf_key> <def_pin> <pin_noun> <def_dry> <inst_ovr> <cnf_ovr> <home_ovr>

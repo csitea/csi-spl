@@ -26,6 +26,11 @@
 #      fleet agent user is refused; a
 #      join token of another workspace is refused and no token is printed;
 #      the desk start hands the join token to W on stdin, never on argv
+#   8. (n=7) agy for W (SPL-10373): the dry run names the step; the run installs
+#      it as W in W's 0700 home with the vendor installer stubbed; a second run
+#      and a newer agy install nothing; an older one is updated; a failed
+#      download and an agy still below the pin are a WARN that names the state
+#      and the command, rc 0; the fleet's agent user is never the target
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -183,6 +188,61 @@ SNIPPET='id() { if [[ "$1" == -u && $# -eq 2 ]]; then echo 4242; else command id
   ! grep -q 'sk-test-0000' "$T/sudo-argv" "$T/o" &&
   pass "the desk start hands the join token to W's desk-up on stdin, never on argv or in the log" ||
   fail "desk start rc=$rc: $(cat "$T/o"; echo argv:; cat "$T/sudo-argv"; echo stdin:; cat "$T/sudo-stdin")"
+
+# --- 8. agy for the workspace user ----------------------------------------------------
+# W's home is closed (mode 000) to all but the sudo stub, which opens it for
+# the command it runs as W: a look from outside W fails, as with a real 0700.
+host >/dev/null
+grep -q "DRY_RUN would install agy for ${P}wsa, as ${P}wsa: SPOOL_AGENT_USER=${P}wsa DRY_RUN=0 ./run -a do_install_agy_cli" "$T/o" &&
+  pass "agy: the dry run lists the install for W" || fail "agy dry run: $(cat "$T/o")"
+W="$B/wsa" A="$B/wsa/.local/bin/agy"
+mkdir -p "$T/www" "$W/.local/bin"; rm -f "$A"
+cat >"$T/agy.stub" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in --version) cat "$0.ver" ;; update) echo "agy update" >>"$STUB_LOG"; echo "$FAKE_AGY_LATEST" >"$0.ver" ;; esac
+EOF
+chmod +x "$T/agy.stub"
+cat >"$T/www/install.sh" <<EOF
+#!/bin/bash
+echo "agy-installer \$HOME" >>"\$STUB_LOG"
+mkdir -p "\$HOME/.local/bin"; cp "$T/agy.stub" "\$HOME/.local/bin/agy"; echo "\$FAKE_AGY_LATEST" >"\$HOME/.local/bin/agy.ver"
+EOF
+printf 'env:\n  box:\n    agy_cli:\n      version: 1.3.4\n' >"$T/agy-cnf.yaml"
+# agy_run <installed version, empty = none> <overrides>...: host W, root and
+# layout stubbed (1 to 7 have them), the real do_install_agy_cli + install.sh
+agy_run() {
+  rm -f "$A" "$A.ver"; [[ -z "$1" ]] || { cp "$T/agy.stub" "$A"; echo "$1" >"$A.ver"; }
+  shift; : >"$T/calls.log"; chmod 000 "$W"
+  SNIPPET='_spool_root_run_as_root() { :; }; spl_fws_verify() { :; }
+    getent() { echo "$2:x:4242:4242::$W_HOME:/bin/bash"; }
+    sudo() { echo "sudo $*" >>"$STUB_LOG"; [[ "$1 $2 $4" == "-n -u -H" ]] || return 1; shift 4
+      chmod 700 "$W_HOME"; HOME="$W_HOME" command "$@"; local rc=$?; chmod 000 "$W_HOME"; return $rc; }
+    do_spl_fleet_ws_host' in_orc PATH="/usr/local/bin:/usr/bin:/bin" W_HOME="$W" SPL_FLEET_WS_BASE="$FB" SPL_WS_USER_PREFIX="$P" \
+    TENANT_ID=wsa FLEET_WS_DESK=0 SPOOL_AGENT_USER=fleetusr SPOOL_ROOT="$T/spool" OWNER_GO=2e9d03be DRY_RUN=0 FAKE_AGY_LATEST=1.3.4 \
+    AGY_CLI_AGENT_HOME="$T/fleet-home" AGY_CLI_CNF="$T/agy-cnf.yaml" SPOOL_INSTALL_URL_AGY="file://$T/www/install.sh" "$@" >"$T/o" 2>&1
+  local rc=$?; chmod 700 "$W"; return $rc
+}
+mkdir -p "$T/fleet-home" "$T/spool"
+calls() { grep -c "^$1" "$T/calls.log"; }
+# agy_case <label> <want installer runs> <want updates> <want line> <agy_run args>...
+agy_case() {
+  local l="$1" i="$2" u="$3" line="$4"; shift 4
+  agy_run "$@"; local rc=$?
+  [[ $rc -eq 0 && "$(calls agy-installer)" == "$i" && "$(calls 'agy update')" == "$u" ]] && grep -qF "$line" "$T/o" &&
+    grep -q "OK workspace 'wsa' is hosted here" "$T/o" && ! grep '^sudo' "$T/calls.log" | grep -v "^sudo -n -u ${P}wsa -H " >/dev/null &&
+    ! grep -q fleetusr "$T/calls.log" && [[ -z "$(ls -A "$T/fleet-home")" ]] &&
+    pass "agy: $l" || fail "agy: $l rc=$rc: $(cat "$T/o"; cat "$T/calls.log")"
+}
+REPEAT="repeat: SPOOL_AGENT_USER=${P}wsa DRY_RUN=0 ./run -a do_install_agy_cli"
+agy_case "none installed: the vendor installer runs once as W, in W's home" 1 0 "OK agy 1.3.4 for ${P}wsa, pin 1.3.4" ""
+grep -qx "agy-installer $W" "$T/calls.log" && ! grep -q 'WARN.*agy' "$T/o" || fail "agy: not in W's home, or a WARN: $(cat "$T/o")"
+agy_case "a second run at the pin installs nothing" 0 0 "OK agy 1.3.4 for ${P}wsa, pin 1.3.4" 1.3.4
+agy_case "a newer agy is kept" 0 0 "OK agy 1.10.0 for ${P}wsa, pin 1.3.4" 1.10.0
+agy_case "an older agy is updated" 0 1 "OK agy 1.3.4 for ${P}wsa, pin 1.3.4" 1.2.0
+agy_case "no network: WARN, still hosted" 0 0 "WARN agy is missing for ${P}wsa" "" SPOOL_INSTALL_URL_AGY="file://$T/none"
+grep -qF "$REPEAT" "$T/o" || fail "agy: no repeat command: $(cat "$T/o")"
+agy_case "still below the pin: WARN, still hosted" 0 1 "WARN agy for ${P}wsa is 1.2.0, older than the pin 1.3.4" 1.2.0 FAKE_AGY_LATEST=1.2.0
+grep -qF "$REPEAT" "$T/o" || fail "agy: no repeat command: $(cat "$T/o")"
 
 echo "=== $( ((fails)) && echo "$fails FAILED" || echo "all passed") ==="
 exit $((fails > 0))

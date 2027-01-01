@@ -14,7 +14,11 @@
 # @description      0700 with spool/ and state/; lingering on, so its tmpfs
 # @description      /run/user/<uid> exists with no login
 # @description   3. a check that the user holds no root path (`id -nG`, `sudo -l -U`)
-# @description   4. the desk, started as that user with SPL_WS_BASE=<base>/<tenant>:
+# @description   4. the agy program (do_install_agy_cli, the cnf pin as a floor) in
+# @description      that user's own home, as that user; no sign-in is copied. A
+# @description      failed install is a WARN with the command to repeat, the
+# @description      workspace stays hosted
+# @description   5. the desk, started as that user with SPL_WS_BASE=<base>/<tenant>:
 # @description      its seat dir <runtime>/spool-seat emptied (spec 127 5.4), then
 # @description      do_spl_desk_up, whose guard runs the desk start checks (spec
 # @description      127 5.3 with spec 159 5.2's one exception) and refuses the
@@ -64,6 +68,7 @@ do_spl_fleet_ws_host() {
   if (( dry )); then
     do_log "INFO DRY_RUN would run as root:"; printf '    %s\n' "${cmds[@]}"
     do_log "INFO DRY_RUN would check that $u is in its own group only and has no sudo grant"
+    do_log "INFO DRY_RUN would install agy for $u, as $u: $(spl_fws_agy_line "$u")"
     (( desk == 0 )) || do_log "INFO DRY_RUN would empty $u's seat dir, then start the desk: $(spl_fws_desk_line "$b" "$u")"
     do_log "OK DRY_RUN nothing was touched. Re-run with OWNER_GO=<msg id> DRY_RUN=0 to host '$tenant' on this box."
     return 0
@@ -72,6 +77,7 @@ do_spl_fleet_ws_host() {
   _spool_root_run_as_root "${cmds[@]}" || return 1
   spl_fws_verify "$b" "$tenant" "$u" || return 1
   do_log "OK workspace '$tenant' is hosted here: user $u, base $b"
+  spl_fws_agy "$u"
   (( desk == 1 )) || return 0
   spl_fws_desk_start "$b" "$tenant" "$u"
 }
@@ -136,6 +142,33 @@ spl_fws_verify() {
   [[ "$g" == "$u" ]] || { do_log "FATAL $u is in groups '$g', want its own group only"; return 1; }
   sl="$("${as_root[@]}" sudo -n -l -U "$u" 2>&1)"
   [[ "$sl" == *"not allowed to run sudo"* ]] || { do_log "FATAL $u has a sudo grant: ${sl%%$'\n'*}"; return 1; }
+}
+
+# spl_fws_agy_line <user>: the command that installs agy for the user again.
+spl_fws_agy_line() { printf 'SPOOL_AGENT_USER=%s DRY_RUN=0 ./run -a do_install_agy_cli' "$1"; }
+
+# spl_fws_agy <user>: install agy as the user, in its passwd home, then check
+# it. Always 0: a workspace without agy is hosted, its agy sign-in is not ready.
+spl_fws_agy() {
+  SPOOL_AGENT_USER="$1" AGY_CLI_AGENT_HOME="" DRY_RUN=0 do_install_agy_cli </dev/null ||
+    do_log "WARN the agy install for $1 failed (rc $?)"
+  spl_fws_agy_check "$1" || do_log "WARN the workspace stays hosted, its agy sign-in will fail; repeat: $(spl_fws_agy_line "$1")"
+  return 0
+}
+
+# spl_fws_agy_check <user>: 0 = the user's agy runs and is at the cnf pin or newer.
+spl_fws_agy_check() {
+  # shellcheck disable=SC2034  # _spl_agy_prep sets inst, cnf and dry here
+  local inst cnf pin agent home bin cur dry=()
+  declare -F _spl_agy_prep >/dev/null || source "${BASH_SOURCE[0]%/*}/install-agy-cli.func.sh"
+  SPOOL_AGENT_USER="$1" AGY_CLI_AGENT_HOME="" DRY_RUN=1 _spl_agy_prep || return 1
+  bin="$(_spl_agy_path "$agent" "$home")"
+  [[ -n "$bin" ]] || { do_log "WARN agy is missing for $1"; return 1; }
+  cur="$(_spl_agent_cli_exec "$agent" "$home" -- "$bin" --version 2>/dev/null | sed -n '1s/^[^0-9]*\([0-9][0-9.]*\).*/\1/p')"
+  [[ -n "$cur" ]] || { do_log "WARN agy for $1 does not run: $bin --version printed no version"; return 1; }
+  [[ "$(printf '%s\n%s\n' "$pin" "$cur" | sort -V | sed -n 1p)" == "$pin" ]] ||
+    { do_log "WARN agy for $1 is $cur, older than the pin $pin"; return 1; }
+  do_log "OK agy $cur for $1, pin $pin"
 }
 
 # spl_fws_desk_line <base> <user>: the desk start, as printed (no token).

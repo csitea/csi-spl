@@ -14,6 +14,7 @@
 #   7. do_check_dist_hygiene fails on such a line
 #------------------------------------------------------------------------------
 set -uo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 LINT="$TEST_DIR/../scripts/box-name-lint.py"
 APP=$(cd "$TEST_DIR/../../../.." && pwd)

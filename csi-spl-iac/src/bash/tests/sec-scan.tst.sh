@@ -200,6 +200,35 @@ set -e
   && pass "a gitleaks leak fails the gate" \
   || fail "a gitleaks leak did not fail (rc=$rc)"
 
+# --- secrets: a finding names its place, never the value (SPL-10377) ---------
+# The stub's report holds the value, as gitleaks' own would without --redact.
+VAL="planted-$RANDOM-value"
+g() { git -C "$ROOT" -c user.email=t@example.com -c user.name=t "$@"; }
+g checkout -q -b leak-a; echo "k=$VAL" >"$ROOT/leak.env"; g add leak.env; g commit -qm leak; g branch leak-b
+LEAK=$(g rev-parse HEAD)
+g checkout -q --detach; g commit -q --allow-empty -m loose; LOOSE=$(g rev-parse HEAD)
+printf '[{"RuleID":"generic-api-key","File":"leak.env","StartLine":1,"Commit":"%s","Secret":"%s","Match":"k=%s"},{"RuleID":"r2","File":"b c.env","StartLine":7,"Commit":"%s","Secret":"%s"}]' \
+  "$LEAK" "$VAL" "$VAL" "$LOOSE" "$VAL" >"$T/report.json"
+stub gitleaks 'echo "WRN leaks found: 2"; while [[ $# -gt 0 ]]; do [[ "$1" == --report-path ]] && cp "'"$T"'/report.json" "$2"; shift; done; exit 1'
+set +e
+out=$(PATH="$T/bin:$PATH" SEC_SCAN=secrets SEC_SCAN_ROOT="$ROOT" do_sec_scan 2>&1)
+rc=$?
+set -e
+[[ "$rc" -ne 0 ]] && grep -q "generic-api-key in leak.env:1, commit $LEAK, held by: leak-a, leak-b$" <<<"$out" \
+  && grep -q "r2 in b c.env:7, commit $LOOSE, held by: no ref" <<<"$out" \
+  && pass "a finding names its rule, file:line, commit and every ref, or that no ref holds it" \
+  || { fail "a finding has no place (rc=$rc)"; sed "s/$VAL/<value>/g; s/^/    | /" <<<"$out"; }
+grep -q "$VAL" <<<"$out" && fail "the value is in the output" || pass "... and the value is not in the output"
+
+# --- secrets: a hook's GIT_DIR does not send the control's commit to the caller
+n=$(g rev-list --all --count)
+set +e
+out=$(GIT_DIR="$ROOT/.git" PATH="$T/bin:$PATH" SEC_SCAN=secrets SEC_SCAN_ROOT="$ROOT" do_sec_scan 2>&1)
+set -e
+[[ "$(g rev-list --all --count)" == "$n" ]] && ! g log --all --format=%s | grep -x planted >/dev/null \
+  && pass "the control's planted commit stays out of a caller whose GIT_DIR is inherited" \
+  || fail "the control committed into the caller's repo"
+
 # --- secrets: missing config fails (not the default rules alone) ------------
 rm -f "$ROOT/.gitleaks.toml"
 stub gitleaks 'if [[ "${SEC_SCAN_PHASE:-}" == control ]]; then echo "WRN leaks found: 1"; exit 1; fi; exit 0'

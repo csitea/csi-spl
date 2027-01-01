@@ -32,6 +32,8 @@
 #      11j: the scan runs under nice -n 19 (SPL-9627)
 #  12. the post: c-685 on box-ci where that desk is, else the holder on the
 #      box's own desk; --agent / --box win; it always names the hub's ENV
+#  13. a csi-spl row: go and the eslint dir reach the action; a tool that did not
+#      run reads DID NOT RUN, a part that only timed out TIMEOUT, a finding FAIL
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -262,6 +264,31 @@ mkdir -p "$T/home12/.local/share/csi-spl/cloud/dev/desk/t1/box-ci"
 cron 'c-003@box-a 1' 0
 [[ "$(cat "$T/posted")" == "dev t1 $SPL_OPS_AGENT box-ci spool-hub-ops" ]] \
   && pass "12c. a box with the box-ci desk posts as $SPL_OPS_AGENT" || fail "12c. box-ci" "$(cat "$T/posted") $out"
+
+# 13. the csi-spl rows on a stub ./run that answers by action
+X="$T/x13"; mkdir -p "$X/csi-spl-iac" "$X/logs"; tsv="$X/r.tsv"
+# shellcheck disable=SC2034  # read by _wfs_row
+dir="$X" date=2026-10-02
+cat >"$X/csi-spl-iac/run" <<'STUB'
+#!/bin/sh
+case "$2$SEC_SCAN" in
+  do_sec_eslint) echo "log=$RUN_LOG dir=$SEC_ESLINT_DIR path=$PATH"; echo "FATAL eslint not found (x) -- the scan proved nothing" ;;
+  do_sec_scango) echo "FATAL control: go is not on PATH, cannot tidy the control module" ;;
+  do_sec_scansecrets) echo "opts=$SEC_SCAN_GITLEAKS_LOG_OPTS"; echo "FATAL gitleaks: leaks found (redacted)"; echo "INFO finding: r in not found.env:1" ;;
+  do_check_pre_push_lint) printf '  FAIL   300s  lint-wui-syntax (TIMED OUT: x)\n%sFATAL pre-push: 1 part(s) FAILED\n' "$EXTRA" ;;
+  *) exit 0 ;;
+esac
+echo "FATAL Command '$2' failed at line 185 with status 1."; exit 1
+STUB
+chmod +x "$X/csi-spl-iac/run"
+rows13() { : >"$tsv"; HOME="$X/h" XDG_CACHE_HOME='' SEC_ESLINT_DIR='' WEEKLY_SCAN_ROWS="spl-shellcheck spl-eslint spl-govulncheck spl-gitleaks spl-lint-rest" _wfs_spl_rows "$X" "$X/logs" 60 >/dev/null; cut -f1,2 "$tsv" | tr '\t\n' '=;'; }
+got="$(rows13)"
+[[ "$got" == "spl-shellcheck=PASS;spl-eslint=DID NOT RUN;spl-govulncheck=DID NOT RUN;spl-gitleaks=FAIL;spl-lint-rest=TIMEOUT;" ]] \
+  && pass "13a. a missing tool reads DID NOT RUN, a timed-out part TIMEOUT, a finding FAIL" || fail "13a. verdicts" "$got"
+got="$(EXTRA="$(printf '  FAIL     1s  lint-py (x)\n.')" rows13)"
+[[ "$got" == *"spl-lint-rest=FAIL;" ]] && pass "13b. a part that failed beside a timed-out one is a FAIL" || fail "13b. mixed row" "$got"
+grep -q "^log=compact dir=$X/h/.cache/csi-spl/eslint path=.*:/usr/local/go/bin$" "$X/logs/spl-eslint.log" && grep -qx 'opts=--remotes=origin' "$X/logs/spl-gitleaks.log" \
+  && pass "13c. the rows get the plain log form, the eslint dir, go on PATH and the refs of origin" || fail "13c. row env" "$(cat "$X"/logs/*.log)"
 
 echo "-- check-weekly-full-scan.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

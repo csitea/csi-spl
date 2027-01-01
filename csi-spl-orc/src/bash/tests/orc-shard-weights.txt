@@ -189,7 +189,7 @@ dispatch-desk-user.tst.sh 0
 dispatch-inbound-pg.tst.sh 25
 dispatch-lease-moved-desk.tst.sh 96
 dispatch-lease.tst.sh 14
-dispatch-rotate.tst.sh 272
+dispatch-rotate.tst.sh 180
 dispatch-seed-alias.tst.sh 3
 dispatch-setup-check.tst.sh 54
 dispatch-setup-desk-owner.tst.sh 2

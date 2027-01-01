@@ -139,6 +139,8 @@
 #      names the live one (lease.orch holder, <ID>@<box> on another box, else
 #      LEASE_ORCH) and sends reports --to orchestrator. Control: a brief that
 #      names the live orchestrator is kept
+#  35. SPL-10288: the cost of this file: the bash and small tools one rotation
+#      starts, and the naps of real seconds, are counted, never timed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -164,7 +166,7 @@ cat >"$T/bin/proc" <<'EOF'
 d="$T/proc/$1"; mkdir -p "$d"; echo "${4:-claude}" >"$d/comm"
 printf 'SPOOL_AGENT_ID=%s\0' "$2" >"$d/environ"
 echo "$1 (claude) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 $(( (UP - $3) * TCK ))" >"$d/stat"
-printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" >"$d/status"
+printf 'Uid:\t%s\t%s\n' "$EUID" "$EUID" >"$d/status"
 EOF
 # tmux: panes in $T/tmux/panes as "<pane>\t<pid>\t<session>\t<name>". A
 # capture with -e also draws the CLI input box (typed.<pane>; C-c empties it),
@@ -175,25 +177,27 @@ P="$T/tmux/panes"; L="$T/tmux/log"
 cmd="$1"; shift
 tgt="" lit=0 esc=0 args=()
 while [ $# -gt 0 ]; do case "$1" in -t) tgt="$2"; shift 2 ;; -l) lit=1; shift ;; -a|-p|-J) shift ;; -e) esc=1; shift ;; -F|-S) shift 2 ;; *) args+=("$1"); shift ;; esac; done
-field() { awk -F'\t' -v p="$tgt" -v f="$1" '$1 == p {print $f}' "$P"; }
+# row: the pane's line in R (pane pid session name), 1 when there is none
+row() { while IFS=$'\t' read -ra R; do [ "${R[0]}" = "$tgt" ] && return 0; done <"$P"; return 1; }
 case "$cmd" in
-  list-panes) awk -F'\t' '{print $2" "$1}' "$P" ;;
-  display-message) grep -q "^$tgt	" "$P" || exit 1
-    case "${args[0]}" in *window_name*) field 4 ;; *session_id*) field 3 ;; *pane_id*) echo "$tgt" ;; esac ;;
-  capture-pane) grep -q "^$tgt	" "$P" || exit 1
+  list-panes) while IFS=$'\t' read -ra R; do echo "${R[1]} ${R[0]}"; done <"$P" ;;
+  display-message) row || exit 1
+    case "${args[0]}" in *window_name*) echo "${R[3]}" ;; *session_id*) echo "${R[2]}" ;; *pane_id*) echo "$tgt" ;; esac ;;
+  capture-pane) row || exit 1
     # hook.armed (armed by the lane-mix stub): runs once at the next capture, a verdict filed mid-run;
     # under bash -eu, so any failing line is a hook failure in hook-fail.log (SPL-5043 N2)
     if [ -f "$T/tmux/hook.armed" ]; then mv "$T/tmux/hook.armed" "$T/tmux/hook.ran"
       bash -eu "$T/tmux/hook.ran" || echo "HOOK FAIL tmux/hook exit $?" >>"$T/hook-fail.log"; fi
     if [ -f "$T/tmux/screen.$tgt" ]; then cat "$T/tmux/screen.$tgt"; else printf 'routed the t1 post\n❯ \n'; fi
-    if [ "$esc" = 1 ]; then printf '────────\n❯ %s\n────────\n' "$(cat "$T/tmux/typed.$tgt" 2>/dev/null)"; fi ;;
+    if [ "$esc" = 1 ]; then typed=""; [ -f "$T/tmux/typed.$tgt" ] && IFS= read -rd '' typed <"$T/tmux/typed.$tgt"
+      printf '────────\n❯ %s\n────────\n' "$typed"; fi ;;
   rename-window) awk -F'\t' -v OFS='\t' -v p="$tgt" -v n="${args[0]}" '$1 == p {$4 = n} {print}' "$P" >"$P.new" && mv "$P.new" "$P"
     echo "rename $tgt ${args[0]}" >>"$L" ;;
   send-keys) k="${args[0]}"; echo "keys $tgt $k" >>"$L"
     if [ "$lit" = 1 ]; then printf '%s' "$k" >>"$T/tmux/typed.$tgt"
     elif [ "$k" = C-u ] || [ "$k" = C-c ]; then : >"$T/tmux/typed.$tgt"
     elif [ "$k" = Enter ]; then
-      if grep -q '^/exit' "$T/tmux/typed.$tgt" 2>/dev/null && [ ! -f "$T/tmux/stubborn.$tgt" ]; then rm -rf "$T/proc/$(field 2)"; fi
+      if grep -q '^/exit' "$T/tmux/typed.$tgt" 2>/dev/null && [ ! -f "$T/tmux/stubborn.$tgt" ]; then row; rm -rf "$T/proc/${R[1]:?no pane $tgt}"; fi
       : >"$T/tmux/typed.$tgt"
     fi ;;
   kill-window) awk -F'\t' -v p="$tgt" '$1 != p' "$P" >"$P.new" && mv "$P.new" "$P"; echo "kill $tgt" >>"$L" ;;
@@ -216,12 +220,14 @@ printf '%s\t%s\t$0\t%s@box\n' "$pane" "$pid" "$id" >>"$T/tmux/panes"
 # spawn runs (20261007T0915Z: the fresh master's window closed mid-refresh)
 if [ -f "$T/spawn.kills.$id" ]; then read -r kp kl <"$T/spawn.kills.$id"; rm -rf "$T/proc/$kp"; echo "$kl $(date +%s)" >"$SPOOL_ROOT/dispatch/lease"; fi
 echo '{"v":1,"msg_id":"m9","ts":"2026-10-02T05:16:00Z","from":"HUM-10","to":"c-902","kind":"msg","task_id":"y","body":"mid-rotation"}' >"$SPOOL_ROOT/c-902/inbox/m9.json"
-if [ "$(cat "$T/ack.mode.$id" 2>/dev/null || echo yes)" = yes ]; then
+am="$(cat "$T/ack.mode.$id" 2>/dev/null || echo yes)"
+[ "$am" = held ] && touch "$T/ack.pending.$id"  # the clock of act stands still until the case removes it (7)
+if [ "$am" = yes ]; then
   # a claude reads its seed; any other vendor ONLY its first prompt (the head)
   src="$4"; [ "$1" = claude ] || src="$T/head.$id"
   rid="$(grep '^ACK-COMMAND:' "$src" | grep -oE 'ROTATE_ID=[0-9A-Za-z-]+' | cut -d= -f2)"
   touch "$T/ack.pending.$id"
-  ( sleep 0.05; ROTATE_CMD=ack ROTATE_ID="$rid" ROTATE_CALLER_PID="$pid" "$T/bin/act" >>"$T/ack.out" 2>&1; rm -f "$T/ack.pending.$id" ) >/dev/null 2>&1 &
+  ( ROTATE_CMD=ack ROTATE_ID="$rid" ROTATE_CALLER_PID="$pid" "$T/bin/act" >>"$T/ack.out" 2>&1; rm -f "$T/ack.pending.$id" ) >/dev/null 2>&1 &
 fi
 echo "$id $pane"
 EOF
@@ -253,12 +259,13 @@ cat >"$T/bin/send" <<'EOF'
 from="" to="" kind="" task="" body=""
 while [ $# -gt 0 ]; do case "$1" in --from) from="$2"; shift 2 ;; --to) to="$2"; shift 2 ;; --kind) kind="$2"; shift 2 ;;
   --task) task="$2"; shift 2 ;; --body) body="$2"; shift 2 ;; *) shift ;; esac; done
-id="$(cat /proc/sys/kernel/random/uuid)"
+read -r id </proc/sys/kernel/random/uuid; l="" h=""
+{ read -r l _ <"$SPOOL_ROOT/dispatch/lease"; read -r h _ <"$SPOOL_ROOT/dispatch/rotate.hold"; } 2>/dev/null
 j="$(jq -n -c --arg i "$id" --arg f "$from" --arg t "$to" --arg k "$kind" --arg ta "$task" --arg b "$body" \
   '{v:1, msg_id:$i, ts:"2026-10-02T05:15:00Z", from:$f, to:$t, kind:$k, task_id:$ta, body:$b}')"
 mkdir -p "$SPOOL_ROOT/$to/inbox" "$SPOOL_ROOT/$from/outbox"
 echo "$j" >"$SPOOL_ROOT/$to/inbox/$id.json"; echo "$j" >"$SPOOL_ROOT/$from/outbox/$id.json"
-echo "send $from -> $to $kind $task [lease=$(cut -d' ' -f1 "$SPOOL_ROOT/dispatch/lease" 2>/dev/null) hold=$(cut -d' ' -f1 "$SPOOL_ROOT/dispatch/rotate.hold" 2>/dev/null)]: $body" >>"$T/send.log"
+echo "send $from -> $to $kind $task [lease=$l hold=$h]: $body" >>"$T/send.log"
 EOF
 # waitfor <file>: real 0.05 s ticks until it exists, at most 60 s (then exit 1, the case fails)
 cat >"$T/bin/waitfor" <<'EOF'
@@ -271,6 +278,11 @@ cat >"$T/bin/kill" <<'EOF'
 echo "kill $*" >>"$T/kill.log"
 case "$1" in -TERM) [ -f "$T/proc/$2/noterm" ] && exit 0 ;; -KILL) [ -f "$T/proc/$2/nokill" ] && exit 0 ;; esac
 rm -rf "$T/proc/$2"
+EOF
+# spool-notify.sh, the doorbell of the CLOSE: no case here is about it (rotate-open-takes.tst.sh is)
+cat >"$T/bin/notify" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$T/notify.count"
 EOF
 cat >"$T/bin/ai" <<'EOF'
 #!/usr/bin/env bash
@@ -300,9 +312,9 @@ EOF
 # any subshell) and really sleeps only ROTATE_TEST_TICK s (the ack command,
 # ROTATE_CMD=ack, 0.1 s): a 6 s ack timeout still trips after 6 s of this
 # clock. While a fake session's ack is in flight ($T/ack.pending.<id>) the
-# clock stands still (0.05 s real ticks), as for a session that answers at
-# once; at most 500 such ticks per process. ROTATE_TEST_REAL=1: real
-# seconds, for a case racing a real-time peer (7). at-sleep.<n> (armed by a
+# clock stands still (0.02 s real ticks), as for a session that answers at
+# once; at most 1250 such ticks per process. ROTATE_TEST_REAL=1: real
+# seconds, for a case racing a real-time peer (23). at-sleep.<n> (armed by a
 # case): runs once at the first `sleep <n>`, a peer acting during that wait, so
 # the order is an event and not a race against the action's start (11 confirm).
 # Both hooks (at-sleep, tmux/hook) run under bash -eu: a failing line, even
@@ -314,25 +326,39 @@ set -E
 trap '[[ $BASH_COMMAND == return* ]] || echo "ERRTRAP: $BASH_COMMAND (line $LINENO)" >&2' ERR
 VCLOCK_MS=0 VCLOCK_HELD=0
 sleep() {
-  local n="${1:-1}" ms int frac tick="${ROTATE_TEST_TICK:-0.01}" p
+  local n="${1:-1}" ms int frac tick="${ROTATE_TEST_TICK:-0.002}" p
+  [[ -n "${NAP:-}" ]] || exec {NAP}<> <(:)  # read -t on a silent fd: a nap with no process
   if [[ -f "$T/at-sleep.$n" ]]; then mv "$T/at-sleep.$n" "$T/at-sleep.ran"
     bash -eu "$T/at-sleep.ran" || echo "HOOK FAIL at-sleep.$n exit $?" >>"$T/hook-fail.log"; fi
-  [[ "${ROTATE_TEST_REAL:-0}" == 1 ]] && { command sleep "$n"; return 0; }
+  [[ "${ROTATE_TEST_REAL:-0}" == 1 ]] && { echo "$n" >>"$T/real.naps"; command sleep "$n"; return 0; }
   [[ "${ROTATE_CMD:-}" == ack ]] && tick=0.1
-  if [[ "${ROTATE_CMD:-}" != ack ]] && (( VCLOCK_HELD < 500 )); then
+  if [[ "${ROTATE_CMD:-}" != ack ]] && (( VCLOCK_HELD < 1250 )); then
     for p in "$T"/ack.pending.*; do
-      [[ -e "$p" ]] && { VCLOCK_HELD=$((VCLOCK_HELD + 1)); command sleep 0.05; return 0; }
+      [[ -e "$p" ]] && { VCLOCK_HELD=$((VCLOCK_HELD + 1)); read -rt 0.02 -u "$NAP" || :; return 0; }
     done
   fi
   int="${n%%.*}" frac=000; [[ "$n" == *.* ]] && frac="${n#*.}000"
   ms=$(( 10#${int:-0} * 1000 + 10#${frac:0:3} ))
   echo "$ms" >>"$T/vclock"
   VCLOCK_MS=$((VCLOCK_MS + ms)); SECONDS=$((SECONDS + VCLOCK_MS / 1000)); VCLOCK_MS=$((VCLOCK_MS % 1000))
-  command sleep "$tick"
+  read -rt "$tick" -u "$NAP" || :
 }
+getconf() { if [[ "$*" == CLK_TCK ]]; then echo "$TCK"; else command getconf "$@"; fi; }
 do_log() { echo "$*"; }
 do_require_bin() { return 0; }
+# the plain forms of three tiny tools, answered by this shell: the same output
+# with no process (SPL-10288); any other form runs the real tool
+date() {
+  case "$#:$*" in *%N*) command date "$@" ;; 1:+*) printf "%(${1:1})T\n" -1 ;; "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    *) command date "$@" ;; esac
+}
+dirname() { if [[ $# == 1 && "$1" == /*/*[^/] ]]; then echo "${1%/*}"; else command dirname "$@"; fi; }
+basename() { if [[ $# == 1 && "$1" == /*[^/] ]]; then echo "${1##*/}"; else command basename "$@"; fi; }
 source "$PROJ_PATH/src/bash/run/spl-dispatch-rotate.func.sh"
+# the tmux, ai, send and notify stubs in a subshell of the action, not a new
+# bash for each call (SPL-10288); a child script still runs the files
+bash() { if [[ "$1" == "$T/bin/"* ]]; then ( trap - ERR; f="$1"; shift; source "$f" "$@" ); else command bash "$@"; fi; }
+for b in tmux ai; do eval "function $T/bin/$b() ( trap - ERR; source '$T/bin/$b' )"; done
 if [[ -n "${ROTATE_TEST_STRAY:-}" ]]; then
   eval "stray_$(declare -f "$ROTATE_TEST_STRAY")"
   eval "$ROTATE_TEST_STRAY() { command false; stray_$ROTATE_TEST_STRAY \"\$@\"; }"
@@ -340,12 +366,13 @@ fi
 do_spl_dispatch_rotate
 EOF
 chmod +x "$T/bin/"*
+eval "function $T/bin/proc() ( source '$T/bin/proc' )"  # no new bash for each fake process of a world
 
 export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/state" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk \
   LANE_QUOTA_CMD=true \
   LEASE_PROC_ROOT="$T/proc" LEASE_PANE_CMD="$T/bin/footer" ROTATE_TMUX="$T/bin/tmux" ROTATE_SPAWN="$T/bin/spawn" ROTATE_RUN="$T/bin/run" \
-  ROTATE_KILL="$T/bin/kill" ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" \
-  ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=1 ROTATE_START_WAIT=4 \
+  ROTATE_KILL="$T/bin/kill" ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_NOTIFY="$T/bin/notify" ROTATE_HOLD_DIR="$T/hold" ROTATE_MEMORY_DIR="$T/mem" \
+  ROTATE_AS_AGENT_DIRECT=1 ROTATE_PRIV=env ROTATE_POLL=1 ROTATE_IDLE_SEC=0 ROTATE_IDLE_GRACE=2 ROTATE_ESC_WAIT=1 ROTATE_START_WAIT=4 \
   ROTATE_ACK_TIMEOUT=6 ROTATE_EXIT_WAIT=2 ROTATE_TERM_WAIT=2 ROTATE_NEW_EXIT_WAIT=2 ROTATE_PROMOTE_WAIT=3 ROTATE_RELEASE_WAIT=3 ROTATE_SETTLE=0 ROTATE_SEQ_WAIT=2
 
 # the world: c-902 (pid 102, pane %2) holds the lease, c-903 (pid 103, pane %3) stands by, both 2 h old
@@ -432,8 +459,14 @@ world; orch_state - 60; gate "orch-busy (orch rotation at QUIESCE)" "CONTROL: a 
 rm -f "$T/proc/stat"
 
 # --- 3. T-DISP-HAPPY ------------------------------------------------------------------------
+# a counter in front of six tools, read by case 35
+mkdir -p "$T/count"
+for b in bash date dirname basename getconf sleep; do
+  printf '#!%s\necho %s >>"$T/started"\nexec %s "$@"\n' "$BASH" "$b" "$(command -v "$b")" >"$T/count/$b"
+done
+chmod +x "$T/count/"*
 world; cp "$D/lease.conf" "$T/conf.before"
-act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
+PATH="$T/count:$PATH" act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
 rid="$(awk '$3 == "GATE" && $4 == "OK" {print $2}' "$D/rotate.log" | sed -n 1p)"; frid="${rid%-master}-failover"
 [[ $rc -eq 0 && "$rid" =~ ^[0-9]{8}T[0-9]{4}Z-master$ ]] && grep -q " $rid DONE OK fresh c-902" "$T/o" &&
   pass "3. rotated M and F to DONE ($rid)" || fail "3. rc=$rc $(cat "$T/o") $(cat "$T/ack.out" 2>/dev/null)"
@@ -517,11 +550,11 @@ act DRY_RUN=0 >"$T/o" 2>&1; rc=$?
   pass "6. a missing failover: do_spl_dispatch_setup spawns it, nothing else this run (FR-021)" || fail "6. rc=$rc $(cat "$T/o")"
 
 # --- 7. T-DISP-ACK-SOURCE ----------------------------------------------------------------------
-world; echo no >"$T/ack.mode.c-902"
+world; echo held >"$T/ack.mode.c-902"
 # in flight once the ctx holds both: the rid comes at GATE, the pid the ack is
-# checked against only at SPAWN. 15 s: the rotation's real ack wait outlasts
-# the two acks below under load.
-( act DRY_RUN=0 ROTATE_ACK_TIMEOUT=15 ROTATE_TEST_REAL=1 >"$T/o" 2>&1 ) &
+# checked against only at SPAWN. The rotation's clock stands still from its
+# spawn until the two acks below are in, then its ack wait runs out.
+( act DRY_RUN=0 ROTATE_ACK_TIMEOUT=15 >"$T/o" 2>&1 ) &
 rid="" t0=$SECONDS
 while [[ -z "$rid" || -z "$(ctx ROTATE_NEW_PID)" ]] && (( SECONDS - t0 < 120 )); do rid="$(ctx ROTATE_RID)"; sleep 0.2; done
 if [[ -z "$rid" || -z "$(ctx ROTATE_NEW_PID)" ]]; then
@@ -531,7 +564,7 @@ else
   [[ $rc -eq 3 ]] && grep -q "caller pid '102' is not the new session 2902" "$T/a" && pass "7. an ack from the old pid: exit 3" || fail "7. pid rc=$rc $(cat "$T/a")"
   act ROTATE_CMD=ack ROTATE_ID=20000101T0000Z-master ROTATE_CALLER_PID=2902 >"$T/a" 2>&1; rc=$?
   [[ $rc -eq 3 ]] && pass "7. an unknown rid: exit 3" || fail "7. rid rc=$rc $(cat "$T/a")"
-  wait
+  rm -f "$T/ack.pending.c-902"; wait
   ! grep -q "result dispatch-rotate-$rid" "$T/send.log" && [[ -d "$T/proc/102" ]] && pass "7. ... nothing was sent, the old M kept" || fail "7. a forged ack counted"
 fi
 
@@ -1752,6 +1785,14 @@ grep -q '^- \*\*c-900 = orchestrator\*\*: decides\.$' <<<"$s34" &&
   pass "34. CONTROL: a brief naming the live orchestrator is kept as it is" || fail "34. control: $s34"
 cp "$T/brief.keep" "$D/briefs/brief-dispatcher-c-902.md"
 ! grep -q ERRTRAP "$T/o" && pass "34. no stray failing command under the ERR trap" || fail "34. ERRTRAP: $(grep ERRTRAP "$T/o")"
+
+# --- 35. the cost of this file (SPL-10288): processes counted, never seconds ---------------------
+# the rotation of case 3 ran with a counter in front of six tools
+nb="$(grep -cx bash "$T/started")"; nt="$(grep -cvx bash "$T/started")"; nr="$(cat "$T/real.naps" 2>/dev/null | wc -l)"
+(( nb > 0 && nb <= 30 && nt <= 20 )) &&
+  pass "35. one rotation starts at most 30 bash and 20 date, dirname, basename, getconf, sleep" ||
+  fail "35. one rotation started $nb bash and $nt small tools: $(sort "$T/started" | uniq -c | tr '\n' ' ')"
+(( nr <= 8 )) && pass "35. at most 8 naps of real seconds in the whole file" || fail "35. $nr naps of real seconds"
 
 echo
 (( fails == 0 )) && { echo "dispatch-rotate: all passed"; exit 0; }

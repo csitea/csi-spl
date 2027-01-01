@@ -172,4 +172,49 @@ eq "8 the seed and the brief are in wsa's spool root" "b p" "$(cat "$HA/spool/a-
 check "8 ... with its inbox" [ -d "$HA/spool/a-078/inbox" ]
 lib ws_lane_put "$T_TMP/life" "$HA/repo/.git/HEAD/x" brief.md >/dev/null; check "8 ... a dir it cannot make fails" [ $? -ne 0 ]
 
+# ---- 9. wsa's brief holds topics of wsa only (SPL-10384) -----------------------
+# The launcher's own steps, live, up to the copy into wsa's home; the desks are
+# fakes: $FX/desk/<workspace>/<topic>, every read logged.
+export SPOOL_FLEET_STATE_ROOT="$FX/state" SPOOL_FLEET_ENV=prd TOPIC_TEXT_READ_CMD="$FX/bin/read-desk" FX
+printf '#!/usr/bin/env bash\necho "$1" >>"$FX/asked"\ncat "$FX/desk/$1/$2" 2>/dev/null\n' > "$FX/bin/read-desk"; chmod +x "$FX/bin/read-desk"
+n=0; for w in wsa wsb wst; do
+  n=$((n + 1)); mkdir -p "$FX/state/prd/desk/$w" "$FX/desk/$w"
+  printf '{"v":1,"from":"HUM-%s","ts":"2026-10-01T10:00:00Z","body":"words of %s"}\n' "$n" "$w" > "$FX/desk/$w/$n$n$n$n$n$n$n$n-2222-4333-8444-555555555555"
+done
+UA=11111111-2222-4333-8444-555555555555 UB=22222222-2222-4333-8444-555555555555 UT=33333333-2222-4333-8444-555555555555
+printf 'wsa\trules\t%s\tprd\tc-900\nwsb\trules\t%s\tprd\tc-900\n' "$UA" "$UB" > "$SPOOL_ROOT/channel-rules.tsv"
+# topics ID WORKSPACE LINKS [ENV=VAL ...]: BR = the brief (and rules) the session reads
+topics() {
+  local id="$1" ws="$2" links="$3"; shift 3; rm -f "$FX/asked"
+  brief "$ws"; printf '%b' "$links" >> "$T_TMP/brief.md"
+  OUT="$(env SPOOL_AGENT_USER=fleetusr SPOOL_FLEET_TENANT=wst SPAWN_DRY_RUN=0 CHANNEL_RULES_EXPORT_CMD='echo "rules of $CR_TENANT"' "$@" bash -c '
+    _SP_DIR="$1/scripts" TITLE="$2" BRIEF="$3" SPAWN_KIND=agy SPAWN_BIN_VAR=AGY_BIN MSGDIR="$SPOOL_ROOT/$2"
+    . "$1/lib/spool-env.inc.sh"; . "$1/lib/agent-dir.inc.sh"; . "$1/scripts/spawn-core.inc.sh"
+    _spawn_ws_user; _spawn_channel_find; _spawn_brief_step; _spawn_channel_rules; PROMPT=seed; _spawn_seed_file' _ "$T_FEAT" "$id" "$T_TMP/brief.md" 2>&1)"
+  BR="$(cat "$SPOOL_ROOT/$id/lifetime/"{brief,channel-rules}.md 2>/dev/null)"
+  [ "$ws" != wsa ] || BR="$(cat "$HA/spool/$id/lifetime/"{brief,channel-rules}.md 2>/dev/null)"
+}
+ALL="https://wsa.example.com/t/$UA\nhttps://wst.example.com/t/$UT\nhttps://wsb.example.com/t/$UB\n"
+topics a-081 wsa "$ALL"
+has "9 wsa's own topic is in its brief" "> words of wsa" "$BR"
+hasnt "9 the fleet's topic is not" "words of wst" "$BR"; hasnt "9 a third workspace's topic is not" "words of wsb" "$BR"
+hasnt "9 ... nor an author of them" "HUM-3" "$BR"
+eq "9 ... one line for each" 2 "$(grep -cE "^Topic ($UT|$UB): cannot be read: " <<<"$BR")"
+eq "9 ... and no other desk is asked" wsa "$(sort -u "$FX/asked" 2>/dev/null | paste -sd,)"
+topics a-082 wsa "https://wsa.example.com/t/$UB\n"; hasnt "9 wsa's host, wsb's topic: no text" "words of wsb" "$BR"
+has "9 ... the line" "Topic $UB: cannot be read" "$BR"
+topics a-083 wsa ""; hasnt "9 no link: no section" "Topic text" "$BR"
+topics a-084 wsa "$ALL" SPAWN_TOPIC_TEXT=0; hasnt "9 SPAWN_TOPIC_TEXT=0: no section" "Topic text" "$BR"
+has "9 ... the brief is still there" "https://wsa.example.com/t/$UA" "$BR"
+topics a-081 wsa "$ALL" SPAWN_REUSE_ID=1; eq "9 a respawn keeps its one section" 1 "$(grep -c '^## Topic text' <<<"$BR")"
+topics a-085 wsa "Channel: wsb #rules\n"; hasnt "9 another workspace's channel rules are not copied" "rules of wsb" "$BR"
+mkdir -p "$SPOOL_ROOT/a-086/lifetime"; echo "rules of wsb" > "$SPOOL_ROOT/a-086/lifetime/channel-rules.md"
+topics a-086 wsa ""; hasnt "9 ... nor a file an earlier lane of the id left" "rules of wsb" "$BR"
+topics a-087 wsa "Channel: wsa #rules\n"; has "9 its own are" "rules of wsa" "$BR"
+topics a-088 "" "$ALL" SPOOL_AGENT_USER=usra SPOOL_FLEET_TENANT=wsa
+hasnt "9 a start from wsa's own spool root, no Workspace line: the same" "words of wsb" "$BR"
+topics a-089 "" "${ALL}Channel: wsb #rules\n"
+eq "9 CONTROL a fleet lane gets every text, as before" "words of wsa,words of wst,words of wsb,rules of wsb" "$(grep -oE '(words|rules) of ws.' <<<"$BR" | paste -sd,)"
+eq "9 a name that is no workspace name: usage, nothing read" "2 " "$(O="$(bash "$T_SCRIPTS/topic-text.sh" --workspace 'x y' "$T_TMP/brief.md" 2>/dev/null)"; echo "$? $O")"
+
 t_done

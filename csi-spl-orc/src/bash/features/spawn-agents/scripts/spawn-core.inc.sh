@@ -806,13 +806,15 @@ spawn_record_brief() {  # MSGDIR BRIEF
 # topic's human posts, read through this box's desk (topic-text.sh), at the
 # end of the recorded brief, and the seed then points at that copy. A lane
 # seated elsewhere, or not at all, cannot open the link. Nothing to read: one
-# line says so; never fails the spawn. A respawn keeps the brief it has. Off
+# line says so; never fails the spawn. A respawn keeps the brief it has.
+# A lane that runs as a hosted workspace's user gets that workspace's topics
+# only (_SP_WS_NAME, SPL-10384): its brief is copied into that home. Off
 # switch SPAWN_TOPIC_TEXT=0; seam TOPIC_TEXT_READ_CMD (topic-text.sh).
 # Guard: tests/test-spawn-topic-text.sh.
 spawn_topic_text() {  # MSGDIR -> 0 when the section was added
   local f="$1/lifetime/brief.md" out
   [ "${SPAWN_TOPIC_TEXT:-1}" != 0 ] && [ "${SPAWN_REUSE_ID:-0}" != 1 ] && [ -w "$f" ] || return 1
-  out="$(timeout "${SPAWN_TOPIC_TEXT_TIMEOUT:-60}" bash "${_SP_DIR}/topic-text.sh" --spool-root "$SPOOL_ROOT" "$f" 2>/dev/null)"
+  out="$(timeout "${SPAWN_TOPIC_TEXT_TIMEOUT:-60}" bash "${_SP_DIR}/topic-text.sh" --spool-root "$SPOOL_ROOT" ${_SP_WS_NAME:+--workspace "$_SP_WS_NAME"} "$f" 2>/dev/null)"
   [ -n "$out" ] || return 1
   printf '%s\n' "$out" >>"$f" 2>/dev/null
 }
@@ -841,6 +843,8 @@ _spawn_channel_find() {
   # shellcheck source=../lib/channel-rules.inc.sh
   . "${_SP_DIR}/../lib/channel-rules.inc.sh" || return 0
   _SP_CHANNEL="$(cr_channel_of "$BRIEF" "${MSGDIR}/lifetime/brief.md")" || _SP_CHANNEL=""
+  # another workspace's rules doc never goes into a hosted workspace's home
+  [ -z "${_SP_WS_NAME:-}" ] || [ "${_SP_CHANNEL%% *}" = "$_SP_WS_NAME" ] || _SP_CHANNEL=""
 }
 
 # The export next to the seed (a dry run: into SPAWN_PLAN_DIR, else none) and
@@ -892,7 +896,7 @@ _spawn_seed_file() {
   _sp_plan seed "${#PROMPT} bytes -> ${SEED_FILE} 0664 (argv carries only its path)"
   if [ -n "$_SP_WS_HOME" ]; then
     SEED_FILE="${_SP_SROOT}/${TITLE}/lifetime/prompt.txt"
-    ! _sp_live || ws_lane_put "${MSGDIR}/lifetime" "${_SP_SROOT}/${TITLE}" prompt.txt brief.md channel-rules.md ||
+    ! _sp_live || ws_lane_put "${MSGDIR}/lifetime" "${_SP_SROOT}/${TITLE}" prompt.txt brief.md ${CHANNEL_RULES:+channel-rules.md} ||
       _sp_fail "cannot give '${SPOOL_AGENT_USER}' its seed and brief in ${_SP_SROOT}/${TITLE}"
     _sp_plan session "SPOOL_ROOT=${_SP_SROOT}, seed and brief copied to ${SEED_FILE%/*}"
   fi
@@ -1281,15 +1285,19 @@ _spawn_ws_lane() {
 # user. The launcher stays the box user, in its tmux window, on the fleet's
 # spool root; the session gets the workspace's own: _SP_SROOT, <home>/spool.
 # _SP_WS_HOME is empty for every other lane, and nothing changes there.
+# _SP_WS_NAME: the workspace by the box's claim, also for a start from that
+# workspace's own spool root, whose brief may name none.
 _spawn_ws_user() {
-  local x
+  local x t
   # shellcheck source=../lib/workspace-repo.inc.sh
   . "${_SP_DIR}/../lib/workspace-repo.inc.sh" || _sp_fail "cannot load workspace-repo.inc.sh"
   # shellcheck source=../lib/ws-lane-user.inc.sh
   . "${_SP_DIR}/../lib/ws-lane-user.inc.sh" || _sp_fail "cannot load ws-lane-user.inc.sh"
-  _SP_WS_HOME="" _SP_SROOT="$SPOOL_ROOT" SPAWN_BIN="${!SPAWN_BIN_VAR}"
-  x="$(ws_lane_user "$SPAWN_KIND" "$(wr_tenant_of_brief "$BRIEF")")" || return 0
-  [ "$SPOOL_ROOT" != "${x#* }/spool" ] || return 0
+  _SP_WS_HOME="" _SP_WS_NAME="" _SP_SROOT="$SPOOL_ROOT" SPAWN_BIN="${!SPAWN_BIN_VAR}"
+  t="$(wr_tenant_of_brief "$BRIEF")"
+  x="$(ws_lane_user "$SPAWN_KIND" "${t:-${SPOOL_FLEET_TENANT:-}}")" || return 0
+  _SP_WS_NAME="${x##*/}"
+  [ -n "$t" ] && [ "$SPOOL_ROOT" != "${x#* }/spool" ] || return 0
   # the seed's git and push lines name no other user: the session is its own
   # shellcheck disable=SC2034  # SPOOL_GIT_USER is read by spool_git_user
   SPOOL_AGENT_USER="${x%% *}" SPOOL_GIT_USER=""

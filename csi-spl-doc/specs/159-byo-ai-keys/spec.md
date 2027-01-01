@@ -295,6 +295,9 @@ beside the box's own claim file.
 - The session's spool root is `<W>`'s own, `<home>/spool`, which `<W>`'s desk
   serves; its seed and brief are copied there. `<W>`'s user gets no access to
   the fleet's spool root, which holds the other lanes.
+- The topic text the launcher adds to that brief comes from `<W>`'s desk only;
+  a link to any other workspace's topic gets one line that it cannot be read.
+  A channel rules doc is copied only when the channel is `<W>`'s (SPL-10384).
 - Its worktree is made by `<W>`'s user beside `<W>`'s checkout in that home. A
   checkout outside that home is refused; a plain directory is used as it is.
 - Refused, with the reason: `<W>` has no agy sign-in or no agy CLI on the box,

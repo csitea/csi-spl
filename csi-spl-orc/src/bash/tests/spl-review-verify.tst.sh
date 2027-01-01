@@ -55,7 +55,10 @@
 #        sends no other copy that run; the dry run plans the dups; review-go's
 #        note reader (_spl_review_go_vnote) takes the note for the holder's
 #        msg_id, and for another copy of the verdict only when it is given
-#        that copy's review line and the bytes are the same (SPL-9193)
+#        that copy's review line and the bytes are the same (SPL-9193);
+#        a corrected line to a seat that is not the holder (SPL-10357) -> its
+#        own note (RED before: dup-of the first), also when the lease moved
+#        in between or the send failed once; an old log row covers it
 #    15. the id used again (R7 W1): the note carries the author brief of the
 #        generation that sent the PASS, not of a newer retired one, nor of
 #        the live seat that has the id now
@@ -140,7 +143,7 @@ if (( rc == 0 )) && [[ $(notes) == 1 ]] && grep -qF -- "SEND --from c-001 --to c
   grep -qF 'Do: a small orc fix. Tests green.' "$T/s/sent.log"; then
   pass "1. GREEN: one review-verified note from role seat 1 to the holder, line=ok, the brief hash and text"
 else fail "1. rc=$rc sent=$(cat "$T/s/sent.log") out=$(tail -4 "$T/out")"; fi
-grep -qE "^VERIFIED [^ ]+ $M1 $SHA line=ok author-brief=[0-9a-f]{64} to=c-002@boxa key=g-111@boxb:$SHA:PASS copy=holder$" "$VLOG" &&
+grep -qE "^VERIFIED [^ ]+ $M1 $SHA line=ok author-brief=[0-9a-f]{64} to=c-002@boxa key=g-111@boxb:$SHA:PASS:[0-9a-f]{64} copy=holder$" "$VLOG" &&
   pass "1. the VERIFIED row" || fail "1. log=$(cat "$VLOG" 2>/dev/null)"
 run; [[ $(notes) == 1 ]] && pass "1. the next run sends nothing more" || fail "1. resent: $(cat "$T/s/sent.log")"
 
@@ -377,8 +380,8 @@ reset; copies
 msg 20261212T115903Z g-111 "$(line g-111)" "$CA" c-222/inbox result c-222 >/dev/null
 run; rc=$?
 if (( rc == 0 )) && [[ $(notes) == 1 ]] && grep -qF "review-verified: $CH $SHA line=ok " "$T/s/sent.log" &&
-  [[ $(count "$VLOG" "^VERIFIED [^ ]* $CH $SHA line=ok .* key=g-111@boxb:$SHA:PASS copy=holder$") == 1 &&
-    $(count "$VLOG" "^VERIFIED [^ ]* \($CA\|$CO\) $SHA dup-of=$CH key=g-111@boxb:$SHA:PASS$") == 2 ]]; then
+  [[ $(count "$VLOG" "^VERIFIED [^ ]* $CH $SHA line=ok .* key=g-111@boxb:$SHA:PASS:[0-9a-f]* copy=holder$") == 1 &&
+    $(count "$VLOG" "^VERIFIED [^ ]* \($CA\|$CO\) $SHA dup-of=$CH key=g-111@boxb:$SHA:PASS:[0-9a-f]*$") == 2 ]]; then
   pass "14. 3 copies of one verdict (author, c-001, holder): ONE note, naming the holder's copy; the others logged dup-of"
 else fail "14. copies rc=$rc sent=$(grep -c . "$T/s/sent.log") log=$(cat "$VLOG" 2>/dev/null) out=$(tail -3 "$T/out")"; fi
 run; [[ $(notes) == 1 && $(count "$VLOG") == 3 ]] && pass "14. the next run sends nothing more" || fail "14. resent: $(cat "$VLOG")"
@@ -428,6 +431,38 @@ run
   [[ $(count "$VLOG" "^VERIFIED [^ ]* $CO $SHA dup-of=$CH ") == 1 ]] &&
   pass "14. across runs: the author copy noted first, the holder's copy later gets its own note, a later copy none" ||
   fail "14. across runs n1=$n1 n2=$n2 log=$(cat "$VLOG" 2>/dev/null)"
+
+# a corrected line of the same verdict is no copy (SPL-10357): the key's last field is the line's sha256
+fixed() { line g-111 | sed 's/1 PASS 0 failures/2 PASS 0 failures/'; }
+lsha() { sha256sum | cut -d' ' -f1; }
+reset
+msg 20261212T115800Z g-111 "$(line g-111)" "$CA" g-111/outbox result c-002@boxa >/dev/null
+run; n1=$(notes)
+printf 'c-003@boxa %s\n' "$(date +%s)" >"$S/dispatch/lease"
+msg 20261212T115900Z g-111 "$(fixed)" "$CH" g-111/outbox result c-002@boxa >/dev/null
+run SEND_RC=1; n2=$(notes); l2=$(count "$VLOG")
+run; run
+[[ "$n1 $n2 $l2 $(notes)" == "1 2 1 3" ]] && grep -qF -- "--to c-003@boxa --kind note --task review-verify --body review-verified: $CH " "$T/s/sent.log" &&
+  [[ "$(sed -n 2p "$T/s/sent.log.body")" == "review-line-sha256: $(fixed | lsha)" && $(count "$VLOG" " key=g-111@boxb:$SHA:PASS:$(fixed | lsha) copy=other$") == 1 ]] &&
+  pass "14. SPL-10357: the lease moved, then a corrected line to the old seat: its own note to the new holder, a failed send tried again" ||
+  fail "14. corrected, lease moved n1=$n1 n2=$n2 l2=$l2 notes=$(notes) log=$(cat "$VLOG" 2>/dev/null)"
+
+reset
+msg 20261212T115800Z g-111 "$(line g-111)" "$CA" g-111/outbox result c-222 >/dev/null
+msg 20261212T115900Z g-111 "$(fixed)" "$CO" g-111/outbox result c-001 >/dev/null
+msg 20261212T115901Z g-111 "$(fixed)" "$CH" g-111/outbox result c-222 >/dev/null
+msg 20261212T115902Z g-111 "$(line g-111 boxb FAIL)" "$M1" g-111/outbox result c-222 >/dev/null
+run
+[[ $(notes) == 2 && $(count "$VLOG") == 3 && $(count "$VLOG" " $CH $SHA dup-of=$CO ") == 1 ]] && grep -qF "review-verified: $CA " "$T/s/sent.log" &&
+  pass "14. SPL-10357: two lines, none to the holder: two notes; an identical copy of the second: dup; a FAIL: not read" ||
+  fail "14. corrected, one run notes=$(notes) log=$(cat "$VLOG" 2>/dev/null)"
+
+reset
+echo "VERIFIED 2026-12-12T11:58:30Z $CA $SHA line=ok author-brief=none to=c-002@boxa key=g-111@boxb:$SHA:PASS copy=holder" >"$VLOG"
+msg 20261212T115900Z g-111 "$(fixed)" "$CO" g-111/outbox result c-001 >/dev/null
+run
+[[ $(notes) == 0 && $(count "$VLOG" " $CO $SHA dup-of=$CA ") == 1 ]] && pass "14. SPL-10357: a log row without the line's sha256 covers every line of its verdict, as before" ||
+  fail "14. old row notes=$(notes) log=$(cat "$VLOG" 2>/dev/null)"
 
 # review-go's reader takes the note of the holder's copy, and of a copy with the same review line (SPL-9193)
 reset; copies

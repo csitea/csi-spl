@@ -41,14 +41,16 @@
 # @description only from <role seat 1 of B>@B, B the box the line names.
 # @description A sent note is logged `VERIFIED <ts> <msg_id> <sha> line=..
 # @description author-brief=.. to=<holder> key=<reviewer>@<box>:<sha>:
-# @description <verdict> copy=holder|other` in $SPOOL_ROOT/dispatch/
-# @description review-verify.log and never sent again; a failed send logs
+# @description <verdict>:<sha256 of the review line> copy=holder|other` in
+# @description $SPOOL_ROOT/dispatch/review-verify.log and never sent again; a failed send logs
 # @description nothing (the next run tries again). One note per key
 # @description (SPL-8831): a reviewer copies its verdict to the holder, the
 # @description author and c-001, one msg_id each; the note names the copy
 # @description whose `to` is the holder (else the oldest copy), the other
 # @description copies are logged `VERIFIED <ts> <msg_id> <sha> dup-of=
-# @description <noted msg_id> key=<key>` and send none. Every copy whose
+# @description <noted msg_id> key=<key>` and send none. Only the same review
+# @description line is a copy: a corrected line is another key and gets its
+# @description own note (SPL-10357). Every copy whose
 # @description `to` is the holder (a resend too) still gets its own note. Nothing happens (rc 0)
 # @description when the lease is none, stale or held on this box (review-go
 # @description reads this box itself). Dry run unless DRY_RUN=0: PLAN lines.
@@ -113,7 +115,9 @@ _spl_review_verify_holder() {
 # _spl_review_verify_dup <msg> <hold> <key> <log> <dry>: rc 0 when this copy
 # of a verdict sends no note (SPL-8831: a reviewer copies its verdict to the
 # holder, the author and c-001, one msg_id each). <key> is
-# <reviewer>@<box>:<sha>:<verdict>; <hold> is holder when the copy's `to` is
+# <reviewer>@<box>:<sha>:<verdict>:<sha256 of the review line>, so a corrected
+# line is no dup (SPL-10357); a log row from before that field ends at <verdict>
+# and covers every line of it. <hold> is holder when the copy's `to` is
 # the lease holder, else other. A copy to the holder is never a dup, a resend
 # to it included: its line may differ, and review-go takes another copy's note
 # only for the same review line (review-line-sha256:, SPL-9193). Any
@@ -126,7 +130,7 @@ _spl_review_verify_dup() {
   local prev="${RV_DONE[$3]:-}" sha
   [[ "$prev" == fail ]] && return 0
   [[ "$2" == holder ]] && return 1
-  [[ -n "$prev" ]] || prev="$(awk -v k="key=$3" '$1 == "VERIFIED" && $NF ~ /^copy=/ && $(NF-1) == k {
+  [[ -n "$prev" ]] || prev="$(awk -v k="key=$3" -v old="key=${3%:*}" '$1 == "VERIFIED" && $NF ~ /^copy=/ && ($(NF-1) == k || $(NF-1) == old) {
       if ($NF == "copy=holder") h = $3; else if (o == "") o = $3 }
     END { if (h != "") print "holder " h; else if (o != "") print "other " o }' "$4" 2>/dev/null)"
   [[ -n "$prev" ]] || return 1
@@ -140,7 +144,8 @@ _spl_review_verify_dup() {
 # per result / note message whose body holds a `review: <id>@<box> <vendor>
 # PASS <40-hex>` line sent by the reviewer it names: msg_id task_id from line
 # hold key gen (hold: holder when the message's `to` is <holder>, else other;
-# key: the line's <id>@<box>:<sha>:<verdict>, PASS or docs-only; gen: the
+# key: the line's <id>@<box>:<sha>:<verdict>:<sha256 of the line>, the verdict
+# PASS or docs-only; gen: the
 # retired generation dir whose outbox holds it, `-` for none), one row
 # per msg_id (a message is in its sender's outbox and its receiver's inbox);
 # the copies of one key together, the key of the oldest copy first, the
@@ -157,7 +162,7 @@ _spl_review_verify_scan() {
   { [[ -n "${SPOOL_NOTE_KINDS:-}" ]] && declare -F spool_kind_in >/dev/null; } || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   _spl_review_go_depth_on && docs=1
   python3 - "$1" "$SPOOL_ROOT" "${2:-}" "${REVIEW_VERIFY_NOW:-}" "result|$SPOOL_NOTE_KINDS" "$docs" "${3:-}" <<'EOF_PY'
-import datetime as dt, json, os, re, sys
+import datetime as dt, hashlib, json, os, re, sys
 mins, root, one, now = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 kinds, docs, holder = set(sys.argv[5].split("|")), sys.argv[6] == "1", sys.argv[7]
 now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
@@ -196,6 +201,7 @@ for f in files:
     if not (who and frm.split("@")[0] == who.group(2) and "\t" not in line):
         continue
     key = ":".join((who.group(1), who.group(4), "PASS") if who.re is LINE else (who.group(1), who.group(3), "docs-only"))
+    key += ":" + hashlib.sha256(os.fsencode(line)).hexdigest()
     hold = "holder" if holder and str(m.get("to", "")) == holder else "other"
     if re.fullmatch(r"[0-9a-f-]{8,36}", mid) and re.fullmatch(r"[A-Za-z0-9._-]+", task):
         rows.setdefault(mid, (str(m.get("ts", "")), mid, task, frm, line, hold, key))

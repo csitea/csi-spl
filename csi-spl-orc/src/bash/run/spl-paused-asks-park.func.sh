@@ -72,7 +72,7 @@ spl_paused_ask_park_one() {  # ID ROWS BY DRY
     *) do_log "WARN ask ${id:0:8}: topic ${topic:0:8} pause read failed (${out:-no answer}): not parked"; return 1 ;;
   esac
   [[ "$4" -eq 1 ]] && { do_log "DRY ask ${id:0:8} ($st, topic ${topic:0:8} paused) would be parked as paused"; return 0; }
-  out="$(spl_asks_hub pause --fleet "$LANE_FLEET" --id "$id" --by "$3" 2>&1)" ||
+  out="$(spl_asks_hub pause --fleet "$LANE_FLEET" --id "$id" --by "$3" --reason "topic paused" 2>&1)" || # the reason: no hand pause (store AskParkReason)
     { do_log "WARN ask ${id:0:8}: the hub refused the pause: $(tail -1 <<<"$out")"; return 1; }
   if spool_ask_journal_get "$id" >/dev/null 2>&1; then
     spool_ask_journal_set "$id" '{"state":"paused","closed_by":"","reason":"","synced":true}' pause "$3" ||

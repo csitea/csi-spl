@@ -150,7 +150,7 @@ func (s *Memory) PauseTopicAsks(_ context.Context, askTenant, taskID string, at 
 			a.State, a.HoldReason, a.UpdatedAt = "paused", "", at
 			s.asks[k] = a
 			n++
-		} else if !paused && a.State == "paused" {
+		} else if !paused && a.State == "paused" && a.HoldReason != AskHandPaused {
 			a.State, a.EnqueuedAt, a.UpdatedAt = "queued", at, at
 			a.QueueRank, a.RankBy, a.RankAt, a.HoldReason = 0, "", time.Time{}, ""
 			s.asks[k] = a

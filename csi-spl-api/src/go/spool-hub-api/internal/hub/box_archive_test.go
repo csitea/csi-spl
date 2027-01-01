@@ -95,7 +95,8 @@ func TestBoxArchiveTopic(t *testing.T) {
 // Spec 179 5.2 row 9 (SPL-7183): a box's archive takes the topic's queued
 // spawn asks (in the operator workspace) out of the queue, and its
 // unarchive queues them again, as the WUI's archive does (boxArchive shares
-// archiveTopicAsks). An ask of another topic stays queued. RED CONTROL:
+// archiveTopicAsks). An ask of another topic stays queued, one
+// paused by hand stays paused (SPL-9351). RED CONTROL:
 // drop archiveTopicAsks from boxArchive and the archived topic's ask stays
 // queued.
 func TestBoxArchiveTakesAsksOutOfQueue(t *testing.T) {
@@ -124,7 +125,10 @@ func TestBoxArchiveTakesAsksOutOfQueue(t *testing.T) {
 		}
 		return id
 	}
-	archived, kept := queue(task), queue(other)
+	archived, kept, byHand := queue(task), queue(other), queue(task)
+	if _, err := e.st.UpdateFleetAsk(ctx, op, store.AskUpdate{Fleet: "main", AskID: byHand, Op: store.AskPause, By: "c-001@box-b"}, "box-b", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
 	states := func(step string, want map[string]string) {
 		t.Helper()
 		as, err := e.st.ListFleetAsks(ctx, op, "main", "orch", false, time.Now())
@@ -144,11 +148,11 @@ func TestBoxArchiveTakesAsksOutOfQueue(t *testing.T) {
 	if _, err := action.Archive(ctx, b.cfg, action.ArchiveArgs{TaskID: task, As: "CLE-08", Hub: b.c}); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
-	states("archive", map[string]string{archived: "paused", kept: "queued"})
+	states("archive", map[string]string{archived: "paused", kept: "queued", byHand: "paused"})
 	if _, err := action.Archive(ctx, b.cfg, action.ArchiveArgs{TaskID: task, As: "CLE-08", Unarchive: true, Hub: b.c}); err != nil {
 		t.Fatalf("unarchive: %v", err)
 	}
-	states("unarchive", map[string]string{archived: "queued", kept: "queued"})
+	states("unarchive", map[string]string{archived: "queued", kept: "queued", byHand: "paused"})
 }
 
 func TestBoxArchiveRefusals(t *testing.T) {

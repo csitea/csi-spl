@@ -79,7 +79,8 @@ type FleetAsk struct {
 	RankBy      string
 	RankAt      time.Time
 	// HoldReason is why the placer passed the row over on its last tick
-	// (rdb 0323, spec 153 3.22.8, ask_op holds); "" = waiting for room.
+	// (rdb 0323, spec 153 3.22.8, ask_op holds); "" = waiting for room. On a
+	// paused row: AskHandPaused or "".
 	HoldReason string
 	Position   int    // 1 = next to place; 0 = not queued (filled by ListFleetAsks)
 	QueueLen   int    // the queued asks of its role (filled with Position)
@@ -122,7 +123,7 @@ const (
 	AskRelease  = "release"  // acked -> open: the acquisition lock expired; acked_by stays as the last holder
 	AskDead     = "dead"     // open|acked -> dead: the delivery limit was reached, Reason required
 	AskQueue    = "queue"    // open|acked|queued|paused -> queued: a spawn request waits for room (enqueued_at set once, reset from paused)
-	AskPause    = "pause"    // queued|paused|declined -> paused: out of the queue while its topic is paused (spec 179)
+	AskPause    = "pause"    // queued|paused|declined -> paused: out of the queue, by hand or while its topic is paused (askPauseMark, spec 179)
 	// role od only (rdb 0183, spec 134 3.3): the holder's ops carry its Gen
 	AskRenew  = "renew"  // acked by By at Gen: lock_until = now + lease_s
 	AskReopen = "reopen" // needs_owner -> open: a human answered
@@ -589,7 +590,8 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 			a.BriefPriority = u.BriefPriority
 		}
 	case AskPause:
-		a.State, a.HoldReason, a.ClosedBy, a.Reason = "paused", "", "", ""
+		a.HoldReason = askPauseMark(*a, u)
+		a.State, a.ClosedBy, a.Reason = "paused", "", ""
 	}
 	a.WriterBox = box
 	// the tick's own ops are not the holder's activity: quiet keeps counting

@@ -481,3 +481,68 @@ func TestPauseTopicAsksDeclinedRequeueByPriority(t *testing.T) {
 		})
 	}
 }
+
+// TestPauseTopicAsksKeepsHandPause (SPL-9351): a row paused by hand stays
+// paused when its topic's pause or archive ends, whichever came first; a row
+// the topic parked, or an old paused row with no mark, comes back. RED
+// CONTROL: drop the AskHandPaused condition of PauseTopicAsks.
+func TestPauseTopicAsksKeepsHandPause(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	const hand, unhand, park, topicOff, topicOn = "hand", "unhand", "park", "off", "on"
+	cases := []struct {
+		name, want string
+		steps      []string
+	}{
+		{"parked by the topic", "queued", []string{topicOff, topicOn}},
+		{"parked by the topic twice (archive and pause)", "queued", []string{topicOff, topicOff, topicOn}},
+		{"by hand, then the topic", "paused", []string{hand, topicOff, topicOn}},
+		{"by hand, then archive and pause", "paused", []string{hand, topicOff, topicOff, topicOn, topicOn}},
+		{"the topic, then by hand", "paused", []string{topicOff, hand, topicOn}},
+		{"by hand, unpaused by hand before the topic", "queued", []string{hand, unhand, topicOff, topicOn}},
+		{"by hand, unpaused by hand while the topic is off", "queued", []string{hand, topicOff, unhand, topicOn}},
+		{"parked by the park action (no mark, as an old row)", "queued", []string{park, topicOn}},
+		{"by hand, then the park action", "paused", []string{hand, park, topicOn}},
+	}
+	for name, st := range drivers(t) {
+		for _, c := range cases {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				op, id, disc, at := newTenant(t, st), uuid4(), uuid4(), t0
+				upd := func(o, reason string) {
+					t.Helper()
+					if _, err := st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: o, By: "c-001@box-a",
+						Class: "feature", IssueKey: "SPL-1", Reason: reason}, "box-a", at); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, _, err := st.PutFleetAsk(ctx, op, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task",
+					From: "c-001@box-a", Topic: "dispatch-" + disc[:8], Discussion: disc, Summary: "ask"}, "box-a", at); err != nil {
+					t.Fatal(err)
+				}
+				upd(AskQueue, "")
+				for _, step := range c.steps {
+					at = at.Add(time.Minute)
+					switch step {
+					case hand:
+						upd(AskPause, "")
+					case park:
+						upd(AskPause, AskParkReason)
+					case unhand:
+						upd(AskQueue, "")
+					default:
+						if _, err := st.(TopicPauseStore).PauseTopicAsks(ctx, op, disc, at, step == topicOff); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				as, err := st.ListFleetAsks(ctx, op, "main", "orch", false, at)
+				if err != nil || len(as) != 1 {
+					t.Fatalf("list = %+v, err=%v", as, err)
+				}
+				if as[0].State != c.want || (as[0].HoldReason == AskHandPaused) != (c.want == "paused") {
+					t.Errorf("state = %s (hold %q), want %s", as[0].State, as[0].HoldReason, c.want)
+				}
+			})
+		}
+	}
+}

@@ -77,12 +77,37 @@ type TopicPauseStore interface {
 	AnyTopicPaused(ctx context.Context, tenant string, taskIDs ...string) (TopicPause, bool, error)
 	// PauseTopicAsks moves taskID's queued non-od fleet_asks in askTenant to
 	// paused when paused is true, or its paused asks back to queued at the
-	// tail of their priority band when paused is false.
+	// tail of their priority band when paused is false, except a row paused
+	// by hand (AskHandPaused), which stays paused.
 	PauseTopicAsks(ctx context.Context, askTenant, taskID string, at time.Time, paused bool) (int, error)
 	// PauseTopicLanes moves taskID's live fleet_lanes rows in laneTenant to
 	// paused when paused is true, or its paused rows back to live (rdb 0354,
 	// spec 179 3.4). updated_at stays the box's last write.
 	PauseTopicLanes(ctx context.Context, laneTenant, taskID string, paused bool) (int, error)
+}
+
+// AskHandPaused is the HoldReason of a row paused by hand (ask_op pause): the
+// resume or unarchive of its topic leaves it paused, a queue op clears it
+// (SPL-9351). A row that its topic's pause or archive parked has none.
+const AskHandPaused = "paused by hand"
+
+// AskParkReason is the reason of a pause op that parks a row for its paused
+// topic (do_spl_paused_asks_park): not a hand pause, the resume queues it.
+const AskParkReason = "topic paused"
+
+// askPauseMark is a's HoldReason after the pause op u. A declined row is only
+// ever parked for its paused topic (askPauseReopens); a park keeps the mark of
+// a row somebody paused by hand before it.
+func askPauseMark(a FleetAsk, u AskUpdate) string {
+	switch {
+	case a.State == "declined":
+		return ""
+	case u.Reason != AskParkReason:
+		return AskHandPaused
+	case a.State == "paused":
+		return a.HoldReason
+	}
+	return ""
 }
 
 var (

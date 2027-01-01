@@ -139,7 +139,8 @@ func (s *Postgres) PauseTopicAsks(ctx context.Context, askTenant, taskID string,
 	err := s.inTenant(ctx, askTenant, func(tx pgx.Tx) error {
 		set, fromState := `state = 'paused', updated_at = $3, hold_reason = NULL`, `'queued'`
 		if !paused {
-			set, fromState = `state = 'queued', enqueued_at = $3, updated_at = $3, queue_rank = NULL, rank_by = NULL, rank_at = NULL, hold_reason = NULL`, `'paused'`
+			set, fromState = `state = 'queued', enqueued_at = $3, updated_at = $3, queue_rank = NULL, rank_by = NULL, rank_at = NULL, hold_reason = NULL`,
+				`'paused' AND hold_reason IS DISTINCT FROM '`+AskHandPaused+`'`
 		}
 		q := `UPDATE fleet_asks SET ` + set + `
 			WHERE tenant_id = $1 AND role <> $2 AND state = ` + fromState + `

@@ -452,6 +452,10 @@ func TestTopicPausePausesAndRejoinsQueue(t *testing.T) {
 	ask2 := addAsk("dispatch-"+r.t1[:8], r.t1, "w1 paused ask 2 (dispatch-<t8>)", -9*time.Minute, true)
 	askLive := addAsk(r.t2, r.t2, "w2 live ask", -8*time.Minute, true)
 	askOpen := addAsk(r.t1, r.t1, "w1 open ask (not queued)", -7*time.Minute, false)
+	askHand := addAsk(r.t1, r.t1, "w1 ask paused by hand (SPL-9351)", -6*time.Minute, true)
+	if _, err := r.e.st.UpdateFleetAsk(ctx, r.op, store.AskUpdate{Fleet: "main", AskID: askHand, Op: store.AskPause, By: "c-001@" + box}, box, now); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.e.st.(store.FleetAskOrder).SetFleetAskPriority(ctx, r.op, store.AskPrioritySet{Fleet: "main", AskID: ask1, By: "HUM-1", Priority: 1}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -531,6 +535,9 @@ func TestTopicPausePausesAndRejoinsQueue(t *testing.T) {
 	}
 	if byID[ask1].State != "queued" || !byID[ask1].EnqueuedAt.Equal(unpauseAt) || byID[ask2].State != "queued" || !byID[ask2].EnqueuedAt.Equal(unpauseAt) {
 		t.Fatalf("after unpause: ask1=(%s,%v) ask2=(%s,%v), want queued at %v", byID[ask1].State, byID[ask1].EnqueuedAt, byID[ask2].State, byID[ask2].EnqueuedAt, unpauseAt)
+	}
+	if byID[askHand].State != "paused" {
+		t.Fatalf("after unpause: the ask paused by hand is %s, want paused", byID[askHand].State)
 	}
 	// by priority: ask1 (priority 1) leads the line, ask2 (default 3) follows the older 3 rows
 	if byID[ask1].Position != 1 || byID[askLive].Position != 2 || byID[askLater].Position != 3 || byID[ask2].Position != 4 {

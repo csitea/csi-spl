@@ -47,6 +47,7 @@ if op == "pause":
         if r["state"] not in ("queued", "declined", "paused"):
             print("hub refused: ask_closed (409): already %s" % r["state"], file=sys.stderr); sys.exit(1)
         r["state"], r["reason"], r["closed_by"] = "paused", "", ""
+        r["hold_reason"] = "" if kv.get("reason") == "topic paused" else "paused by hand"  # store askPauseMark
         json.dump(rows, open(path, "w")); print(json.dumps({"fleet": kv["fleet"], "asks": [r]})); sys.exit(0)
 print("hub refused: unknown_ask (404)", file=sys.stderr); sys.exit(1)
 STUB
@@ -100,6 +101,8 @@ fi
 out="$(park PAUSED_ASKS_FILE="$T/list.txt" DRY_RUN=0 2>&1)"; rc=$?
 [[ "$(st "$A1")" == paused && "$(st "$A2")" == paused ]] &&
   pass "2a. the declined and the queued ask of the paused topic are paused" || fail "2a. A1=$(st "$A1") A2=$(st "$A2"): $out"
+[[ "$(jq -r --arg i "$A2" '.[] | select(.ask_id == $i) | .hold_reason' "$T/hub/main.json")" == "" ]] &&
+  pass "2a2. a park is no hand pause: the topic's resume queues it again (SPL-9351)" || fail "2a2. $(cat "$T/hub/main.json")"
 [[ "$(st "$A3")" == declined ]] && grep -q "topic ${TL:0:8} is live: not parked" <<<"$out" &&
   pass "2b. CONTROL: the ask of a live topic stays declined" || fail "2b. A3=$(st "$A3"): $out"
 [[ "$(st "$A4")" == "done" ]] && grep -q "ask ${A4:0:8} is done: not parked" <<<"$out" &&

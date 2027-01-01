@@ -1630,7 +1630,7 @@ jobs:
       # what this run used. A failure here costs the save, not the job.
       - name: Fill and trim the Go build cache (shard 1, master, exact miss only)
         id: gocache-fill
-        if: ${{ success() && matrix.shard == 1 && runner.environment == 'github-hosted' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && steps.gocache-restore.outcome == 'success' && steps.gocache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ success() && matrix.shard == 1 && runner.environment == 'github-hosted' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && steps.gocache-restore.outcome == 'success' && steps.gocache-restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         env:
           CI_CACHE_SAVE_MAX_MB: "2000"

@@ -50,6 +50,8 @@
 #                orch-watch - the box runs the orchestrator watch (SPL-8046)
 #                offsite-scrub - the box holds the backup project's key and
 #                          erases deleted workspaces there (SPL-9846)
+#                fleet-seat - a service holds the box's desk connections and no
+#                          desk reconcile runs there (SPL-5030)
 #
 #   zone     - required when the schedule names an hour or a day, else empty
 #              (spec 207 rule 5, SPL-7992): the tzdata zone those fields are
@@ -220,3 +222,6 @@ wui-wait           | 11,41 * * * *      | src/bash/scripts/wui-wait-cron.sh | wu
 # dev only since the owner's go (2026-12-29, msg 0ca3eea3): the list SCRUB_ENVS in the script. prd waits for a new go after the
 # first real erase, due on dev on or after 2027-01-27. Runs on a box only once its box.env BOX_CRONS_ROLES names offsite-scrub
 workspace-offsite-scrub | 37 5 * * *    | src/bash/scripts/workspace-offsite-scrub-cron.sh | workspace-offsite-scrub/cron.log | | desk | offsite-scrub | Europe/Helsinki
+# spec 158 10.7 (SPL-5030): a new workspace gets this box's desk where a service holds the connections and no desk reconcile runs;
+# every 4 min: the seats are due within 5. Runs on a box only once its box.env BOX_CRONS_ROLES names fleet-seat
+desk-fleet-seat    | */4 * * * *        | src/bash/scripts/desk-fleet-seat-cron.sh | desk-fleet-seat/cron.log | | desk | fleet-seat

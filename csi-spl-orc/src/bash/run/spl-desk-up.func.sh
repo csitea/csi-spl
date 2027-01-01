@@ -71,6 +71,10 @@
 # @param   almost never what you want - mute the one seat with DESK_POKE=0.
 # @param   A live sidecar carrying a different value is RESTARTED, because that
 # @param   flag is only read at exec
+# @param DESK_SIDECAR (optional) - own (default): start the sidecar here.
+# @param   service: the box's own service connects each pinned desk (hub-ws.sh of
+# @param   csi-spl-iac/cnf/box-os): start none, wait for its hub-run (spec 158 10.7)
+# @param DESK_SERVICE_WAIT_SECS (optional) - default 60: that wait, per seat
 # @param DESK_WAIT_SECS (optional) - roster wait, default 30 (hub-run rescans every 10s)
 # @param DESK_WUI_URL (optional) - the WUI origin for the printed DM URL,
 # @param   default https://<env.dns.fqdn> (ENV=self: the hub URL, the compose stack's one origin)
@@ -105,7 +109,7 @@ do_spl_desk_up() {
   local wui="${DESK_WUI_URL:-$SPL_WUI_URL}"
   if (( dry )); then
     do_log "INFO DRY_RUN would: keygen + $(spl_desk_pin_how) $box under $tenant at $hub (first run only; state $d)"
-    do_log "INFO DRY_RUN would: seat $agent on $box and start a spool hub-run sidecar with SPOOL_NOTIFY_CMD=$notify"
+    do_log "INFO DRY_RUN would: seat $agent on $box and $([[ "${DESK_SIDECAR:-own}" == own ]] && echo start || echo "wait for the box service's connection, not start") a spool hub-run sidecar with SPOOL_NOTIFY_CMD=$notify"
     do_log "INFO DRY_RUN would: print the DM URL $wui/dm/$agent@$box and the reply line"
     do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0 to seat $agent."
     return 0
@@ -130,7 +134,7 @@ do_spl_desk_up() {
   unset SPOOL_JOIN_TOKEN
   spl_desk_mute "$d" "$agent" "$poke"
   spl_desk_purge_pokes "$d" "$agent" "$poke"
-  spl_desk_sidecar "$d" "$box" "$tenant" "$hub" "$notify" "$boxpoke" "$seat_new" || return 1
+  spl_desk_connect "$d" "$box" "$tenant" "$hub" "$notify" "$boxpoke" "$seat_new" || return 1
   local pid="$SPL_DESK_PID" announced=0
   spl_desk_wait_roster "$d" "$box" "$agent" "$wait" && announced=1
   local notice_pane
@@ -151,6 +155,25 @@ EOF_PY
     do_log "FAIL $agent is not announced on $box within ${wait}s: see $d/spool/.hub/hub-run.log"; return 1; }
   spl_desk_up_seated "$tenant" "$box" "$agent" "$wui" "$d"
   do_log "OK the terminal leg is $notify (prompt poke for $agent: $poke, box-wide: $boxpoke); the agent answers with: $reply"
+}
+
+# spl_desk_connect <args of spl_desk_sidecar>: the desk's one connection. With
+# DESK_SIDECAR=service the box's service owns it: wait for its hub-run (the same
+# pid file) and never start, restart or stop one, so no second connection and no
+# sign-in relay. Not up in time is rc 1; the seat's dir and the pin stay, and the
+# service announces the seat when it connects.
+spl_desk_connect() {
+  [[ "${DESK_SIDECAR:-own}" == service ]] || { spl_desk_sidecar "$@"; return; }
+  local pidf="$1/spool/.hub/hub-run.pid" secs="${DESK_SERVICE_WAIT_SECS:-60}" i
+  for ((i = 0; i <= secs * 5; i++)); do
+    if spl_desk_alive "$pidf"; then
+      SPL_DESK_PID="$(cat "$pidf")"
+      do_log "INFO the box's service holds the connection of $2 to $3 (pid $SPL_DESK_PID)"; return 0
+    fi
+    sleep 0.2
+  done
+  do_log "FAIL the box's service has not connected $2 to $3 within ${secs}s (DESK_SIDECAR=service starts no sidecar here): the seat is announced once it does"
+  return 1
 }
 
 # spl_desk_once <cmd> [args]: run <cmd>, at most once per reconcile pass
@@ -326,6 +349,8 @@ spl_desk_validate() {
   spl_require_tenant_slug "$tenant" || return 1
   [[ "$box" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$box" != box-wui ]] || { do_log "FATAL DESK_BOX '$box' is not a box id (box-wui is reserved)"; return 1; }
   declare -F spl_is_agent_id >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  [[ "${DESK_SIDECAR:-own}" =~ ^(own|service)$ && "${DESK_SERVICE_WAIT_SECS:-60}" =~ ^[0-9]{1,4}$ ]] ||
+    { do_log "FATAL DESK_SIDECAR must be own or service and DESK_SERVICE_WAIT_SECS whole seconds, got: '${DESK_SIDECAR:-}' '${DESK_SERVICE_WAIT_SECS:-}'"; return 1; }
   [[ "$agent" == none ]] || spl_is_agent_id "$agent" || { do_log "FATAL DESK_AGENT '$agent' is not an agent id (e.g. CLE-00)"; return 1; }
 }
 

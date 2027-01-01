@@ -27,6 +27,13 @@
 #      older than the limit is left as it is; limits that do not read enrol
 #      nothing, rc 1; nor does a check that is missing or fails with any code
 #      but 1, and pairs jq only half wrote are dropped whole
+#  14. SPL-5030: DESK_SIDECAR=service, the box's real service script (hub-ws.sh)
+#      holding the connections: the new desk is pinned and its role seats are
+#      seated over the service's ONE connection, no sidecar of ours, no sign-in
+#      relay; control: unset, our sidecar starts with the relay as before
+#  15. ...a service that does not connect: rc 1, the desk stays pinned
+#  16. the closing line counts the skipped workspaces by reason, names none
+#  17. desk-fleet-seat-cron.sh: that action only, a lock, rc 1, the refusals
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -56,6 +63,9 @@ case "$1" in
     [[ -n "${FAKE_ENROL_FAIL:-}" ]] && { echo 'spool: POST /v1/fleet/enrol: 503 unavailable' >&2; exit 1; }
     [[ "$2" == --tenant && "$4" == --new-key && -s "$5" ]] || { echo "bad fleet-enrol $*" >&2; exit 1; }
     echo "enrolled $SPOOL_BOX_ID on $3" ;;
+  hub-run) # stays up until $STOP
+    echo "hub-run tenant=$SPOOL_TENANT relay=${SPOOL_SIGNIN_RELAY_CMD-unset}" >>"$CALLS.hub"
+    for ((i = 0; i < 600; i++)); do [[ -e "$STOP" ]] && exit 0; sleep 0.1; done ;;
   *) echo "fake spool: unexpected $1" >&2; exit 1 ;;
 esac
 EOF_FAKE
@@ -88,7 +98,8 @@ seat() {
     spl_desk_cap_check() { return 0; }
     spl_desk_mute() { :; }
     spl_desk_purge_pokes() { :; }
-    spl_desk_sidecar() { SPL_DESK_PID=4242; return 0; }
+    [[ -n "${REAL_SIDECAR:-}" ]] || spl_desk_sidecar() { SPL_DESK_PID=4242; return 0; }
+    spl_desk_signin_relay_cmd() { echo relay-cmd; }
     # <agent> <secs> per read; ROSTER_LATE answers only the second read (any
     # wait but do_spl_desk_up'"'"'s DESK_WAIT_SECS), ROSTER_NEVER answers none
     spl_desk_wait_roster() {
@@ -277,6 +288,58 @@ out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" SPL_STATE_DIR="$ST" SPOOL_TEST=1 
 ' _ "$ST" 2>&1 ) )
 [[ "$out" == *"ws-x never runs on box-desk"*"rc=1"* && ! -e "$XD/pinned" && "$(calls)" != *fleet-enrol* ]] &&
   pass "13. a hand DESK_PIN_MODE=fleet of a listed workspace is refused before a key is made" || fail "13. hand enrol: $out / $(calls)"
+
+# --- 14 + 15 + 16. SPL-5030: the box's service holds the connection --------------
+export STOP="$T/stop"; HUBS="$CALLS.hub"; SVC="$APP_ROOT/csi-spl-iac/cnf/box-os/hub-ws.sh" H="$T/home"
+mkdir -p "$H/.spool" "$H/.local/share/csi-spl" "$T/state/prd/bin"
+ln -s "$T/state" "$H/.local/share/csi-spl/cloud"; cp "$FAKE" "$T/state/prd/bin/spool"
+printf 'SPOOL_BOX_ID=box-desk SPOOL_TENANT=t1 SPOOL_HUB_URL=https://hub.example.com SPOOL_ROOT=%s\n' "$T/own" >"$H/.spool/env"
+service() { # passes of the real service script until $STOP
+  while [[ ! -e "$STOP" ]]; do
+    HOME="$H" CALLS="$CALLS" SPOOL_BOX_USER="$(id -un)" WS_HUBS_SKIP=ws-old WS_HUBS_ONCE=1 bash "$SVC"; sleep 0.2
+  done >/dev/null 2>&1
+}
+stop() { : >"$STOP"; wait; rm -f "$STOP"; }
+RS=(REAL_SIDECAR=1 FAKE_LIST='ws-new\n' LIVE="c-001 c-002")
+reset; : >"$HUBS"; service &
+out=$(seat "${RS[@]}" DESK_SIDECAR=service DESK_SERVICE_WAIT_SECS=30); rc=$?; stop
+[[ $rc -eq 0 && -s "$ND/pinned" && "$out" == *"OK c-001 is seated"* && "$out" == *"OK c-002 is seated"* && "$out" == *"the box's service holds the connection"* ]] &&
+  pass "14. DESK_SIDECAR=service: the new desk is pinned, its role seats are seated over the service's connection" || fail "14. service (rc=$rc): $out"
+[[ "$(cat "$HUBS")" == "hub-run tenant=ws-new relay=unset" && "$out" != *"started the hub-run sidecar"* ]] &&
+  pass "14. ...exactly one connection, the service's, and the relay command is never set" || fail "14. connections: $(cat "$HUBS")"
+reset; : >"$HUBS"
+out=$(seat "${RS[@]}"); rc=$?; stop
+[[ $rc -eq 0 && "$(cat "$HUBS")" == "hub-run tenant=ws-new relay=relay-cmd" && "$out" == *"started the hub-run sidecar"* ]] &&
+  pass "14. CONTROL unset: one sidecar of our own, with the relay, as before" || fail "14. control (rc=$rc): $(cat "$HUBS"); $out"
+reset; : >"$HUBS"
+out=$(seat "${RS[@]}" DESK_SIDECAR=service DESK_SERVICE_WAIT_SECS=0 ROSTER_NEVER="c-001 c-002"); rc=$?
+[[ $rc -eq 1 && -s "$ND/pinned" && -d "$ND/spool/c-002/inbox" && ! -s "$HUBS" && "$out" == *"service has not connected box-desk to ws-new"* ]] &&
+  pass "15. no connection in time: rc 1 and no sidecar; the pin and the seats stay for the service" || fail "15. late service (rc=$rc): $out"
+reset; out=$(seat "${RS[@]}" DESK_SIDECAR=other); rc=$?
+[[ $rc -eq 1 && ! -e "$ND" && -z "$(calls)" ]] && pass "15. an unknown DESK_SIDECAR is refused before the hub is read" || fail "15. bad switch (rc=$rc): $out"
+reset; limits '{box-desk: {never_workspaces: [ws-x]}}'
+out=$(seat BOX_PICK_CNF="$T/limits.yaml" FAKE_LIST='ws-moved\nws-pinned pinned\nws-x\nws-old\n' MOVED_WS=ws-moved LIVE=c-001); rc=$?
+last="$(grep 'fleet seat on' <<<"$out")"
+[[ $rc -eq 0 && "$last" == *": 0 new "*"skipped: 1 moved, 1 pinned elsewhere, 1 barred by never_workspaces" && "$last" != *ws-* ]] &&
+  pass "16. the closing line counts the skipped by reason and names no workspace" || fail "16. counts (rc=$rc): $last"
+
+# --- 17. desk-fleet-seat-cron.sh ---------------------------------------------------
+CO="$T/co/orc"; mkdir -p "$CO/src/bash/scripts" "$CO/lib/bash/funcs"
+cp "$PROJ_ROOT/src/bash/scripts/desk-fleet-seat-cron.sh" "$CO/src/bash/scripts/"; cp "$PROJ_ROOT/lib/bash/funcs/spl-cloud-cnf.func.sh" "$CO/lib/bash/funcs/"
+printf '#!/bin/bash\necho "$* ENV=$ENV TENANT_ID=$TENANT_ID DESK_SIDECAR=$DESK_SIDECAR DRY_RUN=$DRY_RUN" >>"%s"\nexit "${RUN_RC:-0}"\n' "$T/runs" >"$CO/run"; chmod +x "$CO/run"
+printf 'SPOOL_FLEET_ENV=prd\nSPOOL_FLEET_TENANT=t1\n' >"$T/box17.env"
+cron17() { : >"$T/runs"; env -u SPOOL_FLEET_ENV -u SPOOL_FLEET_TENANT SPOOL_BOX_ENV="$T/box17.env" DESK_FLEET_SEAT_LOCK="$T/l17" "$@" 2>&1; }
+S17="$CO/src/bash/scripts/desk-fleet-seat-cron.sh"
+out=$(cron17 bash "$S17"); rc=$?
+[[ $rc -eq 0 && "$(cat "$T/runs")" == "-a do_spl_desk_fleet_seat ENV=prd TENANT_ID=t1 DESK_SIDECAR=service DRY_RUN=0" ]] &&
+  pass "17. the cron runs do_spl_desk_fleet_seat alone, with DESK_SIDECAR=service" || fail "17. cron (rc=$rc): $out / $(cat "$T/runs")"
+out=$(cron17 RUN_RC=1 bash "$S17"); rc=$?; [[ $rc -eq 1 ]] && pass "17. a failed action is rc 1" || fail "17. rc $rc: $out"
+out=$(cron17 flock "$T/l17" bash "$S17"); rc=$?
+[[ $rc -eq 0 && ! -s "$T/runs" && "$out" == *"another desk-fleet-seat run holds"* ]] && pass "17. a second run at once leaves" || fail "17. lock (rc=$rc): $out"
+out=$(cron17 SPOOL_BOX_ENV=/dev/null bash "$S17"); rc=$?
+[[ $rc -eq 2 && ! -s "$T/runs" ]] && pass "17. a box config with no fleet workspace is refused" || fail "17. no tenant (rc=$rc): $out"
+mkdir -p "$T/x-wt"; cp -r "$CO" "$T/x-wt/orc"; out=$(cron17 bash "$T/x-wt/orc/src/bash/scripts/desk-fleet-seat-cron.sh"); rc=$?
+[[ $rc -eq 2 && ! -s "$T/runs" && "$out" == *"agent worktree"* ]] && pass "17. an agent worktree is refused" || fail "17. worktree (rc=$rc): $out"
 
 # --- 11. the cron step ------------------------------------------------------------
 CRON="$PROJ_ROOT/src/bash/scripts/desk-reconcile-cron.sh"

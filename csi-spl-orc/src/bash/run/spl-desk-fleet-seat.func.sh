@@ -34,6 +34,7 @@
 # @description more roster read (DESK_RECHECK_SECS), as do_spl_desk_up_all does: announced
 # @description then is an INFO line and counts as seated (its announce landed after
 # @description its own wait on a fresh sidecar); still absent is a FAIL, rc 1.
+# @description The closing line counts the workspaces it skipped, by reason.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the operator workspace, whose pinned desk on
 # @param   this box signs the list and the enrolments
@@ -41,6 +42,9 @@
 # @param   in the operator workspace, and the id enrolled into each workspace
 # @param DESK_RECHECK_SECS (optional) - default 20; the second roster read for
 # @param   a role seat whose do_spl_desk_up failed
+# @param DESK_SIDECAR (optional) - own (default) or service: on a box whose
+# @param   service holds the desk connections do_spl_desk_up starts none and waits
+# @param   for it (desk-fleet-seat-cron.sh sets it; spec 158 10.7)
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @example ENV=dev TENANT_ID=t1 DRY_RUN=0 ./run -a do_spl_desk_fleet_seat
 #------------------------------------------------------------------------------
@@ -52,6 +56,7 @@ do_spl_desk_fleet_seat() {
   local dry=1
   if spl_dry_run; then :; else local drc=$?; [[ $drc -eq 1 ]] || return 1; dry=0; fi
   local op="${TENANT_ID:-}" box="${DESK_BOX:-$(spl_desk_box_default)}" hub="$SPL_HUB_URL" u od out rc=0 n=0 ws flag
+  local skip_moved=0 skip_elsewhere=0 skip_barred=0 # counted by spl_desk_fleet_seat_one
   spl_desk_validate "$op" "$box" none || return 1
   if u="$(spl_desk_action_hop_to "$op" "$box")"; then
     spl_desk_action_hop do_spl_desk_fleet_seat "$u" "$op" "$box" none; return $?
@@ -72,7 +77,7 @@ do_spl_desk_fleet_seat() {
     spl_desk_fleet_seat_one "$op" "$ws" "$flag" "$box" "$hub" "$dry" "${seats[@]}" && continue
     case $? in 2) n=$((n + 1)) ;; *) rc=1 ;; esac
   done <<<"$out"
-  do_log "$( ((rc)) && echo FAIL || echo OK) fleet seat on $box ($ENV): $n new workspace desk(s)$( ((dry)) && echo ' (DRY_RUN: none touched)'), role seats live here: ${seats[*]:-none}"
+  do_log "$( ((rc)) && echo FAIL || echo OK) fleet seat on $box ($ENV): $n new workspace desk(s)$( ((dry)) && echo ' (DRY_RUN: none touched)'), role seats live here: ${seats[*]:-none}; skipped: $skip_moved moved, $skip_elsewhere pinned elsewhere, $skip_barred barred by never_workspaces"
   return "$rc"
 }
 
@@ -95,6 +100,7 @@ spl_desk_fleet_seat_one() {
   [[ "$ws" == "$op" ]] && return 0
   [[ "$ws" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "WARN the fleet list holds '$ws', not a workspace id: skipped"; return 0; }
   if mv="$(spl_desk_moved_to "$ws" "$box")"; then
+    skip_moved=$((${skip_moved:-0} + 1))
     spl_desk_moved_note "$ws" "$box" "${mv%%$'\t'*}" "${mv#*$'\t'}"; return 0
   fi
   d="$(spl_desk_dir "$ws" "$box")" || drc=$?
@@ -104,13 +110,14 @@ spl_desk_fleet_seat_one() {
   (( drc == 0 )) && [[ -s "$d/pinned" ]] && return 0
   (( drc == 0 || drc == 1 )) || return 1
   if [[ "$flag" == pinned ]]; then
+    skip_elsewhere=$((${skip_elsewhere:-0} + 1))
     do_log "WARN $box is pinned in $ws ($ENV) but has no pinned desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
     return 0
   fi
   why="$(spl_desk_fleet_never "$box" "$ws")" || nrc=$?
   case $nrc in
     1) ;;
-    0) do_log "INFO $why: not enrolled, nothing seated"; return 0 ;;
+    0) skip_barred=$((${skip_barred:-0} + 1)); do_log "INFO $why: not enrolled, nothing seated"; return 0 ;;
     *) do_log "FAIL $why: not enrolled, nothing seated"; return 1 ;;
   esac
   (( drc == 0 )) && do_log "INFO desk $box of $ws has a dir and no pin here (an earlier enrol failed): resuming it"

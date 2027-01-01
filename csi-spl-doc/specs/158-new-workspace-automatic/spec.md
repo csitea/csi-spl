@@ -555,6 +555,24 @@ per box and once, never per workspace, so "no agent step per workspace" holds. I
 stays a decision on trust: the orchestrator runs it with the owner's go, on dev,
 then prd. Both lists are empty today (M25), so T9 does nothing until then.
 
+**Two ways to run the seat on a box (SPL-5030).** A box takes one, never both:
+
+| the box | what runs the seat | who connects the new desk |
+|---|---|---|
+| runs the desk reconcile | `desk-reconcile-cron.sh` with `DESK_FLEET_SEAT=1` (row S3) | `do_spl_desk_up`, its own sidecar |
+| a service holds its desk connections, no reconcile runs | the box-cron row `desk-fleet-seat`, every 4 minutes, only where `BOX_CRONS_ROLES` names `fleet-seat`: `desk-fleet-seat-cron.sh` runs `do_spl_desk_fleet_seat` alone | the service (`csi-spl-iac/cnf/box-os/hub-ws.sh`), within about 30 s of the pin |
+
+The second way sets `DESK_SIDECAR=service`: the desk is made, enrolled and pinned
+and the role seats get their dirs, but `do_spl_desk_up` starts no sidecar, so there
+is no second connection and no sign-in relay. It waits up to
+`DESK_SERVICE_WAIT_SECS` (60) per seat for the service's connection, then for the
+announce. A service that is late gives rc 1 once; the pin and the seats stay, and
+the service announces them when it connects. Later ticks see the pin and do not
+check again. Unset, `DESK_SIDECAR` changes nothing. Either way the closing line
+counts the skipped workspaces: moved, pinned elsewhere, barred by
+`never_workspaces`. The row starts only when a box's role is set (owner's yes:
+msg 5d2e0dfe).
+
 **Who answers on a hub with no dispatch lease (SPL-5029).** A box's lease files
 are the lease of one hub, `lease.conf` `LEASE_ENV` (prd). dev has no lease row, so
 a post in a dev workspace reached 001, 002 and 003, each read the prd lease, was on

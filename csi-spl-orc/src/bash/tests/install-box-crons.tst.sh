@@ -45,7 +45,7 @@ source "$TEST_DIR/test-lib.inc.sh"
 # an agent pane exports its own box's tag, and the environment beats a fixture's box.env
 unset BOX_CRONS_SKIP SPOOL_BOX_TAG SPOOL_DESK_BOX
 # cases 1..11 run on a box that holds every role of the manifest (SPL-7525; case 12 drops them)
-export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard,orch-watch,offsite-scrub
+export BOX_CRONS_ROLES=home,finance,tunnel,cpu-guard,orch-watch,offsite-scrub,fleet-seat
 # source the one action under test, not all of src/bash/run: about 55 installs
 # run here, and a fork of a bash that holds every action costs several times more
 export IN_ORC_RUN="install-box-crons"
@@ -411,7 +411,7 @@ want_11h=$'desk#1|a # b|tag#1|desk#1|a # b|desk#1|paused-seats-free|\ndesk#1|a #
 # none of the role rows and says SKIP for each, keeps a line of one already
 # there, and check does not call them missing; BOX_CRONS_ONLY still installs
 # cpu-guard (SPL-7524); box.env BOX_CRONS_ROLES=finance takes tax-sync only.
-ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 seat-wake-daily-4e841f17-gig cost-check-poke wui-wait workspace-offsite-scrub"
+ROLE_ROWS="graft-index-refresh graft-index-final box-state-backup topic-prio-sync issue-key-rate reverse-tunnel tax-sync outlook-import cpu-guard agent-steps-log evlog-read orch-watch seat-wake-3a2fc7b5-csi229 seat-wake-3a2fc7b5-csi230 seat-wake-3a2fc7b5-csi226-228 seat-wake-3a2fc7b5-csi225 seat-wake-daily-4e841f17-gig cost-check-poke wui-wait workspace-offsite-scrub desk-fleet-seat"
 cp "$T/crontab.orig" "$CT"
 out="$(inst BOX_CRONS_ROLES=)"; rc=$?
 bad=""; for r in $ROLE_ROWS; do
@@ -419,7 +419,7 @@ bad=""; for r in $ROLE_ROWS; do
   grep -q "^SKIP box-cron:$r (roles [a-z,-]*; this box's BOX_CRONS_ROLES: none): not this box's row" <<<"$out" || bad+=" noskip:$r"
 done
 [ "$rc" -eq 0 ] && [ -z "$bad" ] && grep -q '^  +.* # csi-spl:box-cron:ci-red-note$' <<<"$out" \
-  && pass "12a. a box with no roles: a plain install plans none of the 20 role rows (one SKIP each), the plain rows still" \
+  && pass "12a. a box with no roles: a plain install plans none of the 21 role rows (one SKIP each), the plain rows still" \
   || fail "12a. roles install (rc $rc:$bad)"
 cp "$T/crontab.orig" "$CT"; echo "43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:tax-sync" >>"$CT"
 out="$(inst BOX_CRONS_ROLES= DRY_RUN=0)"; rc=$?

@@ -35,6 +35,8 @@
 #      the delete's SQL names the run's tenant in every statement
 #   8. the run's secrets: gone after a run, a TERM, an INT and an exit in the
 #      middle, and first thing in E1_CMD=teardown; E1_KEEP=1; a used run id
+#   9. spl_e1_guard alone: however it ends, the EXIT trap it found runs once,
+#      after the secrets are gone, and the exit code stays
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -442,6 +444,31 @@ done
 s8="$(st_of killed)"; mkdir -p "$s8"; for f in cookie-admin cookie-api pw-invitee imap-pass op.cfg op.body; do echo x >"$s8/$f"; done
 unmapped; overlay rdy-0a1b2c3d; td killed rdy-0a1b2c3d DEL_RC=1
 [[ $rc != 0 && -z "$(left killed)" && -s "$s8/run.env" ]] && pass "8. E1_CMD=teardown of a killed run: its six secret files go first, whatever comes after" || fail "8. killed: left '$(left killed)' $(shows killed)"
+
+# --- 9. the guard keeps the EXIT trap it finds ------------------------------------------------------
+# is9 <what> <rc> <log> <EXIT trap or ""> <body>: <body> in a shell with that trap and a secret in $st;
+# `earlier <word>` logs the word, the status the trap is given and whether the secret is still there
+is9() {
+  local rc; mkdir -p "$T/g9"; echo x >"$T/g9/pw-x"; : >"$T/g9.log"
+  env --default-signal=INT,TERM bash -c '
+    st="$1"; source "$2"; do_log() { :; }
+    earlier() { local s=$?; echo "$1 $s $([[ -e "$st/pw-x" ]] && echo secret || echo clean)" >>"$st.log"; }
+    guard() { spl_e1_guard "$st" r; }
+    [[ -z "$3" ]] || trap "$3" EXIT
+    eval "$4"' _ "$T/g9" "$APP_ROOT/csi-spl-orc/lib/bash/funcs/spl-e1-secrets.func.sh" "$4" "$5" >"$T/out-g9" 2>&1; rc=$?
+  [[ $rc == "$2" && "$(cat "$T/g9.log")" == "$3" && ! -e "$T/g9/pw-x" ]] && pass "9. $1" ||
+    fail "9. $1: rc=$rc log '$(cat "$T/g9.log")' left '$(ls "$T/g9")' $(cat "$T/out-g9")"
+}
+is9 "a plain exit: the earlier trap ran once, after the secrets went" 7 "gcp 7 clean" 'earlier gcp' 'guard; exit 7'
+is9 "set -e ends it: the same" 1 "gcp 1 clean" 'earlier gcp' 'set -e; guard; false; exit 7'
+is9 "an earlier trap with quotes in its body" 7 "it's \"q\" 7 clean" "earlier \"it's \\\"q\\\"\"" 'guard; exit 7'
+is9 "no earlier trap: the secrets go, the exit code stays" 7 "" "" 'guard; exit 7'
+is9 "an exit in a subshell runs no trap, the shell's own exit does" 3 $'sub 5 secret\ngcp 3 clean' 'earlier gcp' 'guard; (exit 5); earlier sub; exit 3'
+is9 "the guard called twice: the earlier trap ran once" 7 "gcp 7 clean" 'earlier gcp' 'guard; guard; exit 7'
+is9 "the guard called twice, one unguard: the earlier trap is back" 7 "gcp 7 secret" 'earlier gcp; rm "$st/pw-x"' 'guard; guard; spl_e1_unguard; exit 7'
+is9 "TERM: the earlier trap ran once" 143 "gcp 143 clean" 'earlier gcp' 'guard; kill -s TERM $$; exit 7'
+is9 "TERM while the EXIT trap runs: the earlier trap ran to its end, once" 7 $'a 7 clean\nb 0 clean' \
+  'earlier a; kill -s TERM $$; earlier b' 'guard; exit 7'
 
 echo "--- $fails failure(s)"
 [[ $fails -eq 0 ]]

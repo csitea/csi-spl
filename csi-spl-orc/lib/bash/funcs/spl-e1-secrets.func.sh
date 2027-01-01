@@ -8,13 +8,27 @@ spl_e1_secrets_rm() {
 }
 
 # spl_e1_guard <state> <run id>: from here on an exit or a signal removes the
-# secrets first; spl_e1_unguard ends it
+# secrets first, then an exit runs the EXIT trap found here (run.sh's wait for
+# the tees, the removal of the private gcloud config); spl_e1_unguard ends it
 spl_e1_guard() {
+  local cur body=""
+  [[ "$(trap -p EXIT)" != *spl_e1_exiting* ]] || spl_e1_unguard # a second call: keep the caller's traps, not ours
   SPL_E1_GUARD_ST="$1" SPL_E1_GUARD_RID="$2" SPL_E1_OLD_TRAPS="$(trap -p EXIT INT TERM HUP)"
-  trap 'spl_e1_secrets_rm "$SPL_E1_GUARD_ST"; ! declare -F do_wait_tees >/dev/null || do_wait_tees' EXIT
+  cur="$(trap -p EXIT)"
+  [[ -z "$cur" ]] || { eval "set -- $cur"; body="$3"; }
+  # shellcheck disable=SC2064 # the body found now
+  trap 'spl_e1_exiting "$?" && :'"${body:+; $body}" EXIT
   trap 'spl_e1_stopped INT 130' INT
   trap 'spl_e1_stopped TERM 143' TERM
   trap 'spl_e1_stopped HUP 129' HUP
+}
+
+# spl_e1_exiting <rc>: no signal cuts the clean-up short, the secrets go; <rc>
+# is returned, so the trap that runs next sees the status it would have seen
+spl_e1_exiting() {
+  trap '' INT TERM HUP
+  spl_e1_secrets_rm "$SPL_E1_GUARD_ST" || :
+  return "$1"
 }
 
 # spl_e1_stopped <signal> <rc>: the secrets go, the resume is named, then exit

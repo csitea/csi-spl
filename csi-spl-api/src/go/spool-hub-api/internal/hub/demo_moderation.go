@@ -114,20 +114,6 @@ func (v modView) markMsgs(rows []store.ViewMsg, out []viewMsg) {
 	}
 }
 
-// keepTopics is out without the topic rows whose opening message is hidden.
-func (v modView) keepTopics(out []viewTopic) []viewTopic {
-	if len(v.hidden) == 0 || v.moderator {
-		return out
-	}
-	kept := out[:0]
-	for _, t := range out {
-		if !v.dropsTopic(t.TaskID, t.Subject) {
-			kept = append(kept, t)
-		}
-	}
-	return kept
-}
-
 // keepResults filters one search section: a message or file hit by its
 // msg_id, a topic hit by its title.
 func (v modView) keepResults(rs []any) []any {

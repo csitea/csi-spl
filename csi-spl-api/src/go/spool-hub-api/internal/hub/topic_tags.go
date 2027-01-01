@@ -176,16 +176,24 @@ func (s *Server) hiddenTagCounts(ctx context.Context, tenant string, sq store.To
 	if err != nil || (!lv.any() && (len(mod.hidden) == 0 || mod.moderator)) {
 		return counts, err
 	}
-	kept := counts[:0]
-	for _, c := range counts {
+	pages, all := make([][]viewTopic, len(counts)), []store.TopicRow{}
+	for i, c := range counts {
 		q := sq
 		q.Tags, q.Limit = []string{c.Slug}, c.Count+1 // the filters only drop topics
 		rows, err := s.o.Store.ViewTopics(ctx, tenant, q)
 		if err != nil {
 			return nil, err
 		}
-		out, _ := topicsPage(rows, len(rows)+1)
-		if left := mod.keepTopics(lv.keepTopics(out, s.o.LobbyTaskID)); len(left) > 0 {
+		pages[i], _ = topicsPage(rows, len(rows)+1)
+		all = append(all, rows...)
+	}
+	lr, err := s.readListRules(ctx, tenant, lv, mod, all, sq.Now) // one boxes read for every tag
+	if err != nil {
+		return nil, err
+	}
+	kept := counts[:0]
+	for i, c := range counts {
+		if left := lr.keepTopics(pages[i]); len(left) > 0 {
 			kept = append(kept, store.TopicTagCount{Slug: c.Slug, Count: len(left), Topics: keptTagTopics(left)})
 		}
 	}

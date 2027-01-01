@@ -256,10 +256,11 @@ kind cancels the running one (which then sends no reply).
   `action: "multicast"`; later bulk actions (such as spec 153) register their
   own action names and permission filters.
 - **Scope**: pages `ViewTopics` for the author (`NoIssues`, `DM` false, 200 per
-  page until the end; `#lobby` and `general` included), filters out topics
-  hidden by the box owner lock (`hidesSeat`, lobby exempt) before reading
-  titles, and keeps only channels where the author holds the action's
-  permission (`multicast`: `notes.send`). Ticked `task_id`s outside that scope
+  page until the end; `#lobby` and `general` included), filters each page
+  as the topic list does (`listRules`: every message of a topic counts, as on
+  its page; the lobby stays, its title empty and matched by no pattern when
+  its first listed line is on a locked box), and keeps only channels where
+  the author holds the action's permission (`multicast`: `notes.send`). Ticked `task_id`s outside that scope
   are omitted from `topics` (never revealed as existing).
 - **Replies and errors**:
   - A pattern that fails RE2 compilation answers `ok: false` with error token

@@ -142,7 +142,7 @@ func (s *Server) resolveTopicSelector(ctx context.Context, tenant, member string
 	q := store.TopicQuery{Reader: member, ReaderChannels: chans, NoIssues: true, Lobby: s.o.LobbyTaskID,
 		Limit: viewLimitMax, Now: s.o.Now()}
 	keep := func(rows []store.TopicRow) error {
-		lr, err := s.readListRules(ctx, tenant, lv, mod, rows)
+		lr, err := s.readListRules(ctx, tenant, lv, mod, rows, q.Now)
 		if err != nil {
 			return err
 		}

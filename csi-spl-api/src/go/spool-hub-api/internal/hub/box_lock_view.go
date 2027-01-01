@@ -21,7 +21,7 @@ import (
 // One predicate, hiddenByLock(from_box, to_box) of a lockView, decides every
 // read: a message is hidden from a reader when either end is a box locked to
 // someone else (OQ-1). A topic is hidden when any of its messages is (its
-// TopicAccess.Boxes, its list row's parties), except the lobby feed, which
+// TopicAccess.Boxes, on a list listRules), except the lobby feed, which
 // every member shares: there only the messages go. Hidden reads answer as
 // "not there" (404, or a row left out), never 403, as the read door does.
 // A lock that does not verify (tampered) has no owner, so it hides from
@@ -305,28 +305,6 @@ func (v lockView) keepMsgs(rows []store.ViewMsg) []store.ViewMsg {
 	for _, m := range rows {
 		if from, to, ok := envBoxes(m.Env); ok && !v.hiddenByLock(from, to) {
 			kept = append(kept, m)
-		}
-	}
-	return kept
-}
-
-// keepTopics is out without the topics that touch a hidden box (their
-// participants are "<agent>@<box>"), the lobby excepted.
-func (v lockView) keepTopics(out []viewTopic, lobby string) []viewTopic {
-	if !v.any() {
-		return out
-	}
-	kept := out[:0]
-	for _, t := range out {
-		hidden := false
-		for _, p := range t.Participants {
-			if v.hidesSeat(p) {
-				hidden = true
-				break
-			}
-		}
-		if !hidden || (lobby != "" && t.TaskID == lobby) {
-			kept = append(kept, t)
 		}
 	}
 	return kept

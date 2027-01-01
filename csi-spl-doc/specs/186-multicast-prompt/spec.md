@@ -807,15 +807,9 @@ action (4.1 step 1 item 4):
   spec defines `multicast`, spec 153 adds its own (8.3).
 - Resolution (`resolveTopicSelector`): pages `ViewTopics` with `Reader` =
   the author, `ReaderChannels`, `NoIssues`, `DM` false, until the end
-  (3.4); applies the box owner lock to each page as the topic list does
-  (4.2). `keepTopics` takes `[]viewTopic` and reads `Participants`
-  (`internal/hub/box_lock_view.go:315-333`), while `ViewTopics` returns
-  `store.TopicRow`, whose seats are `Parties` (`internal/store/view.go:78`):
-  the filter drops a row when `lockViewFor(author).hidesSeat(p)` holds for
-  any `p` in `row.Parties`, the lobby exempt (the same loop as
-  `keepTopics`, run on the store rows before titles are read; converting
-  each row to a `viewTopic` first is the other way). It keeps a topic
-  when the trimmed `*` is a pattern, or a pattern `(?i)<p>` matches its
+  (3.4); passes each page through `listRules`
+  (`internal/hub/topic_list_rules.go`), as the topic list does (4.2). It
+  keeps a topic when the trimmed `*` is a pattern, or a pattern `(?i)<p>` matches its
   `subject`, or its `task_id` is ticked; drops topics in channels where the
   author lacks the action's permission (`multicast`: `notes.send`). A
   ticked `task_id` not in that set is left out of `topics` (it reads as

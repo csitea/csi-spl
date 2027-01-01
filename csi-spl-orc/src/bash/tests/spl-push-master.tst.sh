@@ -156,6 +156,9 @@
 #      keep the one place. On its own: the remote silent -> 1 for an ended
 #      place, nothing claimed, 0 for one that holds; the 3rd new place of a run
 #      raises the tries no more.
+#  26. the cost, in processes, never seconds (SPL-10288): a status call sources
+#      only the run files it needs, and none it needs is missing. Red control:
+#      every run file sourced.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -165,6 +168,12 @@ fails=0
 # Nor a caller's PUSH_* knobs: each case names the ones it wants (case 17).
 unset AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR \
   PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT
+# Only the run files a start, a status and the two checkers call: all of them
+# cost about 1.2 s per call, two calls per case (SPL-10288; case 26 counts it).
+export IN_ORC_RUN="spl-push-master spl-land-slot spl-review-line-check"
+# A function none of them has is named in $T/missing (case 26).
+command_not_found_handle() { [[ "$1" != @(_spl|spl|spool|do|ppr)_* ]] || echo "$1" >>"$MISSING26"; echo "$1: command not found" >&2; return 127; }
+export MISSING26="$T/missing"; export -f command_not_found_handle
 
 B="$T/origin.git" L="$T/lane" O="$T/other" S="$T/state"
 EM=lane@example.com
@@ -208,15 +217,18 @@ git -C "$L" config core.hooksPath "$T/hooks"
 commit() { printf '%s\n' "$1" >"$L/$1.txt"; git -C "$L" add "$1.txt" && git -C "$L" "${G[@]}" commit -qm "$1"; }
 # SPOOL_ROOT: the checker's registry lookup (case 8) reads a temp one, never the box's.
 run() { SNIPPET='do_spl_push_master' in_orc PUSH_WORKTREE="$L" PUSH_STATE_DIR="$S" FETCH_FRESH_MAX_AGE=0 SPOOL_ROOT="$T/spool" "$@" 2>&1; }
-# verdict - polls status (each call short) until it is not RUNNING; prints it.
+# settled <state> - its status file has a verdict (any first line but RUNNING)
+settled() { local l; read -r l 2>/dev/null <"$1/status" && [ "$l" != RUNNING ]; }
+gone() { wait_event 60 env_idle "PUSH_STATE=$S"; }
+# verdict - waits for the worker's verdict, then for its exit (KEEP=1: not): it
+# holds its lock up to 0.2 s past the verdict, and a next start meanwhile is
+# refused. Then one status call; prints it.
 verdict() {
   local out rc
-  for _ in $(seq 1 60); do
-    out="$(run PUSH_CMD=status)"; rc=$?
-    [ "$rc" -ne 3 ] && { printf '%s\n' "$out"; return "$rc"; }
-    sleep 0.5
-  done
-  printf 'TIMEOUT\n%s\n' "$out"; return 9
+  wait_event 90 settled "$S"; [ -n "${KEEP:-}" ] || gone
+  out="$(run PUSH_CMD=status)"; rc=$?
+  [ "$rc" -ne 3 ] || { out="TIMEOUT"$'\n'"$out"; rc=9; }
+  printf '%s\n' "$out"; return "$rc"
 }
 on_origin() { git --git-dir="$B" merge-base --is-ancestor "$1" master 2>/dev/null; }
 
@@ -344,17 +356,7 @@ retire9() {
 # verdict_in <dir> - verdict() for the dir the hook moves the state to. It
 # reads status only once <dir>/status exists: the status read creates <dir>,
 # and the hook's mv would then nest the state dir inside it.
-verdict_in() {
-  local out="no status file in $1" rc
-  for _ in $(seq 1 60); do
-    if [ -f "$1/status" ]; then
-      out="$(SNIPPET='do_spl_push_master' in_orc PUSH_WORKTREE="$L" PUSH_STATE_DIR="$1" PUSH_CMD=status 2>&1)"; rc=$?
-      [ "$rc" -ne 3 ] && { printf '%s\n' "$out"; return "$rc"; }
-    fi
-    sleep 0.5
-  done
-  printf 'TIMEOUT\n%s\n' "$out"; return 9
-}
+verdict_in() { S="$1" verdict; }
 retire9 retire-red
 [ "$vrc" -eq 1 ] && grep -q "^REFUSED push of $sha" <<<"$v" && grep -q 'RETIRE-RED-MARKER' <<<"$v" && [ ! -e "$S" ] \
   && grep -q 'the state dir moved' "$T/retired-retire-red/lifetime/push-master/log" \
@@ -630,15 +632,8 @@ done
 
 # 22 PUSHED on master that closes the lane's issue -> the lane's phase is landed
 P22="$T/phase22.sh"
-printf '#!/usr/bin/env bash\n[ -e "%s/phase22.slow" ] && sleep 4\necho "$*" >>"%s/phase22.calls"\n[ -e "%s/phase22.fail" ] && exit 7\nexit 0\n' "$T" "$T" "$T" >"$P22"; chmod +x "$P22"
+printf '#!/usr/bin/env bash\n[ -e "%s/phase22.slow" ] && for _ in $(seq 300); do [ -e "%s/phase22.slow" ] || break; sleep 0.1; done\necho "$*" >>"%s/phase22.calls"\n[ -e "%s/phase22.fail" ] && exit 7\nexit 0\n' "$T" "$T" "$T" "$T" >"$P22"; chmod +x "$P22"
 printf 'SPL-9001\n' >"$SP21/issue"
-# the worker releases its lock before the landed write: wait for the line
-# that ends it (WANT), else for the worker's exit
-idle22() {
-  flock -w 30 "$S/lock" true
-  [ -n "${1:-}" ] || return 0
-  for _ in $(seq 1 60); do grep -q "$1" "$S/log" && return 0; sleep 0.5; done
-}
 c22() {  # <name> <subject> [body] - c-999's planner brief; a commit with that message in its worktree
   printf '# brief\n\n%s\n' "$PLAN21" >"$SP21/brief.md"
   printf '%s\n' "$1" >"$W7/$1.txt"; git -C "$W7" add "$1.txt" && git -C "$W7" "${G[@]}" commit -qm "$2" ${3:+-m "$3"}
@@ -646,46 +641,48 @@ c22() {  # <name> <subject> [body] - c-999's planner brief; a commit with that m
 }
 push22() { run AGENT_ID=c-999 PUSH_WORKTREE="$W7" PUSH_PHASE_CMD="$P22" "$@" >/dev/null; v="$(verdict)"; vrc=$?; }
 rm -f "$S/phase-landed"
-c22 piece22 'docs(x, SPL-9001): the first piece'; push22; idle22 'phase: c-999 not landed'
+c22 piece22 'docs(x, SPL-9001): the first piece'; push22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ ! -s "$T/phase22.calls" ] && [ ! -e "$S/phase-landed" ] \
   && grep -q 'phase: c-999 not landed: .* closes no issue key SPL-9001; the lane builds on' "$S/log" \
   && pass "22. a piece of the lane (docs(x, SPL-9001)) on master -> PUSHED, no phase written, the lane builds on" \
   || fail "22. piece wrote a phase (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
-c22 other22 'feat(x, SPL-9002): another issue'; push22; idle22 'phase: c-999 not landed'
+c22 other22 'feat(x, SPL-9002): another issue'; push22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ ! -s "$T/phase22.calls" ] \
   && pass "22. a push that closes another key (SPL-9002) -> no phase written" \
   || fail "22. other key (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
-c22 close22 'feat(x, SPL-9001): the lane closes'; push22; idle22 'phase: c-999 -> landed'
+c22 close22 'feat(x, SPL-9001): the lane closes'; push22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] && [ -e "$S/phase-landed" ] \
   && pass "22. a lane's PUSHED on master that closes SPL-9001 -> its phase writer called once: c-999 landed" \
   || fail "22. landed not written (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
-c22 rev22 'fix(x, SPL-9001): a send-back fix'; push22 PUSH_BRANCH=review/c-999-s22; idle22
+c22 rev22 'fix(x, SPL-9001): a send-back fix'; push22 PUSH_BRANCH=review/c-999-s22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ "$(cat "$T/phase22.calls")" = "c-999 build" ] && [ ! -e "$S/phase-landed" ] \
   && grep -q 'phase: c-999 -> build (it pushes again after a landed write)' "$S/log" \
   && pass "22. the lane pushes again after a landed write (review/ send-back) -> c-999 build first, no landed: it counts again" \
   || fail "22. send-back did not count again (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
-c22 rev22b 'fix(x, SPL-9001): a second review push'; push22 PUSH_BRANCH=review/c-999-s22; idle22
+c22 rev22b 'fix(x, SPL-9001): a second review push'; push22 PUSH_BRANCH=review/c-999-s22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ ! -s "$T/phase22.calls" ] \
   && pass "22. a review/ push with no landed write before -> PUSHED, no phase written" || fail "22. review (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
-c22 trailer22 'chore(x): the last piece' 'Closes: SPL-9001'; push22; idle22 'phase: c-999 -> landed'
+c22 trailer22 'chore(x): the last piece' 'Closes: SPL-9001'; push22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] \
   && pass "22. a chore push with Closes: SPL-9001 -> c-999 landed" \
   || fail "22. Closes: trailer (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
 rm -f "$S/phase-landed"
-c22 hand22 'feat(x, SPL-9001): by hand'; run PUSH_WORKTREE="$W7" PUSH_PHASE_CMD="$P22" >/dev/null; v="$(verdict)"; vrc=$?; idle22
+c22 hand22 'feat(x, SPL-9001): by hand'; run PUSH_WORKTREE="$W7" PUSH_PHASE_CMD="$P22" >/dev/null; v="$(verdict)"; vrc=$?
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ ! -s "$T/phase22.calls" ] \
   && pass "22. a push with no AGENT_ID -> PUSHED, no phase written" || fail "22. hand (rc $vrc: $v | calls: $(cat "$T/phase22.calls"))"
-c22 fail22 'fix(x, SPL-9001): a fix'; : >"$T/phase22.fail"; push22; idle22 'landed not written'
+c22 fail22 'fix(x, SPL-9001): a fix'; : >"$T/phase22.fail"; push22
 [ "$vrc" -eq 0 ] && grep -qx "PUSHED $sha" <<<"$v" && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] && [ ! -e "$S/phase-landed" ] \
   && grep -q 'landed not written (rc 7); the push stands' "$S/log" \
   && pass "22. a failing phase writer -> PUSHED stands, the log says so, no marker" || fail "22. writer fails (rc $vrc: calls=$(cat "$T/phase22.calls") log=$(tail -3 "$S/log"))"
 rm -f "$T/phase22.fail"
-c22 slow22 'fix(x, SPL-9001): a slow writer'; : >"$T/phase22.slow"; push22
-flock -n "$S/lock" true; lrc=$?; idle22 'phase: c-999 -> landed'; for _ in $(seq 1 20); do [ -s "$T/phase22.calls" ] && break; sleep 0.5; done
-[ "$vrc" -eq 0 ] && [ "$lrc" -eq 0 ] && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] \
+# the writer runs until phase22.slow is gone (30 s cap): the lock must come free before that
+c22 slow22 'fix(x, SPL-9001): a slow writer'; : >"$T/phase22.slow"; KEEP=1 push22
+flock -w 10 "$S/lock" true; lrc=$?; [ ! -s "$T/phase22.calls" ] || lrc="$lrc, the writer had ended"
+rm -f "$T/phase22.slow"; gone
+[ "$vrc" -eq 0 ] && [ "$lrc" = 0 ] && [ "$(cat "$T/phase22.calls")" = "c-999 landed" ] \
   && pass "22. the lock is free while a slow landed writer runs: the lane's next push is not refused" \
-  || fail "22. lock held by the landed writer (vrc $vrc, flock -n rc $lrc, calls: $(cat "$T/phase22.calls"))"
-rm -f "$T/phase22.slow" "$S/phase-landed"
+  || fail "22. lock held by the landed writer (vrc $vrc, flock rc $lrc, calls: $(cat "$T/phase22.calls"))"
+rm -f "$S/phase-landed"
 
 # 23 a review/ ref the local head left (rebased onto a moved master) is never rebased onto;
 # its own lane leases it (owner msg 1e08fba6, SPL-9517). The lane is a linked worktree named c-999.
@@ -695,7 +692,7 @@ git -C "$C23" config user.name lane; git -C "$C23" config user.email "$EM"; git 
 mkdir -p "$T/wt23"; git -C "$C23" worktree add -q -b c-999-s23 "$L23" origin/master 2>/dev/null
 echo ok >"$T/hook.mode"
 run23() { run PUSH_WORKTREE="${W23:-$L23}" PUSH_STATE_DIR="$S23" "$@" >"$T/run23.out"; v="$(verdict23)"; vrc=$?; }
-verdict23() { local out rc; for _ in $(seq 1 60); do out="$(run PUSH_STATE_DIR="$S23" PUSH_CMD=status)"; rc=$?; [ "$rc" -ne 3 ] && { printf '%s\n' "$out"; return "$rc"; }; sleep 0.5; done; printf 'TIMEOUT\n%s\n' "$out"; return 9; }
+verdict23() { S="$S23" verdict; }
 c23() { printf '%s\n' "$2" >"$1/$2.txt"; git -C "$1" add "$2.txt" && git -C "$1" "${G[@]}" commit -qm "$2"; }
 m23() { git -C "$O" switch -q master && git -C "$O" pull -q --rebase origin master 2>/dev/null; c23 "$O" "$1" && git -C "$O" push -q origin HEAD:master; }
 c23 "$L23" r23
@@ -856,15 +853,25 @@ fn25() {
     in_orc PUSH_WT="$O" SPOOL_BOX_TAG="fn$RANDOM" LAND_SLOT_CAP_S=60 AGE="$1" RM25="$2" 2>&1
 }
 claims25() { git --git-dir="$B" for-each-ref refs/land-slot/ | grep -cv -e '-done$'; }
-k25="$(claims25)"
-o1="$(fn25 100 "$T/none.git" '_spl_push_master_lock_claim "$RM25" >/dev/null; echo "rc=$?"')"
-o2="$(fn25 0 "$T/none.git" '_spl_push_master_lock_claim "$RM25" >/dev/null; echo "rc=$?"')"
+k25="$(claims25)"  # the 1+2+3 s back-off between the three fetches is not waited
+o1="$(fn25 100 "$T/none.git" 'sleep() { :; }; _spl_push_master_lock_claim "$RM25" >/dev/null; echo "rc=$?"')"
+o2="$(fn25 0 "$T/none.git" 'sleep() { :; }; _spl_push_master_lock_claim "$RM25" >/dev/null; echo "rc=$?"')"
 [ "$(tail -n 1 <<<"$o1")" = rc=1 ] && [ "$(tail -n 1 <<<"$o2")" = rc=0 ] && [ "$(claims25)" -eq $((k25 + 2)) ] \
   && pass "25. the remote silent: 1 for an ended place, 0 for one that holds, nothing claimed" || fail "25. silent remote ($o1 | $o2)"
 o1="$(fn25 0 origin 'PUSH_SLOT_ANEW=2; _spl_push_master_lock_retries "$RM25" 9 >/dev/null; echo "max=$max"')"
 o2="$(fn25 0 origin 'PUSH_SLOT_ANEW=3; _spl_push_master_lock_retries "$RM25" 9 >/dev/null; echo "max=$max"')"
 [ "$(tail -n 1 <<<"$o1" | cut -d= -f2)" -ge 10 ] && [ "$(tail -n 1 <<<"$o2")" = max=4 ] \
   && pass "25. the tries grow with at most 2 new places of a run" || fail "25. bound ($o1 | $o2)"
+
+# 26 the cost, counted in processes, never seconds (SPL-10288)
+mkdir -p "$T/shim26"
+printf '#!/bin/sh\necho x >>%q\nexec %q "$@"\n' "$T/dirname26" "$(command -v dirname)" >"$T/shim26/dirname"; chmod +x "$T/shim26/dirname"
+cost26() { : >"$T/dirname26"; run PATH="$T/shim26:$PATH" PUSH_CMD=status "$@" >/dev/null; rc=$?; n26="$(wc -l <"$T/dirname26")"; }
+cost26
+[ "$rc" -eq 0 ] && [ "$n26" -le 10 ] && pass "26. a status call starts $n26 dirname (<= 10)" || fail "26. a status call starts $n26 dirname, over 10 (rc $rc): are all run files sourced again?"
+cost26 IN_ORC_RUN=
+[ "$rc" -eq 0 ] && [ "$n26" -gt 10 ] && pass "26. red control: every run file sourced -> $n26 dirname" || fail "26. red control (rc $rc): $n26 dirname"
+[ ! -s "$MISSING26" ] && pass "26. no function is missing from the run files of IN_ORC_RUN" || fail "26. add to IN_ORC_RUN the run file of: $(sort -u "$MISSING26" | xargs)"
 
 echo "spl-push-master: $fails failure(s)"
 [ "$fails" -eq 0 ]

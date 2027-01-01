@@ -696,7 +696,7 @@ spl-push-master-carry.tst.sh 6
 spl-push-master-pregate.tst.sh 13
 spl-push-master-review-ref.tst.sh 17
 spl-push-master-train.tst.sh 38
-spl-push-master.tst.sh 114
+spl-push-master.tst.sh 67
 spl-push-orphan-check.tst.sh 33
 spl-qas-ci-accept.tst.sh 4
 spl-receipts-mail.tst.sh 3

@@ -16,8 +16,15 @@
 # @description <uuid>` names the issue's own discussion (its task_id in
 # @description #issues), when the answer has one (SPL-9013: the lane row of a
 # @description restored lane falls back to it when the hub refuses its topic).
+# @description With ISSUE_STATUS_LINKS=1 a line `issue-links<TAB><key><TAB><n>`
+# @description counts the discussions the answer carries (0: not read, an issue
+# @description has one at least), then one `issue-link<TAB><key><TAB><uuid><TAB>
+# @description <state>` (live, archived or gone) per linked topic, the
+# @description workspace's issue backlog left out (SPL-8069: an archived topic
+# @description frees no lane whose issue now lives in a live discussion).
 # @param ISSUE_REF (required) - the issue key, e.g. SPL-12
 # @param ISSUE_STATUS_TOPIC (optional) - 1 adds the issue-topic line
+# @param ISSUE_STATUS_LINKS (optional) - 1 adds the issue-links and issue-link lines
 # @param ENV TENANT_ID (optional) - default LEASE_ENV / LEASE_TENANT of <spool root>/dispatch/lease.conf
 # @param DESK_AGENT (optional) - default the lease's first seated desk on this box
 # @param DESK_BOX (optional) - default this box's desk box
@@ -35,9 +42,14 @@ do_spl_issue_status() {
   arch="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result) as $i | if ($i.archived // false) != true then "" elif $i.auto_closed == true then "\tauto-closed" else "\tarchived" end
     | if . != "" and ($i.archived_at // "") != "" then . + "\t" + $i.archived_at else . end' 2>/dev/null)"
   printf 'issue-status\t%s\t%s%s\n' "$ISSUE_REF" "$st" "$arch"
-  [[ "${ISSUE_STATUS_TOPIC:-}" == 1 ]] || return 0
   local t
-  t="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result).task_id // ""' 2>/dev/null)"
-  [[ "$t" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && printf 'issue-topic\t%s\t%s\n' "$ISSUE_REF" "$t"
+  if [[ "${ISSUE_STATUS_TOPIC:-}" == 1 ]]; then
+    t="$(tail -n 1 <<<"$out" | jq -r '(.result.issue // .result).task_id // ""' 2>/dev/null)"
+    [[ "$t" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && printf 'issue-topic\t%s\t%s\n' "$ISSUE_REF" "$t"
+  fi
+  [[ "${ISSUE_STATUS_LINKS:-}" == 1 ]] || return 0
+  t="$(TENANT_ID="${TENANT_ID:-}" spl_lane_issue_default_topic)"
+  tail -n 1 <<<"$out" | jq -r --arg k "$ISSUE_REF" --arg d "$t" '(.result.issue // .result).discussions // [] | "issue-links\t\($k)\t\(length)",
+    (.[] | select((.task_id // "") != "" and .task_id != $d) | "issue-link\t\($k)\t\(.task_id)\t\(.state // "")")' 2>/dev/null
   return 0
 }

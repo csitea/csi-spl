@@ -46,6 +46,11 @@
 # SPL-7970 (case 15): a lane mid-rotation is a skip line. RED CONTROL: on
 # origin/master 15a, 15b and 15e read `free`. Case 16: the close mark
 # lane-rotate/closed.<id>. RED CONTROL: on 521795aeb6 16a and 16b fail.
+# SPL-8069 (case 18): a lane about to be freed whose open issue links a live
+# discussion other than the archived one is a skip line; a read that fails
+# frees nothing (WARN); done, diss or archived issues and a shared issue still
+# linked to the archived topic free it. RED CONTROL: on origin/master
+# ddb3dc2a39 18a, 18b, 18d, 18g and 18h fail (the lanes are freed), 18k (no read).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -151,6 +156,15 @@ cat >"$T/bin/gitleaks" <<'EOS'
 while [ $# -gt 0 ]; do case "$1" in --source) d="$2"; shift ;; --log-opts=*) o="${1#*=}" ;; esac; shift; done
 ! git -C "$d" log -p $o | grep -c PLANTED-SECRET >/dev/null || { echo "leaks found: 1"; exit 1; }
 EOS
+# the issue read (li_hub_read): $T/iss/<key> when there is one, else an open
+# issue linked to the archived topic alone
+mkdir -p "$T/iss"
+cat >"$T/bin/istatus" <<EOF
+#!/usr/bin/env bash
+echo "istatus \$1 \${ISSUE_STATUS_LINKS:-}" >>"$LOG"
+[ -f "$T/iss/\$1" ] && exec cat "$T/iss/\$1"
+printf 'issue-status\\t%s\\twip\\nissue-links\\t%s\\t1\\nissue-link\\t%s\\t%s\\tarchived\\n' "\$1" "\$1" "\$1" "$ARCH"
+EOF
 chmod +x "$T/bin/"*
 wipref() { git --git-dir="$T/origin.git" rev-parse -q --verify "refs/heads/wip/$1"; }
 
@@ -158,7 +172,8 @@ run() {
   SNIPPET="${SNIPPET:-do_spl_archived_seats_free}" in_orc SPOOL_ROOT="$SP" LANE_FLEET=main LANE_BOX=box-a \
     LANE_HUB_CMD="$T/bin/hub" LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close" \
     ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" ARCHIVED_SEATS_ISSUE_CMD="$T/bin/issue" ARCHIVED_SEATS_SEND="$T/bin/send" ARCHIVED_SEATS_FROM=c-001 \
-    ARCHIVED_SEATS_STATE_DIR="$T/state" ARCHIVED_SEATS_SAVE_USER="$(id -un)" SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" "$@" 2>&1
+    ARCHIVED_SEATS_STATE_DIR="$T/state" ARCHIVED_SEATS_SAVE_USER="$(id -un)" LI_HUB_STATUS_CMD="$T/bin/istatus" \
+    ARCHIVED_PARK_FLEET_TENANT=t1 ARCHIVED_PARK_FLEET_PREFIX=SPL SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" "$@" 2>&1
 }
 closed() { grep -c "^close --agent $1 --retire$" "$LOG"; }
 blocker() { grep '^send ' "$LOG" | tail -1; cat "$T/last-body" 2>/dev/null; }
@@ -554,6 +569,51 @@ SNIPPET="unset LANE_HUB_CMD; LANE_DESK_AS=(env A=1) LANE_DESK_DIR='$T/a desk' LA
 got="$(env -i PATH="$PATH" bash "$T/ask2")"
 [[ "$(sed -n 1p <<<"$got")" == "$(tail -n 1 "$T/direct")" && "$got" == "$T/a desk/spool $T/a desk/keys box-d https://hub.invalid t1 lane --fleet main --archived --box box-a"$'\n'*" --archived-issues --box box-a" ]] &&
   pass "17b without the stub: the desk's own spool call, byte for byte" || fail "17b '$got' // $(cat "$T/direct")"
+
+# 18. SPL-8069: the issue of a lane bound to the archived topic moved to a live one
+LIVE="bbbbbbbb-0000-4000-8000-000000000002" OTHER="cccccccc-0000-4000-8000-000000000003"
+# lane18 <id> <key> <status line fields> <links...> [-- <brief line>]: a bound lane, its issue as the hub reads it
+lane18() {
+  local id="$1" key="$2" st="$3" b=$'# Lane\n\nTopic: '"$ARCH"; shift 3
+  [[ "${*: -2:1}" == "--" ]] && { b+=$'\n'"${*: -1}"; set -- "${@:1:$#-2}"; }
+  brief "$id" "$b"; echo "$id" >>"$T/archived.ids"; echo "$id" >>"$T/windows"
+  [[ -n "$key" ]] || return 0
+  echo "$key" >"$SP/$id/lifetime/issue"
+  { printf 'issue-status\t%s\t%s\n' "$key" "$st"; printf 'issue-links\t%s\t%s\n' "$key" "$#"
+    for l in "$@"; do printf 'issue-link\t%s\t%s\t%s\n' "$key" "${l%=*}" "${l#*=}"; done; } >"$T/iss/$key"
+}
+: >"$T/archived.ids"; : >"$T/windows"; : >"$LOG"
+lane18 c-800 SPL-9100 wip "$ARCH=archived" "$LIVE=live"
+lane18 c-801 SPL-9101 wip "$LIVE=live"
+lane18 c-802 SPL-9102 wip "$ARCH=archived" "$OTHER=gone"
+lane18 c-803 SPL-9103 wip
+echo "FATAL spool issue get: hub unreachable" >"$T/iss/SPL-9103"
+lane18 c-804 SPL-9104 "done" "$LIVE=live"
+lane18 c-805 SPL-9105 $'wip\tarchived\t2026-12-30T00:00:00Z' "$LIVE=live"
+lane18 c-806 SPL-9106 wip "$ARCH=archived" "$LIVE=live" -- "Issue-Role: shared"
+lane18 c-807 SPL-9107 wip "$LIVE=live" -- "Issue-Role: shared"
+lane18 c-808 SPL-9108 wip
+lane18 c-809 "" ""
+brief c-810 $'# Lane\n\nTopic: '"$OTHER"; echo SPL-9110 >"$SP/c-810/lifetime/issue"; echo c-810 | tee -a "$T/windows" >>"$T/archived.ids"
+out="$(run DRY_RUN=0)"
+for c in "a c-800 links archived A and live B" "b c-801 links live B only"; do
+  set -- $c
+  [[ "$(closed "$2")" == 0 && "$out" == *"INFO $2: its issue SPL-91${2#c-8} links the live discussion bbbbbbbb: its work goes on there (SPL-8069)"* ]] &&
+    ! grep -q -- "- $2," "$T/last-body" 2>/dev/null && pass "18$1 ${*:3}: a skip line naming the issue and the discussion" || fail "18$1 closed $(closed "$2")x: $(grep -- "$2" <<<"$out")"
+done
+for c in "c c-802 archived and gone links only" "f c-804 a done issue" "f2 c-805 an archived issue" "i c-806 a shared issue still linked to A" "j c-809 no issue"; do
+  set -- $c; [[ "$(closed "$2")" == 1 ]] && pass "18$1 ${*:3}: freed as before" || fail "18$1 $2 closed $(closed "$2")x: $(grep -- "$2" <<<"$out")"
+done
+[[ "$(closed c-807)" == 0 && "$out" == *"INFO c-807: its issue SPL-9107 links the live discussion bbbbbbbb"* ]] &&
+  pass "18g a shared issue no longer linked to A: kept alive" || fail "18g closed $(closed c-807)x: $(grep c-807 <<<"$out")"
+for c in "d c-803 the hub read of its issue SPL-9103 failed" "h c-808 the hub answered no discussion of its issue SPL-9108"; do
+  set -- $c; [[ "$(closed "$2")" == 0 && "$out" == *"WARN $2: ${*:3}: a later run decides"* ]] && ! grep -q -- "- $2," "$T/last-body" 2>/dev/null &&
+    pass "18$1 ${*:3}: not freed, one WARN, not in a blocker" || fail "18$1 closed $(closed "$2")x: $(grep -- "$2" <<<"$out")"
+done
+[[ "$(grep -c "^istatus " "$LOG")" == 9 ]] && grep -q '^istatus SPL-9100 1$' "$LOG" && ! grep -q '^istatus SPL-9110 ' "$LOG" &&
+  pass "18k one links read per lane about to be freed, none for a lane bound elsewhere" || fail "18k reads: $(grep '^istatus' "$LOG")"
+: >"$T/iss/SPL-9103"; cp "$T/iss/SPL-9102" "$T/iss/SPL-9103"; sed -i 's/9102/9103/' "$T/iss/SPL-9103"
+out="$(run DRY_RUN=0)"; [[ "$(closed c-803)" == 1 ]] && pass "18e a later run with the read back frees it" || fail "18e: $(grep c-803 <<<"$out")"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

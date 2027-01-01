@@ -21,6 +21,7 @@ spl_desk_issue_run() {
     auto) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\",\"archived\":true,\"auto_closed\":true}}}\n" "$3" ;;
     topic) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"wip\",\"task_id\":\"0c2d08a2-b1c1-4bb7-983d-3237203a77ec\"}}}\n" "$3" ;;
     at) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"wip\",\"archived\":true,\"archived_at\":\"2026-12-26T08:00:00Z\"}}}\n" "$3" ;;
+    links) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"wip\",\"discussions\":[{\"task_id\":\"aaaaaaaa-0000-4000-8000-000000000001\",\"state\":\"archived\"},{\"task_id\":\"%s\",\"state\":\"live\"},{\"members_only\":true},{\"task_id\":\"bbbbbbbb-0000-4000-8000-000000000002\",\"state\":\"live\"}]}}}\n" "$3" "$BACKLOG" ;;
     human) printf "{\"result\":{\"issue\":{\"key\":\"%s\",\"status\":\"done\",\"archived\":true,\"auto_closed\":false}}}\n" "$3" ;;
     *) echo "{\"result\":{\"issue\":{}}}" ;;
   esac
@@ -67,5 +68,17 @@ run ISSUE_REF=SPL-12 ANSWER=topic
 run ISSUE_REF=SPL-12 ANSWER=nested ISSUE_STATUS_TOPIC=1
 [[ $RC -eq 0 ]] && ! grep -q '^issue-topic' "$T/o" &&
   pass "an answer with no task_id: no issue-topic line" || fail "no task_id (rc=$RC): $(cat "$T/o")"
+
+# SPL-8069: ISSUE_STATUS_LINKS=1 counts the links and names each one's state, the backlog left out
+BACKLOG="$(printf 'spool-issue-backlog:t9' | sha256sum | cut -c1-32 | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/')"
+export BACKLOG
+run ISSUE_REF=SPL-12 ANSWER=links ISSUE_STATUS_LINKS=1 TENANT_ID=t9
+[[ $RC -eq 0 && "$(grep -v '^issue-status' "$T/o")" == "$(printf 'issue-links\tSPL-12\t4\nissue-link\tSPL-12\taaaaaaaa-0000-4000-8000-000000000001\tarchived\nissue-link\tSPL-12\tbbbbbbbb-0000-4000-8000-000000000002\tlive')" ]] &&
+  pass "ISSUE_STATUS_LINKS=1: the count, then each own link with its state, the backlog and a members-only link left out" || fail "links (rc=$RC): $(cat "$T/o")"
+run ISSUE_REF=SPL-12 ANSWER=nested ISSUE_STATUS_LINKS=1
+[[ $RC -eq 0 ]] && grep -qxP 'issue-links\tSPL-12\t0' "$T/o" && ! grep -q '^issue-link\s' "$T/o" &&
+  pass "an answer with no discussions: issue-links 0, no link line" || fail "no links (rc=$RC): $(cat "$T/o")"
+run ISSUE_REF=SPL-12 ANSWER=links
+[[ $RC -eq 0 ]] && ! grep -q '^issue-link' "$T/o" && pass "without ISSUE_STATUS_LINKS: no link lines" || fail "no links flag (rc=$RC): $(cat "$T/o")"
 
 exit $fails

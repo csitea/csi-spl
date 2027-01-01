@@ -29,6 +29,22 @@ archived discussion is another lane's work and is not described here.
   (SPL-5273). A word that only starts with those letters (`nominal`, `notes`) still binds. A freed lane's open issue goes `onhold`, no longer
   `diss`: it is work left over, not work thrown away. An issue already `done`, `diss` or `qas`
   stays as it is: a hold neither reopens finished or discarded work nor takes it out of review.
+- **A lane whose issue moved to a live discussion stays (SPL-8069).** The brief binds a lane
+  to a topic, but its issue may have moved on: HUM-10 asked twice why a discussion still showed
+  a lane whose work had moved (2026-12-15), and since SPL-9614 the same match would close it.
+  So before a lane is freed or its work saved, its open lane issue (`lifetime/issue`, no
+  `issue-end`) is read once on the hub, in its own workspace:
+  `ISSUE_STATUS_LINKS=1 ./run -a do_spl_issue_status` lists its discussions with their state,
+  the workspace's issue backlog left out. A link to a live discussion other than the archived
+  one makes the lane a skip line naming the issue and that discussion's first 8 digits; the
+  hub's archive keeps such an issue open by the same rule (SPL-8715). No issue, a `done`, `diss`
+  or archived issue, or only archived or gone links: freed as before. A brief with
+  `Issue-Role: shared` stays only once its issue no longer links the archived topic: a shared
+  issue linked to it and to a live one still frees the lane, or a shared issue would keep every
+  lane of it alive as long as any topic lived. A read that fails or answers no discussion frees
+  nothing that run (one WARN); a later run decides. Only a lane about to be freed is read, so
+  the 10-second tick makes no read for the others. Test: `spl-archived-seats-free.tst.sh`
+  case 18; `spl-issue-status.tst.sh`.
 - **An archive frees lanes only once it has settled.** `do_spl_archived_seats_free` frees a
   lane only when its topic's archive has held `ARCHIVED_SEATS_SETTLE_SEC` seconds (default 30,
   0..86400; SPL-9614, owner HUM-10, msg 0818a9e4: "after 30 seconds of the archiving"). A

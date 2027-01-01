@@ -66,6 +66,17 @@
 # @description its rotation at RETIRE and the lane was lost unseen. A close leaves
 # @description the mark <lease dir>/lane-rotate/closed.<id>, with or without an
 # @description issue, so do_spl_lane_rotate never reports the lane as lost.
+# @description SPL-8069: a lane about to be freed whose open lane issue
+# @description (lifetime/issue, no issue-end) links a live discussion other than
+# @description the archived one, the workspace's issue backlog left out, is a
+# @description skip line naming the issue and that discussion: its work moved
+# @description there. One hub read per such lane (do_spl_issue_status, in the
+# @description issue's own workspace), none for the others. A done, diss or
+# @description archived issue, or one with no live link, frees it as before. A
+# @description brief with `Issue-Role: shared` is kept alive only once its issue
+# @description no longer links the archived topic: a shared issue linked to it
+# @description and to a live one still frees the lane. A read that fails or
+# @description carries no links frees nothing that run: one WARN, a later run decides.
 # @description The lanes of one run are closed side by side, up to 8 at a time.
 # @description A re-run frees nothing
 # @description more: a freed lane's row is done and its window gone.
@@ -78,6 +89,7 @@
 # @param ARCHIVED_SEATS_DESKS_CMD (optional, tests) - replaces the desk walk: gets the id, prints a `<workspace>/<desk box>` line per desk holding it
 # @param ARCHIVED_SEATS_CLOSE_CMD (optional, tests) - replaces tmux-close-window.sh: gets `--agent <id> --retire`
 # @param ARCHIVED_SEATS_SAVE_USER (optional) - the OS user that saves a lane's work, default SPOOL_AGENT_USER (else the box config's)
+# @param LI_HUB_STATUS_CMD (optional, tests) - replaces the issue read (li_hub_read): gets the key, ISSUE_STATUS_LINKS=1 in its env
 # @param ARCHIVED_SEATS_ISSUE_CMD (optional, tests) - replaces `./run -a do_spl_lane_issue` for the issue end: AGENT_ID, LANE_ISSUE_OP=end, LANE_ISSUE_REASON in its env
 # @param ARCHIVED_SEATS_SEND (optional, tests) - the sender script, default spool-send.sh
 # @param SPL_DESK_AS_CMD (optional, tests) - replaces `sudo -n -u`, as in spl_desk_moved_to
@@ -112,6 +124,7 @@ do_spl_archived_seats_free() {
     verdict="$(spl_archived_seat_verdict "$root" "$id" "$topic" "$at" "$live")"
     case "$verdict" in
       skip*) do_log "INFO $id: ${verdict#skip$'\t'}" ;;
+      wait*) do_log "WARN $id: ${verdict#wait$'\t'}" ;;
       keep*) kept+="$id"$'\t'"$topic"$'\t'"${verdict#keep$'\t'}"$'\n'
              do_log "KEEP $id (topic $topic, archived $at): ${verdict#keep$'\t'}" ;;
       free|save*) n_free=$((n_free + 1))
@@ -146,7 +159,8 @@ spl_archived_seats_ask() {
 # spl_archived_seat_verdict ROOT ID TOPIC AT LIVE -> `free`, or `keep<TAB>why`,
 # or `save<TAB>...` (free it once its work is saved, spl_archived_seat_work),
 # or `skip<TAB>why` (not running here, a role seat, or not bound to the
-# archived topic: nothing to free, nothing to report).
+# archived topic: nothing to free, nothing to report), or `wait<TAB>why` (its issue
+# could not be read: left open this run, one WARN).
 spl_archived_seat_verdict() {
   local root="$1" id="$2" topic="$3" at="$4" live="$5" brief bound line
   jq -e --arg a "$id" 'index($a) != null' >/dev/null 2>&1 <<<"$live" ||
@@ -182,7 +196,43 @@ spl_archived_seat_verdict() {
     ! line="$(spl_archived_seat_gc_idle "$root" "$id")"; then
     printf 'keep\tits brief was written after the archive (%s): placed on an archived topic on purpose? %s\n' "$at" "$line"; return 0
   fi
+  line="$(spl_archived_seat_live_issue "$root" "$id" "$topic")"
+  if [[ -n "$line" ]]; then printf '%s\n' "$line"; return 0; fi
   spl_archived_seat_work "$root" "$id"
+}
+
+# spl_archived_seat_live_issue ROOT ID TOPIC -> nothing when the lane's open
+# issue holds it to no live discussion (none, done, diss, archived, deleted, or
+# only TOPIC, archived or gone links and the backlog), `skip<TAB>why` when it
+# links a live one other than TOPIC (SPL-8069), `wait<TAB>why` when the read
+# failed. Shared (the brief's `Issue-Role: shared`): skip only once the issue no
+# longer links TOPIC, else every lane of it lived as long as any one topic.
+# shellcheck disable=SC2034 # LI_WS_ROW / LI_WS_TENANT: set by spl_park_key_ws, read by li_hub_read
+spl_archived_seat_live_issue() {  # ROOT ID TOPIC
+  local d="$1/$2/lifetime" key ws="" out st n t s live="" own=0 LI_WS_ROW="" LI_WS_TENANT=""
+  [[ -s "$d/issue" && ! -e "$d/issue-end" ]] || return 0
+  key="$(head -1 "$d/issue")"
+  [[ -s "$d/issue-tenant" ]] && ws="$(cut -f1 "$d/issue-tenant" | sed -n 1p)"
+  # shellcheck source=/dev/null # lane-issue.inc.sh, its path from PROJ_PATH
+  declare -F li_hub_read >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2 ||
+    { printf 'wait\tlane-issue.inc.sh could not be loaded: its issue %s is not read, a later run decides\n' "$key"; return 0; }
+  spl_park_key_ws "$key" "$ws" 2>/dev/null || { printf 'wait\tits issue %s has no workspace to read it in: a later run decides\n' "$key"; return 0; }
+  out="$(ISSUE_STATUS_LINKS=1 li_hub_read "$key")"
+  st="$(li_status_of "$key" <<<"$out")"
+  if [[ -z "$st" ]]; then
+    grep -q not_found <<<"$out" && return 0
+    printf 'wait\tthe hub read of its issue %s failed: a later run decides\n' "$key"; return 0
+  fi
+  [[ "$st" != "done" && "$st" != "diss" ]] || return 0
+  awk -F'\t' -v k="$key" '$1 == "issue-status" && $2 == k && $4 != "" { f = 1 } END { exit !f }' <<<"$out" && return 0
+  n="$(awk -F'\t' -v k="$key" '$1 == "issue-links" && $2 == k && $3 ~ /^[0-9]+$/ { n = $3 } END { print n + 0 }' <<<"$out")"
+  (( n > 0 )) || { printf 'wait\tthe hub answered no discussion of its issue %s: a later run decides\n' "$key"; return 0; }
+  while IFS=$'\t' read -r t s; do
+    if spl_archived_seat_same_topic "$t" "$3"; then own=1; elif [[ "$s" == live && -z "$live" ]]; then live="$t"; fi
+  done < <(awk -F'\t' -v k="$key" '$1 == "issue-link" && $2 == k && $3 != "" { print $3 "\t" $4 }' <<<"$out")
+  [[ -n "$live" ]] || return 0
+  ((own)) && grep -qiE '^[*]*Issue-Role[*]*:[*[:space:]]*shared' "$d/brief.md" 2>/dev/null && return 0
+  printf 'skip\tits issue %s links the live discussion %s: its work goes on there (SPL-8069)\n' "$key" "${live:0:8}"
 }
 
 # spl_archived_seat_rotating ROOT ID: rc 0 + "phase <P>, ctx <N>s old" while

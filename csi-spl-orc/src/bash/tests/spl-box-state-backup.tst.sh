@@ -22,6 +22,8 @@
 #   8. SPL-10306: a source is packed as whoever can read more of it; files
 #      left out as unreadable are named per source and over the limit end in a
 #      WARN and exit 4 after the upload, which the cron wrapper reports by a note
+#   9. SPL-10323: the work goes to disk, after a look at the free space; whatever
+#      way the run ends, no work folder stays behind
 #   5. the key scan: a planted archive (key material, or an excluded name)
 #      refuses the upload with exit 3, names the member, never prints the key;
 #      bytes after tar's end marker never make a good archive "unreadable"
@@ -291,6 +293,42 @@ cron8 RUN_RC=1 SEND_RC=1; rc=$?
 [[ $rc -eq 1 ]] && grep -q 'rc=1: FAILED' "$T/notes" && grep -q 'WARN the note .* was not sent' "$T/out" && pass "8. ...a note that cannot be sent is said in the log" || fail "8. cron 1: rc=$rc $(cat "$T/notes" "$T/out")"
 cron8 RUN_RC=0; rc=$?
 [[ $rc -eq 0 && ! -s "$T/notes" ]] && pass "8. CONTROL: a good night sends nothing" || fail "8. cron 0: rc=$rc $(cat "$T/notes")"
+
+# 9 -------------------------------------------------------------------------
+# SPL-10323: the work goes to disk, after a look at the free space. mktemp stub:
+# logs its last argument, and makes the folder or list in $T/tmp
+none9() { [[ ! -s "$T/calls.log" && -z "$(ls -A "$T/tmp")" ]] && ! grep -q '^OK dev' "$T/out" && [[ "$(grep -c FATAL "$T/out")" == 1 ]]; }
+printf '#!/bin/bash\na="${*: -1}"; echo "$a" >>"%s"\n[[ "$a" == *"${MK_FAIL:-none}"* ]] && exit 1\n[[ "$a" == -d ]] && exec %s -d -p "%s"\nexec %s "${@:1:$#-1}" "%s/${a##*/}"\n' \
+  "$T/mk.log" "$(command -v mktemp)" "$T/tmp" "$(command -v mktemp)" "$T/tmp" >"$T/stub/mktemp"; chmod +x "$T/stub/mktemp"
+mkdir "$T/empty dir" "$T/empty"; run_bk TMPDIR= BOX_STATE_SOURCES="$T/empty $S/spool"; rc=$?
+[[ $rc -eq 0 && -z "$(ls -A "$T/tmp")" ]] && grep -q '^/var/tmp/box-state-backup' "$T/mk.log" && grep -q '^/var/tmp/box-state-pack' "$T/mk.log" && ! grep -qv '^/var/tmp/' "$T/mk.log" \
+  && pass "9. no TMPDIR: the work folder and the lists are in /var/tmp; a source of 0 files is no failure" || fail "9. no TMPDIR: rc=$rc $(cat "$T/mk.log" "$T/out")"
+: >"$T/mk.log"; PATH="$T/stub:$PATH" BOX_STATE_WORK_DIR="$T/nope" bash "$PACK" tar "$S/spool" | tar -tf - >/dev/null
+grep -q '^/var/tmp/box-state-pack' "$T/mk.log" && pass "9. a reader who cannot write in the work dir keeps its lists in /var/tmp" || fail "9. lists: $(cat "$T/mk.log")"
+run_bk DRY_RUN=0 MK_FAIL=box-state-pack; rc=$?
+[[ $rc -ne 0 ]] && none9 && grep -q 'FATAL cannot append .*cannot write the file list' "$T/out" && pass "9. a list that cannot be written is a FATAL, never an empty source" || fail "9. no list: rc=$rc $(cat "$T/out")"
+rm -f "$T/stub/mktemp"
+run_bk DRY_RUN=0 TMPDIR="$T/nope"; rc=$?
+[[ $rc -ne 0 ]] && none9 && grep -q "FATAL the work folder '$T/nope'" "$T/out" && pass "9. a TMPDIR that is not there is one FATAL" || fail "9. TMPDIR: rc=$rc $(cat "$T/out")"
+printf '#!/bin/sh\necho Avail; echo "${DF_FREE:-1000}"\n' >"$T/stub/df"; chmod +x "$T/stub/df"
+run_bk DRY_RUN=0 TMPDIR="$T/empty dir"; rc=$?
+[[ $rc -ne 0 && -z "$(ls -A "$T/empty dir")" ]] && none9 && grep -qE "FATAL too little room in $T/empty dir: 1000 bytes free, [0-9]{4,} needed" "$T/out" && ! grep -q 'INFO packed' "$T/out" \
+  && pass "9. too little room in TMPDIR: one FATAL with the folder, the free and the needed size; nothing packed" || fail "9. room: rc=$rc $(cat "$T/out")"
+need="$(grep -oE '[0-9]+ needed' "$T/out")"; run_bk DF_FREE="${need% *}"; rc=$?
+[[ $rc -eq 0 ]] && pass "9. CONTROL: exactly the needed size free is enough" || fail "9. enough: rc=$rc $(cat "$T/out")"
+rm -f "$T/stub/df"
+printf '#!/bin/sh\n[ "$1" = -Af ] && { echo "tar: No space left on device" >&2; exit 2; }\nexec %s "$@"\n' "$(command -v tar)" >"$T/stub/tar"; chmod +x "$T/stub/tar"
+run_bk DRY_RUN=0; rc=$?
+[[ $rc -ne 0 ]] && none9 && pass "9. a disk that fills halfway: FATAL, no upload, nothing left" || fail "9. full: rc=$rc $(cat "$T/out")"
+rm -f "$T/stub/tar"
+# a signal to the action alone while zstd (stub: says its parent, waits for go) runs
+printf '#!/bin/sh\necho $PPID >"%s/in.t"; mv "%s/in.t" "%s/in"\nuntil [ -e "%s/go" ]; do sleep 0.05; done\n' "$T" "$T" "$T" "$T" >"$T/stub/zstd"; chmod +x "$T/stub/zstd"
+for sig in TERM PIPE; do
+  rm -f "$T/in" "$T/go"; run_bk DRY_RUN=0 & bg=$!
+  wait_event 60 test -s "$T/in" && kill -"$sig" "$(cat "$T/in")"; touch "$T/go"; wait "$bg"; rc=$?
+  [[ $rc -eq 143 && ! -s "$T/calls.log" && -z "$(ls -A "$T/tmp")" ]] && pass "9. $sig: exit 143, no upload, no work folder left" || fail "9. $sig: rc=$rc $(ls -A "$T/tmp") $(cat "$T/out")"
+done
+rm -f "$T/stub/zstd"
 
 echo "spl-box-state-backup: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

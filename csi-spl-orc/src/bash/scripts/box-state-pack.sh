@@ -26,6 +26,9 @@
 #       <path> is shell-quoted: one line per file, whatever its name.
 #   box-state-pack.sh count <src dir> [<skip path>...]
 #       the number of files the path rules keep AND this user can read
+#   box-state-pack.sh size <src dir> [<skip path>...]
+#       the bytes those files take in a tar, at most: each one's size in
+#       512-byte blocks and 1536 for its header and a long name
 #   box-state-pack.sh scan <archive.tar.zst>
 #       exit 0: no member name is excluded and no member holds key material;
 #       exit 3: `HIT <member> name|cred|0600|key` per offending member (the member's
@@ -73,7 +76,7 @@ secret_0600() {
   return 1
 }
 
-usage() { echo "usage: box-state-pack.sh tar <src dir> [<skip path>...] | count <src dir> [<skip path>...] | scan <archive.tar.zst> | key-re" >&2; exit 2; }
+usage() { echo "usage: box-state-pack.sh tar <src dir> [<skip path>...] | count|size <src dir> [<skip path>...] | scan <archive.tar.zst> | key-re" >&2; exit 2; }
 
 # drop <path> <reason> -> the DROP line on stderr
 drop() { printf 'DROP %q %s\n' "$1" "$2" >&2; }
@@ -103,11 +106,18 @@ pack_list() {
   done < <(find "$src" \( -type f -o -type l -o -type d ! \( -readable -executable \) \) -printf '%y %m %u %p\0' 2>/dev/null)
 }
 
-# key_filter -> stdin NUL list minus the files holding key material; DROP lines on stderr
+# key_filter -> stdin NUL list minus the files holding key material; DROP lines
+# on stderr. Its two lists (0600) go to BOX_STATE_WORK_DIR, or to /var/tmp when
+# this user cannot write there; not written in full: exit 2. Runs in a pipe, so
+# the traps are its own subshell's.
 key_filter() {
-  local all hits f
-  all="$(mktemp)" hits="$(mktemp)"
-  cat >"$all"
+  local d="${BOX_STATE_WORK_DIR:-${TMPDIR:-/var/tmp}}" f
+  [[ -d "$d" && -w "$d" ]] || d=/var/tmp
+  all="" hits=""
+  trap 'rm -f -- "$all" "$hits"' EXIT
+  trap 'exit 143' TERM INT HUP
+  { all="$(mktemp "$d/box-state-pack.XXXXXX")" && hits="$(mktemp "$d/box-state-pack.XXXXXX")" && cat >"$all"; } 2>/dev/null ||
+    { echo "FATAL cannot write the file list in $d" >&2; exit 2; }
   if [[ -s "$all" ]]; then
     xargs -0 -r grep -lZaE -e "$BOX_STATE_KEY_RE" -- <"$all" >"$hits" 2>/dev/null
   fi
@@ -120,7 +130,6 @@ sys.stdout.buffer.write(b"".join(x+b"\0" for x in a if x and x not in h))' "$all
   else
     cat "$all"
   fi
-  rm -f "$all" "$hits"
 }
 
 case "${1:-}" in
@@ -133,6 +142,12 @@ case "${1:-}" in
     [[ $# -ge 2 && -d "$2" ]] || usage
     src="$(cd "$2" && pwd -P)"; shift 2
     pack_list "$src" "$@" 2>/dev/null | tr -cd '\0' | wc -c
+    ;;
+  size)
+    [[ $# -ge 2 && -d "$2" ]] || usage
+    src="$(cd "$2" && pwd -P)"; shift 2
+    pack_list "$src" "$@" 2>/dev/null | xargs -0 -r stat -c %s -- 2>/dev/null |
+      awk '{ s += int(($1 + 511) / 512) * 512 + 1536 } END { printf "%.0f\n", s }'
     ;;
   scan)
     [[ $# -eq 2 && -f "$2" ]] || usage

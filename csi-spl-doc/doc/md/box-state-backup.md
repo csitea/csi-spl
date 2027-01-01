@@ -78,6 +78,8 @@ The backup is scanned for excluded paths and key material before upload. If any 
 - **Cron job**: Installed as `# csi-spl:box-cron:box-state-backup` in the box user's crontab
 - **Environment**: Defaults to `prd`; can be overridden with `BOX_STATE_ENV`
 - **Load**: Packing runs at `nice` 19 and the compression uses a quarter of the CPUs (at least 1)
+- **Work folder**: The archive is built on disk, in `BOX_STATE_WORK_DIR` (default `TMPDIR`, else `/var/tmp`), and removed when the run ends, also on a `TERM`; only a `KILL` or a power cut leaves a `box-state-backup.*` folder there
+- **Free space**: Before packing, the run adds up the files (at most what they take in a tar) and a quarter of that again for the compressed copy. With less free it stops with one `FATAL` line: the folder, the free and the needed bytes
 - **When it goes wrong**: The run logs to `box-state/backup.log`; any exit code but 0 also sends one spool note to the orchestrator
 - **Dry run**: Defaults to `DRY_RUN=1` (pack and scan only). Set `DRY_RUN=0` to upload.
 

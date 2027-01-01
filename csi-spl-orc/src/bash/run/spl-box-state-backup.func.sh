@@ -43,6 +43,8 @@
 # @param   default "*/.claude/projects/*" (the transcripts, key-filtered)
 # @param BOX_STATE_UNREADABLE_MAX (optional) - unreadable files and folders a
 # @param   good run may leave out, all sources together; default 3
+# @param BOX_STATE_WORK_DIR (optional) - an existing dir on disk for the work
+# @param   folder and the packer's lists; default TMPDIR, else /var/tmp
 # @param BOX_STATE_KEEP (optional) - a path: keep the archive there (tests, drills)
 # @example ENV=prd ./run -a do_spl_box_state_backup
 # @example ENV=prd DRY_RUN=0 ./run -a do_spl_box_state_backup
@@ -73,7 +75,11 @@ do_spl_box_state_backup() {
   # /mnt/data/home, so no /home/* guess)
   BOX_STATE_HOMES="${BOX_STATE_HOMES:-$(spl_box_state_homes)}"
   export BOX_STATE_HOMES
-  work="$(umask 077 && mktemp -d)" || return 1
+  # a signal ends the run when the step in hand ends: no work folder, no upload.
+  # PIPE: a TERM to the whole group takes the run log's reader first
+  trap 'rm -rf -- "${work:-}"; exit 143' TERM INT HUP PIPE
+  BOX_STATE_WORK_DIR="${BOX_STATE_WORK_DIR:-${TMPDIR:-/var/tmp}}"
+  work="$(spl_box_state_work)" || return 1
   arch="$work/${obj##*/}"
   spl_box_state_pack "$arch" "$work" || { rm -rf "$work"; return 1; }
   if ! spl_box_state_scan "$arch"; then
@@ -99,6 +105,13 @@ do_spl_box_state_backup() {
   [[ $lvl == OK ]] || return 4
 }
 
+# spl_box_state_work -> a new 0700 folder in BOX_STATE_WORK_DIR, or a FATAL
+spl_box_state_work() {
+  [[ "$BOX_STATE_WORK_DIR" == /* && -d "$BOX_STATE_WORK_DIR" && -w "$BOX_STATE_WORK_DIR" ]] ||
+    { do_log "FATAL the work folder '$BOX_STATE_WORK_DIR' (BOX_STATE_WORK_DIR, else TMPDIR, else /var/tmp) is no writable absolute dir" >&2; return 1; }
+  ( umask 077 && mktemp -d "$BOX_STATE_WORK_DIR/box-state-backup.XXXXXX" )
+}
+
 # spl_box_state_left <work dir> -> what the pack left out for want of a right,
 # per source, from its left.tsv (<unreadable> <agent-only> <source>); rc 1 over
 # BOX_STATE_UNREADABLE_MAX
@@ -120,7 +133,7 @@ spl_box_state_as() {
   local -a pre=()
   [[ "$u" == "$(id -un)" ]] || pre=(sudo -n -u "$u")
   "${pre[@]}" env BOX_STATE_HOMES="${BOX_STATE_HOMES:-}" BOX_STATE_ALLOW_0600="${BOX_STATE_ALLOW_0600:-*/.claude/projects/*}" \
-    BOX_STATE_AGENT="$(spl_box_state_agent)" BOX_STATE_SPOOL="$(readlink -f "${SPOOL_ROOT:-/var/spool-hub}")" \
+    BOX_STATE_WORK_DIR="${BOX_STATE_WORK_DIR:-}" BOX_STATE_AGENT="$(spl_box_state_agent)" BOX_STATE_SPOOL="$(readlink -f "${SPOOL_ROOT:-/var/spool-hub}")" \
     nice -n 19 bash "$PROJ_PATH/src/bash/scripts/box-state-pack.sh" "$@"
 }
 
@@ -250,40 +263,51 @@ spl_box_state_reader() {
   return 1
 }
 
+# spl_box_state_room <work dir> <bytes> -> 0 when its disk has <bytes> free
+spl_box_state_room() {
+  local free
+  free="$(df --output=avail -B1 "$1" 2>/dev/null | tail -n 1 | tr -d ' ')"
+  [[ "$free" =~ ^[0-9]+$ ]] && (( free >= $2 )) && return 0
+  do_log "FATAL too little room in ${1%/*}: ${free:-unknown} bytes free, $2 needed (the files, and a quarter of that for the compressed copy): nothing packed"
+  return 1
+}
+
 # spl_box_state_pack <archive> <work dir> -> one tar.zst of every existing
 # source, each read as its owner; the DROP lines are counted, not printed
 # one by one (a name can say more than it should)
 spl_box_state_pack() {
-  local arch="$1" work="$2" src hint owner i=0 n drops skip root rrc unreadable=0 cpus
+  local arch="$1" work="$2" src hint owner i n need=0 drops skip root rrc unreadable=0 cpus
   # the state root is proven here: a failed spl_box_state_sources in the
   # < <(...) below would only read as fewer sources
   if [[ -z "${BOX_STATE_SOURCES:-}" || -z "${BOX_STATE_SKIP+x}" ]]; then
     root="$(spl_box_state_root)" || return 1
   fi
   skip="${BOX_STATE_SKIP-$root/graft $root/backups}"
-  local -a skips=()
+  local -a skips=() srcs=() owners=() prc
   read -r -a skips <<<"$skip"
-  : >"$work/all.tar"
   while IFS=$'\t' read -r src hint; do
     owner="$(spl_box_state_reader "$src" "$hint" "${skips[@]}")"; rrc=$?
     if (( rrc == 1 )); then do_log "INFO $src is not on this box: skipped"; continue; fi
     if (( rrc )); then unreadable=$((unreadable + 1)); continue; fi
-    i=$((i + 1))
-    spl_box_state_as "$owner" tar "$src" "${skips[@]}" >"$work/part$i.tar" 2>"$work/drop$i"
+    n="$(spl_box_state_as "$owner" size "$src" "${skips[@]}")"
+    [[ "$n" =~ ^[0-9]+$ ]] || { do_log "FATAL cannot add up the size of $src as $owner"; return 1; }
+    srcs+=("$src") owners+=("$owner") need=$((need + n))
+  done < <(spl_box_state_sources)
+  (( unreadable == 0 )) || { do_log "FATAL $unreadable source(s) unreadable (above): nothing packed is uploaded"; return 1; }
+  (( ${#srcs[@]} )) || { do_log "FATAL nothing to pack: no source dir exists on this box"; return 1; }
+  spl_box_state_room "$work" $((need + need / 4)) || return 1
+  : >"$work/all.tar"
+  for i in "${!srcs[@]}"; do
+    src="${srcs[i]}" owner="${owners[i]}"
+    # straight onto the joined tar: no second copy of a source on the disk
+    spl_box_state_as "$owner" tar "$src" "${skips[@]}" 2>"$work/drop$i" | tar -Af "$work/all.tar" /dev/stdin
+    prc=("${PIPESTATUS[@]}") # 1: a file changed while it was read
+    (( prc[0] < 2 && prc[1] == 0 )) || { do_log "FATAL cannot append $src to the archive (pack ${prc[0]}, append ${prc[1]}) $(grep -m1 '^FATAL' "$work/drop$i")"; return 1; }
     awk -v s="$src" '/^DROP /{c[$NF]++} END{printf "%d\t%d\t%s\n", c["unreadable"], c["agent-only"], s}' "$work/drop$i" >>"$work/left.tsv"
-    [[ -s "$work/part$i.tar" ]] || { do_log "INFO $src: nothing to pack"; continue; }
-    if [[ -s "$work/all.tar" ]]; then
-      tar -Af "$work/all.tar" "$work/part$i.tar" || { do_log "FATAL cannot append $src to the archive"; return 1; }
-      rm -f "$work/part$i.tar"
-    else
-      mv -f "$work/part$i.tar" "$work/all.tar"
-    fi
     n="$(tar -tf "$work/all.tar" 2>/dev/null | wc -l)"
     drops="$(awk '/^DROP /{print $NF}' "$work/drop$i" | sort | uniq -c | awk '{printf "%s%s=%s", (NR>1?" ":""), $2, $1}')"
     do_log "INFO packed $src as $owner (archive now $n entries)${drops:+; dropped: $drops}"
-  done < <(spl_box_state_sources)
-  (( unreadable == 0 )) || { do_log "FATAL $unreadable source(s) unreadable (above): nothing packed is uploaded"; return 1; }
-  [[ -s "$work/all.tar" ]] || { do_log "FATAL nothing to pack: no source dir exists on this box"; return 1; }
+  done
   cpus="$(nproc 2>/dev/null)"; cpus=$(( ${cpus:-1} / 4 ))
   nice -n 19 zstd -q "-T$(( cpus > 0 ? cpus : 1 ))" -10 -o "$arch" "$work/all.tar" || { do_log "FATAL zstd failed"; return 1; }
   rm -f "$work/all.tar"

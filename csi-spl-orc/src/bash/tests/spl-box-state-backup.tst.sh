@@ -324,7 +324,8 @@ rm -f "$T/stub/tar"
 # a signal to the action alone while zstd (stub: says its parent, waits for go) runs
 printf '#!/bin/sh\necho $PPID >"%s/in.t"; mv "%s/in.t" "%s/in"\nuntil [ -e "%s/go" ]; do sleep 0.05; done\n' "$T" "$T" "$T" "$T" >"$T/stub/zstd"; chmod +x "$T/stub/zstd"
 for sig in TERM PIPE; do
-  rm -f "$T/in" "$T/go"; run_bk DRY_RUN=0 & bg=$!
+  # a CI runner starts us with PIPE ignored, which no bash can trap: back to default
+  rm -f "$T/in" "$T/go"; run_bk DRY_RUN=0 env --default-signal=PIPE & bg=$!
   wait_event 60 test -s "$T/in" && kill -"$sig" "$(cat "$T/in")"; touch "$T/go"; wait "$bg"; rc=$?
   [[ $rc -eq 143 && ! -s "$T/calls.log" && -z "$(ls -A "$T/tmp")" ]] && pass "9. $sig: exit 143, no upload, no work folder left" || fail "9. $sig: rc=$rc $(ls -A "$T/tmp") $(cat "$T/out")"
 done

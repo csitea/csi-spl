@@ -140,11 +140,11 @@ func retryAfterOf(err error) time.Duration {
 // dialWS is the WS upgrade with the single-shot retry: a retryable status is
 // retried up to retries times; anything else (a transport error, 401, 403,
 // a hub close) returns at once. Run passes 0: its own backoff is the retry.
-func (c *Client) dialWS(ctx context.Context, wsURL string, retries int) (*websocket.Conn, error) {
+func (c *Client) dialWS(ctx context.Context, wsURL string, retries int, comp websocket.CompressionMode) (*websocket.Conn, error) {
 	b := newBackoff(dialRetryBase, dialRetryMax, dialRetryAfterMax)
 	for attempt := 0; ; attempt++ {
 		var step dialStep
-		conn, resp, err := websocket.Dial(step.trace(ctx), wsURL, &websocket.DialOptions{HTTPClient: c.http(), HTTPHeader: c.TenantHeader()})
+		conn, resp, err := websocket.Dial(step.trace(ctx), wsURL, &websocket.DialOptions{HTTPClient: c.http(), HTTPHeader: c.TenantHeader(), CompressionMode: comp})
 		if err == nil {
 			return conn, nil
 		}

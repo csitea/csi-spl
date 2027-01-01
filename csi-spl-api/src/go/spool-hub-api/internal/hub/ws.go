@@ -139,7 +139,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	conn, err := websocket.Accept(w, r, nil)
+	// A client that offers permessage-deflate (hubclient.DialCompressed: a lane
+	// list of every row, 1.5 MB, SPL-10312) gets it, without context takeover as
+	// on /v1/wui/ws: no flate.Writer stays pinned to an open socket. A client
+	// that does not offer it, every box session, gets plain frames.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover})
 	if err != nil {
 		return // Accept already answered the request
 	}

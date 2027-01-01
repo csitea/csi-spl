@@ -449,12 +449,21 @@ func (c *Client) Dial(ctx context.Context, role string) (*Session, error) {
 
 // dial is Dial with the single-shot retry budget for a busy upgrade answer.
 func (c *Client) dial(ctx context.Context, role string, retries int) (*Session, error) {
-	return c.dialAs(ctx, role, retries, false)
+	return c.dialAs(ctx, role, retries, false, websocket.CompressionDisabled)
+}
+
+// DialCompressed is Dial for a caller that reads large answers: it offers the
+// hub permessage-deflate, so a lane list of every row crosses the link at
+// about a quarter of its size (SPL-10312). A hub that does not know the offer
+// answers plain frames, as before. Dial makes no offer: most sessions carry
+// small frames, and each deflated one costs the hub a flate.Writer.
+func (c *Client) DialCompressed(ctx context.Context, role string) (*Session, error) {
+	return c.dialAs(ctx, role, dialRetries, false, websocket.CompressionNoContextTakeover)
 }
 
 // dialAs is dial; rotating marks a rotation's dial, whose pin sync is bounded
-// and never fails it (syncPinsOnDial).
-func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating bool) (*Session, error) {
+// and never fails it (syncPinsOnDial); comp is the compression it offers.
+func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating bool, comp websocket.CompressionMode) (*Session, error) {
 	box, priv, err := c.box()
 	if err != nil {
 		return nil, err
@@ -470,7 +479,7 @@ func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating 
 	}
 	dctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
-	conn, err := c.dialWS(dctx, wsURL, retries)
+	conn, err := c.dialWS(dctx, wsURL, retries, comp)
 	if err != nil {
 		return nil, err
 	}

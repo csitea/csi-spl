@@ -83,7 +83,7 @@ func (c *Client) rotateTimer() (*time.Timer, <-chan time.Time) {
 // old is already ending: holdOne reads that 4409 as the rotation's own
 // (ended), not as another box process taking the link.
 func (c *Client) rotate(ctx context.Context, old *Session, srv *SubmitServer) *Session {
-	next, err := c.dialAs(ctx, wire.RoleBox, 0, true)
+	next, err := c.dialAs(ctx, wire.RoleBox, 0, true, websocket.CompressionDisabled)
 	if err != nil {
 		c.Log.Warn().Err(err).Dur("retry_in", rotateRetry).Msg("session rotation dial failed; keeping the current session")
 		return nil

@@ -21,9 +21,11 @@ const laneListPages = 4000
 // The answer is the first page's head with every page's rows, in the store's
 // order (open first, newest first, then agent and box), and no next.
 // Every page rides one session (SPL-10070): a dial per page made a 6-page read
-// open 6 connections, past the lane map's 7 s a try on a slow link.
+// open 6 connections, past the lane map's 7 s a try on a slow link. The
+// session is compressed (SPL-10312): 2926 rows were 1.5 MB on that link, 361 KB
+// deflated.
 func laneListAll(ctx context.Context, hc *hubclient.Client, fleet string, req map[string]any) (json.RawMessage, error) {
-	sess, err := hc.Dial(ctx, wire.RoleCLI)
+	sess, err := hc.DialCompressed(ctx, wire.RoleCLI)
 	if err != nil {
 		return nil, err
 	}

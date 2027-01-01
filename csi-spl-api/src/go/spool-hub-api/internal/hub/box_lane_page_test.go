@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,5 +96,66 @@ func TestBoxFleetLaneListPages(t *testing.T) {
 		if out, err := home.c.Lane(ctx, "list", "main", row); err == nil {
 			t.Errorf("hub took cursor %q: %.200s", after, out)
 		}
+	}
+}
+
+// countConn counts the bytes a client reads off its socket.
+type countConn struct {
+	net.Conn
+	n *atomic.Int64
+}
+
+func (c countConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// TestBoxFleetLaneListIsDeflated (SPL-10312): the list of every row of prd
+// fleet main is 1.5 MB (2926 rows), most of the lane map's wait on a slow
+// link, and crossed it as plain JSON. `spool lane` offers the hub
+// permessage-deflate: the same rows arrive in under half their size. A client
+// that makes no offer (an older binary, every box session) gets plain frames.
+// A hub that knows no offer is TestLaneListAllPages (its fake hub has none).
+// RED CONTROL (origin/master ws.go or lane_page.go): "crossed the wire as".
+func TestBoxFleetLaneListIsDeflated(t *testing.T) {
+	e, tid, _, _, home, _ := boxArchiveRig(t)
+	ctx := context.Background()
+	for i := range 1200 {
+		l := store.FleetLane{Fleet: "main", AgentID: fmt.Sprintf("c-%03d", 100+i%900), AgentBox: fmt.Sprintf("box-%d", i/900), Repo: "csi-spl",
+			Branch: fmt.Sprintf("c-%03d-fix-%x", 100+i%900, i*7919), Scope: fmt.Sprintf("BUG (P%d): the list %x is read in a third of the time", i%5, i*104729),
+			Files: []string{}, Topic: uuidV4(), IssueKey: fmt.Sprintf("SPL-%d", 1+i), State: "done"}
+		if _, err := e.st.PutFleetLane(ctx, tid, l, "box-b", time.Now().Add(-time.Duration(i)*time.Minute)); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	var wire atomic.Int64
+	tr := home.c.HTTP.Transport.(*http.Transport).Clone()
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		return countConn{c, &wire}, err
+	}
+	home.c.HTTP = &http.Client{Transport: tr}
+
+	raw, err := action.Lane(ctx, home.cfg, action.LaneArgs{Fleet: "main", Hub: home.c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out laneOut
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Lanes) != 1200 {
+		t.Fatalf("%d rows, %v; want 1200", len(out.Lanes), err)
+	}
+	if got := wire.Load(); got > int64(len(raw))/2 {
+		t.Fatalf("a list of %d bytes crossed the wire as %d, want under half", len(raw), got)
+	}
+
+	wire.Store(0)
+	plain, err := home.c.Lane(ctx, "list", "main", json.RawMessage(`{"page":true}`)) // Client.Lane makes no offer
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wire.Load(); got < int64(len(plain)) {
+		t.Fatalf("no offer: a page of %d bytes crossed the wire as %d, want it plain", len(plain), got)
 	}
 }

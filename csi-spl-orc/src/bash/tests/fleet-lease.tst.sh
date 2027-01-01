@@ -88,6 +88,9 @@
 #      names the old holder for one LEASE_PERIOD; the old box stands down on
 #      its next tick, then the claimant is ACTIVE once. A stale take-over waits
 #      for nobody. (4 and 7 tick once more for the same wait.)
+#  37. what the file costs, counted, never timed (SPL-10288): small tools and
+#      transcript look-ups of six ticks, yq reads of case 23, slow waits of 16b;
+#      CONTROL: the same ticks with the real tools start many more, same result
 #  Fixtures only in a mktemp root: the test refuses to run where its roots
 #  could reach the live /var/spool-hub.
 #  Split (SPL-9086, no file over ~120 s): cases 25..36 are in
@@ -125,15 +128,15 @@ STUB
 # (LEASE_HUB_TENANT, the copies of section 16) has its own file
 # <tenant>.<fleet>.<role>, is logged to calls, and HUB_DOWN_TENANT=<tenant>
 # fails it. HUB_SLOW_TENANT=<tenant> holds it until $HUB_DIR/slow.go exists,
-# HUB_SLOW_S (6) s at most, then marks $HUB_DIR/slow.done: a tick back before
-# that mark did not wait for it.
+# HUB_SLOW_S (6) s at most, then marks $HUB_DIR/slow.done and answers later calls
+# at once: a tick back before that mark did not wait for it.
 cat >"$T/bin/hub" <<'STUB'
 #!/bin/sh
 [ "${HUB_DOWN:-0}" = 1 ] && { echo "dial: connection refused" >&2; exit 1; }
 [ -s "${HUB_FAILS:-/nonexistent}" ] && n=$(cat "$HUB_FAILS") && [ "$n" -gt 0 ] && { echo $((n - 1)) >"$HUB_FAILS"; echo "dial: lookup hub: no such host" >&2; exit 1; }
 [ -n "${LEASE_HUB_TENANT:-}" ] && [ "$LEASE_HUB_TENANT" = "${HUB_DOWN_TENANT:-}" ] && { echo "dial: i/o timeout" >&2; exit 1; }
-[ -n "${LEASE_HUB_TENANT:-}" ] && [ "$LEASE_HUB_TENANT" = "${HUB_SLOW_TENANT:-}" ] && {
-  i=0; while [ ! -e "$HUB_DIR/slow.go" ] && [ "$i" -lt "$(( ${HUB_SLOW_S:-6} * 10 ))" ]; do sleep 0.1; i=$((i + 1)); done; : >"$HUB_DIR/slow.done"; }
+[ -n "${LEASE_HUB_TENANT:-}" ] && [ "$LEASE_HUB_TENANT" = "${HUB_SLOW_TENANT:-}" ] && [ ! -e "$HUB_DIR/slow.done" ] && {
+  echo held >>"$HUB_DIR/slow.held"; i=0; while [ ! -e "$HUB_DIR/slow.go" ] && [ "$i" -lt "$(( ${HUB_SLOW_S:-6} * 10 ))" ]; do sleep 0.1; i=$((i + 1)); done; : >"$HUB_DIR/slow.done"; }
 [ -n "${LEASE_HUB_TENANT:-}" ] && echo "$LEASE_HUB_TENANT" >>"$HUB_DIR/calls"
 shift
 fleet="" role="" holder="" ifgen=""
@@ -155,18 +158,75 @@ chmod +x "$T/bin/send" "$T/bin/hub" "$T/bin/pane"
 agent() { mkdir -p "$T/$1/proc/$2"; echo claude >"$T/$1/proc/$2/comm"; printf 'SPOOL_AGENT_ID=%s\0' "$3" >"$T/$1/proc/$2/environ"; }
 kill_agent() { rm -rf "${T:?}/$1/proc/$2"; }
 
+# SPL-10288, as in fleet-lease-last-rank.tst.sh: the plain forms of six tiny tools
+# are answered by the tick's own shell with the same output and no process; any
+# other form runs the real tool. The hub and pane stubs run in a subshell, not in
+# a new sh. PLAIN=1: the real tools and a new sh per stub (case 37).
+cat >"$T/tools.sh" <<'TOOLS'
+[[ -z "${PLAIN:-}" ]] || return 0
+date() {
+  case "$#:$*" in
+    1:+%s%N) local t="${EPOCHREALTIME/[.,]/}"; echo "${t}000" ;;
+    *%N*) command date "$@" ;;
+    1:+*) printf "%(${1:1})T\n" -1 ;;
+    "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    "4:-u -d @"*) if [[ "$3" =~ ^@[0-9]+$ && "$4" == +* ]]; then TZ=UTC0 printf "%(${4:1})T\n" "${3:1}"; else command date "$@"; fi ;;
+    *) command date "$@" ;;
+  esac
+}
+# rm -f of files that are not there: nothing to start a process for
+rm() {
+  local f
+  [[ "${1:-}" == -f ]] || { command rm "$@"; return; }
+  for f in "${@:2}"; do [[ "$f" == -* || -e "$f" || -L "$f" ]] && { command rm "$@"; return; }; done
+  return 0
+}
+# sort -n of no line or one line, sed -n 1p
+sort() {
+  [[ "$*" == -n ]] || { command sort "$@"; return; }
+  local -a l; mapfile -t l
+  if (( ${#l[@]} > 1 )); then printf '%s\n' "${l[@]}" | command sort -n; elif (( ${#l[@]} )); then echo "${l[0]}"; fi
+}
+sed() {
+  [[ "$*" == "-n 1p" ]] || { command sed "$@"; return; }
+  local -a l; mapfile -t l
+  (( ${#l[@]} == 0 )) || printf '%s\n' "${l[0]}"
+}
+# cat of one readable file with no NUL in it
+cat() {
+  local x
+  if [[ $# == 1 && -f "$1" && -r "$1" ]] && ! IFS= read -r -d '' x <"$1"; then printf '%s' "$x"; else command cat "$@"; fi
+}
+# grep -qzx NAME=value <environ>: one NUL-ended entry is exactly that text
+grep() {
+  [[ $# == 3 && "$1" == -qzx && "$2" =~ ^[A-Za-z0-9_=-]+$ && -f "$3" && -r "$3" ]] || { command grep "$@"; return; }
+  local e
+  while IFS= read -r -d '' e || [[ -n "$e" ]]; do [[ "$e" == "$2" ]] && return 0; done <"$3"
+  return 1
+}
+for c in "$LEASE_HUB_CMD" "$LEASE_PANE_CMD"; do eval "function $c() ( source '$c' )"; done
+TOOLS
+
+# counting <dir> <tool>...: a PATH dir whose <tool>s note each start in $T/started, then run
+counting() { local d="$T/$1" b p; shift; mkdir -p "$d"; for b in "$@"; do
+  p="$(command -v "$b")" && printf '#!/bin/sh\necho %s >>"%s"\nexec %s "$@"\n' "$b" "$T/started" "$p" >"$d/$b" && chmod +x "$d/$b"; done; }
+started() { local n; n="$(grep -cE "^($1)\$" "$T/started" 2>/dev/null)"; echo "${n:-0}"; }
+counting yqcount yq
+
 PRIO=pc,sat
+# LEASE_ACTIVITY_CMD=: - a fixture agent has no HOME, so no transcript to look for;
+# the cases about activity (15, 17, 20) pass their own
 # tick <machine> <hub-now> [env...]: one fleet tick on that machine
 tick() {
   local m="$1" now="$2"; shift 2
   local ids=(LEASE_ORCH=CLE-001 LEASE_MASTER=CLE-002 LEASE_FAILOVER=CLE-003)
   [[ "$m" == sat ]] && ids=(LEASE_ORCH=CLE-001 LEASE_MASTER=CLE-002 LEASE_FAILOVER=CLE-003)
-  env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/$m/spool" LEASE_PROC_ROOT="$T/$m/proc" LEASE_SEND="$T/bin/send" LEASE_PANE_CMD="$T/bin/pane" \
+  env TOOLS="$T/tools.sh" PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/$m/spool" LEASE_PROC_ROOT="$T/$m/proc" LEASE_SEND="$T/bin/send" LEASE_PANE_CMD="$T/bin/pane" \
     SENT="$T/$m/sent" LEASE_ASKS_RUN="$T/bin/asksrun" LEASE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" HUB_NOW="$now" LEASE_NOW="$now" \
-    LEASE_FLEET=main LEASE_MACHINE="$m" LEASE_PRIORITY="$PRIO" LEASE_LIMIT_TZ=Etc/GMT-3 LEASE_HOLDDOWN=0 "${ids[@]}" "$@" bash -c '
+    LEASE_FLEET=main LEASE_MACHINE="$m" LEASE_PRIORITY="$PRIO" LEASE_LIMIT_TZ=Etc/GMT-3 LEASE_HOLDDOWN=0 LEASE_ACTIVITY_CMD=: "${ids[@]}" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"
+    source "$PROJ_PATH/src/bash/run/spl-dispatch-lease.func.sh"; source "$TOOLS"
     spl_lease_init && spl_lease_ids master failover orch && spl_fleet_ids && spl_fleet_hub_init && spl_lease_fleet_tick' >>"$T/out" 2>&1
 }
 mirror() { cut -d' ' -f1 "$T/$1/spool/dispatch/lease${2:+.$2}" 2>/dev/null; }
@@ -532,7 +592,8 @@ got=$(env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$T/pc/spool" WAIT_FN="$(declare -f 
   spl_fleet_mirror_bg fd-role CLE-002@pc; wait_event 10 test -e "$LEASE_DIR/out.started"; exec 7>&- 8>&-
   for n in 7 8; do flock -n "$LEASE_DIR/held.$n" true && echo -n "free " || echo -n "held "; done' 2>&1)
 [[ "$got" == "free free " ]] && pass "16b. a running pass does not keep the loop's lock fds" || fail "16b. lock fds: '$got'"
-rm -f "$T/hub/slow.done" "$T/hub/slow.go"; tick pc 40120 "${T16B[@]}" LEASE_MIRROR_WAIT=1
+rm -f "$T"/hub/slow.{done,go,held}; tick pc 40120 "${T16B[@]}" LEASE_MIRROR_WAIT=1
+cp "$T/hub/slow.held" "$T/slow16b" 2>/dev/null
 [[ -e "$T/hub/slow.done" ]] && pass "16b. control: copies waited for on the loop thread hold the tick until the slow tenant answers" || fail "16b. control: the tick was back before the slow tenant answered"
 
 # --- 17. a stuck dispatch seat is no candidate --------------------------------------------
@@ -672,7 +733,7 @@ agent pc 100 CLE-001; agent pc 101 CLE-002; agent pc 102 CLE-003
 agent sat 200 CLE-001; agent sat 201 CLE-002; agent sat 202 CLE-003
 # the transcript of pid N is $T/tr/N (LEASE_TRANSCRIPT_CMD; none = unknown)
 printf '#!/bin/sh\nf="%s/tr/$1"; [ -e "$f" ] || exit 1; exec cat "$f"\n' "$T" >"$T/bin/tr"; chmod +x "$T/bin/tr"
-T20=(LEASE_TRANSCRIPT_CMD="$T/bin/tr")
+T20=(LEASE_TRANSCRIPT_CMD="$T/bin/tr" LEASE_ACTIVITY_CMD=)
 # unit <fn> "<args>" [env...]: one call of a lease function on pc's fixtures
 unit() {
   local fn="$1" args="$2"; shift 2
@@ -840,7 +901,12 @@ NIGHT=60,60,60,61,60,61,60,62,23,16,10,15,11,16,3,4,9,2,5,5,8,8,2,1,2,2,0,1,0,16
 jq -s add <(beats hp $B0 "$NIGHT") <(beats hs $B0 "$(printf '60,%.0s' {1..38})60") >"$T/beats23.json"
 trio hp 50; trio hs 51
 # LEASE_ALERT=0: the bench alert (section 25) is not what 23 measures, and its beats read on every tick doubles 23's cost
-t23() { tick "$1" "$2" LEASE_PRIORITY=hp,hs LEASE_BEATS_CMD="$T/bin/beats" BEATS="$T/beats23.json" LEASE_HEALTH_TTL=0 LEASE_ALERT=0 "${@:3}"; }
+t23() { tick "$1" "$2" LEASE_PRIORITY=hp,hs LEASE_BEATS_CMD="$T/bin/beats" BEATS="$T/beats23.json" LEASE_HEALTH_TTL=0 LEASE_ALERT=0 PATH="$T/yqcount:$PATH" "${BH23[@]}" "${@:3}"; }
+# the health numbers: the first step's ticks read them from the cnf themselves (6 yq
+# each), then the same function reads them once for the other ticks
+BH23=()
+bh23() { PROJ_PATH="$PROJ_ROOT" bash -c 'source "$PROJ_PATH/lib/bash/funcs/spl-box-health.func.sh"; spl_box_health_cnf
+  printf "BOX_HEALTH_%s\n" WINDOW_MIN=$((BH_WINDOW_S / 60)) MIN_BEAT_PCT=$BH_MIN_PCT BEAT_S=$BH_BEAT_S MAX_GAP_S=$BH_MAX_GAP_S HOLD_MIN=$((BH_HOLD_S / 60)) GOOD_BEATS=$BH_GOOD_BEATS'; }
 hm23() { local o d; o="$(hubh orch)" d="$(hubh dispatch)"; [[ "${o##*@}" == "${d##*@}" ]] && echo "${o##*@}" || echo "split:$o/$d"; }
 rm -f "$T"/hub/main.*
 # one tick per box on the 170 s grid 01:36..06:59Z (k = 0..114): every step where the
@@ -852,6 +918,7 @@ s23() { local k; for k in $(seq 0 114); do
   (( (k >= 4 && k <= 12) || (k >= 86 && k <= 98) || k % 6 == 0 )) && echo $((B0 + 3960 + k * 170)); done; }
 first_hs="" back_hp="" hp_in_outage=0 split=0 n23=0 n_out=0
 for now in $(s23); do
+  (( n23 == 1 )) && mapfile -t BH23 < <(bh23)
   t23 hp $now LEASE_STALE=1200; t23 hs $((now + 1)) LEASE_STALE=1200; n23=$((n23 + 1))
   h="$(hm23)"; [[ "$h" == split:* ]] && split=$((split + 1))
   [[ "$h" == hs && -z "$first_hs" ]] && first_hs=$now
@@ -925,6 +992,25 @@ t24 st 2320
   pass "24. a stale holder (181 s silent) is taken over at once, no wait" || fail "24. stale: st=$(mirror st) $(cat "$T/st/sent" 2>&1)"
 
 rm -rf "$T/pc/spool/c-001"; rm -f "$T/pane/360" "$T/act/360"
+
+# --- 37. what this file costs, counted (SPL-10288) ---------------------------------
+n="$(started yq)"
+(( n <= 12 )) && pass "37. case 23 reads the health numbers from the cnf on its first step only ($n yq, at most 12)" || fail "37. case 23 started $n yq (at most 12)"
+n="$(grep -c held "$T/slow16b" 2>/dev/null)"
+[[ "$n" == 1 ]] && pass "37. 16b's control waits for the slow tenant once, not once per hub call" || fail "37. 16b's control waited ${n:-0} times"
+counting count rm date sort sed cat grep readlink
+# cost37 [env...]: the same six ticks on two fresh machines; N = tools started, R = what they left
+cost37() {
+  rm -rf "$T/pc" "$T/sat" "$T"/hub/main.* "$T/pane" "$T/started"; mkdir -p "$T/pane"; trio pc 10; trio sat 20
+  local t; for t in 1000 1060 1120; do tick pc $t PATH="$T/count:$PATH" "$@"; tick sat $((t + 1)) PATH="$T/count:$PATH" "$@"; done
+  N="$(started '.*')"
+  R="$(cat "$T"/hub/main.* "$T"/{pc,sat}/spool/dispatch/lease{,.orch} "$T"/{pc,sat}/sent; cut -d' ' -f2- "$T"/{pc,sat}/spool/dispatch/lease.log)"
+}
+cost37; r37="$R"
+(( N > 0 && N <= 60 )) && pass "37. six ticks start $N small tools (at most 60)" || fail "37. six ticks started $N small tools (at most 60): $(sort "$T/started" | uniq -c | tr '\n' ' ')"
+cost37 PLAIN=1 LEASE_ACTIVITY_CMD=
+(( N > 200 )) && [[ "$R" == "$r37" && "$R" == *"CLE-002@pc"* ]] &&
+  pass "37. CONTROL: with the real tools the same ticks start more than 200 and leave the same hub rows, mirrors, notes and logs" || fail "37. control: $N started; $(diff <(echo "$r37") <(echo "$R"))"
 
 echo
 (( fails == 0 )) && { echo "PASS: all fleet-lease.tst.sh assertions"; exit 0; }

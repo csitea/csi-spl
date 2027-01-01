@@ -22,6 +22,10 @@
 //       and a backdrop close leaves no history entry behind
 //    19-20 SPL-1007: a reaction chip is a half-size pill 3 px after the smile,
 //       inside the one 44 px Add-emoji target, and a tap on it opens the sheet
+//    21 SPL-10325: read a year later, the same message keeps its year
+//
+// The mock's messages are of 2026, so every page runs on the pinned 2026 clock
+// (lib/clock.mjs); CAL_E2E_NOW in another year turns check 15 red on purpose.
 //
 // Run:
 //   pnpm run test:e2e mobile-messages
@@ -30,6 +34,7 @@
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
+import { pinClock } from './lib/clock.mjs'
 import { startServer } from './lib/server.mjs'
 import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 
@@ -231,6 +236,7 @@ async function phone(browser, width, height) {
   const p = await browser.newPage()
   const errors = []
   p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+  await pinClock(p)
   await p.setViewport({ width, height, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
   await p.goto(server.base + PATH, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForSelector('article.msg[data-msg-id]', { timeout: NAV_TIMEOUT })
@@ -374,8 +380,28 @@ async function phone(browser, width, height) {
   await p.close()
 }
 
+/** 21: the other side of 15 - a phone whose clock is a year past the pinned one. */
+async function nextYear(browser) {
+  const p = await browser.newPage()
+  await pinClock(p)
+  await p.evaluateOnNewDocument((year) => {
+    const Pinned = Date
+    globalThis.Date = class extends Pinned {
+      constructor(...a) { super(...(a.length ? a : [Pinned.now() + year])) }
+      static now() { return Pinned.now() + year }
+    }
+  }, 365 * 86400000)
+  await p.setViewport({ width: 360, height: 740, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
+  await p.goto(server.base + PATH, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  const withYear = (card) => Boolean(card && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(card.time))
+  const card = await until(() => cardFacts(p), withYear)
+  ok('360px 21 a message of another year keeps its year', withYear(card), card && card.time)
+  await p.close()
+}
+
 async function desktop(browser) {
   const p = await browser.newPage()
+  await pinClock(p)
   await p.setViewport({ width: 1440, height: 900 })
   await p.goto(server.base + PATH, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
   await p.waitForSelector('article.msg[data-msg-id]', { timeout: NAV_TIMEOUT })
@@ -407,6 +433,7 @@ const browser = await launch()
 try {
   await phone(browser, 360, 740)
   await phone(browser, 820, 1180)
+  await nextYear(browser)
   await desktop(browser)
 } finally {
   await browser.close()

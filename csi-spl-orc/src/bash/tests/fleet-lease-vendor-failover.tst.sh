@@ -63,6 +63,9 @@
 #      pc's able.g-002 says why; a grok holder already on pc stops renewing
 #      and sat takes it once it is stale; [] = no box; the in-place switch of
 #      pc's dispatch seat skips grok (agy next), orch and sat's still pick grok
+#  14. SPL-10288: the cost of this file: the small tools its ticks start and
+#      the real naps of a hub retry are counted, never timed; CONTROL: the same
+#      ticks with the real tools leave the same rows, switches and lease.log
 #  Fixtures only in a mktemp root: the test refuses to run where its roots
 #  could reach the live /var/spool-hub.
 #------------------------------------------------------------------------------
@@ -79,7 +82,8 @@ command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
 case "$(readlink -f "$T")" in /var/spool-hub|/var/spool-hub/*) echo "FAIL: refusing to run inside the live spool root ($T)"; exit 1 ;; esac
-mkdir -p "$T/bin"
+mkdir -p "$T/bin" "$T/screens"
+export SCREENS="$T/screens"
 
 cat >"$T/bin/send" <<'STUB'
 #!/bin/sh
@@ -124,6 +128,78 @@ exit 0
 STUB
 chmod +x "$T/bin/"*
 
+# one tick (SPL-10288): the plain forms of eight small tools are answered by the
+# tick's own shell with the same output and no process; any other form runs the
+# real tool. The hub stub runs in a subshell, not in a new sh.
+cat >"$T/tick.sh" <<'TICK'
+set -uo pipefail
+do_log() { echo "$*"; }
+date() {
+  case "$#:$*" in
+    1:+%s%N) local t="${EPOCHREALTIME/[.,]/}"; echo "${t}000" ;;
+    *%N*) command date "$@" ;;
+    1:+*) printf "%(${1:1})T\n" -1 ;;
+    "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    "4:-u -d @"*) if [[ "$3" =~ ^@[0-9]+$ && "$4" == +* ]]; then TZ=UTC0 printf "%(${4:1})T\n" "${3:1}"; else command date "$@"; fi ;;
+    *) command date "$@" ;;
+  esac
+}
+dirname() { if [[ $# == 1 && "$1" == /*/*[^/] && "$1" != *//* ]]; then echo "${1%/*}"; else command dirname "$@"; fi; }
+basename() { if [[ $# == 1 && "$1" == /*[^/] ]]; then echo "${1##*/}"; else command basename "$@"; fi; }
+# rm -f of files that are not there: nothing to start a process for
+rm() {
+  local f
+  [[ "${1:-}" == -f ]] || { command rm "$@"; return; }
+  for f in "${@:2}"; do [[ "$f" == -* || -e "$f" || -L "$f" ]] && { command rm "$@"; return; }; done
+  return 0
+}
+# sort -n of no line or one line, sed -n 1p
+sort() {
+  [[ "$*" == -n ]] || { command sort "$@"; return; }
+  local -a l; mapfile -t l
+  if (( ${#l[@]} > 1 )); then printf '%s\n' "${l[@]}" | command sort -n; elif (( ${#l[@]} )); then echo "${l[0]}"; fi
+}
+sed() {
+  [[ "$*" == "-n 1p" ]] || { command sed "$@"; return; }
+  local -a l; mapfile -t l
+  (( ${#l[@]} == 0 )) || printf '%s\n' "${l[0]}"
+}
+# grep -qzx NAME=value <one environ file>: the walk over every agent process
+grep() {
+  [[ $# == 3 && "$1" == -qzx && "$2" =~ ^[A-Z_]+=[a-z0-9-]+$ && -r "$3" ]] || { command grep "$@"; return; }
+  local r
+  while IFS= read -r -d '' r || [[ -n "$r" ]]; do [[ "$r" != "$2" ]] || return 0; done <"$3"
+  return 1
+}
+# tail -n <count> of the text on stdin
+tail() {
+  [[ $# == 2 && "$1" == -n && "$2" =~ ^[1-9][0-9]*$ ]] || { command tail "$@"; return; }
+  local -a l; mapfile -t l
+  (( ${#l[@]} == 0 )) || printf '%s\n' "${l[@]:$(( ${#l[@]} > $2 ? ${#l[@]} - $2 : 0 ))}"
+}
+eval "function $LEASE_HUB_CMD() ( source '$LEASE_HUB_CMD' )"
+# the pane and transcript stubs, answered here
+shown() { local t; [[ -e "$1" ]] || return 1; IFS= read -r -d '' t <"$1"; printf '%s' "$t"; }
+eval "function $LEASE_PANE_CMD() { shown \"$PANE_DIR/\$1\"; }; function $LEASE_TRANSCRIPT_CMD() { shown \"$TR_DIR/\$1\"; }"
+[[ -z "${TICK_PLAIN:-}" ]] || unset -f date dirname basename rm sort sed grep tail
+source "$SRC"
+# memo <function>: a reader of one screen's text, no side effect. The real one
+# runs for every new text (and clock); the same question again is answered from
+# a file, for the ticks read the same two screens hundreds of times.
+memo() { eval "real_$(declare -f "$1")"; eval "$1() { remember $1 \"\$1\"; }"; }
+remember() {
+  local q="$2" was="" rc="" a="" f
+  [[ "$1" != *_until ]] || q+="|$LEASE_NOW|${LEASE_LIMIT_TZ:-}"
+  f="$SCREENS/$1.${#q}"
+  { IFS= read -r -d '' was; IFS= read -r -d '' rc; IFS= read -r -d '' a; } 2>/dev/null <"$f"
+  [[ -n "$rc" && "$was" == "$q" ]] || { a="$("real_$1" "$2")"; rc=$?; printf '%s\0' "$q" "$rc" "$a" >"$f"; }
+  [[ -z "$a" ]] || printf '%s\n' "$a"
+  return "$rc"
+}
+[[ -n "${TICK_PLAIN:-}" ]] || for f in spl_lease_modal_hit spl_lease_footer spl_lease_limit_until; do memo "$f"; done
+spl_lease_init && spl_lease_ids master failover orch && spl_fleet_ids && spl_fleet_hub_init && spl_lease_fleet_tick
+TICK
+
 # agent <machine> <pid> <id> [comm]
 agent() { mkdir -p "$T/$1/proc/$2" "$T/$1/pane" "$T/$1/tr"; echo "${4:-claude}" >"$T/$1/proc/$2/comm"; printf 'SPOOL_AGENT_ID=%s\0' "$3" >"$T/$1/proc/$2/environ"; }
 # login_expired <machine> <pid>... / login_ok <machine> <pid>...: the 2026-10-05 fixtures
@@ -153,11 +229,7 @@ tick() {
     LEASE_PANE_CMD="$T/bin/pane" PANE_DIR="$T/$m/pane" LEASE_TRANSCRIPT_CMD="$T/bin/tr" TR_DIR="$T/$m/tr" \
     LEASE_OWNER_CMD="$T/bin/dm" SENT="$T/$m/sent" LEASE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" HUB_NOW="$now" LEASE_NOW="$now" \
     LEASE_FLEET=main LEASE_MACHINE="$m" LEASE_PRIORITY="$PRIO" LEASE_LIMIT_TZ=Etc/GMT-3 LEASE_HOLDDOWN=0 \
-    LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 LEASE_SWITCH_RUN="$T/bin/switch" LEASE_SWITCH_SYNC=1 "$@" bash -c '
-    set -uo pipefail
-    do_log() { echo "$*"; }
-    source "$SRC"
-    spl_lease_init && spl_lease_ids master failover orch && spl_fleet_ids && spl_fleet_hub_init && spl_lease_fleet_tick' >>"$T/out" 2>&1
+    LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 LEASE_SWITCH_RUN="$T/bin/switch" LEASE_SWITCH_SYNC=1 LEASE_HUB_RETRY_SLEEP=0 "$@" bash "$T/tick.sh" >>"$T/out" 2>&1
 }
 # both <hub-now> [env...]: sat ticks, then pc
 both() { local n="$1"; shift; tick sat "$n" "$@"; tick pc "$n" "$@"; }
@@ -388,6 +460,27 @@ fl13() { env -u LEASE_VENDOR_ORDER -u LEASE_DISPATCH_FALLBACK -u LEASE_ORCH_FALL
 got="$(fl13 pc 'echo "[$(spl_fleet_switch_next dispatch c-002)] [$(spl_fleet_switch_next orch c-001)]"') $(fl13 sat 'echo "[$(spl_fleet_switch_next dispatch c-002)]"')"
 [[ "$got" == "[agy] [grok] [grok]" ]] &&
   pass "13. the in-place switch of pc's dispatch seat skips grok (agy next); orch on pc and dispatch on sat still go to grok" || fail "13. switch next: '$got'"
+
+# --- 14. the cost: an expiry, an outage, the switch, grok's take; its small tools counted ---
+mkdir -p "$T/count"
+for b in date dirname basename rm sort sed grep tail; do
+  p="$(type -P "$b")" && printf '#!/bin/sh\necho "%s $*" >>"%s"\nexec %s "$@"\n' "$b" "$T/started" "$p" >"$T/count/$b"
+done
+printf '#!/bin/sh\necho "sleep $*" >>"%s"\n' "$T/started" >"$T/count/sleep" # logged, not slept
+chmod +x "$T/count/"*
+# cost [env...]: 8 ticks on a fresh world; N = plain forms started, Z = naps, R = what the ticks left, the real-clock stamps out
+cost() {
+  reset; : >"$T/started"; set -- PATH="$T/count:$PATH" "$@"
+  both 140000 "$@"; login_expired sat 200 201 202; login_expired pc 100 101 102
+  both 140120 HUB_DOWN=1 "$@"; both 140480 "$@"; both 140540 "$@"
+  N="$(grep -cE '^(date|dirname|basename|rm -f|sort -n$|sed -n 1p$|grep -qzx|tail -n [1-9])' "$T/started")" Z="$(grep -c '^sleep [1-9]' "$T/started")"
+  R="$(cat "$T/hub/"* "$T"/{sat,pc}/switches "$T"/{sat,pc}/spool/dispatch/lease.log 2>&1 | sed -E 's/^[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}Z /<ts> /')"
+}
+cost; n1="$N" r1="$R"
+(( n1 <= 60 && Z == 0 )) && pass "14. 8 ticks start at most 60 small tools and no nap" || fail "14. 8 ticks started $n1 small tools (bound 60) and $Z naps: $(cut -c1-12 "$T/started" | sort | uniq -c | sort -rn | sed -n 1,8p | xargs)"
+cost TICK_PLAIN=1 LEASE_HUB_RETRY_SLEEP=
+(( N > 400 && Z == 4 )) && [[ "$R" == "$r1" && "$R" == *"g-001@sat"* ]] && pass "14. CONTROL: with the real tools and nap the same ticks start more than 400 and 4, and leave the same rows, switches and logs" ||
+  fail "14. control: $N tools, $Z naps; $(diff <(echo "$r1") <(echo "$R"))"
 
 (( fails == 0 )) && { echo "PASS: all fleet-lease-vendor-failover.tst.sh assertions"; exit 0; }
 echo "FAIL: $fails fleet-lease-vendor-failover.tst.sh assertion(s)"; exit 1

@@ -60,7 +60,11 @@ secret-class work, and get the record.
    its holder gets the row as a note `review-fallthrough: <row>`. The GO reads
    it from its dispatch seats' mail, only from a role seat 1. For a seat of
    another box the row counts when its slug is the one the seat was last
-   placed for; ids are reused.
+   placed for; ids are reused. Until SPL-10330 (2027-01-01) that read never
+   ran: the holder was looked up in a subshell, so under `set -u` the note
+   read died on an unset `LH` and the PASS was held rc 2 (31 times in one
+   box's cron log, 30 with a note for that seat waiting). The GO now hands
+   its holder down (`_spl_review_go_fallthrough <seat> <author> <holder>`).
 
 Limit: the note goes to the lease holder of that moment. If the lease has
 moved to a third box by the time of the PASS, the pair is held rc 2 as before.

@@ -468,7 +468,7 @@ _spl_review_go_seat_start() {
   [[ "$ts" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] && printf '%s\n' "$ts"
 }
 
-# _spl_review_go_fallthrough <reviewer>@<box> <author>: 0 when the reviewer is
+# _spl_review_go_fallthrough <reviewer>@<box> <author> <holder>: 0 when the reviewer is
 # claude, the last step of the review precedence that may review a claude
 # author (owner HUM-10, t1 45c362c9, msgs 27448ba2 and 257dda42), AND the
 # placer recorded its seat as the fall-through to that step for this author:
@@ -480,10 +480,12 @@ _spl_review_go_seat_start() {
 # SPL-10219: the placer of another box sends its row as a note
 # (_spl_review_go_ft_notes). A seat of another box has no start here: its
 # newest row counts when it names the slug that seat was last placed for.
+# <holder>: the lease holder of the run, whose mailbox holds those notes
+# (SPL-10330: a global LH set in $(_spl_review_go_holder) never reached here).
 _spl_review_go_fallthrough() {
   local tsv="${REVIEW_FALLTHROUGH_TSV:-$SPOOL_ROOT/dispatch/review-fallthrough.tsv}" ts au start slug
   [[ "${1%%-*}" == c ]] || return 1
-  IFS=$'\t' read -r ts slug au < <({ cat "$tsv" 2>/dev/null; _spl_review_go_ft_notes "$1"; } |
+  IFS=$'\t' read -r ts slug au < <({ cat "$tsv" 2>/dev/null; _spl_review_go_ft_notes "$1" "${3:-}"; } |
     awk -F'\t' -v s="$1" '$2 == s && $1 >= t { t = $1; l = $3; a = $4 } END { print t "\t" l "\t" a }')
   [[ -n "$au" && ",$au," == *",${2%@*},"* ]] || return 1
   [[ "$ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
@@ -496,7 +498,7 @@ _spl_review_go_fallthrough() {
   [[ ! "$ts" < "$start" ]]
 }
 
-# _spl_review_go_ft_notes <reviewer>@<box>: the fall-through rows of that seat
+# _spl_review_go_ft_notes <reviewer>@<box> <holder>: the fall-through rows of that seat
 # another box's placer sent here (spl_spawn_place_review_fallthrough): notes
 # "review-fallthrough: <row>" in a dispatch seat's inbox or archive, only from
 # a role seat 1 of another box (the relay binds a sender to its box).
@@ -504,7 +506,7 @@ _spl_review_go_ft_notes() {
   local d
   while IFS= read -r d; do
     find "$SPOOL_ROOT/$d/inbox" "$SPOOL_ROOT/$d/archive" -type f -name '*.json' -exec grep -lF "review-fallthrough: " {} + 2>/dev/null
-  done < <(_spl_review_go_vseats "${LH%@*}") | xargs -r grep -lF -- "$1" 2>/dev/null |
+  done < <(_spl_review_go_vseats "${2%@*}") | xargs -r grep -lF -- "$1" 2>/dev/null |
     xargs -r jq -r 'select((.from // "") | test("^[acgmq]-001@")) | (.body // "") | select(startswith("review-fallthrough: ")) | ltrimstr("review-fallthrough: ") | split("\n")[0]' 2>/dev/null
 }
 
@@ -1905,7 +1907,7 @@ _spl_review_go_one() {
     author="${VN_AUTHOR%@*}" abox="${VN_AUTHOR#*@}" branch="$VN_BRANCH" rtask="" brief="" xh="$VN_HASH"
   }
   _spl_review_go_seen_pass "$author" "$sha" "$log" && ! _spl_review_go_own_fail "$log" "$sha" "$rid@$rbox" && { _spl_review_go_dedup "$mid" "$log" "$dry" "$author" "$sha"; return 11; }
-  [[ "${author%%-*}" != "${rid%%-*}" ]] || _spl_review_go_fallthrough "$rid@$rbox" "$author" ||
+  [[ "${author%%-*}" != "${rid%%-*}" ]] || _spl_review_go_fallthrough "$rid@$rbox" "$author" "$holder" ||
     { _spl_review_go_hold "$@" 2 "reviewer $rid ($rven) shares the vendor of author $author"; return 2; }
   # An N<n> note never holds (only an open W<n> is rc 13, above): each open
   # one goes to the cleanup queue, the GO goes on (spec 208 Part 5, SPL-8345).

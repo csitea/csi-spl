@@ -13,7 +13,8 @@
 #        (SPL-8960, case 72: a claude reviewer of a claude author whose
 #        seat the placer recorded as the precedence fall-through, no
 #        earlier than the seat's start -> GO; an older row or an unknown
-#        start -> rc 2)
+#        start -> rc 2; SPL-10330: another box's seat whose placer sent
+#        the row as a note -> GO through the whole run, no unbound LH)
 #     3. RED CONTROL the reviewer's brief does not assign the author -> rc 3
 #     4. what needs the owner's go (owner HUM-10, msg 4e58b74e, SPL-9744): by
 #        its files or a brief line, never by a word. RED CONTROLS a docs / WUI
@@ -3655,13 +3656,26 @@ ft72() {  # CASE WANT FROM ROW_SLUG ROW_AUTHOR
   reset; mkdir -p "$S/c-002/inbox" "$S/asks"
   jq -n --arg f "$3" --arg b "review-fallthrough: 2026-10-28T11:00:00Z"$'\t'"c-333@boxb"$'\t'"$4"$'\t'"$5"$'\t'"grok out" '{v: 1, from: $f, kind: "note", body: $b}' >"$S/c-002/inbox/ft.json"
   jq -n '{ask_id: "72000000-0000-4000-8000-000000000001", state: "done", reason: "placed: c-333@boxb", placement: "claude:hand-boxb-c003-x-reviewer", updated_at: "2026-10-28T10:59:00Z", summary: "claude:hand-boxb-c003-x-reviewer"}' >"$S/asks/72.json"
-  LEASE_MACHINE=boxa RUN_PRE="LH=c-002; _spl_review_go_fallthrough c-333@boxb c-222; echo FT=\$?; exit 0" run
+  LEASE_MACHINE=boxa RUN_PRE="unset LH; _spl_review_go_fallthrough c-333@boxb c-222 c-002; echo FT=\$?; exit 0" run
   grep -qx "FT=$2" "$T/out" && pass "72. $1: $2" || fail "72. $1: want $2: $(tail -3 "$T/out")"
 }
 ft72 "GREEN a seat of another box, its row sent by that box's placer" 0 c-001@boxb hand-boxb-c003-x-reviewer c-222
 ft72 "RED CONTROL the note is from a lane, not role seat 1" 1 c-444@boxb hand-boxb-c003-x-reviewer c-222
 ft72 "RED CONTROL the row is for another slug" 1 c-001@boxb c003-y-reviewer c-222
 ft72 "RED CONTROL the row names another author" 1 c-001@boxb hand-boxb-c003-x-reviewer c-999
+# SPL-10330: the same note through the whole run (REVIEW_GO_MSG): the GO got the
+# holder from $(_spl_review_go_holder), a subshell, so the LH it set never reached
+# _spl_review_go_ft_notes; under set -u that read died ("LH: unbound variable")
+# and the PASS was held rc 2. RED on origin/master 0d94ec9960: "line 503:
+# LH: unbound variable"; the holder is now passed down.
+M=72000000-0000-4000-8000-000000010330
+reset; rm -rf "${S:?}/c-333" "$T/s/logs"; mkdir -p "$S/asks"
+f=$(msg 20261028T115900Z c-333@boxb "$(line c-333 claude PASS 'bash csi-spl-orc/src/bash/tests/foo.tst.sh' boxb | sed 's/^review: c-333@boxa /review: c-333@boxb /')" $M)
+vnote 20261028T120100Z c-001@boxb $M ok - "author=c-222@boxa branch=review/c002-x"
+jq -n --arg b "review-fallthrough: 2026-10-28T11:00:00Z"$'\t'"c-333@boxb"$'\t'"hand-boxb-c003-x-reviewer"$'\t'"c-222"$'\t'"grok out" '{v: 1, from: "c-001@boxb", kind: "note", body: $b}' >"$S/c-002/inbox/ft.json"
+jq -n '{ask_id: "72000000-0000-4000-8000-000000000001", state: "done", reason: "placed: c-333@boxb", placement: "claude:hand-boxb-c003-x-reviewer", updated_at: "2026-10-28T10:59:00Z", summary: "claude:hand-boxb-c003-x-reviewer"}' >"$S/asks/72.json"
+run50 REVIEW_GO_MSG="$f"; rc=$?
+if grep -q 'unbound variable' "$T/out"; then fail "72. SPL-10330: unbound variable: $(grep -m1 'unbound variable' "$T/out")"; else go72 "72. SPL-10330 GREEN a claude reviewer of another box, its placer's note, through the whole run" "$rc"; fi
 
 rg_unlisted
 # SPL-10288: about 45 ms a start; before py_serve this file started python 6,451 times (RED: the py_serve lines out)

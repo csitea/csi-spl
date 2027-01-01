@@ -8,7 +8,7 @@
 #        commit, files 1 and 2 do not run again; one rebase, 0 repeated
 #        CONTROL: PRE_PUSH_FOLLOW=0 -> no rebase, every file on the old base
 #     2. master's new commit touches file 1: file 1 runs again, file 2 not
-#        (the part's carry rule finds no input of the lane in file 1)
+#        (the orc map, a copy of the real changed-tests.sh, picks file 1 only)
 #     3. a conflict: the rebase is aborted, rc 3, files 3..5 do not run, HEAD
 #        and the tree are as before
 #     4. master changes the gate's code: rebased, rc 4 (start over); once
@@ -37,6 +37,14 @@
 #    15. (SPL-10281 landing) started by a push worker, fd 8 open on its state
 #        dir: the worker path passes and refuses as in case 9, that dir stays
 #        empty. This file is its own child (--fd8-child: only those two runs)
+#    16. (SPL-10322) ten files ran, then master changes an action that only file
+#        3 names and that shares a name (do_log) with the lane's change: file 3
+#        repeats, not all ten; the log line says 1 of 10 and why. All ten repeat
+#        for: a test helper, a failed map, a map that writes an error, a file the
+#        map does not know, an rdb file, an outside file orc code names, a path
+#        with a space. None for a doc or an outside file nobody names
+#    17. (SPL-10322) two rebases, files on three bases: each file is asked about
+#        the commits since its own base; a file both sides change; a deleted test
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PRE_PUSH_FOLLOW PRE_PUSH_FOLLOW_MAX PRE_PUSH_FOLLOW_RESTARTED 2>/dev/null || true
@@ -55,6 +63,8 @@ fresh() {  # origin with master, the lane clone with one commit, the master clon
   mkdir -p "$M/$T" "$M/csi-spl-orc/src/bash/run" "$M/csi-spl-doc" "$M/csi-spl-iac/src/bash/run"
   for i in 1 2 3 4 5; do echo "echo t$i" >"$M/$T/t$i.tst.sh"; done
   printf 'lib_fn() {\n  echo one\n}\n' >"$M/csi-spl-orc/src/bash/run/lib.sh"
+  cp "$RUN_DIR/../../../../csi-spl-orc/src/bash/tests/changed-tests.sh" "$M/$T/"
+  printf 'do_log() {\n  :\n}\n' >"$M/csi-spl-orc/src/bash/run/run.sh"; [[ -z "${SEED:-}" ]] || "$SEED"
   echo gate >"$M/csi-spl-iac/src/bash/run/check-pre-push.func.sh"; echo d >"$M/csi-spl-doc/a.md"
   git -C "$M" add -A; git -C "$M" commit -qm seed; git -C "$M" push -q origin master 2>/dev/null
   git clone -q "$B" "$R" 2>/dev/null
@@ -69,16 +79,16 @@ land() {  # <path> <text>: a commit on master, through the second clone
 loop() {  # [env...] -> rc
   ( env "$@" R="$R" RUNS="$RUNS" ST="$ST" M="$M" B="$B" bash -c '
       . "$0"; do_log() { :; }
-      land() { git -C "$M" pull -q --rebase origin master 2>/dev/null; mkdir -p "$(dirname "$M/$1")"; printf "%s\n" "$2" >"$M/$1"
+      land() { git -C "$M" pull -q --rebase origin master 2>/dev/null; mkdir -p "$(dirname "$M/$1")"; printf "%s\n" "$2" >"$M/$1"; [[ "$2" != DELETE ]] || rm "$M/$1"
         git -C "$M" add -A; git -C "$M" commit -qm "master: $1"; git -C "$M" push -q origin master 2>/dev/null; }
       run_files() { local t="$1" f; shift
         for f; do echo "${f##*/} $(git -C "$t" rev-parse --short HEAD)" >>"$RUNS"
           [[ "${f##*/}" == "${MOVE_AFTER:-}" ]] && land "$MOVE_PATH" "$MOVE_TEXT"
-          [[ "${f##*/}" == "${MOVE2_AFTER:-}" ]] && land "$MOVE2_PATH" x2
+          [[ "${f##*/}" == "${MOVE2_AFTER:-}" ]] && land "$MOVE2_PATH" "${MOVE2_TEXT:-x2}"
         done; return 0; }
-      _PP_REF=master _PP_TOP="$R" _PP_LOG=/dev/null _PPW_BASE=origin/master _PPW_STATE="$(mktemp)"
+      _PP_REF=master _PP_TOP="$R" _PP_LOG="$ST/log" _PPW_BASE=origin/master _PPW_STATE="$(mktemp)"
       SPL_PUSH_MASTER_STATE="${NO_WORKER:+}${NO_WORKER:-$ST}"; [[ -z "${NO_WORKER:-}" ]] || SPL_PUSH_MASTER_STATE=""
-      files=""; for i in 1 2 3 4 5; do files+=" csi-spl-orc/src/bash/tests/t$i.tst.sh"; done
+      files=""; for i in ${FILES:-1 2 3 4 5}; do files+=" csi-spl-orc/src/bash/tests/t$i.tst.sh"; done
       _ppw_loop "$R" orc "$files" run_files 1 >/dev/null; rc=$?
       cp "$_PPW_STATE" "$ST/ppw"; exit "$rc"' "$RUN_DIR/check-pre-push.func.sh" )
 }
@@ -235,6 +245,41 @@ eq "14. CONTROL: master adds a doc: no extra file" "" "$(orc14 csi-spl-doc/c.md)
 mkdir "$ROOT/live"; got="$(bash "$0" --fd8-child 8<"$ROOT/live" 2>/dev/null | paste -sd'|' -)"
 eq "15. fd 8 open on a push worker's state dir: passed, then REFUSED, as in case 9" "0 |1 REFUSED the pre-push gate failed on" "$got"
 eq "15. ... nothing written in that dir" "" "$(ls -A "$ROOT/live")"
+
+# 16. ten files t10..t19 ran, master moves, t20 runs on the new head
+ACT=csi-spl-orc/src/bash/run/spl-third.func.sh DOLOG=$'do_log() {\n  :\n}\n'
+ten() {  # the seed of cases 16 and 17: t12 names the action, the lane's lib.sh do_log
+  for i in {10..20}; do echo "echo t$i" >"$M/$T/t$i.tst.sh"; done
+  echo "do_spl_third helper.inc.sh orc-shard-weights.txt" >>"$M/$T/t12.tst.sh"; echo "lib_fn" >>"$M/$T/t14.tst.sh"
+  printf '%sdo_spl_third() {\n  echo a\n}\n' "$DOLOG" >"$M/$ACT"
+  printf 'do_spl_other() {\n  echo o\n}\n' >"$M/csi-spl-orc/src/bash/run/spl-other.func.sh"
+  echo "do_spl_other" | tee -a "$M/$T/t10.tst.sh" "$M/$T/t13.tst.sh" >/dev/null
+  printf '# 1\n# 2\n# 3\n# 4\ndo_log reads csi-spl-utl/known.conf\nlib_fn() {\n  echo one\n}\n' >"$M/csi-spl-orc/src/bash/run/lib.sh"
+  [[ -z "${MAP:-}" ]] || printf '%s\n' "$MAP" >"$M/$T/changed-tests.sh"
+}
+again() { awk '{ n[$1]++ } END { for (f in n) if (n[f] > 1) print f }' "$RUNS" | sed 's/\.tst\.sh//' | sort | paste -sd' ' -; }
+ALL="t10 t11 t12 t13 t14 t15 t16 t17 t18 t19"
+t16() {  # <path> <text> -> the files that ran twice
+  SEED=ten fresh; loop FILES="$(echo {10..20})" MOVE_AFTER=t19.tst.sh MOVE_PATH="$1" MOVE_TEXT="$2"; again
+}
+eq "16. one action, a shared name with the lane: only the file that names it" t12 "$(t16 "$ACT" "${DOLOG}do_spl_third() { echo b; }")"
+eq "16. ... one log line: how many and why" "1 of 10 files that ran on an older master repeat: names $ACT" "$(sed -n 's/.* follow: \(.* older master repeat.*\) tree=.*/\1/p' "$ST/log")"
+eq "16. CONTROL: a test helper, named by one test: all ten" "$ALL" "$(t16 "$T/helper.inc.sh" x)"
+eq "16. CONTROL: the map fails: all ten" "$ALL" "$(MAP='exit 1' t16 "$ACT" x)"
+eq "16. CONTROL: the map answers, and writes an error: all ten" "$ALL" "$(MAP='printf "run\tt12.tst.sh\tx\n"; echo "mktemp: no space" >&2' t16 "$ACT" x)"
+eq "16. CONTROL: an orc file the map does not know: all ten" "$ALL" "$(t16 csi-spl-orc/src/bash/run/unknown.func.sh x)"
+eq "16. CONTROL: an rdb file: all ten" "$ALL" "$(t16 csi-spl-rdb/src/sql/postgres/spool-hub/0001_x.sql x)"
+eq "16. CONTROL: an outside file orc code names, no test: all ten" "$ALL" "$(t16 csi-spl-utl/known.conf x)"
+eq "16. CONTROL: a path with a space: all ten" "$ALL" "$(t16 "csi-spl-utl/nobody1 nobody2.conf" x)"
+eq "16. the weights of the test shards: only the file that names them" t12 "$(t16 "$T/orc-shard-weights.txt" x)"
+eq "16. an outside file nobody names, a doc: none" "|" "$(t16 csi-spl-utl/nobody.conf x)|$(t16 csi-spl-doc/b.md x)"
+
+# 17. files on three bases
+SEED=ten fresh; loop FILES="$(echo {10..20})" MOVE_AFTER=t12.tst.sh MOVE_PATH=csi-spl-orc/src/bash/run/spl-other.func.sh \
+  MOVE_TEXT="do_spl_other() { echo p; }" MOVE2_AFTER=t15.tst.sh MOVE2_PATH="$ACT" MOVE2_TEXT="do_spl_third() { echo b; }"
+eq "17. t10 and t12 (first base) repeat, t13 (second base, it has that commit) not" "t10 t12" "$(again)"
+eq "17. the lane and master change one file: the test that names it" t14 "$(t16 csi-spl-orc/src/bash/run/lib.sh $'# 0\n# 2\n# 3\n# 4\ndo_log reads csi-spl-utl/known.conf\nlib_fn() {\n  echo one\n}')"
+eq "17. master deletes a test that ran: no repeat, no error" "" "$(t16 "$T/t15.tst.sh" DELETE)"
 
 echo "-- check-pre-push-follow.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

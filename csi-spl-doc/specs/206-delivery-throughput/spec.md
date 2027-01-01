@@ -2711,8 +2711,8 @@ in alphabetical order in some kind of a loop" (msg `8d01d30e`).
   each batch it fetches master; when master moved and the tree is clean it
   rebases, and the next batch runs on the new code. The loop keeps its place.
 - **Again, only what the newer commits touch:** a file that ran on an older
-  base runs once more when those commits change it or touch an input of the
-  part (`_pp_carry_shared`, the carry rule; a failed check runs it). A part
+  base runs once more when the orc map picks it for the commits since that base
+  (SPL-10322, `_ppw_affected`; in doubt every such file runs). A part
   that finished on an older base runs again through `_pp_run` (content cache,
   carry, or a run). A file the new base maps the change to is added.
 - **A conflict** aborts the rebase and stops the run; the worker reports it

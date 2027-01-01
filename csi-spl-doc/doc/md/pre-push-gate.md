@@ -1220,7 +1220,14 @@ Between two test files the land gate follows master (SPL-10281, owner HUM-10
 msgs `7919a48a`, `8d01d30e`): the push worker's land run takes the orc part's
 files in alphabetical order, a batch at a time, rebases onto master between two
 batches when it moved and the tree is clean, and at the end runs again only the
-files and parts the newer commits touch. The rule and its limits:
+files and parts the newer commits touch. Which files (SPL-10322): those the orc
+map `changed-tests.sh` picks for the commits since the base the file ran on.
+In doubt all of them: a failed git or map call, a file the map does not know, a
+helper, runner, map or fixture of a `tests/` dir, a `csi-spl-rdb` path, or an
+outside path that orc code names and no test does. The gate log says how many
+and why (`<n> of <m> files that ran on an older master repeat: <reasons>`). Not
+seen: a test that reaches a changed file only through another file; workflow 10
+adds those one file away on the landed sha (`ci-orc-test-plan.sh`). The rule and its limits:
 [spec 206 section 4o](../../specs/206-delivery-throughput/spec.md).
 
 | part | paths | outside inputs, and who reads them |

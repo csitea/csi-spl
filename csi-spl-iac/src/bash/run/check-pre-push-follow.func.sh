@@ -66,13 +66,13 @@ _ppw_file_log() {
 # <tree> <part> <files> <runner fn> <batch size>: A and B. <runner fn> <tree>
 # <files...> runs those files; the files go in alphabetical order, a batch at
 # a time, with _ppw_step before each batch. Then each file that ran on an
-# older base runs once more when the newer commits touch its inputs (the
-# carry rule, _pp_carry_shared, for the part; a failed or unclear call runs
-# it). rc: the worst runner rc; 3 conflict; 4 start over.
+# older base runs once more when the commits since that base may change its
+# result (_ppw_affected, asked once per base); one log line says how many and
+# why. rc: the worst runner rc; 3 conflict; 4 start over.
 _ppw_loop() {
-  local tree="$1" part="$2" fn="$4" size="${5:-1}" rc=0 r f t0 i=0 mb
+  local tree="$1" part="$2" fn="$4" size="${5:-1}" rc=0 r f t0 i=0 mb o w why="" old=0
   local -a files batch again=()
-  local -A on=()
+  local -A on=() sel=()
   mapfile -t files < <(tr ' ' '\n' <<<"$3" | sed '/^$/d' | LC_ALL=C sort -u)
   while (( i < ${#files[@]} )); do
     r=0; _ppw_step "$tree" "$_PPW_BASE" || r=$?
@@ -85,21 +85,52 @@ _ppw_loop() {
   done
   mb="$(git -C "$tree" merge-base HEAD "$_PPW_BASE")"
   for f in "${files[@]}"; do
-    [[ -n "${on[$f]:-}" && "${on[$f]}" != "$mb" && -e "$tree/$f" ]] || continue
-    _ppw_touched "$tree" "$part" "${on[$f]}" "$mb" "$f" && again+=("$f")
+    o="${on[$f]:-}"; [[ -n "$o" && "$o" != "$mb" && -e "$tree/$f" ]] || continue
+    old=$(( old + 1 ))
+    [[ -n "${sel[$o]+x}" ]] || sel[$o]="$(_ppw_affected "$tree" "$part" "$o" "$mb")" || sel[$o]="all"$'\t'"${sel[$o]:-the check failed}"
+    w="$(awk -F'\t' -v f="$f" '$1 == "all" || $1 == f { print $2; exit }' <<<"${sel[$o]}")"
+    [[ -z "$w" ]] || { again+=("$f"); why+="$w"$'\n'; }
   done
+  (( old == 0 )) || _ppw_log "${#again[@]} of $old files that ran on an older master repeat$(awk 'NF && !s[$0]++ { if (++n <= 4) o = o (n > 1 ? "; " : ": ") $0 } END { print o (n > 4 ? "; and " n - 4 " more reasons" : "") }' <<<"$why")"
   r="$(_ppw_get repeated)"; _ppw_put repeated "$(( ${r:-0} + ${#again[@]} ))"
   (( ${#again[@]} )) || return "$rc"
   t0=$SECONDS; r=0; "$fn" "$tree" "${again[@]}" || r=$?; (( r > rc )) && rc=$r
   for f in "${again[@]}"; do _ppw_file_log "$part" "$f" repeat "$(( SECONDS - t0 ))" "$r"; done
   return "$rc"
 }
-# <tree> <part> <old base> <new base> <file> -> rc 0 when the commits
-# <old>..<new> may affect <file>: they change it, or they touch an input of
-# the part (_pp_carry_shared of the lane's change), or the check fails
-_ppw_touched() {
-  local sh
-  git -C "$1" diff --quiet "$3" "$4" -- "$5" 2>/dev/null || return 0
-  sh="$(_pp_carry_shared "$1" "$2" "$3" "$4" "$4" HEAD)" || return 0
-  [[ -n "$sh" ]]
+# <tree> <part> <old base> <new base> -> "<test file><TAB><why>" per file of
+# the part whose result the commits <old>..<new> may change: what the orc map
+# (changed-tests.sh, whole selection, no function scope) picks for the files
+# they touch, the always-run guards too when one is orc code (SPL-10322; the
+# old rule asked _pp_carry_shared about the whole lane, so one common name
+# such as do_log repeated every file). rc 1 = in doubt, every file repeats,
+# and stdout is the one reason: a part with no map; a failed git or map call;
+# `full` (a file the map does not know); a helper, runner, map or fixture of a
+# tests/ dir (not orc-shard-weights.txt: the runner reads only the order and
+# the CI shard from it, and the map knows the tests that read it; 6 of 30 orc
+# commits change it); a path outside csi-spl-orc no test names but orc code does, or a
+# csi-spl-rdb one (the tests read that dir whole).
+# Not seen: a test that reaches a changed file only through another file.
+_ppw_affected() {
+  local tree="$1" ch f plan out r=0 d=csi-spl-orc/src/bash/tests
+  local -a ev=("${envv[@]:-env}")
+  [[ "$2" == orc ]] || { echo "part $2 has no test map"; return 1; }
+  ch="$(git -C "$tree" diff --name-only --no-renames "$3" "$4" 2>/dev/null)" || { echo "git diff failed"; return 1; }
+  [[ -n "$ch" ]] || return 0
+  [[ "$ch" != *[[:blank:]\"]* ]] || { echo "a changed path has a space or a quote"; return 1; }
+  f="$(grep -E '^csi-spl-orc/(.*/)?tests/|^csi-spl-orc/src/bash/features/[^/]+$' <<<"$ch" | grep -vE '/(test-[^/]*|[^/]*\.tst)\.sh$|/orc-shard-weights\.txt$')"
+  [[ -z "$f" ]] || { echo "shared by the tests: ${f%%$'\n'*}"; return 1; }
+  grep '^csi-spl-orc/' <<<"$ch" | grep -v '\.md$' >/dev/null || ev+=(ORC_TEST_ALWAYS=)
+  plan="$(cd "$tree" && "${ev[@]}" ORC_TEST_BASE="$3" ORC_TEST_FN_SCOPE=0 ORC_TEST_FILES="$ch" bash "$tree/$d/changed-tests.sh" 2>&1)" \
+    && [[ -n "$plan" ]] && ! grep -qvE $'^(run|ignore|full)\t' <<<"$plan" || { echo "the orc map failed"; return 1; }
+  f="$(sed -n $'s/^full\t//p' <<<"$plan")"
+  [[ -z "$f" ]] || { echo "the orc map: $f"; return 1; }
+  out="$(awk -F'\t' '$1 == "ignore" && $2 !~ /^csi-spl-orc\// && $2 !~ /\.md$/ { print $2 }' <<<"$plan")"
+  f="$(grep '^csi-spl-rdb/' <<<"$out")"
+  [[ -z "$f" ]] || { echo "the tests read its dir: ${f%%$'\n'*}"; return 1; }
+  if [[ -n "$out" ]]; then
+    f="$(git -C "$tree" grep --threads 2 -howFf <(sed 's#.*/##' <<<"$out") -- csi-spl-orc ':!*.md' 2>/dev/null)" || r=$?
+    (( r == 1 )) || { echo "orc code names it, no test does: ${f%%$'\n'*}"; return 1; }
+  fi
+  awk -F'\t' -v d="$d/" '$1 == "run" { print d $2 "\t" $3 }' <<<"$plan"
 }

@@ -3,6 +3,10 @@
 # The agy adapter of restore-core.inc.sh (specs/048, SPL-1160); the core
 # documents what every restore does.
 #
+# With no KICK_PROMPT (the boot restore gives none) the seat gets the core's
+# composed kick, as a claude lane does: else it resumes and sits idle, waiting
+# for background commands that died with the old process (SPL-10376).
+#
 # Usage: restore-agy.sh <TITLE> <RUNDIR> <SESSION_ID> [KICK_PROMPT]
 set -uo pipefail
 RESTORE_KIND=agy
@@ -10,6 +14,11 @@ RESTORE_ID_PREFIX=AGY
 RESTORE_BIN_VAR=AGY_BIN
 RESTORE_KICK_FLAG=--prompt-interactive
 RESTORE_KICK_MODE=prompt
+# shellcheck disable=SC2034  # both read by restore-core.inc.sh
+[ -n "${4:-}" ] || {
+  RESTORE_KICK_MODE=brief
+  RESTORE_NOBRIEF_CLAUSE="Every background command you started before is dead, also one you still wait for: start it again if you need its result. Your task is the first message of this conversation (your seed): re-read it. "
+}
 restore_args() { printf "%s" "--conversation $1"; }
 RESTORE_ARGS=restore_args
 _rs_core="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/restore-core.inc.sh"

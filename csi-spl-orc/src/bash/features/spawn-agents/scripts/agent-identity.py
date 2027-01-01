@@ -196,6 +196,18 @@ class Proc:
         except OSError:
             return ""
 
+    def first_line(self, pid, path):
+        """Line 1 of a file in the process owner's space, never the rest."""
+        try:
+            with open(path) as fh:
+                return fh.readline()
+        except PermissionError:
+            return self.as_owner(pid, ["head", "-n", "1", path]).decode(
+                "utf-8", "replace"
+            )
+        except (OSError, ValueError):
+            return ""
+
     def argv(self, pid):
         return [
             a.decode("utf-8", "replace")
@@ -435,6 +447,46 @@ def grok_session(proc, pid, env, start, cwd, argv):
     return ""
 
 
+def agy_session(proc, pid, env, start, cwd):
+    """The conversation a fresh agy process runs (no --conversation in its
+    argv; SPL-10376: three reviewers stayed down after a boot, session_id
+    null). Two facts of agy's own store, ~/.gemini/antigravity-cli, must
+    agree: cache/last_conversations.json names it for the process's cwd, and
+    line 1 of its transcript is THIS id's seed prompt, created since the
+    process started (ids and worktrees are used again). Else a guess: ''."""
+    t0 = proc.started(start)
+    aid = env.get("SPOOL_AGENT_ID", "") or env.get("MCP_BOT_AGENT_ID", "")
+    if t0 is None or not aid or not cwd or cwd.endswith(" (deleted)"):
+        return ""
+    seed = os.path.join(env.get("SPOOL_ROOT") or MAP_ROOT, aid, "lifetime/prompt.txt")
+    for h in homes(proc, pid, env):
+        base = os.path.join(h, ".gemini", "antigravity-cli")
+        logs = ".system_generated/logs/transcript_full.jsonl"
+        try:
+            rows = json.loads(
+                proc.read_file(pid, os.path.join(base, "cache/last_conversations.json"))
+                or "{}"
+            )
+            conv = str(rows.get(cwd) or "")
+            if not re.match(r"^[A-Za-z0-9_-]+\Z", conv):
+                continue
+            d = json.loads(
+                proc.first_line(pid, os.path.join(base, "brain", conv, logs)) or "{}"
+            )
+            made, text = iso_epoch(d.get("created_at")), str(d.get("content") or "")
+        except (AttributeError, ValueError):
+            continue
+        # 5 s: as grok_session, the two clocks are rounded differently.
+        if (
+            d.get("type") == "USER_INPUT"
+            and seed in text.split()
+            and made is not None
+            and made >= t0 - 5
+        ):
+            return conv
+    return ""
+
+
 # "<ID>@<box>" at the head of a name: the box is display (specs/058).
 AT_BOX = re.compile(
     r"^((?:[acgmq]-[0-9]{3}|[A-Z]{2,4}-[0-9]+))@[a-z0-9][a-z0-9-]{0,31}(?= |$)"
@@ -515,6 +567,8 @@ def session_of(proc, pid, kind, env, start, argv):
     cwd = cwd or proc.cwd(pid)
     if not sid and kind == "grok":
         sid = grok_session(proc, pid, env, start, cwd, argv)
+    if not sid and kind == "agy":
+        sid = agy_session(proc, pid, env, start, cwd)
     return sid, cwd, sname
 
 

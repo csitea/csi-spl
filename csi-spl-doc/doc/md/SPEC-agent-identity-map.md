@@ -38,7 +38,7 @@ change a record that exists.
 |---|---|
 | `id` | `SPOOL_AGENT_ID` (else `MCP_BOT_AGENT_ID`) in the process environment |
 | `kind` | the CLI's argv[0] (claude, grok, agy, qwen, vibe = mistral) |
-| `session_id` | claude: the process's own `~/.claude/sessions/<pid>.json` (its start time must match); else `--session-id` / `--resume` / `--conversation` in its argv; grok with no such flag: grok's own store, `<GROK_HOME or ~/.grok>/sessions/<cwd>/<sid>/summary.json`, the newest session of its cwd created since the process started (with `--continue`, the newest of that cwd); else none, and the restore refuses the record as unknown |
+| `session_id` | claude: the process's own `~/.claude/sessions/<pid>.json` (its start time must match); else `--session-id` / `--resume` / `--conversation` in its argv; grok with no such flag: grok's own store, `<GROK_HOME or ~/.grok>/sessions/<cwd>/<sid>/summary.json`, the newest session of its cwd created since the process started (with `--continue`, the newest of that cwd); agy with no such flag: agy's own store, `~/.gemini/antigravity-cli`, the conversation `cache/last_conversations.json` names for its cwd, only when line 1 of that conversation's transcript is this id's seed prompt, created since the process started; else none, and the restore refuses the record as unknown |
 | `worktree` | the session file's cwd, else `/proc/<pid>/cwd` |
 | `session_name` | the session file's `name` (`--name`, `/rename`) |
 | `title` | the session name without tag and id, adopted when the session name changes; else what `riname.sh` set; first set from the window name only when that name carries the same id |
@@ -127,6 +127,8 @@ agent the restart killed:
   the agent user's `~/.claude/projects` first (the jsonl and its `<sid>/`,
   never overwriting), and a started agent that still runs as the box user is
   an ALERT with a non-zero exit;
+- an agy seat is also told, in its restore note, that its background commands
+  are dead and its task is its first message (`restore-agy.sh`, SPL-10376);
 - each gets a fresh spool-registry row (`IDENTITY_LEGACY_REGISTRY` also takes
   one), then reconcile names the windows and check runs.
 
@@ -138,6 +140,7 @@ socket's owner, and prints it, the dry run too; a socket another user owns, or
 one with no owner to read when the caller is not the box user, refuses the run
 (SPL-5139). Tests: `tests/test-agent-identity-restore.sh`,
 `tests/test-agent-identity-restore-user.sh`,
+`tests/test-agent-identity-restore-agy.sh`,
 `tests/test-agent-identity-restore-box-socket.sh`. The box engine's boot job
 calls this action instead of inferring agent sessions from window names.
 

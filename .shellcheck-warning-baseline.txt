@@ -49,7 +49,7 @@ SC2088|csi-spl-orc/src/bash/features/spawn-agents/lib/spool-mirror-hooks.inc.sh|
 SC1090|csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-identity-reconcile.sh|1
 SC1090|csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-top.sh|1
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/agent-top.sh|1
-SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/restore-agy.sh|6
+SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/restore-agy.sh|5
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/restore-claude-plain.sh|6
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/restore-claude.sh|6
 SC2034|csi-spl-orc/src/bash/features/spawn-agents/scripts/restore-grok.sh|6

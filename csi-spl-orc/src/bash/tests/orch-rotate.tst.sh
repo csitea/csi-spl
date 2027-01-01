@@ -11,7 +11,8 @@
 #   1. L1 shape: dry run = PLAN lines + the handoff preview (all 9 sections),
 #      nothing written, renamed or spawned
 #   2. T-ORCH-GATES: disabled (env, rotate.conf), standby, absent, duplicate,
-#      young, stalled (the usage-limit footer), locked
+#      young, stalled (the usage-limit footer), locked; an id lock whose
+#      holder starts 1 s late is waited for (SPL-10346)
 #   3. T-ORCH-HAPPY + T-ORCH-BUSY + T-ORCH-POKE-ROUTE + T-MSG-IN-FLIGHT:
 #      a busy session: Escape, the handoff holds the stopped screen; old
 #      window <ID>-<hhmm>Z-retiring (parses as no id), map adopts the new pid
@@ -305,6 +306,11 @@ EOF
 # in flight ($T/ack.pending) the clock stands still, as for a session that
 # answers at once; at most 1250 such ticks per process. $T/sampling: each
 # tick records lease.conf's holder (section 18.3).
+# The poll of spl_agent_id_lock waits for a real process (flock and the holder
+# it starts, or the last run's holder to end), which does not run on this
+# clock: its naps add nothing to it, so its 5 s are real ones, as outside the
+# tests. On this clock they were 100 naps of 2 ms: a holder some 0.4 s late
+# left a "GATE SKIP id lock" and no plan (SPL-10346). Ten short naps, then real ones.
 # SPL-5154, as dispatch-rotate.tst.sh: the ERR trap records a stray failing
 # command (one ERRTRAP line on stderr) and the run goes on; the action runs as
 # a plain command, because in a `||` list bash suppresses ERR for the whole
@@ -313,7 +319,7 @@ cat >"$T/bin/act" <<'EOF'
 #!/usr/bin/env bash
 set -E
 trap '[[ $BASH_COMMAND == return* ]] || echo "ERRTRAP: $BASH_COMMAND (line $LINENO)" >&2' ERR
-VCLOCK_MS=0 VCLOCK_HELD=0
+VCLOCK_MS=0 VCLOCK_HELD=0 IDLOCK_NAPS=0
 sleep() {
   local n="${1:-1}" ms int frac tick="${ROTATE_TEST_TICK:-0.002}"
   [[ -n "${NAP:-}" ]] || exec {NAP}<> <(:)  # read -t on a silent fd: a nap with no process
@@ -321,6 +327,10 @@ sleep() {
   [[ -e "$T/sampling" ]] && grep '^LEASE_ORCH=' "$SPOOL_ROOT/dispatch/lease.conf" >>"$T/samples"
   if [[ "${ROTATE_CMD:-}" != ack && -e "$T/ack.pending" ]] && (( VCLOCK_HELD < 1250 )); then
     VCLOCK_HELD=$((VCLOCK_HELD + 1)); read -rt 0.02 -u "$NAP" || :; return 0
+  fi
+  if [[ "${FUNCNAME[1]:-}" == spl_agent_id_lock ]]; then
+    IDLOCK_NAPS=$((IDLOCK_NAPS + 1)); (( IDLOCK_NAPS <= 10 )) || tick="$n"
+    read -rt "$tick" -u "$NAP" || :; return 0
   fi
   int="${n%%.*}" frac=000; [[ "$n" == *.* ]] && frac="${n#*.}000"
   ms=$(( 10#${int:-0} * 1000 + 10#${frac:0:3} ))
@@ -432,6 +442,10 @@ act DRY_RUN=0 >/dev/null 2>&1; [[ "$(grep -c 'SKIP duplicate' "$T/send.log")" ==
 world; rm -rf "$T/proc/1001"; "$T/bin/proc" 1001 600; gate "young: pid 1001 is 600s old" "a young session: SKIP young"
 world; printf 'idle\n❯ \nUsage limit reached · resets 7:20am\n' >"$T/tmux/screen.%2"; gate "stalled Usage limit reached" "a usage-limit footer: SKIP stalled"
 world; exec 9>>"$D/rotate.orch.lock"; flock 9; gate "locked" "the lock held: SKIP locked" 9>&-; exec 9>&-
+# SPL-10346: the id lock's holder is a real process; a loaded box starts it late
+mkdir -p "$T/late-bin"; printf '#!/bin/sh\nsleep 1\nexec %s "$@"\n' "$(command -v flock)" >"$T/late-bin/flock"; chmod +x "$T/late-bin/flock"
+world; act PATH="$T/late-bin:$PATH" ROTATE_TEST_PLAN_ONLY=1 >"$T/o" 2>&1
+grep -q ' SPAWN PLAN ' "$T/o" && pass "2. the id lock's holder starts 1 s late: the run waits for it and plans" || fail "2. late lock holder: $(cat "$T/o")"
 # spec 061 L6: the role id c-001 passes the id gate (it read "no LEASE_ORCH" before)
 world; gate "absent: no live claude carries c-001" "LEASE_ORCH=c-001 is a role id: the gate looks for its process" LEASE_ORCH=c-001
 world; gate "no LEASE_ORCH" "LEASE_ORCH=bogus: SKIP no LEASE_ORCH" LEASE_ORCH=bogus
@@ -961,7 +975,8 @@ SB=(ROTATE_ROLE_VENDOR=claude ROTATE_CLAUDE_BIN="$T/bin/claude-cli" ROTATE_LEASE
 CLIM="HIT S2 kind=limit pane: You've hit your session limit · resets 8:20pm"
 GRIM='HIT S2 kind=limit pane: 402 Grok Build usage balance exhausted'
 sb20() { world; rm -rf "$D/wd" "$D/lease"; echo 'pick=grok reason=grok is the main' >"$T/mix.out"; }
-plan() { grep 'SPAWN PLAN' "$T/o"; }
+# what a red says: the plan line, or (no plan) what the run printed last: a gate's SKIP, a FATAL, an ERRTRAP
+plan() { grep 'SPAWN PLAN' "$T/o" || { echo "no SPAWN PLAN line, the run ended with:"; tail -n 5 "$T/o"; }; }
 sb20; act "${SB[@]}" >"$T/o" 2>&1
 asks20="$(grep -c '^do_spl_asks_open' "$T/run.log" 2>/dev/null)"; asks20="${asks20:-0}"  # read by case 28
 grep -q " SPAWN PLAN .* $T/bin/spawn claude c-900 .*vendor: ROTATE_ROLE_VENDOR=claude: claude$" "$T/o" && [[ ! -e "$T/mix2.log" ]] &&

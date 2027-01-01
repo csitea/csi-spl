@@ -25,12 +25,15 @@ esac
 
 # spec 166 row B10 (SPL-7147): first the work windows of this box's lanes - a
 # lane whose class is held is closed (handoff kept), one whose window opened is
-# restored - so the rotation below never rotates a lane its window closes. Its
-# own lock: a slow restore makes the next minute's tick skip, not wait.
-( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${LANE_ROTATE_CRON_DRY_RUN:-0}" ./run -a do_spl_work_window_lanes 2>&1 ) |
-  grep -vE '^\[?(INFO|DEBUG)' | grep . || true
-wrc="${PIPESTATUS[0]}"
-[ "$wrc" = 0 ] || say "FAIL work-window tick rc=$wrc (the rotation still runs)"
+# restored - so the rotation below never rotates a lane its window closes.
+# work-window-cron.sh is also its own row (SPL-10332), so a box that skips
+# lane-rotate still runs it; the action's lock lets one of the two run this
+# minute and the other skip, so wait for that lock before the rotation.
+WORK_WINDOW_ALLOW_WORKTREE="${LANE_ROTATE_ALLOW_WORKTREE:-0}" bash "$ORC/src/bash/scripts/work-window-cron.sh" ||
+  say "FAIL work-window tick rc=$? (the rotation still runs)"
+wwl="${SPOOL_ROOT:-/var/spool-hub}/dispatch/work-window/lanes.lock"
+[ ! -e "$wwl" ] || flock -w "${LANE_ROTATE_WW_WAIT_S:-120}" "$wwl" true ||
+  say "WARN the work-window tick still runs after ${LANE_ROTATE_WW_WAIT_S:-120} s (the rotation runs anyway)"
 
 ( cd "$ORC" && env SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${LANE_ROTATE_CRON_DRY_RUN:-0}" ROTATE_CMD=auto ./run -a do_spl_lane_rotate 2>&1 ) |
   grep -vE '^\[?(INFO|DEBUG)' | grep . || true

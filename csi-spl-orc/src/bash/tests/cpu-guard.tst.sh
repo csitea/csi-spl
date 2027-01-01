@@ -221,6 +221,7 @@ declare -A KEEP=(
   [archived-seats-tick-cron.sh]="closing an archived discussion's agents, 30 s after the archive, is what lowers the load (SPL-9614)"
   [scheduled-prompts.sh]="the owner's 5-min rebase order; a run with nothing due sends nothing, and it wakes at most 8 agents (SPL-9915)"
   [accepted-close-cron.sh]="closing the accepted seats is what lowers the load (SPL-9987)"
+  [work-window-cron.sh]="closing the lanes a work window holds is what lowers the load; shed, they run on into the window (SPL-10332)"
   [orch-watch-cron.sh]="an overloaded box still has to see that no orchestrator runs"
 )
 man="$PROJ_ROOT/cnf/box-crons/box-crons.manifest"; cnfd="$APP_ROOT/csi-spl-cnf/csi-spl"

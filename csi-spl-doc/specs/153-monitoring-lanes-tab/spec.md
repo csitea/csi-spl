@@ -3987,6 +3987,13 @@ not in all three and what it lacks, when:
   readings in a row (at most 15 min between them), or
 - a live lane has had no window and no process for 30 min.
 
+A lane that its work window closed (spec 166 row B10: the record
+`<spool>/<ID>/lifetime/work-window-held`, and no process) is in order with a
+window and no process (SPL-10331). It is in none of the three numbers and on
+neither list, with a window or without one; the line and the alert end with
+"; 3 held by their work window". A held lane that still runs is counted, and a
+record whose agent has no live or paused row here hides nothing.
+
 A reading in order edits that post to Cleared. tmux, `/proc` or the hub not
 read = no reading, never a verdict. It stops no process, closes no window and
 writes no lane row. By hand, no alert: `./run -a do_spl_lane_compare`

@@ -9,7 +9,10 @@
 # @description the hub, and a paused one that still has a window or a process.
 # @description An agent with no id (spl_lane_idless_here) counts as a process
 # @description and a lane (the Lanes page lists it), and as a window when it has
-# @description one. Prints one line: the three numbers and each agent that is
+# @description one. A lane its work window closed (SPL-10331: the record
+# @description <spool>/<ID>/lifetime/work-window-held, and no process) is in
+# @description none of the three; the line says how many. Prints one line: the
+# @description three numbers and each agent that is
 # @description not in all three, with what it lacks. The box-stats tick
 # @description (do_post_box_stats, every 5 min) runs the same comparison and
 # @description keeps its state: numbers more than 10 % and at least 2 apart on
@@ -40,20 +43,27 @@ do_spl_lane_compare() {
 # agent not in all three and what it lacks; gone: {<id>: <first seen>} of the
 # live lanes with neither window nor process; stale: those past the limit.
 # STATE: the last reading's (a reading over 15 min old starts a new row).
+# held (only when there is one): the lanes left out of all of it, closed by their
+# work window (the record spl_work_window_lane_why reads) and with no process.
 # 1 when the windows or the processes were not read: no reading, no verdict.
 spl_lane_compare_doc() {  # ROWS WIN (JSON array or null) STATE
-  local procs noid max="${LANE_COMPARE_GONE_S:-1800}"
+  local procs noid rec="" f max="${LANE_COMPARE_GONE_S:-1800}"
   [[ "$max" =~ ^[0-9]+$ ]] || max=1800
   _lane_proc_libs
   procs="$(spl_lane_procs_here)"; noid="$(spl_lane_idless_here)"
   [[ "${2:-null}" != null && "$procs" != null && "$noid" != null ]] || return 1
-  jq -c --arg box "$LANE_BOX" --arg rx "^${SPOOL_AGENT_ID_NEW_RX}$" --argjson win "$2" --argjson proc "$procs" --argjson noid "$noid" \
+  # the dir of an agent is <ID>, also <ID>@<this box>; no process started here
+  for f in "${SPOOL_ROOT:-/var/spool-hub}"/*/lifetime/work-window-held; do
+    [[ -f "$f" ]] && f="${f%/lifetime/work-window-held}" && f="${f##*/}" && rec+=" ${f%"@$LANE_BOX"}"
+  done
+  jq -c --arg rec "$rec" --arg box "$LANE_BOX" --arg rx "^${SPOOL_AGENT_ID_NEW_RX}$" --argjson win "$2" --argjson proc "$procs" --argjson noid "$noid" \
     --argjson st "${3:-{\}}" --argjson now "$(date +%s)" --argjson max "$max" '
     ([$noid[] | "\(.name) (no id)"]) as $n
     | ($win + [$noid[] | select(.window) | "\(.name) (no id)"] | unique) as $w
     | ($proc + $n | unique) as $p
     | ([.[] | select(.agent_box == $box and (.agent_id | test($rx)))] | map(select(.state == "live"
          or (.state == "paused" and (.agent_id as $a | $w + $p | index($a)) != null)) | .agent_id) + $n | unique) as $l
+    | ([$l[] | select(. as $a | $rec | split(" ") | index($a))] - $p) as $held | ($w - $held) as $w | ($l - $held) as $l
     | [($w | length), ($p | length), ($l | length)] as $c | (($c | max) - ($c | min)) as $d
     | ($d >= 2 and $d * 10 > ($c | max)) as $apart
     | (reduce ($l - $w - $p)[] as $a ({}; .[$a] = ($st.gone[$a] // $now))) as $gone
@@ -62,11 +72,13 @@ spl_lane_compare_doc() {  # ROWS WIN (JSON array or null) STATE
        miss: [($w + $p + $l | unique)[] as $a
          | [if $w | index($a) then empty else "window" end, if $p | index($a) then empty else "process" end, if $l | index($a) then empty else "lane" end]
          | select(length > 0) | "\($a): no " + join(", no ")],
-       gone: $gone, stale: [$gone | to_entries[] | select($now - .value >= $max) | .key]}' <<<"$1"
+       gone: $gone, stale: [$gone | to_entries[] | select($now - .value >= $max) | .key]}
+      + (if $held == [] then {} else {held: ($held | length)} end)' <<<"$1"
 }
 
 spl_lane_compare_line() {  # DOC
-  jq -r --arg b "$LANE_BOX" '"\($b): \(.windows) windows, \(.procs) processes, \(.lanes) lanes" + (if .miss == [] then "; all the same agents" else "; \(.miss | join("; "))" end)' <<<"$1"
+  jq -r --arg b "$LANE_BOX" '"\($b): \(.windows) windows, \(.procs) processes, \(.lanes) lanes" + (if .miss == [] then "; all the same agents" else "; \(.miss | join("; "))" end)
+    + (if .held then "; \(.held) held by their work window" else "" end)' <<<"$1"
 }
 
 # The tick's part: the comparison on ROWS already read, its state in

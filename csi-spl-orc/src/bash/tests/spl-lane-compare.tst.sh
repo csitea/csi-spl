@@ -13,7 +13,12 @@
 #   4. a live lane with no window and no process: named after 30 min, not before
 #   5. tmux or /proc not read, no rows, another hub's tick: no reading, no alert
 #   6. two readings over 15 min apart are not "in a row"
-# RED CONTROL: on master the file under test does not exist.
+#   7. a lane its work window closed (SPL-10331: the record
+#      <spool>/<ID>/lifetime/work-window-held, no process) is in none of the
+#      three numbers and never named; the line says how many; a real difference
+#      between the others still raises; a held lane that runs is counted
+# RED CONTROL: 1..6: before SPL-9721 the file under test does not exist;
+#   7: the same world without the records raises the alert naming the three.
 #------------------------------------------------------------------------------
 set -uo pipefail
 PROJ_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -97,6 +102,29 @@ tick LANE_PANES_CMD=false; tick LANE_PROC_ROOT="$T/none"; tick LEASE_ENV=dev; RO
 # 6. not in a row
 reset; world "$(ids 101 105)" "$(ids 101 105)" ""; tick; jq -c '.at -= 901' "$ST" >"$ST.n" && mv "$ST.n" "$ST"; tick
 [[ "$(alerts post)" == 0 ]] && jq -e '.off == 1' "$ST" >/dev/null 2>&1 && pass "6. the last reading 15 min old: this one is a first" || fail "6. $(cat "$ST" "$T/alerts" 2>&1)"
+
+# 7. held by a work window (SPL-10331)
+held() { local i; rm -rf "${T:?}/spool"; for i in $1; do mkdir -p "$T/spool/$i/lifetime"; echo class=refactor >"$T/spool/$i/lifetime/work-window-held"; done; }
+seven() { reset; world "$(ids 101 107)" "$(ids 101 104)" "$(ids 101 107 :live)"; }
+held ""; seven; tick; tick
+[[ "$(alerts post)" == 1 ]] && grep -q 'box-a: 7 windows, 4 processes, 7 lanes; c-105: no process; c-106: no process; c-107: no process\. Do: ' "$T/alerts" &&
+  jq -e 'has("held") | not' "$ST" >/dev/null 2>&1 && pass "7. control: 7 windows, 4 processes, 7 lanes and no record: one alert names the three, no word of a hold" || fail "7. control: $(cat "$ST" "$T/alerts" 2>&1)"
+held "c-105 c-106@box-a c-107"; chmod 000 "$T/spool/c-107/lifetime/work-window-held"; seven; tick; tick
+[[ "$(alerts post)" == 0 ]] && jq -e '[.windows, .procs, .lanes, .held, .off] == [4, 4, 4, 3, 0] and .miss == []' "$ST" >/dev/null 2>&1 &&
+  grep -q 'box-a: 4 windows, 4 processes, 4 lanes; all the same agents; 3 held by their work window$' "$T/err" &&
+  pass "7. the three held (one dir named <ID>@<box>, one record unreadable): no alert, the line says 3 held" || fail "7. held: $(cat "$ST" "$T/alerts" "$T/err" 2>&1)"
+reset; world "$(ids 101 107)" "$(ids 101 102)" "$(ids 101 107 :live)"; tick; tick
+[[ "$(alerts post)" == 1 ]] && grep -q 'box-a: 4 windows, 2 processes, 4 lanes; c-103: no process; c-104: no process; 3 held by their work window\. Do: ' "$T/alerts" &&
+  pass "7. two others lost their process: the alert names those two only" || fail "7. others: $(cat "$ST" "$T/alerts" 2>&1)"
+reset; world "$(ids 101 105)" "$(ids 101 105)" "$(ids 101 107 :live)"; tick
+jq -e '[.windows, .procs, .lanes, .held] == [5, 5, 5, 2] and .gone == {}' "$ST" >/dev/null 2>&1 &&
+  pass "7. a held lane that runs is counted; one with no window is left out and never on the 30 min list" || fail "7. runs: $(cat "$ST" 2>&1)"
+held "$(ids 105 107) c-101@box-b"; reset; world "$(ids 101 103) c-107" "$(ids 102 103)" "$(ids 101 103 :live) c-105:done"; tick
+jq -e '.miss == ["c-101: no process", "c-107: no process, no lane"] and (has("held") | not)' "$ST" >/dev/null 2>&1 &&
+  pass "7. another box's record, a done row's and one with no lane row hide nothing" || fail "7. no lane row: $(cat "$ST" 2>&1)"
+held "$(ids 101 103)"; reset; world "$(ids 101 103)" ad-hoc "$(ids 101 103 :live)"; tick
+jq -e '[.windows, .procs, .lanes, .held] == [1, 1, 1, 3] and .miss == []' "$ST" >/dev/null 2>&1 &&
+  pass "7. every lane held, an agent with no id beside them: only that one is counted" || fail "7. all held: $(cat "$ST" 2>&1)"
 
 echo "---"
 if [[ $fails -gt 0 ]]; then echo "FAIL: $fails check(s) failed"; exit 1; fi

@@ -246,7 +246,8 @@ spl_box_pick_reads() {  # DIR SINCE
   spl_lane_spool box-beat list --since "$(spl_box_health_since)" >"$1/beats" 2>&1 & p+=($!)
   spl_lane_hub --fleet "$LANE_FLEET" --state live >"$1/rows" 2>/dev/null & p+=($!)
   wait "${p[@]}" || :
-  for f in target stats beats rows; do jq -e 'type == "object"' "$1/$f" >/dev/null 2>&1 && [[ -s "$1/$f" ]] || return 0; done
+  for f in target stats beats rows; do [[ -s "$1/$f" ]] || return 0; done  # an empty answer: no jq needed
+  for f in target stats beats rows; do jq -e 'type == "object"' "$1/$f" >/dev/null 2>&1 || return 0; done
   : >"$1/ok"
 }
 
@@ -272,7 +273,7 @@ spl_box_pick_known() {  # [DIR]
 
 # do_spl_box_pick, its hub reads in DIR.
 spl_box_pick_run() {  # DIR
-  local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ci rows lcap own room gate
+  local since="${BOX_PICK_SINCE:-15m}" overflow="${BOX_PICK_OVERFLOW:-200}" org_app cnf target stats seed health cicnf ciage ci rows lcap own room gate
   [[ "$since" =~ ^[0-9]+[smhd]$ ]] || { do_log "FATAL BOX_PICK_SINCE must be a duration (15m, 1h), got '$since'"; return 1; }
   [[ "$overflow" =~ ^[0-9]+$ ]] && ((overflow >= 100)) ||
     { do_log "FATAL BOX_PICK_OVERFLOW must be a whole % of the high mark, at least 100, got '$overflow'"; return 1; }
@@ -301,12 +302,13 @@ spl_box_pick_run() {  # DIR
   health="$(spl_box_health_verdicts "$(<"$1/beats")" "" "$BH_GOOD_BEATS")" || {
     do_log "WARN the hub did not answer the box beats read: no box is judged unhealthy" >&2; health='{}'; }
   cicnf="$(spl_box_ci_cnf "$cnf")"
+  ciage="$(jq -r .max_age_s <<<"$cicnf")"
   rows="$(<"$1/rows")"
   ci="$(spl_box_ci_from_rows "$rows" "$LANE_BOX_ROW_ID" \
-    "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX" "$(spl_box_ci_jobs)")"
+    "$ciage" "$LANE_BOX" "$(spl_box_ci_jobs)")"
   own="$(spl_box_limits "$cnf")" || return 1
   room="$(spl_box_room "$cnf")" || return 1
-  gate="$(spl_box_gate_line_from_rows "$cnf" "$rows" "$LANE_BOX_ROW_ID" "$(jq -r .max_age_s <<<"$cicnf")" "$LANE_BOX")" || return 1
+  gate="$(spl_box_gate_line_from_rows "$cnf" "$rows" "$LANE_BOX_ROW_ID" "$ciage" "$LANE_BOX")" || return 1
   lcap="$(spl_box_pick_lane_cap "$cnf" "$rows" "$stats")" && lcap="$(jq -c --argjson o "$own" --argjson h "$(spl_box_pick_own "$stats" "$(spl_box_hwload_pick_held "$cnf" "$stats" "$rows" "$(spl_box_pick_full "$stats" "$(spl_box_pick_held "$stats" "$own")")")")" --argjson u "$(spl_box_pick_agents_unk "$stats")" --argjson g "$gate" --arg hi "${BOX_PICK_HIGH:-}" '. + {own: $o, held: $h, agents_unk: $u, gate: $g, high: ($hi == "1")}' <<<"$lcap")" || return 1
   spl_box_pick_decide "$target" "$stats" "$seed" "$since" "$overflow" "$health" "$ci" "$cicnf" \
     "$(spl_box_pick_kept "$1" spl_box_pick_nokind "$rows" "${BOX_PICK_KIND:-}")" "${BOX_PICK_KIND:-}" \

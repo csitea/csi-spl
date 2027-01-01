@@ -76,6 +76,8 @@ command -v yq >/dev/null || { echo "FAIL: yq is required"; exit 1; }
 T=$(mktemp -d)
 # never the box's live Claude login mode (SPL-5695, spl-claude-login.func.sh)
 export LOGIN_STATE_DIR="$T/login-state"
+# nor the box's own private per-box limits, as the sibling spl-box-pick tests do
+export SPL_PRIVATE_CNF="$T/no-overlay.yaml" SPL_PRIVATE_WARN=0
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/spool"
 
@@ -109,17 +111,47 @@ stats() {
   printf '{"since":"x","rows":[%s],"hours":[]}\n' "${rows%,}" >"$T/stats.json"
 }
 
+# The script is sourced once; each pick is a subshell of it, never a new bash
+# that sources it all again (SPL-10288). "$@": VAR=VALUE ... for that pick.
+do_log() { echo "$*"; }
+do_require_bin() { command -v "$1" >/dev/null; }
+source "$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"
+for f in spl_box_ci_cnf spl_box_room spl_box_hwload_cnf; do  # cnf_kept asks the real one, real_<name>
+  eval "real_$(declare -f "$f")"; eval "$f() { cnf_kept $f \"\$@\"; }"
+done
 run() {
-  env SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-desk LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" \
-    CALLS="$T/calls" TARGET="$T/target.json" STATS="$T/stats.json" BOX_PICK_CNF="$T/cnf.yaml" \
-    LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x "$@" bash -c '
-    set -uo pipefail
-    do_log() { echo "$*"; }
-    do_require_bin() { command -v "$1" >/dev/null; }
-    source "'"$PROJ_ROOT"'/src/bash/run/spl-box-pick.func.sh"
-    do_spl_box_pick'
+  (
+    # shellcheck disable=SC2163 # "$@" holds VAR=VALUE words, not names
+    export SPOOL_ROOT="$T/spool" SPOOL_DESK_BOX=box-desk LANE_FLEET=main LANE_HUB_CMD="$T/bin/hub" \
+      CALLS="$T/calls" TARGET="$T/target.json" STATS="$T/stats.json" BOX_PICK_CNF="$T/cnf.yaml" \
+      LANE_CI_CMD="echo 0" LANE_QUOTA_CMD="echo" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x "$@"
+    yq_fresh
+    yq() { yq_kept "$@"; }
+    do_spl_box_pick
+  )
 }
-pick() { grep '^pick=' <<<"$1" | sed 's/^pick=\([^ ]*\).*/\1/'; }
+# A pick asks yq about 18 times about its cnf, and the same questions each time:
+# keep yq's own answer per question until that cnf's text changes. Any other
+# file, and a question that fails, goes to yq every time. The settings made of
+# the cnf alone (cnf_kept, 8 jq a pick) likewise, unless the pick sets a
+# variable that overrides one.
+yq_fresh() {  # new answers when the cnf is not the one they came from
+  [[ -e "$T/yq/cnf" && "$(<"$T/yq/cnf")" == "$(<"$BOX_PICK_CNF")" ]] && return 0
+  rm -rf "$T/yq"; mkdir -p "$T/yq"; cp "$BOX_PICK_CNF" "$T/yq/cnf"
+}
+yq_kept() {
+  [[ "${!#}" == "$BOX_PICK_CNF" ]] || { command yq "$@"; return; }
+  local q="$*"; q="$T/yq/q ${q//\//%}"
+  [[ -e "$q" ]] || command yq "$@" >"$q" || { rm -f "$q"; return 1; }
+  printf '%s\n' "$(<"$q")"
+}
+cnf_kept() {  # FUNC CNF
+  local k="$T/yq/$1"
+  [[ "$2" == "$BOX_PICK_CNF" && -z "${!BOX_CI_@}${!HWLOAD_@}${!BOX_PICK_ROOM@}${!SPL_ROOM_@}" ]] || { "real_$1" "$2"; return; }
+  [[ -s "$k" ]] || "real_$1" "$2" >"$k" || { rm -f "$k"; return 1; }
+  printf '%s\n' "$(<"$k")"
+}
+pick() { [[ "$1" =~ (^|$'\n')pick=([^[:space:]]*) ]] && echo "${BASH_REMATCH[2]}"; }
 # age_rx AT T0: an ERE of every age ("5m", "2h15m") a pick that ran between T0
 # and now can print for a reading made at AT, so a slow run stays green (SPL-8326)
 age_rx() {
@@ -1742,6 +1774,19 @@ out="$(run LANE_CUT=1 LANES="$T/lanes.json" LANE_BOX=box-desk SPOOL_VENDOR_CLIS_
   ! /usr/bin/grep '^lane ' "$T/calls" | /usr/bin/grep -qv -- '--state live' &&
   pass "25. an unfiltered list is cut (over 1 MiB): the pick reads --state live, box-a's cli= keeps it out (box-b)" ||
   fail "25. cut read: $out / $(/usr/bin/grep '^lane' "$T/calls")"
+
+# 26. the cost (SPL-10288): what one more pick of a cnf already read starts.
+# Counted, never timed: each of these on PATH writes its name, then runs the real one.
+mkdir -p "$T/count"
+for b in yq jq dirname; do
+  printf '#!/bin/bash\necho %s >>"%s/starts"\nexec %s "$@"\n' "$b" "$T" "$(type -P "$b")" >"$T/count/$b"; chmod +x "$T/count/$b"
+done
+stats "box-a:1:8" "box-b:1:8"; run >/dev/null 2>&1; : >"$T/starts"
+out="$(run PATH="$T/count:$PATH" 2>/dev/null)"
+n() { grep -cx "$1" "$T/starts"; }
+[[ "$(pick "$out")" == box-a ]] && (( $(n yq) == 0 && $(n dirname) <= 4 && $(n jq) >= 5 && $(n jq) <= 22 )) &&
+  pass "26. cost: one more pick starts no yq, $(n dirname) dirname (at most 4) and $(n jq) jq (at most 22)" ||
+  fail "26. cost: $(n yq) yq (want 0), $(n dirname) dirname (at most 4), $(n jq) jq (5..22): $out"
 
 echo "spl-box-pick: $fails failure(s)"
 [ "$fails" -eq 0 ]

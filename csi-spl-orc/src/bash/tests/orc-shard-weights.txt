@@ -499,7 +499,7 @@ spl-box-pick-never-ws.tst.sh 4
 spl-box-pick-per-box.tst.sh 25
 spl-box-pick-phase.tst.sh 4
 spl-box-pick-room.tst.sh 83
-spl-box-pick.tst.sh 158
+spl-box-pick.tst.sh 97
 spl-box-ports-loopback.tst.sh 8
 spl-box-seat-check.tst.sh 16
 spl-box-state-backup.tst.sh 15

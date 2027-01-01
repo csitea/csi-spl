@@ -25,7 +25,7 @@ const { useIssueComments } = await importTsStubbed('src/composables/useIssueComm
   '~/composables/useMentionPicker': { useMentionPicker: () => ({ encode: (s) => s }) },
   '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: noop }) },
   '~/composables/useFileAttach': { useFileAttach: () => { picked = vue.ref([]); return { picked, pickLost: vue.ref(false), picking: () => false } } },
-  '~/composables/useDeleteUndo': { onDeleteRestore: () => noop },
+  '~/composables/useDeleteUndo': { onDeleteRestore: () => noop, pendingDeleteId: vue.ref('') },
   '~/stores/omnibox': { useOmniboxStore: () => ({ register: (t) => { target = t }, unregister: noop }) },
 })
 const A = { key: 'SPL-1', task_id: 'task-a' }

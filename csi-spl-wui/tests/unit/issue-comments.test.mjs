@@ -100,7 +100,7 @@ const { useIssueComments } = await importTsStubbed('src/composables/useIssueComm
   '~/composables/useMentionPicker': { useMentionPicker: () => ({ encode: (s) => s }) },
   '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: async () => {} }) },
   '~/composables/useFileAttach': { useFileAttach: () => ({ picked: vue.ref([]), pickLost: vue.ref(false), picking: () => false }) },
-  '~/composables/useDeleteUndo': { onDeleteRestore: (fn) => { undo = fn; return noop } },
+  '~/composables/useDeleteUndo': { onDeleteRestore: (fn) => { undo = fn; return noop }, pendingDeleteId: vue.ref('') },
   '~/stores/omnibox': { useOmniboxStore: () => ({ register: noop, unregister: noop }) },
 })
 

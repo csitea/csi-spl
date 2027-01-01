@@ -174,9 +174,15 @@ Refined the same morning (binding where it differs from the first request):
   made when an issue opens and thrown away when another one opens, the dialog
   closes, **New issue** starts or the page is left (one watch, `useOpenIssue`).
   So a late answer or an Undo never reaches another issue, and only the open
-  issue is subscribed to. Test: `tests/unit/issue-comments.test.mjs`. Not built
-  yet: a change that comes live during a read outlives the read's older answer
-  (part 1b), and the order of the comments with its control (part 2).
+  issue is subscribed to. Test: `tests/unit/issue-comments.test.mjs`.
+- **A read loses nothing that came live (SPL-9244, part 1b)**: a comment, an
+  edit, a delete or a reaction that comes while the comments are being read is
+  played again onto the read's older answer. The same issue read again (a
+  comment sent, a field saved) keeps its comments on screen until the answer is
+  there, and when the read fails. A comment deleted here stays away, with its
+  file in **Attachments**, while its Undo is offered, also when the issue is
+  closed and opened again. Test: `tests/unit/issue-comment-load.test.mjs`. Not
+  built yet: the order of the comments with its control (part 2).
 
 ## Attributes (FR-001)
 

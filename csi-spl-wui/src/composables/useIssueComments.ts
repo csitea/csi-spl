@@ -12,7 +12,7 @@ import { useMentionPicker } from '~/composables/useMentionPicker'
 import { useMentionPoke } from '~/composables/useMentionPoke'
 import { useFileAttach } from '~/composables/useFileAttach'
 import { useIssueFiles, type IssueFiles } from '~/composables/useIssueFiles'
-import { onDeleteRestore } from '~/composables/useDeleteUndo'
+import { onDeleteRestore, pendingDeleteId } from '~/composables/useDeleteUndo'
 import { useOmniboxStore } from '~/stores/omnibox'
 import type { IssuesApi, IssuesLive } from '~/composables/issuesPageTypes'
 
@@ -72,7 +72,8 @@ function openIssueWindow(o: IssueCommentsOpts, issue: Issue) {
   const comments = ref<Note[]>([])
   /* SPL-9233: every comment with a file, also past the page read below */
   const files = useIssueFiles()
-  return { taskId: issue.task_id, comments, files, ...issueRows(issue, comments, files), ...issueLoad(o, issue, comments, files) }
+  const rows = issueRows(issue, comments, files)
+  return { taskId: issue.task_id, comments, files, ...rows, ...issueLoad(o, issue, files, rows) }
 }
 type IssueWindow = ReturnType<typeof openIssueWindow>
 
@@ -108,42 +109,59 @@ export function useIssueComments(o: IssueCommentsOpts) {
 
 /* the page's own copy of the comments; the card already told the stores */
 function issueRows(issue: Issue, comments: Ref<Note[]>, files: IssueFiles) {
+  /* what changed since the read under way began: its answer may be older, so
+     it is played again onto it; null = no read under way */
+  let during: ((held: Note[]) => Note[])[] | null = null
+  /* the comments deleted since the issue opened, and where they were (-1 = not
+     listed). CLE-77840: Undo (useDeleteUndo) puts one back there; the hub holds
+     it until the Undo's time is over, so a read's answer may still name it */
+  const gone = new Map<string, number>()
+  function change(fn: (held: Note[]) => Note[]) {
+    comments.value = fn(comments.value)
+    during?.push(fn)
+  }
+  const readStarts = () => { during = [] }
+  /** `answer` null: the read failed, what is on screen stays */
+  function readEnds(answer: Note[] | null) {
+    if (answer) {
+      const held = (during || []).reduce((rows, fn) => fn(rows), answer)
+      held.forEach((c, at) => { if (gone.has(c.msg_id)) gone.set(c.msg_id, at) })
+      comments.value = held.filter((c) => !gone.has(c.msg_id))
+    }
+    during = null
+  }
   function onCommentEdited(row: SpoolMessage) {
     files.edited(row)
-    comments.value = applyEdit(comments.value, row) as Note[]
+    change((held) => applyEdit(held, row) as Note[])
   }
-  /* CLE-77840: a comment deleted with the Delete key comes back on Undo
-     (useDeleteUndo); it goes back where it was. */
-  const commentDeletedAt = new Map<string, number>()
   function onCommentDeleted(row: { msg_id?: string }) {
     const id = String(row?.msg_id || '')
     files.removed(id)
     const at = comments.value.findIndex((c) => c.msg_id === id)
-    if (at >= 0) commentDeletedAt.set(id, at)
+    /* not listed: the hub's own frame of a delete made here keeps its place */
+    if (at >= 0 || !gone.has(id)) gone.set(id, at)
     comments.value = withoutMsg(comments.value, id) as Note[]
   }
   function onRestored(row: SpoolMessage) {
     const id = String(row.msg_id || '')
     files.restored(id)
-    const at = commentDeletedAt.get(id)
-    if (at === undefined) return
-    commentDeletedAt.delete(id)
-    if (comments.value.some((c) => c.msg_id === id)) return
-    const next = comments.value.slice()
-    next.splice(Math.min(at, next.length), 0, row as Note)
-    comments.value = next
+    const at = gone.get(id) ?? -1
+    gone.delete(id)
+    if (at < 0) return
+    change((held) => (held.some((c) => c.msg_id === id) ? held : [...held.slice(0, at), row as Note, ...held.slice(at)]))
   }
   function onCommentReacted(update: ReactionUpdate) {
-    comments.value = patchReactions(comments.value, update) as Note[]
+    change((held) => patchReactions(held, update) as Note[])
   }
   function onMessage(m: Record<string, unknown>) {
     /* SPL-9232: a reply written in the issue's #issues topic names the topic as its parent */
     if (String(m.task_id || '') !== issue.task_id && String(m.parent_task_id || '') !== issue.task_id) return
     const note = asNotes([m])[0]
-    if (note) files.arrived(note)
-    if (note && !comments.value.some((c) => c.msg_id === note.msg_id)) comments.value = [...comments.value, note]
+    if (!note) return
+    files.arrived(note)
+    change((held) => (held.some((c) => c.msg_id === note.msg_id) ? held : [...held, note]))
   }
-  return { onCommentEdited, onCommentDeleted, onCommentReacted, onRestored, onMessage }
+  return { onCommentEdited, onCommentDeleted, onCommentReacted, onRestored, onMessage, readStarts, readEnds }
 }
 
 /* a card's change, a live frame and an Undo go to the open issue's window */
@@ -165,16 +183,19 @@ function useCommentRows(o: IssueCommentsOpts, open: Ref<IssueWindow | null>) {
 type CommentPostDeps = { open: Ref<IssueWindow | null>, poke: ReturnType<typeof useMentionPoke>['poke'] }
 
 /* the open issue's comments and its files from the hub, and its live subscription */
-function issueLoad(o: IssueCommentsOpts, issue: Issue, comments: Ref<Note[]>, files: IssueFiles) {
+function issueLoad(o: IssueCommentsOpts, issue: Issue, files: IssueFiles, rows: ReturnType<typeof issueRows>) {
   /* SPL-9441 W1: the reads of the issue window are numbered, as IssueHistory's
      are; only the newest writes the list, none once the window is closed */
   let loadSeq = 0
   async function read() {
     const seq = ++loadSeq
-    comments.value = []
+    rows.readStarts()
     /* a topic already followed is not asked for twice (live-ws) */
     o.live.ensure()?.subscribe(issue.task_id)
     const ticket = files.start(issue)
+    /* deleted here with its Undo still offered, maybe before the issue was
+       closed and opened again: the hub still holds it */
+    if (pendingDeleteId.value) rows.onCommentDeleted({ msg_id: pendingDeleteId.value })
     const stale = () => seq !== loadSeq
     /* SPL-9233 x SPL-9441: the Attachments read is its own read of the issue's
        topic, so its first page and its cursor are of one kind (getTopic), and a
@@ -184,10 +205,9 @@ function issueLoad(o: IssueCommentsOpts, issue: Issue, comments: Ref<Note[]>, fi
       /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
          elsewhere that name its key, each once (the client dedupes), oldest first */
       const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: 50 }))
-      if (stale()) return
-      comments.value = asNotes(data && data.messages)
+      if (!stale()) rows.readEnds(asNotes(data && data.messages))
     } catch {
-      if (!stale()) comments.value = []
+      if (!stale()) rows.readEnds(null)
     }
   }
   /* every file of the issue's own topic, page by page; the same read guard */

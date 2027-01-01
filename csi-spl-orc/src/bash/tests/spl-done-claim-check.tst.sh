@@ -36,6 +36,9 @@ source "$TEST_DIR/test-lib.inc.sh"
 fails=0
 # source only the run files the check calls, not all of them (perf p15-01)
 export IN_ORC_RUN="spl-done-claim-check spl-lane-issue spl-dispatch-lease spl-brief-header-check spl-lane-mix"
+# this box's paths, fixed: no case is about them, and each run derived them anew
+# from the live checkout, ~60 ms for every landed-repo read (SPL-10288)
+export SPL_ORG_DIR="$T/org" SPL_VAR_APP_DIR="$T/var/org/app" SPL_VAR_ORG_DIR="$T/var/org" SPL_WT_ROOT="$T/org/app-wt"
 
 # mkrepo <name>: a clone of a bare origin with one pushed commit; prints nothing.
 mkrepo() {
@@ -149,7 +152,7 @@ cat >"$T/send.sh" <<'EOF'
 to="" task="" f=""
 while [ $# -gt 0 ]; do case "$1" in --to) to="$2"; shift 2 ;; --task) task="$2"; shift 2 ;; --body-file) f="$2"; shift 2 ;; *) shift ;; esac; done
 [ "$to" = "${SEND_FAIL:-none}" ] && exit 1
-[ -z "${SEND_NAP:-}" ] || sleep "$SEND_NAP" # case 33b: a slow send
+[[ -z "${SEND_NAP:-}" || "$to" == c-009 ]] || { echo "$to" >>"$STUB_LOG.naps"; sleep "$SEND_NAP"; } # case 33b: a slow ask
 printf 'SEND %s %s %s\n' "$to" "$task" "$(head -1 "$f")" >>"$STUB_LOG"
 EOF
 ST="$T/state"
@@ -1558,4 +1561,15 @@ run33 SPOOL_DONE_CLAIM_QUIET=off DRY_RUN=0 DONE_CLAIM_STATE_DIR="$T/st33off"; rc
 run33 SPOOL_DONE_CLAIM_QUIET=maybe DONE_CLAIM_STATE_DIR="$T/st33e"; rc=$?
 [ "$rc" = 0 ] && [ "$(grep -c "WARN SPOOL_DONE_CLAIM_QUIET .* is 'maybe'" "$T/o")" = 1 ] && [ "$(verdict docs33)" = would-alert ] &&
   pass "33e. a switch that is neither on nor off is one WARN and the rule stays off" || fail "33e (rc $rc): $(cat "$T/o")"
+
+# 35. SPL-10288: the cost of a run, counted, never timed: each process the check
+# forks (a distinct BASHPID in the xtrace) over case 33's 14 results, dry run
+# (1102 before, 423 with the box paths derived anew), and each nap of a send.
+SNIPPET='exec 7>"$XT35"; BASH_XTRACEFD=7; PS4='"'"'+$BASHPID '"'"'; set -x; do_spl_done_claim_check' \
+  in_orc SPOOL_ROOT="$SP" DONE_CLAIM_REPO_DIRS="$T/spl $T/other" DONE_CLAIM_STATE_DIR="$T/st35" DONE_CLAIM_BOX=box-a \
+  DONE_CLAIM_NOW="$NOW" SPOOL_DONE_CLAIM_QUIET=off XT35="$T/xt35" >"$T/o" 2>&1; rc=$?
+n35="$(sed -nE 's/^\++([0-9]+) .*/\1/p' "$T/xt35" | sort -u | wc -l)"
+[ "$rc" = 0 ] && [ "$(verdict code33)" = would-alert ] && [ "$n35" -gt 50 ] && [ "$n35" -le 400 ] && [ "$(wc -l <"$T/calls.log.naps")" = 2 ] &&
+  pass "35. SPL-10288: 14 results are judged with $n35 forks (at most 400); only the two asks of case 33b nap" ||
+  fail "35. cost (rc $rc): $n35 forks for 14 results, want 51..400; naps $(xargs <"$T/calls.log.naps"): $(tail -3 "$T/o")"
 exit "$fails"

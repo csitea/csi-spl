@@ -374,10 +374,13 @@ spl_done_claim_results() {
 # (case B3), the same risk a sha line carries since SPL-2338.
 spl_done_claim_shas() {
   local claim
+  [[ "$1" =~ [0-9a-f]{9} ]] || { echo; return 0; } # no sha in it: no process (SPL-10288)
   claim="$(spl_done_claim_label "$1" "${2:-}")"
   [[ -n "$claim" ]] || claim="$(spl_done_claim_tokens "${2:-}" <<<"$1")"
   [[ -n "${2:-}" ]] || { echo "$claim"; return 0; }
-  claim="$(spl_done_claim_minus "$claim" "$(spl_done_claim_patch_ids "$1" "$2" | tr ' ' '\n' | sed '/^$/d; s/$/\t/')")"
+  [[ "${1,,}" != *patch* ]] ||
+    claim="$(spl_done_claim_minus "$claim" "$(spl_done_claim_patch_ids "$1" "$2" | tr ' ' '\n' | sed '/^$/d; s/$/\t/')")"
+  [[ " $claim " =~ \ [0-9a-f]{12}\  ]] || { echo "$claim"; return 0; } # only a 12-hex token can be a request id
   spl_done_claim_runbox "$1" "$2" || { echo "$claim"; return 0; }
   spl_done_claim_minus "$claim" "$(spl_done_claim_unknown "$2" "$claim" | tr ' ' '\n' | grep -xE '[0-9a-f]{12}' | sed 's/$/\t/')"
 }
@@ -387,7 +390,7 @@ spl_done_claim_shas() {
 # empty when it has neither (then every sha of the body is read).
 spl_done_claim_label() {
   local lines claim
-  lines="$(tr '\037' '\n' <<<"$1")"
+  lines="${1//$'\037'/$'\n'}"
   claim="$(grep -iE '^[[:space:]>*+_`-]*(landed( sha)?|trunk sha)[*_`]*:' <<<"$lines" | spl_done_claim_tokens "${2:-}")"
   [[ -n "$claim" ]] || claim="$(grep -iE '^[[:space:]>*+_`-]*shas?[*_`]*([[:space:]]|:|$)' <<<"$lines" | spl_done_claim_tokens "${2:-}")"
   echo "$claim"
@@ -405,8 +408,9 @@ spl_done_claim_label() {
 # in such a body still alerts.
 spl_done_claim_runbox() {
   local p
-  grep -qiE 'gr-cmd-[0-9a-f]{12}' <<<"$1" && return 0
-  [[ -n "$(spl_done_claim_unknown "$2" "$(grep -oiE '\bjob[[:space:]]+`?[0-9a-f]{12}\b' <<<"$1" | grep -oE '[0-9a-f]{12}$')")" ]] && return 0
+  [[ "${1,,}" =~ gr-cmd-[0-9a-f]{12} ]] && return 0
+  [[ "${1,,}" == *job* && -n "$(spl_done_claim_unknown "$2" "$(grep -oiE '\bjob[[:space:]]+`?[0-9a-f]{12}\b' <<<"$1" | grep -oE '[0-9a-f]{12}$')")" ]] && return 0
+  [[ "$1" == *"->"* ]] || return 1
   while read -r p; do
     [[ -n "$p" && "$(spl_done_claim_unknown "$2" "$p")" == "$p" ]] && return 0
   done < <(grep -oE '\b[0-9a-f]{12}[[:space:]]*->[[:space:]]*[0-9a-f]{12}\b' <<<"$1" | sed -E 's/[[:space:]]*->[[:space:]]*/ /')
@@ -453,11 +457,15 @@ spl_done_claim_patch_ids() {
 # is a tree, a blob or a tag of no commit in a repo of [repos file] is no sha
 # (c-734's "(tree cefedf318)"); an all-digit token counts only when it is a
 # commit (SPL-2706: c-597's "sha: 704617890" read as no sha), else a run id.
+# A text with no 9 hex digits in a row holds no such token: no process for it.
 spl_done_claim_tokens() {
+  local text
+  IFS= read -r -d '' text || true
+  [[ "$text" =~ [0-9a-f]{9} ]] || { echo; return 0; }
   sed -E -e 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ /g' \
     -e 's/(^|[^0-9a-zA-Z])(md5|sha-?(1|224|256|384|512))(sum)?([^0-9a-zA-Z]+(prefix|first|last|[0-9]{1,3}|hex|chars|digits))*[^0-9a-zA-Z]+[0-9a-fA-F]+([^0-9a-zA-Z]|$)/\1 \7/gI' \
     -e 's/(^|[^0-9a-zA-Z])(gr-cmd|gr[ _-]?id|request[ _-]?id|req|results?( for)?|patch[ _-]?id)[^0-9a-zA-Z]+[0-9a-fA-F]+([^0-9a-zA-Z]|$)/\1 \4/gI' \
-    -e 's/(^|[^0-9a-zA-Z])src-[0-9a-fA-F]+([^0-9a-zA-Z]|$)/\1 \2/gI' |
+    -e 's/(^|[^0-9a-zA-Z])src-[0-9a-fA-F]+([^0-9a-zA-Z]|$)/\1 \2/gI' <<<"$text" |
     tr -c '0-9A-Za-z' '\n' | grep -xE '[0-9a-f]{9,12}|[0-9a-f]{40}' | awk '!s[$0]++' |
     spl_done_claim_commits "${1:-}" | paste -sd' ' -
 }
@@ -589,6 +597,7 @@ spl_done_claim_common() {
 # The path ends at the LAST blank: it may hold one, the trunk never does.
 spl_done_claim_stale() {
   local line top ref
+  [[ -s "$1" ]] || return 0
   read -r line < <(awk -F'\t' -v id="${2%@*}" '$1 == id { print $2; exit }' "$1" 2>/dev/null) || return 0
   top="${line% *}" ref="${line#"$top"}" ref="${ref# }"
   echo "own repo $(spl_landed_repo_shown "$top" "$top") not fetched, judged on its last fetched $ref"
@@ -742,7 +751,9 @@ spl_done_claim_on_any_branch() {
 # on its local master, pushed from there). SPL-5248: the clone of a GitHub-only
 # repo of [gh file] (spl_done_claim_gh_clone) is never read: no git runs in it.
 spl_done_claim_named() {
-  local p top c have="" ref
+  local p top c have="" ref paths=""
+  [[ "$1" == */* ]] && paths="$(tr '\037' '\n' <<<"$1" | grep -oE '(^|[^A-Za-z0-9._~/-])/[A-Za-z0-9._/-]+' | sed -E 's#^[^/]+##; s#[.]+$##' | sort -u | sed -n 1,20p)"
+  [[ -n "$paths" ]] || return 0
   while read -r top ref; do c="$(spl_done_claim_common "$top")" && have+="$c"$'\n'; done <"$2"
   while read -r p; do
     p="${p%/}"
@@ -757,7 +768,7 @@ spl_done_claim_named() {
       [[ -z "$c" ]] || continue
       git -C "$top" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 && echo "$top $ref" && c=1
     done
-  done < <(tr '\037' '\n' <<<"$1" | grep -oE '(^|[^A-Za-z0-9._~/-])/[A-Za-z0-9._/-]+' | sed -E 's#^[^/]+##; s#[.]+$##' | sort -u | sed -n 1,20p)
+  done <<<"$paths"
   return 0
 }
 
@@ -821,19 +832,19 @@ spl_done_claim_local_trunk() {
 # ("<top> <ref>": a listed or named clone, read unfetched by design) was read:
 # "<top> cannot be fetched here". A sha in a repo read fresh is not listed.
 spl_done_claim_unchecked() {
-  local s top ref why lw hit
-  lw="$(awk -F'\t' -v id="$3" '$1 == "L" && $2 == id { print $3; exit }' "$2" 2>/dev/null)"
+  local s top ref why lw="" hit
+  [[ -s "$2" ]] && lw="$(awk -F'\t' -v id="$3" '$1 == "L" && $2 == id { print $3; exit }' "$2" 2>/dev/null)"
   for s in $4; do
     why="" hit=0
     while read -r top ref; do
       git -C "$top" rev-parse -q --verify "$s^{commit}" >/dev/null 2>&1 || continue
       hit=1
-      why="$(awk -F'\t' -v t="$top" '$1 == "R" && $2 == t { print $3; exit }' "$2" 2>/dev/null)"
+      [[ -s "$2" ]] && why="$(awk -F'\t' -v t="$top" '$1 == "R" && $2 == t { print $3; exit }' "$2" 2>/dev/null)"
       [[ -n "$why" ]] && break
     done <"$1"
     if (( ! hit )); then
       why="$lw"
-      [[ -n "$why" ]] || why="$(awk -F'\t' '$1 == "R" { printf "%s%s", (n++ ? ", " : ""), $3 }' "$2" 2>/dev/null)"
+      [[ -n "$why" || ! -s "$2" ]] || why="$(awk -F'\t' '$1 == "R" { printf "%s%s", (n++ ? ", " : ""), $3 }' "$2" 2>/dev/null)"
       [[ -n "$why" ]] || why="$(spl_done_claim_on "${5:-/dev/null}" " cannot be fetched here")"
     fi
     if [[ -n "$why" ]]; then printf '%s\t%s\n' "$s" "$why"; fi
@@ -911,6 +922,7 @@ spl_done_claim_doc() {
 # split on \x1f) is an R7 review line, `review: <id>[@<box>] [<vendor>]
 # PASS|FAIL ...` (SPL-2916, m-120's f6471a6c): a review, never a done-claim.
 spl_done_claim_r7() {
+  [[ "$1" == *"review: "* ]] || return 1
   local first rx='^[[:space:]>*_`-]*review: [cmagq]-[0-9]{3,}(@[A-Za-z0-9._-]+)?( [a-z]+)? (PASS|FAIL)([[:space:]]|$)'
   first="$(awk 'NF { print; exit }' <<<"${1//$'\037'/$'\n'}")"
   [[ "$first" =~ $rx ]]

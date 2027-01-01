@@ -569,7 +569,7 @@ spl-docs-none-check.tst.sh 2
 spl-doc-tree-check.tst.sh 16
 spl-doc-tree-repair.tst.sh 22
 spl-doc-tree-timing.tst.sh 0
-spl-done-claim-check.tst.sh 281
+spl-done-claim-check.tst.sh 183
 spl-dormant-user-revoke.tst.sh 19
 spl-epic-stall-check.tst.sh 3
 spl-evlog-groups.tst.sh 16

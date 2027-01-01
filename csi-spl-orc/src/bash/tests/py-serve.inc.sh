@@ -9,11 +9,12 @@
 # its own would and calls at once stay apart (py-serve.tst.sh compares both).
 # Served: python3 -, -c and -I -c; every other form starts the real python3.
 # So does a call whose stdin is a socket (a test under node): run it </dev/null.
-# Not passed on: the umask and the limits. <dir>/py-serve.log: its errors. It
+# An answer that does not arrive whole is never silent: a line on stderr and a
+# status other than 0. Not passed on: the umask and the limits. <dir>/py-serve.log: its errors. It
 # ends within 1 s of <dir>/python3 or the test's shell being gone. Not a test.
 #------------------------------------------------------------------------------
 PY_SERVE='
-import io, os, re, signal, socket, sys, traceback
+import io, os, re, signal, socket, struct, sys, traceback
 import calendar, datetime, glob, hashlib, json, shlex, subprocess, time, uuid  # loaded once, here
 shim, owner = sys.argv[1:]
 srv = socket.create_server(("127.0.0.1", 0), backlog=128)
@@ -24,6 +25,9 @@ os.rename(shim + ".port.new", shim + ".port")
 
 def answer(c):
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    # until all is sent, an end of this fork resets the connection: the caller reads an error, not a short answer
+    linger = lambda on: c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", on, 0))
+    linger(1)
     pid = c.makefile("r").readline().strip()
     if not pid: return  # a caller that was gone before it asked
     proc = "/proc/" + pid + "/"
@@ -49,6 +53,7 @@ def answer(c):
     except BaseException as e: rc = 1; traceback.print_exception(e.with_traceback(e.__traceback__.tb_next))
     sys.stdout.flush()
     c.sendall(b"%d\0%s\0%s" % (rc & 255, err.getvalue().replace(b"\0", b""), out.getvalue()))
+    linger(0)
 
 while os.path.exists(shim) and os.path.exists("/proc/" + owner):
     try: c, _ = srv.accept()
@@ -60,7 +65,11 @@ while os.path.exists(shim) and os.path.exists("/proc/" + owner):
     c.close()
 '
 py_serve() {
-  local shim="$1/python3" real
+  local shim="$1/python3" real cat
+  # GNU cat, by its name on a box whose cat is the uutils one (Ubuntu 26.04): that one
+  # splices, which takes no lock on the offset of a file that callers share, so
+  # calls at once wrote over each other's answers (SPL-10288)
+  cat="$(command -v gnucat || command -v cat)" || return 1
   real="$(command -v python3)" && mkdir -p "$1" && : >"$shim" || return 1
   # in a subshell, its output off the test's: a `wait` or a captured run never waits for it
   ( "$real" -c "$PY_SERVE" "$shim" "$$" </dev/null >"$1/py-serve.log" 2>&1 & )
@@ -74,8 +83,8 @@ echo \$\$ >&"\$s"
 # read -u: fd 0 stays the caller's stdin until the answer is here
 IFS= read -r -d '' -u "\$s" rc && IFS= read -r -d '' -u "\$s" err || { echo "py_serve: no answer, see $1/py-serve.log" >&2; exit 98; }
 printf '%s' "\$err" >&2
-[[ "\$rc" != 0 ]] || exec cat <&"\$s"
-cat <&"\$s"; exit "\$rc"
+[[ "\$rc" != 0 ]] || exec "$cat" <&"\$s"
+"$cat" <&"\$s" || exit 98; exit "\$rc"
 CLIENT
   chmod +x "$shim"
 }

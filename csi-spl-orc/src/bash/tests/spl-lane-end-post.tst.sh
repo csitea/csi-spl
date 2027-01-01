@@ -45,6 +45,10 @@
 #        after); a desk spool root it cannot search: one WARN naming the
 #        root, answers.since kept, the answer under it read once searchable.
 #        As root, skipped like 13.
+#   SPL-10288:
+#    15. the cost, counted in processes, never seconds: a run sources only the
+#        run files it needs (LE_RUN), and none it needs is missing.
+#        RED CONTROL: every run file sourced
 #   LANE_END_FUNC points the test at another copy of the action (red controls).
 #------------------------------------------------------------------------------
 # shellcheck disable=SC2319 # `[[ ... ]]; ok "label" $?`: the condition's rc is what is meant
@@ -115,15 +119,22 @@ answer() {
 lease() { printf '%s@boxa %s\n' "$1" "$(date +%s)" >"$SP/dispatch/lease"; }
 # seat <id>: that desk seat's inbox, made
 seat() { local d="${INBOX%/c-002/inbox}/$1/inbox"; mkdir -p "$d"; echo "$d"; }
+# The run files the actions reach, in every run below; all of them cost 1 s per
+# run (SPL-10288). LE_RUN="" = every run file. A function none of them has is
+# written to $T/missing (case 15).
+export LE_RUN="spl-accepted-close spl-desk-poll-ack spl-desk-poll-check spl-desk-reply spl-dispatch-lease spl-lane-instr-line spl-lane-issue"
 # run [VAR=value]... : one action ($ACT, default the end post) in a fresh bash
 run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$T/wt" SPOOL_ROOT="$SP" SPL_STATE_DIR="$T/state" DRY_RUN=0 LANE_END_RETRY_MIN=0 TAIL="$T/tail" RECV="$T/recv" LANE_END_SEND="$T/send.sh" \
-    NOTE_LOG="$T/notes.log" ISSUE_LOG="$T/issues.log" POSTS="$T/posts" HUB_SHA="$S1" ACT="${ACT:-do_spl_lane_end_post}" "$@" bash -c '
+    NOTE_LOG="$T/notes.log" ISSUE_LOG="$T/issues.log" MISSING="$T/missing" POSTS="$T/posts" HUB_SHA="$S1" ACT="${ACT:-do_spl_lane_end_post}" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|spool|do|li|wr)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+    if [[ -z "$LE_RUN" ]]; then for f in "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    else for f in $LE_RUN; do source "$PROJ_PATH/src/bash/run/$f.func.sh" || exit 97; done; fi
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid SPL_WUI_URL=https://wui.invalid; }
     # like the real probe: a base that is no full sha is "cannot tell", all of it
@@ -404,5 +415,17 @@ if [[ "$(id -u)" != 0 ]]; then
   ok "14. RED an unsearchable desk spool root: one WARN naming it, answers.since kept, nothing filed" $?
   run; run; one_issue c-003; ok "14. RED ...and once searchable, the next run reads the answer under it: one issue, and the run after files none again" $?
 fi
+
+# --- 15. the cost (SPL-10288) -------------------------------------------------
+[[ ! -s "$T/missing" ]] && pass "15. no run file is missing from LE_RUN" || fail "15. add to LE_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>%q\nexec %q "$@"\n' "$T/starts" "$(command -v dirname)" >"$T/shim/dirname"; chmod +x "$T/shim/dirname"
+# cost [VAR=value]...: one run that posts one end; DN = its dirname starts
+cost() {
+  fresh; lane c-941 SPL-51; ended c-941 diss x; : >"$T/starts"
+  run PATH="$T/shim:$PATH" "$@"; DN="$(grep -cx dirname "$T/starts")"
+}
+cost; [[ "$(posts)" == 1 && "$DN" -le 15 ]]; ok "15. one run starts $DN dirname (<= 15; over: are all run files sourced again?)" $?
+cost LE_RUN=; [[ "$(posts)" == 1 && "$DN" -gt 15 ]]; ok "15. RED CONTROL: every run file sourced -> $DN dirname" $?
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

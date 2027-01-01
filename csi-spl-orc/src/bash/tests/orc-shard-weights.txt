@@ -625,7 +625,7 @@ spl-land-train-phase.tst.sh 24
 spl-land-train.tst.sh 185
 spl-lane-behind.tst.sh 1
 spl-lane-console.tst.sh 8
-spl-lane-end-post.tst.sh 148
+spl-lane-end-post.tst.sh 74
 spl-lane-handover-agy.tst.sh 39
 spl-lane-handover-mistral.tst.sh 25
 spl-lane-handover.tst.sh 21

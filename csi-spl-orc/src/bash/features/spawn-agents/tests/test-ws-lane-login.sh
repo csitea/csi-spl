@@ -5,7 +5,7 @@
 # Hermetic: two workspaces (wsa, wsb) hosted on one fixture fleet box, three
 # fake OS users (usra, usrb, fleetusr) with their own homes, each with a fake
 # agy login file. PATH stubs stand for sudo (`su - <user>`: a clean env and
-# that user's HOME), stat (the owner of a home) and getent. A stub agy prints
+# that user's HOME, and API keys its profile exports; `-n -H -u <user>`), stat (the owner of a home) and getent. A stub agy prints
 # the user, the HOME and the login file it would read. The launch line is the
 # launcher's own, run through spool_agent_exec and the real spool-harness.sh.
 # No real user, login, agent or hub.
@@ -28,12 +28,16 @@ REAL_STAT="$(command -v stat)" REAL_GETENT="$(command -v getent)"
 cat > "$FX/bin/sudo" <<STUB
 #!/usr/bin/env bash
 # sudo su [--pty] - USER -c CMD: a login shell has a clean env and USER's HOME
+if [ "\$1 \$2 \$3" = "-n -H -u" ]; then
+  h="\$(awk -v u="\$4" '\$1 == u { print \$2 }' "$FX/users")"; shift 4
+  [ -n "\$h" ] && exec env -i PATH="\$PATH" HOME="\$h" "\$@"; exit 1
+fi
 [ "\$1" = su ] || exit 1
 shift; [ "\$1" = --pty ] && shift
 [ "\$1" = - ] && [ "\$3" = -c ] || exit 1
 home="\$(awk -v u="\$2" '\$1 == u { print \$2 }' "$FX/users")"
 [ -n "\$home" ] || exit 1
-exec env -i PATH="\$PATH" USER="\$2" HOME="\$home" bash -c "\$4"
+exec env -i PATH="\$PATH" USER="\$2" HOME="\$home" GEMINI_API_KEY=fixture GOOGLE_API_KEY=fixture bash -c "\$4"
 STUB
 cat > "$FX/bin/stat" <<STUB
 #!/usr/bin/env bash
@@ -50,6 +54,7 @@ cat > "$FX/bin/agy" <<STUB
 #!/usr/bin/env bash
 . "$T_FEAT/lib/agy-login.inc.sh"
 echo "user=\$USER home=\$HOME login=\$HOME/\$(spool_agy_login_file "\$HOME")" > "$FX/ran"
+echo "root=\$SPOOL_ROOT keys=\$(env | grep -oE '^(GEMINI|GOOGLE)_API_KEY' | sort | paste -sd,)" > "$FX/seen"
 STUB
 chmod +x "$FX/bin/"*
 export PATH="$FX/bin:$PATH" AGY_BIN="$FX/bin/agy"
@@ -60,12 +65,14 @@ run_as() { # USER CMD: the launch, as the launcher runs it
   # shellcheck disable=SC2034  # read by spool_agent_exec
   (SPOOL_AGENT_USER="$1"; . "$T_FEAT/lib/spool-env.inc.sh"; spool_agent_exec "$2" </dev/null) >"$T_TMP/run.out" 2>&1
 }
-# lane USER WORKSPACE [KIND]: start a lane; RC, OUT and what agy saw in RAN
+# lane USER WORKSPACE [KIND]: start a lane; RC, OUT and what agy saw in RAN.
+# It runs as the user the launcher names in its plan, never as USER.
 lane() {
-  rm -rf "$FX/ran" "$T_TMP/plan"; mkdir -p "$T_TMP/plan"; brief "$2"
-  local k="${3:-agy}" id=a-077; [ "$k" = claude ] && id=c-077
+  rm -rf "$FX/ran" "$FX/seen" "$T_TMP/plan"; mkdir -p "$T_TMP/plan"; brief "$2"
+  local k="${3:-agy}" id=a-077 as; [ "$k" = claude ] && id=c-077
   OUT="$(SPOOL_AGENT_USER="$1" SPAWN_PLAN_DIR="$T_TMP/plan" bash "$T_SCRIPTS/spawn-$k.sh" "$id" "$WD" "$T_TMP/brief.md" x 2>&1)"; RC=$?
-  [ "$k" = agy ] && [ -s "$T_TMP/plan/launch.cmd" ] && run_as "$1" "$(cat "$T_TMP/plan/launch.cmd")"
+  [ "$k" = agy ] && [ -s "$T_TMP/plan/launch.cmd" ] && as="$(sed -n 's/^PLAN run-as .* - \([a-z]*\) (.*/\1/p' <<<"$OUT")" &&
+    run_as "$as" "$(cat "$T_TMP/plan/launch.cmd")"
   RAN="$(cat "$FX/ran" 2>/dev/null)"
 }
 refused() { # LABEL TEXT: refused with TEXT, agy never ran, nothing planned after
@@ -80,8 +87,17 @@ fixtures
 lane usra wsa; eq "1 wsa's lane runs as wsa's user on wsa's login" "$LOGIN_A" "$RAN"
 lane usrb wsb; eq "1 wsb's lane runs as wsb's user on wsb's login" "$LOGIN_B" "$RAN"
 
+# the fleet's own start of it: the user is the one the box's claim gives
+lane fleetusr wsa; eq "1 the fleet starts wsa's lane as wsa's user on wsa's login" "$LOGIN_A" "$RAN"
+eq "1 ... on wsa's own spool root, and it sees no API key" "root=$HA/spool keys=" "$(cat "$FX/seen" 2>/dev/null)"
+PR="$(cat "$T_TMP/plan/prompt.txt")"
+has "1 ... its seed names the brief in wsa's spool root" "$HA/spool/a-077/lifetime/brief.md" "$PR"
+hasnt "1 ... and nothing in the fleet's" "$SPOOL_ROOT/" "$PR"
+hasnt "1 ... and no sudo to the box user" "sudo -u boxusr" "$PR"
+has "1 ... the launch points at that seed" "$HA/spool/a-077/lifetime/prompt.txt" "$(cat "$T_TMP/plan/launch.cmd")"
+lane fleetusr wsb; eq "1 the fleet starts wsb's lane as wsb's user on wsb's login" "$LOGIN_B" "$RAN"
+
 # ---- 2. never on another login ------------------------------------------------
-lane fleetusr wsa; refused "2 wsa's lane as the fleet's user" "workspace 'wsa' is hosted on this box: its agy lane runs as its own OS user 'usra', never as 'fleetusr'"
 lane usrb wsa; refused "2 wsa's lane as wsb's user" "never as 'usrb'"
 users "$HF"; lane usra wsa; refused "2 wsa's user with the fleet's HOME" "does not have the home of workspace 'wsa'"
 users; lane usra ""; refused "2 a fleet lane as wsa's user" "'usra' is the OS user of workspace 'wsa'"
@@ -90,6 +106,7 @@ lane usra wsz; refused "2 a lane of a workspace not hosted here as wsa's user" "
 # ---- 3. no login, logged out ----------------------------------------------------
 rm -f "$HA/$TOK"
 lane usra wsa; refused "3 wsa logged out, wsb and the fleet signed in" "workspace 'wsa' has no agy sign-in on this box"
+lane fleetusr wsa; refused "3 ... started by the fleet" "workspace 'wsa' has no agy sign-in on this box"
 sign_in "$HA"; rm -f "$HA/.gemini/antigravity-unified-session"
 lane usra wsa; refused "3 a token without its companion file is no login" "workspace 'wsa' has no agy sign-in on this box"
 lane usrb wsb; eq "3 CONTROL wsb still runs on its own login" "$LOGIN_B" "$RAN"
@@ -113,6 +130,7 @@ restore() {
 L="$SPOOL_ROOT/a-077/lifetime"; mkdir -p "$L"
 brief wsa; cp "$T_TMP/brief.md" "$L/brief.md"
 restore usra; eq "5 wsa's seat comes back on wsa's login" "$LOGIN_A" "$RAN"
+has "5 ... and sees no API key" " keys=|" "$(cat "$FX/seen" 2>/dev/null)|"
 restore fleetusr; refused "5 wsa's seat restored as the fleet's user" "never as 'fleetusr'"
 rm -f "$HA/$TOK"; restore usra; refused "5 wsa's seat after a log-out" "has no agy sign-in"
 sign_in "$HA"; rm -f "$L/brief.md"; printf 'wsa\tdev\n' > "$L/issue-tenant"
@@ -121,6 +139,7 @@ rm -rf "${SPOOL_ROOT:?}/a-077"
 
 # ---- 6. what does not change --------------------------------------------------
 lane fleetusr ""; eq "6 a fleet lane runs on the fleet's login" "$LOGIN_F" "$RAN"
+eq "6 ... on the fleet's spool root, and it sees no API key" "root=$SPOOL_ROOT keys=" "$(cat "$FX/seen" 2>/dev/null)"
 lane fleetusr wsz; eq "6 a workspace not hosted here: as before, the fleet's login (spec 159 T4 is open)" "$LOGIN_F" "$RAN"
 lane fleetusr wsa claude; eq "6 another kind is not judged" 0 "$RC"
 
@@ -128,6 +147,29 @@ lane fleetusr wsa claude; eq "6 another kind is not judged" 0 "$RC"
 VM="$T_TMP/vm"; mkdir -p "$VM/wsa"; printf 'wsa\n' > "$VM/claim"; sign_in "$VM/wsa"; users "$VM/wsa"
 export SPL_WS_BASE="$VM" SPL_FLEET_WS_BASE="$T_TMP/none"
 lane usra wsa; eq "7 a private VM's lane runs on its workspace's login" "user=usra home=$VM/wsa login=$VM/wsa/$TOK" "$RAN"
-lane fleetusr wsa; refused "7 ... and never as another user" "never as 'fleetusr'"
+lane fleetusr wsa; eq "7 ... whoever starts it" "user=usra home=$VM/wsa login=$VM/wsa/$TOK" "$RAN"
+lane usrb wsz; eq "7 CONTROL wsb is not hosted here: not judged" 0 "$RC"
+
+# ---- 8. the worktree and the copies, made by wsa's user ------------------------
+export SPL_WS_BASE="$T_TMP/none" SPL_FLEET_WS_BASE="$T_TMP/fleet"; fixtures
+g() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master "$@"; }
+g init -q "$T_TMP/src" && g -C "$T_TMP/src" commit -q --allow-empty -m one
+g clone -q "$T_TMP/src" "$HA/repo"; g clone -q "$T_TMP/src" "$T_TMP/fleetrepo"
+W0="$WD"; WD="$HA/repo"; lane fleetusr wsa
+has "8 a git WORKDIR: a worktree in wsa's home" "as usra: $HA/repo-wt/a-077 -b a-077-x origin/master" "$OUT"
+WD="$T_TMP/fleetrepo"; lane fleetusr wsa; refused "8 a checkout outside wsa's home" "is outside the home of the workspace"
+WD="$W0"
+# shellcheck disable=SC2034  # read by spool_as_agent
+lib() { (SPOOL_AGENT_USER=usra; . "$T_FEAT/lib/spool-env.inc.sh"; . "$T_FEAT/lib/agent-dir.inc.sh"; . "$T_FEAT/lib/ws-lane-user.inc.sh"; "$@") 2>&1; }
+O="$(lib ws_lane_worktree "$HA/repo" "$HA" a-077 a-077-x 1 0)"
+eq "8 live: dir, checkout, branch, trunk, worktree" "$HA/repo-wt/a-077 $HA/repo a-077-x master $HA/repo-wt/a-077" "$(paste -sd' ' <<<"$O")"
+eq "8 ... the worktree is on its branch" a-077-x "$(git -C "$HA/repo-wt/a-077" rev-parse --abbrev-ref HEAD 2>&1)"
+has "8 ... a new lane never takes over one that is there" "is already there" "$(lib ws_lane_worktree "$HA/repo" "$HA" a-077 b 1 0)"
+has "8 ... a respawn does" "a-077-x" "$(lib ws_lane_worktree "$HA/repo" "$HA" a-077 b 1 1)"
+mkdir -p "$T_TMP/life"; echo b > "$T_TMP/life/brief.md"; echo p > "$T_TMP/life/prompt.txt"
+lib ws_lane_put "$T_TMP/life" "$HA/spool/a-078" prompt.txt brief.md channel-rules.md
+eq "8 the seed and the brief are in wsa's spool root" "b p" "$(cat "$HA/spool/a-078/lifetime/"{brief.md,prompt.txt} 2>&1 | paste -sd' ')"
+check "8 ... with its inbox" [ -d "$HA/spool/a-078/inbox" ]
+lib ws_lane_put "$T_TMP/life" "$HA/repo/.git/HEAD/x" brief.md >/dev/null; check "8 ... a dir it cannot make fails" [ $? -ne 0 ]
 
 t_done

@@ -18,6 +18,11 @@ SPAWN_PROMPT_FLAG=--prompt-interactive
 SPAWN_RESUME_FLAG=--conversation
 SPAWN_RESUME_ID=CONVERSATION_ID
 SPAWN_CONTINUE_FLAG=--continue
+# An exported Gemini / Google API key is never there to take in place of the
+# user's own sign-in (SPL-10381; whether agy prefers one is not established).
+# restore-agy.sh reads this line.
+# shellcheck disable=SC2034  # read by the core
+SPAWN_EXEC_PREFIX="env -u GEMINI_API_KEY -u GOOGLE_API_KEY"
 spawn_rename_how() {
   # $SLUG is embedded already escaped for a double-quoted argument, so the
   # agent copy-pastes a command that cannot run $(...) from the title.

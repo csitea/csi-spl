@@ -98,7 +98,7 @@ describe('right pane lists (the thread mode)', () => {
     assert.doesNotMatch(list[1], /CardClipControl/)
     assert.match(t, /<div class="issues-talk__actions"[^>]*>\s*<LazyCardClipControl pane="thread" \/>\s*<\/div>/)
     // SPL-982: a comment is a MessageCard, which clips itself (titles / 5 rows / full)
-    assert.match(t, /<MessageCard[\s\S]*?class="issues-comment"[\s\S]*?:clip-mode="clipMode"[\s\S]*?\/>/)
+    assert.match(template('src/components/IssueCommentList.vue'), /<MessageCard[\s\S]*?class="issues-comment"[\s\S]*?:clip-mode="clipMode"[\s\S]*?\/>/)
     assert.match(script('src/pages/issues.vue'), /const \{ mode: clipMode \} = useCardClip\('thread'\)/)
   })
 })

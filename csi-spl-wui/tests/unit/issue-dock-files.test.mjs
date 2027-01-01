@@ -14,7 +14,6 @@ let scrolled = 0
 Object.assign(globalThis, {
   ref: vue.ref, computed: vue.computed, watch: vue.watch, nextTick: vue.nextTick,
   onMounted: noop, onUnmounted: noop, onBeforeUnmount: noop,
-  document: { querySelectorAll: () => [{ scrollIntoView: () => { scrolled += 1 } }] },
 })
 let target
 let picked
@@ -26,6 +25,8 @@ const { useIssueComments } = await importTsStubbed('src/composables/useIssueComm
   '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: noop }) },
   '~/composables/useFileAttach': { useFileAttach: () => { picked = vue.ref([]); return { picked, pickLost: vue.ref(false), picking: () => false } } },
   '~/composables/useDeleteUndo': { onDeleteRestore: () => noop, pendingDeleteId: vue.ref('') },
+  /* SPL-9244: the reader's own comment is brought into view at the newest end */
+  '~/composables/useIssueCommentOrder': { useIssueCommentOrder: () => ({ landNewest: async (own) => { if (own) scrolled += 1 }, newestLast: vue.ref(false), shownComments: vue.computed(() => []), reverseComments: noop }) },
   '~/stores/omnibox': { useOmniboxStore: () => ({ register: (t) => { target = t }, unregister: noop }) },
 })
 const A = { key: 'SPL-1', task_id: 'task-a' }

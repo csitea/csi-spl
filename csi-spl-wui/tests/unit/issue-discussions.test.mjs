@@ -84,12 +84,14 @@ describe('the WUI sends discussions on every create', () => {
   })
   it('the issue view: the section below the comment box, the create forms, the subtask dialog', () => {
     const page = src('src/pages/issues.vue')
-    /* SPL-5710: comments, then the labelled comment box, then the discussions */
+    /* SPL-5710: the labelled comment box, then the discussions. SPL-9244: the
+       comments above the box with the newest at the bottom, else below it */
     const at = (re) => page.search(re)
-    const empty = at(/data-test="issues-comment-empty"/)
+    const above = at(/<IssueCommentList :drawn="commentsNewestLast"/)
+    const below = at(/<IssueCommentList :drawn="!commentsNewestLast"/)
     const box = at(/<label class="issues-field issues-comment-field"/)
     const disc = at(/<LazyIssueDiscussions :issue-key="form\.key" :stamp="historyStamp" \/>/)
-    assert.ok(empty > 0 && box > empty && disc > box, `order: comments ${empty} < box ${box} < discussions ${disc}`)
+    assert.ok(above > 0 && box > above && below > box && disc > below, `order: comments ${above} < box ${box} < comments ${below} < discussions ${disc}`)
     assert.match(page, /<span class="issues-comment-field__label" data-test="issues-comment-label">\{\{ t\('issues\.comment_placeholder'\) \}\}<\/span>/, 'a visible Comment label, not sr-only')
     assert.match(page, /data-test="issues-newrow-discussions"/)
     /* r15-01: the create body is composables/useIssueDetailForm.ts */

@@ -89,6 +89,7 @@ describe('issue-comments: the mock answer', () => {
 /* ---- round 1 W1: a late read never writes over the issue now open ---- */
 const noop = () => {}
 let undo = noop
+const lands = []
 /* the hub answers order=desc newest first (SPL-9244); the cases write their rows oldest first */
 const hubOrder = (q, done) => (d) => done(q?.order === 'desc' && Array.isArray(d?.messages) ? { ...d, messages: d.messages.slice().reverse() } : d)
 Object.assign(globalThis, {
@@ -104,6 +105,8 @@ const { useIssueComments } = await importTsStubbed('src/composables/useIssueComm
   '~/composables/useFileAttach': { useFileAttach: () => ({ picked: vue.ref([]), pickLost: vue.ref(false), picking: () => false }) },
   '~/composables/useDeleteUndo': { onDeleteRestore: (fn) => { undo = fn; return noop }, pendingDeleteId: vue.ref('') },
   '~/stores/omnibox': { useOmniboxStore: () => ({ register: noop, unregister: noop }) },
+  /* SPL-9244: each time the newest end is brought into view (own = after the reader's comment) */
+  '~/composables/useIssueCommentOrder': { useIssueCommentOrder: () => ({ landNewest: async (own = false) => { lands.push(own ? 'own' : 'open') }, newestLast: vue.ref(true), shownComments: vue.computed(() => []), reverseComments: noop }) },
 })
 
 const A = { key: 'SPL-1', task_id: 'task-a' }
@@ -297,5 +300,69 @@ describe('issue-comments: the newest comments are read', () => {
     const feed = mockIssueCommentFeed({ messages: sixty }, A, { limit: 50, order: 'desc' })
     assert.deepEqual([feed.messages.length, feed.messages[0].msg_id, feed.messages[49].msg_id], [50, 'c59', 'c10'])
     assert.equal(mockIssueCommentFeed({ messages: sixty }, A, { limit: 50 }).messages[49].msg_id, 'c49')
+  })
+})
+
+/* SPL-9244 part 2: the newest end comes into view once per opened issue (its
+   window's read says when) and after the reader's own comment; the "shown once"
+   mark is the window's, so New issue and Cancel cannot leave it behind (the
+   round 2 finding of the first version) */
+describe('issue-comments: the newest end into view', () => {
+  const opened = async (w, issue, ...rows) => {
+    const done = w.show(issue)
+    w.reads[w.reads.length - 1].resolve({ messages: rows })
+    await done
+  }
+  it('the first read of an opened issue lands, a second read of it does not', async () => {
+    lands.length = 0
+    const w = openWindow()
+    await opened(w, A, row('a1'))
+    await opened(w, A, row('a1'), row('a2'))
+    assert.deepEqual(lands, ['open'])
+  })
+  it('open A, New issue, Cancel, open A again: it lands again', async () => {
+    lands.length = 0
+    const w = openWindow()
+    await opened(w, A, row('a1'), row('a2'))
+    w.newIssue()
+    w.creating.value = false
+    await opened(w, A, row('a1'), row('a2'))
+    assert.deepEqual(lands, ['open', 'open'])
+  })
+  it('a read that ends after the switch lands nothing; the open issue\'s does', async () => {
+    lands.length = 0
+    const w = openWindow()
+    const a = w.show(A)
+    const b = w.show(B)
+    w.reads[0].resolve({ messages: [row('a1')] })
+    await a
+    assert.deepEqual(lands, [])
+    w.reads[1].resolve({ messages: [row('b1', B.task_id)] })
+    await b
+    assert.deepEqual(lands, ['open'])
+  })
+  it('a read that fails lands nothing, the next one does', async () => {
+    lands.length = 0
+    const w = openWindow()
+    const a = w.show(A)
+    w.reads[0].reject(new Error('offline'))
+    await a
+    assert.deepEqual(lands, [])
+    await opened(w, A, row('a1'))
+    assert.deepEqual(lands, ['open'])
+  })
+  it('the reader\'s own comment lands at the newest end, on the issue still open only', async () => {
+    const w = openWindow()
+    await opened(w, A, row('a1'))
+    lands.length = 0
+    const sent = w.c.postComment(A, 'mine')
+    while (w.reads.length < 2) await new Promise((r) => setImmediate(r))
+    w.reads[1].resolve({ messages: [row('a1'), row('mine')] })
+    await sent
+    assert.deepEqual(lands, ['own'])
+    void w.show(B)
+    lands.length = 0
+    await w.c.postComment(A, 'on A, left')
+    assert.deepEqual(lands, [])
   })
 })

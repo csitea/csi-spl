@@ -181,14 +181,33 @@ Refined the same morning (binding where it differs from the first request):
   comment sent, a field saved) keeps its comments on screen until the answer is
   there, and when the read fails. A comment deleted here stays away, with its
   file in **Attachments**, while its Undo is offered, also when the issue is
-  closed and opened again. Test: `tests/unit/issue-comment-load.test.mjs`. Not
-  built yet: the order of the comments with its control (part 2).
+  closed and opened again. Test: `tests/unit/issue-comment-load.test.mjs`.
 - **The newest comments are read (SPL-9244, part 2a)**: the dialog reads the
   newest 200 comments (`GET /v1/issues/{ref}/comments?order=desc`, the hub's
   most rows a read) and holds them oldest first, as before. It read the oldest
   50 and no further page, so an issue with 60 comments never showed its newest
   10. Above 200 only the newest 200 show; there is no paging. Tests:
   `tests/unit/issue-comments.test.mjs`, `tests/e2e/issue-comment-newest.test.mjs`.
+- **The order of the comments (SPL-9244, part 2b)**, owner HUM-10 (t1 cf354a6b,
+  msg f9e16425): "the flow of the comments should be set to flow according to
+  the pre-pending or appending setting in the ui for topics and discussions .
+  And there should be control to rerverse the direction of the flow in the
+  modal dialog of the issue". The comments follow `message_order` (Settings ->
+  Behaviour), a change of it at once; the comment box sits beside the newest
+  comment, above the list with the newest at the top and below it with the
+  newest at the bottom. A control at the head of the comments
+  (`issues-comment-order`, the setting's own words) reverses them. The choice
+  is kept in this browser for every issue (`spool.issue-comment-order`), never
+  on the account; reversing back drops it, so the setting rules again
+  (`useIssueCommentOrder.ts`, `IssueCommentList.vue`). A message of another
+  topic shown as a comment (SPL-9441) takes its place by its own time. An
+  issue opens at its newest end: the first read of the opened issue's object
+  (part 1a) says so, and that "shown once" mark belongs to the object, so an
+  issue opened again after **New issue** and **Cancel** opens at its newest end
+  again. The reader's own new comment comes into view, also out from behind
+  the sticky comment box; any other change of the list leaves what is being
+  read where it is. A phone is the same. Tests: `tests/e2e/issue-comment-order.test.mjs`,
+  `tests/unit/issue-comment-order.test.mjs`, `tests/unit/issue-comments.test.mjs`.
 
 ## Attributes (FR-001)
 

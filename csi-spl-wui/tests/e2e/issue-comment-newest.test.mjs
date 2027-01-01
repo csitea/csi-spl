@@ -1,8 +1,8 @@
 // SPL-9244 (a): the issue dialog reads the NEWEST comments. It read the oldest
 // 50 and no further page, so an issue with 60 comments never showed its newest
 // 10. One seeded mock issue with 60 comments, at 1440 and 390 px:
-//   N1 every one of the 60 is in the list, oldest first (today's order), the
-//      newest one last
+//   N1 every one of the 60 is in the list, oldest first, the newest one last
+//      (Message order "newest at the bottom"; part 2b orders the list by it)
 //
 // CONTROL: on origin/master the list holds seed-0 .. seed-49 only: N1 fails.
 //
@@ -40,7 +40,7 @@ async function run(browser, base, width) {
   p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
   await setPageViewport(p, vp)
   await p.evaluateOnNewDocument((seed) => {
-    localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1' }))
+    localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1', message_order: 'newest-last' }))
     localStorage.setItem('spool.mock.issues-seed', '1')
     localStorage.setItem('spool.mock.extra-messages', JSON.stringify(seed))
   }, seed)

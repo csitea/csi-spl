@@ -2653,6 +2653,7 @@ to other changes of its files (form 269fdb8a, measured by c-002@sat).
   each of the last three windows of 200 commits (22, 19 and 15); the next ones are
   written by hand (18, 19 and 15) and count. Two landings that share only the list
   go side by side, but the later one gates again, as the carry of 4f counts every path.
+  The second list is `orc-shard-weights.txt`, the same for the orc tests (10 of 200 commits, 2027-01-01).
 
 Test: `orc/tests/spl-land-hold.tst.sh`; red with `LAND_HOLD_RUN_DIR` on the code before it.
 

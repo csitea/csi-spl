@@ -4112,6 +4112,17 @@ parts; each adds its lines below.
   `ask_unlinked` and names what is missing: the discussion, the issue or both.
   A declined row that `pause` would park needs both too; an old row already in
   line without them may still be paused.
+- **A discussion the hub holds nowhere** (in the row's workspace or, for the
+  operator workspace, in another live one): a NEW queue row (never in line
+  before) on it is refused the same way, naming it. The answer says only
+  that, nothing of another workspace.
+- **An archived discussion** (the hub's `TopicArchived` rule) refuses no row,
+  of any kind (hand-queued, land, review, supply). The queue op parks it,
+  `paused`, with the archive's own write, and its answer says so in `parked`,
+  naming the discussion; the unarchive puts it back. The archive is read
+  after the write, so the row ends parked whether the archive came just
+  before or just after the op. A row of a non-operator workspace is left as
+  the archive leaves it.
 - **No endless retry.** The hub's refusal of a queue row for a missing link,
   409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
   in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;
@@ -4119,8 +4130,9 @@ parts; each adds its lines below.
 
 | # | case | expected | where | red control |
 |---|---|---|---|---|
-| C238 | the queue op with no discussion, no issue, neither | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askLinkGate` all are queued |
+| C238 | the queue op with no discussion, no issue, neither; on a discussion the hub holds nowhere | 409 `ask_unlinked` naming it, the ask stays open; a linked one is queued; a message ask without links is acked and closed | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | without `askLinkGate` all are queued |
 | C238b | the gate both store drivers share: a claimed row put back in line with its stored links or without one; `pause` of a declined row and of an old queued or parked row without links | put back; `ErrAskUnlinked`; the declined one refused, the old ones parked | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_ask_links_test.go` | without `askLinkGate` no case is refused |
+| C239 | a queue op on an archived discussion of another workspace: a new row, a row claimed before the archive | `paused` with `parked`, stored as the row the archive parked; the unarchive queues all three | `csi-spl-api/src/go/spool-hub-api/internal/hub/fleet_row_links_test.go` | part 4 (`901e090145`): both queued |
 | C242 | a claimed row the hub refuses as `ask_unlinked` at a placer tick | `declined` once, not named by the next tick | `csi-spl-orc/src/bash/tests/spl-spawn-place-acked-row.tst.sh` | without `spl_spawn_q_requeue` it stays acked and is refused at every tick |
 
 ### 3.45 Queue rows follow their discussion (SPL-9351)

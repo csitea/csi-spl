@@ -33,6 +33,9 @@
 #   T9     the migration on existing rows: bounds 1..2n in created_at order,
 #          one node per document, doc_count; a workspace at 10,001 refused
 #          by id with nothing left behind. CONTROL: at 10,000 it migrates
+#   T10    SPL-10288: the node rows the whole file reads are counted (never
+#          the time): a seed whose FK check scans every earlier node fails;
+#          so do a go process and a WAL sync
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -51,15 +54,14 @@ if ! command -v docker >/dev/null || ! command -v psql >/dev/null || ! docker im
   echo "SKIP: no docker / psql / cached $PG_IMAGE image"
   echo "ALL PASS"; exit 0
 fi
-export GOFLAGS=-mod=mod GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
-# shellcheck source=../../../../csi-spl-api/src/bash/use-go-toolchain.sh
-source "$APP_ROOT/csi-spl-api/src/bash/use-go-toolchain.sh"
-spl_export_go_path || { echo "FAIL: no go toolchain"; exit 1; }
-BIN="$T/spool"
-(cd "$APP_ROOT/csi-spl-api/src/go/spool-hub-api" && go build -o "$BIN" ./cmd/spool) || { fail "spool build"; exit 1; }
+# T10 counts every go process: the migrations need no build of the hub
+export GO_CALLS="$T/go.calls"; : >"$GO_CALLS"
+go() { echo "$*" >>"$GO_CALLS"; command go "$@"; }; export -f go
 PG_CTR="spl-wsnode-pg-$$"
 docker run -d --rm --pull never --name "$PG_CTR" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
-  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
+  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 \
+  -e POSTGRES_INITDB_ARGS=--no-sync "$PG_IMAGE" \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null  # no case crashes the server: no disk flush per commit
 # shellcheck source=pg-throwaway.inc.sh
 source "$TEST_DIR/pg-throwaway.inc.sh"
 PGPORT="$(pg_throwaway_port "$PG_CTR")" || exit 1
@@ -67,12 +69,18 @@ for _ in $(seq 1 60); do docker exec "$PG_CTR" pg_isready -U spool -d spool_hub 
 dsn() { echo "postgres://$1@127.0.0.1:$PGPORT/${2:-spool_hub}?sslmode=disable"; }
 OWNER_DSN="$(dsn spool:spool)"
 RT_DSN="$(dsn spool_rt:rt)"
-"$BIN" migrate --db "$OWNER_DSN" --sql-dir "$SQL_DIR" >/dev/null || { fail "migrate"; exit 1; }
+# shellcheck source=rdb-migrate-psql.inc.sh
+source "$TEST_DIR/rdb-migrate-psql.inc.sh"
+# migrate <dsn> <dir>: the files of <dir> not yet in the ledger, in order
+migrate() { rdb_migrate_sql "$2" >"$T/migrate.sql" && PGPASSWORD=spool psql -X -q -f "$T/migrate.sql" "$1" 2>&1; }
+migrate "$OWNER_DSN" "$SQL_DIR" >"$T/out" || { fail "migrate: $(tail -3 "$T/out")"; exit 1; }
 q() { PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -At "${2:-$OWNER_DSN}" -c "$1"; }
 qop() { q "SET app.rls_scope = 'operator'; $1" "${2:-$OWNER_DSN}" | tail -n +1; }
 q "CREATE ROLE spool_rt LOGIN NOCREATEDB NOCREATEROLE PASSWORD 'rt'" >/dev/null
 PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 "$OWNER_DSN" -v runtime_role=spool_rt \
   -f "$SQL_DIR/../spool-hub-roles/runtime-grants.sql" >/dev/null || { fail "grants"; exit 1; }
+mig_files="$(find "$SQL_DIR" -maxdepth 1 -name '*.sql' | wc -l)"
+[[ "$mig_files" -gt 0 && "$(q "SELECT count(*) FROM spool_schema_migrations")" == "$mig_files" ]] || { fail "migrate: not all $mig_files files are recorded"; exit 1; }
 mktenant() { q "INSERT INTO tenants (tenant_id, root_pubkey) VALUES ('$1', decode(repeat('ab', 32), 'hex'))" "${2:-$OWNER_DSN}" >/dev/null; }
 
 uuid() { cat /proc/sys/kernel/random/uuid; }
@@ -325,6 +333,10 @@ SELECT '$1', 2 * i, 2 * i + 1, r.id, 'root', 'doc', k.id, '' FROM k, r
 UNION ALL SELECT '$1', 2 * ($2 + g), 2 * ($2 + g) + 1, r.id, 'root', 'folder', NULL, 'f' || g FROM generate_series(1, $3) g, r;")
 COMMIT;" "${4:-$OWNER_DSN}" >/dev/null
 }
+# SPL-10288: with no statistics the parent FK check reads every earlier node of
+# the workspace for each new one (30 s a seed). A small tree, analyzed, gives it
+# the (tenant, namespace, id, kind) index; T10 counts the rows read.
+mktenant warm; seed_flat warm 0 200; q "ANALYZE workspace_doc_node" >/dev/null
 W=w4; mktenant $W; seed_flat $W 10000 0; ID[$W/R]="$(qop "SELECT id FROM workspace_doc_node WHERE tenant_id = '$W' AND kind = 'root'" | tail -1)"
 [[ "$(counters $W)" == 10000/0 ]] && pass "  10,000 documents seeded, counter 10000" || fail "  seed: $(counters $W)"
 refused "the 10,001st document" workspace_doc_node_cap mk $W doc over
@@ -339,14 +351,33 @@ ID[$W/f1]="$(qop "SELECT id FROM workspace_doc_node WHERE tenant_id = '$W' AND n
 ok "delete one folder" rm_folder $W f1
 ok "the next folder" mk $W folder again
 
+# A race's tx1 holds its transaction open until race_release commits its tenant
+# into race_go (at most 20 s), so no race sleeps a fixed time.
+q "CREATE TABLE race_go (tenant_id text); GRANT SELECT ON race_go TO spool_rt" >/dev/null
+SQL_HOLD="DO \$\$ BEGIN FOR i IN 1..400 LOOP
+  EXIT WHEN EXISTS (SELECT 1 FROM race_go WHERE tenant_id = current_setting('app.tenant_id')); PERFORM pg_sleep(0.05);
+END LOOP; END \$\$;"
+# race_release <tenant> <tx2's app name> <tx2's pid>: wait until tx2 waits on a
+# lock (prints 1) or has ended (prints 0), then let tx1 commit.
+race_release() {
+  local waited=0
+  for _ in $(seq 1 100); do
+    [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name = '$2' AND wait_event_type = 'Lock'")" == 1 ]] && { waited=1; break; }
+    kill -0 "$3" 2>/dev/null || break
+    sleep 0.1
+  done
+  q "INSERT INTO race_go VALUES ('$1')" >/dev/null
+  echo "$waited"
+}
+
 echo "--- T5. the cap race at 9,999"
-# race5 <tenant> <lock of tx2>: tx1 creates and sleeps before COMMIT; tx2
+# race5 <tenant> <lock of tx2>: tx1 creates and holds before COMMIT; tx2
 # creates meanwhile. Prints "rc1 rc2 counter count".
 race5() {
   local ten="$1" x1 x2 d1 d2 p1 p2 rc1=0 rc2=0
   x1=$(uuid) x2=$(uuid) d1=$(uuid) d2=$(uuid)
   tx "$ten" "$(sql_create_doc)
-SELECT pg_sleep(2);" race-tx1 -v x="$x1" -v d="$d1" -v p="${ID[$ten/R]}" -v name=r1 >"$T/r1" 2>&1 &
+$SQL_HOLD" race-tx1 -v x="$x1" -v d="$d1" -v p="${ID[$ten/R]}" -v name=r1 >"$T/r1" 2>&1 &
   p1=$!
   for _ in $(seq 1 40); do
     [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'race-tx1' AND query LIKE '%pg_sleep%'")" == 1 ]] && break
@@ -355,6 +386,7 @@ SELECT pg_sleep(2);" race-tx1 -v x="$x1" -v d="$d1" -v p="${ID[$ten/R]}" -v name
   local sql; sql="$(sql_create_doc)"; [[ $2 == 0 ]] && sql="${sql/"$SQL_LOCK"/}"
   tx "$ten" "$sql" race-tx2 -v x="$x2" -v d="$d2" -v p="${ID[$ten/R]}" -v name=r2 >"$T/r2" 2>&1 &
   p2=$!
+  race_release "$ten" race-tx2 "$p2" >/dev/null
   wait "$p1" || rc1=$?; wait "$p2" || rc2=$?
   echo "$rc1 $rc2 $(counters "$ten" | cut -d/ -f1) $(qop "SELECT count(*) FROM workspace_doc_node WHERE tenant_id = '$ten' AND kind = 'doc'" | tail -1)"
 }
@@ -372,10 +404,10 @@ echo "--- T6. the lock: a lock-skipping move waits at the commit check"
 t6tree() { mktenant "$1"; mkroot "$1"; mk "$1" folder A >/dev/null; mk "$1" doc a1 A >/dev/null; mk "$1" folder B >/dev/null
   mk "$1" folder C >/dev/null; mk "$1" doc c1 C >/dev/null; mk "$1" folder D >/dev/null; }
 race6() {
-  local ten="$1" p1 p2 rc1=0 rc2=0 waited=0
+  local ten="$1" p1 p2 rc1=0 rc2=0 waited
   t6tree "$ten"
   tx "$ten" "$(sql_move 1)
-SELECT pg_sleep(3);" lock-tx1 -v x="${ID[$ten/a1]}" -v p="${ID[$ten/B]}" >"$T/m1" 2>&1 &
+$SQL_HOLD" lock-tx1 -v x="${ID[$ten/a1]}" -v p="${ID[$ten/B]}" >"$T/m1" 2>&1 &
   p1=$!
   for _ in $(seq 1 40); do
     [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'lock-tx1' AND query LIKE '%pg_sleep%'")" == 1 ]] && break
@@ -383,10 +415,7 @@ SELECT pg_sleep(3);" lock-tx1 -v x="${ID[$ten/a1]}" -v p="${ID[$ten/B]}" >"$T/m1
   done
   tx "$ten" "$(sql_move 0)" lock-tx2 -v x="${ID[$ten/c1]}" -v p="${ID[$ten/D]}" >"$T/m2" 2>&1 &
   p2=$!
-  for _ in $(seq 1 20); do
-    [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'lock-tx2' AND wait_event_type = 'Lock'")" == 1 ]] && { waited=1; break; }
-    sleep 0.1
-  done
+  waited="$(race_release "$ten" lock-tx2 "$p2")"
   wait "$p1" || rc1=$?; wait "$p2" || rc2=$?
   echo "$rc1 $rc2 $waited"
 }
@@ -428,8 +457,9 @@ q "DROP TABLE ctl_node_ref" >/dev/null
 echo "--- T9. the migration on existing rows"
 mkdir -p "$T/sql"
 for f in "$SQL_DIR"/*.sql; do [[ "$(basename "$f")" < 0165_ ]] && cp "$f" "$T/sql/"; done
-migrate_to() { "$BIN" migrate --db "$(dsn spool:spool "$1")" --sql-dir "$T/sql" 2>&1; }
-for db in spool_mig spool_cap; do q "CREATE DATABASE $db" >/dev/null; migrate_to $db >/dev/null || fail "migrate $db to 0164"; done
+migrate_to() { migrate "$(dsn spool:spool "$1")" "$T/sql"; }
+q "CREATE DATABASE spool_mig" >/dev/null; migrate_to spool_mig >/dev/null || fail "migrate spool_mig to 0164"
+q "CREATE DATABASE spool_cap TEMPLATE spool_mig" >/dev/null || fail "copy spool_mig at 0164 to spool_cap"
 MIG="$(dsn spool:spool spool_mig)" CAP="$(dsn spool:spool spool_cap)"
 for t in m1 m2 m3; do mktenant $t "$MIG"; done
 q "BEGIN; SET LOCAL app.rls_scope = 'operator';
@@ -472,6 +502,15 @@ W=w5c; mktenant $W; seed_flat $W 9999 0; ID[$W/R]="$(qop "SELECT id FROM workspa
 read -r rc1 rc2 cnt real <<<"$(race5 $W 1)"
 [[ $rc1 -eq 0 && $rc2 -eq 0 && $real == 10001 ]] && pass "CONTROL T5 with the cap CHECK dropped both commit (count $real)" ||
   fail "CONTROL T5: rc1=$rc1 rc2=$rc2 count=$real"
+
+echo "--- T10. the cost, node rows read by every session so far"
+read_rows="$(q "SELECT (SELECT sum(idx_tup_read) FROM pg_stat_user_indexes WHERE relname = 'workspace_doc_node')
+  + (SELECT seq_tup_read FROM pg_stat_user_tables WHERE relname = 'workspace_doc_node')")"
+(( read_rows >= 40000 && read_rows <= 5000000 )) && pass "T10 $read_rows node rows read (at most 5,000,000)" ||
+  fail "T10 $read_rows node rows read, want 40,000..5,000,000: a seed's FK check scans the whole workspace again"
+[[ ! -s "$GO_CALLS" ]] && pass "T10 no go process" || fail "T10 go processes, 0 wanted: $(head -3 "$GO_CALLS")"
+syncs="$(q "SELECT wal_sync FROM pg_stat_wal WHERE wal_write > 0")"
+[[ "$syncs" == 0 ]] && pass "T10 the throwaway postgres synced its WAL 0 times" || fail "T10 WAL syncs '$syncs', want 0: is fsync on again?"
 
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

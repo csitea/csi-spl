@@ -919,7 +919,7 @@ weekly-limit-alert.tst.sh 61
 workdir-sweep.tst.sh 10
 workspace-brief-redact.tst.sh 31
 workspace-delivery-probe.tst.sh 19
-workspace-doc-node.tst.sh 106
+workspace-doc-node.tst.sh 54
 workspace-docs-migration.tst.sh 36
 workspace-docs-probe.tst.sh 6
 workspace-doc-versions-migration.tst.sh 19

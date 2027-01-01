@@ -171,7 +171,8 @@ BOX_OS_REPO_DIR=<the main checkout>
 Apply `hub-own.sh`, `hub-ws.sh`, `hub-own.service`, `hub-ws.service`, in that
 order. The apply starts a stopped unit and never restarts a running one: a
 changed file counts from its next start. The drift check compares files only, not
-whether a unit runs. The scripts read the agent user's `~/.spool/env`.
+whether a unit runs. The scripts read the agent user's `~/.spool/env`. A
+`hub-run.pid` counts only when that live process is a hub-run with this desk's own `SPOOL_ROOT` (SPL-10354).
 
 ## 2. The files
 

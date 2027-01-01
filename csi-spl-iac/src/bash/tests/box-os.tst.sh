@@ -331,7 +331,7 @@ expect "12 the units: agent user, own script, skip list" 'grep -qx "User=agent-u
 H="$tmp/home" C="$tmp/home/.local/share/csi-spl/cloud/prd" LOG="$tmp/hubs.log"; mkdir -p "$H/.spool" "$H/bin" "$C/bin"; : >"$LOG"
 mkfifo "$tmp/hold"; exec 8<>"$tmp/hold"; printf '#!/bin/bash\necho "$SPOOL_TENANT $$ $SPOOL_ROOT" >>"%s"\nread -r _ <"%s"\n' "$LOG" "$tmp/hold" >"$H/bin/spool"
 chmod +x "$H/bin/spool"; cp "$H/bin/spool" "$C/bin/"
-printf 'export SPOOL_HUB_URL=https://hub.example SPOOL_TENANT=w1 SPOOL_BOX_ID=box1 SPOOL_ROOT=%s PATH=%s:$PATH\n' "$tmp/spool" "$H/bin" >"$H/.spool/env"
+printf 'export SPOOL_HUB_URL=https://hub.example SPOOL_TENANT=w1 SPOOL_BOX_ID=box1 SPOOL_ROOT=${SR:-%s} PATH=%s:$PATH\n' "$tmp/spool" "$H/bin" >"$H/.spool/env"
 for w in w1 w2 skipme nopin nokey; do mkdir -p "$C/desk/$w/box1/keys"; echo 1 | tee "$C/desk/$w/box1/pinned" >"$C/desk/$w/box1/keys/box-box1.key"; done
 rm "$C/desk/nopin/box1/pinned" "$C/desk/nokey/box1/keys/box-box1.key"
 hub() { HOME="$H" SPOOL_BOX_USER="$(id -un)" WS_HUBS_SKIP="skipme x2" WS_HUBS_ONCE=1 bash "$R/usr/local/bin/$1" 2>&1; }
@@ -342,7 +342,24 @@ out="$(hub spool-w1-hub)"; rc=$?
 expect "12 no second one while it is up" '[[ $rc == 1 && "$out" == *"not starting a second one"* ]]'
 hub spool-ws-hubs >/dev/null; logged 2; hub spool-ws-hubs >/dev/null
 expect "12 only the pinned desk with a key, once" '[[ "$(sed 1d "$LOG")" == "w2 $(cat "$C/desk/w2/box1/spool/.hub/hub-run.pid") $C/desk/w2/box1/spool" ]]'
-printf '\n\n' >&8; wait; rm "$H/.spool/env"
+# SPL-10354: a pid file names a live process that is not this desk's connection
+w3="$C/desk/w3/box1" ownpid="$(cat "$tmp/spool/.hub/hub-run.pid")"
+mkdir -p "$w3/keys" "$w3/spool/.hub"; echo 1 | tee "$w3/pinned" >"$w3/keys/box-box1.key"
+env -i bash -c 'read -r _ <"$1"; :' _ "$tmp/hold" hub-run & noroot=$!
+sleep 0 & dead=$!; wait "$dead"
+for c in "$ownpid another desk's hub-run" "$noroot a hub-run that names no desk" "$$ no hub-run" "$dead a dead pid" "x no number" " an empty file"; do
+  echo "${c%% *}" >"$w3/spool/.hub/hub-run.pid"; n=$(($(wc -l <"$LOG") + 1)); hub spool-ws-hubs >/dev/null; logged $n
+  expect "12 pid file, ${c#* }: w3 is connected" '[[ $(wc -l <"$LOG") == "$n" && "$(tail -n 1 "$LOG")" == "w3 $(cat "$w3/spool/.hub/hub-run.pid") $w3/spool" ]]'
+done
+n=$(wc -l <"$LOG"); hub spool-ws-hubs >/dev/null; ln -s "$tmp/spool" "$tmp/link"
+for r in "$tmp/spool/" "$tmp/link"; do
+  out="$(SR="$r" hub spool-w1-hub)"; rc=$?
+  expect "12 CONTROL the own live one, root spelled ${r#"$tmp"}: left alone" '[[ $rc == 1 && "$out" == *"(pid $ownpid)"* && $(wc -l <"$LOG") == "$n" ]] && kill -0 "$ownpid"'
+done
+mkdir -p "$tmp/spoo/.hub"; echo "$ownpid" >"$tmp/spoo/.hub/hub-run.pid"
+SR="$tmp/spoo" hub spool-w1-hub >/dev/null & logged $((n + 1))
+expect "12 own: the pid of a root that only begins alike: connected" '[[ "$(tail -n 1 "$LOG")" == "w1 $(cat "$tmp/spoo/.hub/hub-run.pid") $tmp/spoo" ]]'
+printf '\n%.0s' {1..20} >&8; wait; rm "$H/.spool/env"
 expect "12 both fail fast without the env file" '! hub spool-w1-hub >/dev/null && ! hub spool-ws-hubs >/dev/null'
 echo "# x" >>"$R/usr/local/bin/spool-ws-hubs"
 expect "12 CONTROL one changed byte is drift" '[[ "$(drift12)" == *"drift file /usr/local/bin/spool-ws-hubs (hub-ws.sh): content"* ]]'

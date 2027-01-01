@@ -26,7 +26,9 @@
 #      no enrolment and no seat here, also by a hand DESK_PIN_MODE=fleet; a pin
 #      older than the limit is left as it is; limits that do not read enrol
 #      nothing, rc 1; nor does a check that is missing or fails with any code
-#      but 1, and pairs jq only half wrote are dropped whole
+#      but 1, and pairs jq only half wrote are dropped whole. SPL-5030: a
+#      private overlay that is missing, empty or unreadable is such limits too,
+#      and the log names the file; one with no box_pick section is no limit
 #  14. SPL-5030: DESK_SIDECAR=service, the box's real service script (hub-ws.sh)
 #      holding the connections: the new desk is pinned and its role seats are
 #      seated over the service's ONE connection, no sidecar of ours, no sign-in
@@ -47,6 +49,8 @@ source "$TEST_DIR/test-lib.inc.sh"
 fails=0
 trap 'rm -rf "$T"' EXIT
 
+# this box's private overlay, with no box_pick section: no limit of its own
+export SPL_PRIVATE_CNF="$T/overlay.yaml"; echo 'workspaces:' >"$SPL_PRIVATE_CNF"
 ST="$T/state/prd"
 OPD="$ST/desk/t1/box-desk"
 CALLS="$T/calls"
@@ -261,6 +265,19 @@ for ok in 'env: {}' 'env: {box: {pick: {per_box: {box-other: {never_workspaces: 
   reset; echo "$ok" >"$T/limits.yaml"
   out=$(seat "${LX[@]}" LIVE="c-001"); rc=$?
   [[ $rc -eq 0 && -s "$XD/pinned" ]] && pass "13. CONTROL no limits, or only another box's unread ($ok): enrolled" || fail "13. $ok (rc=$rc): $out"
+done
+# the overlay alone names ws-x; the cnf has no limit for the box
+OV="$T/ov13.yaml"; limits '{}'
+ov13() { reset; out=$(seat "${LX[@]}" LIVE="c-001" SPL_PRIVATE_CNF="$OV"); rc=$?; }
+printf 'box_pick:\n  - box-desk never_workspaces=ws-x\n' >"$OV"; ov13
+[[ $rc -eq 0 && ! -e "$XD" && -s "$ND/pinned" && "$out" == *"1 barred by never_workspaces"* ]] &&
+  pass "13. CONTROL the overlay's own list bars ws-x and nothing else" || fail "13. overlay list (rc=$rc): $out"
+for gone in missing empty blank unreadable; do
+  rm -rf "$OV"
+  case $gone in empty) : >"$OV" ;; blank) printf '\n# nothing\n' >"$OV" ;; unreadable) mkdir "$OV" ;; esac # a dir: root reads any file
+  ov13
+  [[ $rc -eq 1 && ! -e "$XD" && ! -e "$ND" && "$(calls)" != *fleet-enrol* && "$out" == *"private overlay is missing, empty or unreadable: $OV"* && "$out" == *"limits of box-desk do not read"* ]] &&
+    pass "13. a private overlay that is $gone: nothing enrolled, rc 1, the file is named" || fail "13. overlay $gone (rc=$rc): $out / $(calls)"
 done
 reset; limits '{}'
 out=$(seat "${LX[@]}" LIVE="c-001" NEVER_RC=7); rc=$?

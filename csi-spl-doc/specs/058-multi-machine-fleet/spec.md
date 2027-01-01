@@ -1018,6 +1018,7 @@ A box's `never_workspaces` ([spec 164](../164-channel-box-pin/spec.md) section 5
 
 - **Listed**: no desk dir, no key, no enrolment, no role seat; one INFO line, exit 0. The drift check reports no missing pin for that box; a role seat that no box holds there is reported, not repaired here.
 - **Limits that do not read**: nothing new is enrolled or seated (exit 1). The drift rows are reported, nothing is repaired outside the operator workspace, and one WARN per run names the box.
+- **No private overlay** (SPL-5030): a file that is missing, empty or unreadable counts here as limits that do not read, and one line names it; the placer keeps its WARN and the cnf alone. An overlay with no `box_pick` section is still no limit.
 - **A pin older than the limit** stays, and with it the fallback and the lease copies. It is revoked by hand (`do_spl_desk_pin`, `PIN_REVOKE=1`).
 - **Not asked**: the operator workspace, whose desk signs the enrolments, and a pin made by hand with the root key or a join token.
 

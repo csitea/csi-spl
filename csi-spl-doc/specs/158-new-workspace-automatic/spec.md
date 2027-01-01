@@ -572,7 +572,11 @@ check again, except after a run that was cut short (a reboot, the cron's timeout
 `<desk dir>/.seating`, written before the pin and removed when the run ends, names
 its role seats, and the next tick finishes them while the hub lists the box's pin.
 Unset, `DESK_SIDECAR` changes nothing. Either way the closing line counts the
-skipped workspaces: moved, pinned elsewhere, barred by `never_workspaces`. The row starts only when a box's role is set (owner's yes:
+skipped workspaces: moved, pinned elsewhere, barred by `never_workspaces`. A box whose
+private overlay is missing, empty or unreadable enrols nothing, rc 1
+([spec 058](../058-multi-machine-fleet/spec.md) section 13); there is no setting for a
+box without one, as none that runs the seat does (a laptop box has none, and its install
+turns no seat on). The row starts only when a box's role is set (owner's yes:
 msg 5d2e0dfe).
 
 **Who answers on a hub with no dispatch lease (SPL-5029).** A box's lease files

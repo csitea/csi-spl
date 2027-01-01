@@ -52,6 +52,8 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+# this box's private overlay, with no box_pick section: no limit of its own
+export SPL_PRIVATE_CNF="$T/ov.yaml"; echo 'workspaces:' >"$SPL_PRIVATE_CNF"
 
 S="$T/spool"
 mkdir -p "$S/dispatch"
@@ -339,7 +341,7 @@ rm -f "$T/sent.fail"
 # ws-x has no pin and no role seat anywhere; box-a (this box) never runs it
 { cat "$T/green"; tab ws ws-x t t t; tab pin ws-x box-b; } >"$T/neverx"
 never() { printf 'env:\n  box:\n    pick:\n      per_box: %s\n' "$1" >"$T/limits.yaml"; reset
-  drift DRY_RUN=0 TENANT_ID="${2:-op}" BOX_PICK_CNF="${LIMITS:-$T/limits.yaml}" SPL_PRIVATE_CNF="$T/none" SPL_PRIVATE_WARN=0 WORKSPACE_DRIFT_ROWS_FILE="$T/neverx" >"$T/o" 2>&1; }
+  drift DRY_RUN=0 TENANT_ID="${2:-op}" BOX_PICK_CNF="${LIMITS:-$T/limits.yaml}" SPL_PRIVATE_CNF="${OVL:-$SPL_PRIVATE_CNF}" SPL_PRIVATE_WARN=0 WORKSPACE_DRIFT_ROWS_FILE="$T/neverx" >"$T/o" 2>&1; }
 never '{box-a: {never_workspaces: [ws-x]}}'
 [[ ! -e "$T/repairs" ]] && ! grep -q '^| pin |' "$T/o" && grep -qxF '| seat | ws-x | c-001 | role seat in no roster row |' "$T/sent" &&
   pass "17. a listed workspace: no pin row, nothing seated here, the missing role seat reported" || fail "17. listed: $(cat "$T/repairs" 2>/dev/null) $(cat "$T/o")"
@@ -356,6 +358,8 @@ unread() { [[ ! -e "$T/repairs" && "$(grep -c '^WARN the limits of box-a do not 
 unread "a bad entry"
 never '[box-a]'; unread "not a map"
 LIMITS="$T/no-such.yaml" never '{}'; unread "no file"
+OVL="$T/none" never '{}'; unread "no private overlay"
+[[ "$(grep -c '^| pin |' "$T/o")" == 1 ]] && pass "17. ...and only the workspace with no pin is a pin row, not every one" || fail "17. pin rows: $(cat "$T/o")"
 never '{box-b: {never_workspaces: ws-x}}'
 grep -q '^desk_up ws-x box-a c-001 ' "$T/repairs" && ! grep -q '^WARN the limits' "$T/o" &&
   pass "17. CONTROL only another box's limits do not read: this box repairs, no WARN" || fail "17. other box unread: $(cat "$T/o")"

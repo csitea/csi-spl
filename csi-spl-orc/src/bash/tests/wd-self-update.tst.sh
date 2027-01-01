@@ -101,6 +101,12 @@ cat > "$T/cbin/crontab" <<'EOF'
 if [ "${1:-}" = -l ]; then cat "$FAKE_CRONTAB" 2>/dev/null; exit 0; fi
 cp "$1" "$FAKE_CRONTAB"
 EOF
+# The loops' 1 s slices (WD_UPD_SLICE) last 0.2 s: spl_wd_upd_sleep counts
+# slices, not the clock, so a tick of 5 is 5 slices as before, and every limit
+# made of WD_TICK (resume, peers, judge window) keeps its full seconds.
+# The two shims also log what the cost check at the end counts.
+printf '#!/bin/sh\n[ "$1" = 1 ] && { echo x >> "%s/slices"; set -- 0.2; }\nexec %s "$@"\n' "$T" "$(command -v sleep)" > "$T/cbin/sleep"
+printf '#!/bin/sh\n[ "$1" = -n ] && echo "$2" >> "%s/parsed"\nexec %s "$@"\n' "$T" "$(command -v bash)" > "$T/cbin/bash"
 chmod +x "$T/bin/"* "$T/cbin/"*
 # one healthy agent: a window, a live claude process, a pane
 mkdir -p "$S/c-901/inbox" "$T/proc/7001"
@@ -112,7 +118,18 @@ printf 'working on the brief\n' > "$T/tmux/screen.%1"
 # ---- the desk-cron checkout --------------------------------------------------
 DC="$T/desk-cron"; O="$DC/csi-spl-orc"
 mkdir -p "$O/src/bash/features" "$O/lib/bash" "$O/sit"
-cp -r "$PROJ_ROOT/src/bash/run" "$O/src/bash/"
+# only the run files the watchdog names, and those they name (SPL-10288): a
+# pre-flight runs bash -n on every run file of the snapshot, so all 884 of
+# them cost 4485 bash -n in the 5 pre-flights below. With one of the
+# loop's own files missing the loops do not start (case 2 red).
+mkdir -p "$O/src/bash/run"
+todo=(spl-watchdog.func.sh spl-wd-inst-start.func.sh)
+while (( ${#todo[@]} )); do
+  f="${todo[0]}"; todo=("${todo[@]:1}")
+  [[ -f "$PROJ_ROOT/src/bash/run/$f" && ! -e "$O/src/bash/run/$f" ]] || continue
+  cp -p "$PROJ_ROOT/src/bash/run/$f" "$O/src/bash/run/"
+  mapfile -t -O "${#todo[@]}" todo < <(grep -ohE '[a-z0-9-]+\.func\.sh' "$O/src/bash/run/$f" | sort -u)
+done
 cp -r "$PROJ_ROOT/src/bash/features/spawn-agents" "$PROJ_ROOT/src/bash/features/watchdog" "$O/src/bash/features/"
 cp -r "$PROJ_ROOT/lib/bash/funcs" "$O/lib/bash/"
 # the ./run every snapshot carries: its own code, its own situation scripts
@@ -606,6 +623,15 @@ wait_event "$UPD_WAIT" ticked 3 $b && judged &&
 [[ ! -s "$T/sent" && ! -s "$T/keys" ]] && ! grep -qE "c-901 HIT S3 .*-> takeover" "$LOG" "$W"/run.*.out 2>/dev/null &&
   pass "8 (b) dry loops on new code: no send, no ring, no key, no takeover" || fail "8 acted: sent $(cat "$T/sent"); keys $(cat "$T/keys")"
 ! grep -q 'ERR-TRAP' "$W"/run.*.out 2>/dev/null && pass "8 no loop hit the ERR trap" || fail "8 ERR: $(grep -h ERR-TRAP "$W"/run.*.out | sed -n 1,3p)"
+
+# ---- cost (SPL-10288): counted, never timed ---------------------------------------
+# files: the most scripts one snapshot's pre-flight parsed (distinct paths: a
+# pre-flight retried on a loaded box counts once); slices: the shortened sleeps
+files="$(sort -u "$T/parsed" 2>/dev/null | grep -oE '/code/[0-9a-f]{40}/' | sort | uniq -c | sort -rn | awk 'NR == 1 {print $1}')"
+slices="$(cnt x "$T/slices")"
+(( ${files:-0} > 0 && files <= 200 && slices > 0 )) &&
+  pass "cost: a pre-flight parses $files scripts (at most 200), the loops' $slices slices ran short" ||
+  fail "cost: a pre-flight parses ${files:-0} scripts (1..200 wanted), $slices short slices (0: the loops sleep whole seconds again)"
 
 echo "wd-self-update: $fails failure(s)"
 [[ $fails -eq 0 ]]

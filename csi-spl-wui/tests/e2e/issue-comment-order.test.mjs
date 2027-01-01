@@ -266,9 +266,11 @@ async function reopened(browser, base) {
   /* away from the newest end, so only a fresh landing brings it back */
   await p.evaluate(() => document.querySelector('[data-msg-id="seed-3"]')?.scrollIntoView({ block: 'center' }))
   await settled(p)
-  await p.click('[data-test=issues-new]')
+  /* the open dialog lies over the New issue button: its own click, as the
+     button runs it (startCreate with the issue still open) */
+  await p.$eval('[data-test=issues-new]', (el) => el.click())
   const creating = await until(p, () => Boolean(document.querySelector('[data-test=issues-newrow-cancel]')))
-  await p.click('[data-test=issues-newrow-cancel]')
+  if (creating) await p.$eval('[data-test=issues-newrow-cancel]', (el) => el.click())
   await until(p, () => !document.querySelector('[data-test=issues-newrow-cancel]'))
   await p.click(`[data-test=issues-row][data-key="${KEY}"] .issues-c-key`)
   await p.waitForSelector(INPUT, { timeout: NAV })

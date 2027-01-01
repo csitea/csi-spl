@@ -52,6 +52,12 @@
 #  10. SPL-7686: the seat's recorded extra flags (lifetime/launch/extra-flags,
 #      the box user's) follow the perm flags; a planted (group-writable)
 #      record fails the restart: SPAWN FAIL, no respawn.
+#  11. spec 184 section 11 (SPL-10389): once the new claude is up, ONE
+#      first-call watcher (a stub model-call-watch.sh) with seat, vendor,
+#      model, pane and task, its output in lifetime/model-watch.log; also
+#      once after seat_fail_action=respawn; none with no model, with
+#      SPAWN_MODEL_WATCH=0, in a dry run or with no pane. A watcher an
+#      earlier start left running is stopped before the new one starts.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -144,6 +150,16 @@ echo "ps $*" >>"$T/ps.log"
 exit 0
 EOF
 printf '#!/usr/bin/env bash\ncat >>"$T/alert.log"\n' >"$T/bin/alert"
+# the first-call watcher: every start is a line in watch.log; "old" plays the
+# watcher of an earlier start, still polling
+mkdir -p "$T/mw"
+cat >"$T/mw/model-call-watch.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "$* since=${MODEL_WATCH_SINCE:-}" >>"$T/watch.log"
+[ "$3" = old ] || exit 0
+trap 'kill "$c"; exit 0' TERM
+sleep 60 & c=$!; wait
+EOF
 # the action under set -E and an ERR trap;
 # do_spl_lifecycle_event is "present" (brief 03), its calls go to the run stub
 # SPL-5154, as dispatch-rotate.tst.sh: the ERR trap records a stray failing
@@ -168,10 +184,11 @@ chmod +x "$T/bin/"*
 export T UP TCK PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" SPOOL_TEST=1 SPOOL_DESK_BOX=box-desk SPOOL_BOX_TAG=box SPOOL_BOX_USER=human-x \
   LEASE_PROC_ROOT="$T/proc" ROTATE_TMUX="$T/bin/tmux" ROTATE_RUN="$T/bin/run" ROTATE_SEND="$T/bin/send" ROTATE_AI="$T/bin/ai" ROTATE_KILL="$T/bin/kill" \
   ROTATE_HOLD_DIR="$H" ROTATE_TRANSCRIPT="$T/transcript.jsonl" ROTATE_WORKDIR="$T/wt" ROTATE_AS_AGENT_DIRECT=1 ROTATE_POLL=1 SPOOL_MODEL_ALERT_CMD="$T/bin/alert" \
-  LANE_START_WAIT=3 LANE_PS="$T/bin/ps" CLAUDE_BIN=/agent/home/.local/bin/claude ID=c-900
+  LANE_START_WAIT=3 LANE_PS="$T/bin/ps" CLAUDE_BIN=/agent/home/.local/bin/claude ID=c-900 MODEL_WATCH_CMD="$T/mw/model-call-watch.sh"
+source "$TEST_DIR/wait-event.inc.sh"
 
 world() {
-  rm -rf "$T/proc/"[0-9]* "$T/tmux/"* "$T/"*.log "$S/c-900/NOTES.md" "$T/respawn.mode" "$T/ps.stray" "$T/send.drop" "$H" "$D/lane-restart.log"
+  rm -rf "$T/proc/"[0-9]* "$T/tmux/"* "$T/"*.log "$S/c-900/NOTES.md" "$S/c-900/lifetime/model-watch.pid" "$T/watch.log" "$T/respawn.mode" "$T/ps.stray" "$T/send.drop" "$H" "$D/lane-restart.log"
   "$T/bin/proc" 1001 7200
   printf '%%2\t1001\n' >"$T/tmux/panes"
   echo '2026-10-03T03:00Z decided restart at 400k, not compact' >"$S/c-900/NOTES.md"
@@ -462,6 +479,34 @@ act DRY_RUN=0 SPOOL_BOX_USER="$(id -un)" >"$T/o" 2>&1; rc=$?
 ! grep -q "^respawn " "$T/tmux/log" 2>/dev/null && grep -q 'SPAWN FAIL the recorded extra flags of c-900 are refused' "$T/o" &&
   pass "10. a group-writable record: SPAWN FAIL, no respawn" || fail "10. planted: rc=$rc $(cat "$T/tmux/log" 2>/dev/null) $(cat "$T/o")"
 rm -rf "${XF%/*}"
+
+# --- 11. the first-call watcher after a restart (spec 184 section 11, SPL-10389) ----
+printf '{"work_kind":"tests","category_path":""}\n' >"$S/c-900/lifetime/category.json"
+WL="$T/watch.log" WP="$S/c-900/lifetime/model-watch.pid"
+w11() { [[ "$(grep -c "^c-900 claude opus %2 ctx-063-05-lane-restart since=[0-9]" "$WL" 2>/dev/null)" == "$1" ]]; }
+world
+act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && wait_event 10 w11 1 && [[ -s "$WP" && -e "$S/c-900/lifetime/model-watch.log" ]] &&
+  pass "11. restarted on opus: one watcher with seat, vendor, model, pane and task" || fail "11. rc=$rc watch: $(cat "$WL" 2>&1) | $(cat "$T/o")"
+world; echo refuse-once >"$T/respawn.mode"
+act DRY_RUN=0 SEAT_FAIL_ACTION=respawn SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && wait_event 10 w11 1 && pass "11. seat_fail_action=respawn: one watcher for the one claude that came up" || fail "11. respawn: rc=$rc $(cat "$WL" 2>&1)"
+# none: no model (the shipped cnf), the switch off, a dry run, no pane; the pid
+# file is written in the action itself, so its absence after the run is final
+for c in "none" "off SPAWN_MODEL_WATCH=0 SPOOL_AGENT_MODEL_CNF=$T/model.yaml" "dry DRY_RUN=1 SPOOL_AGENT_MODEL_CNF=$T/model.yaml" "nopane SPOOL_AGENT_MODEL_CNF=$T/model.yaml"; do
+  world; [[ "${c%% *}" != nopane ]] || printf '%%9\t5555\n' >"$T/tmux/panes"
+  read -ra e <<<"${c#* }"; [[ "$c" == none ]] && e=()
+  act DRY_RUN=0 "${e[@]}" >"$T/o" 2>&1
+  [[ ! -e "$WP" && ! -e "$WL" ]] && pass "11. ${c%% *}: no watcher" || fail "11. ${c%% *}: $(cat "$WL" 2>&1)"
+done
+# a watcher of the session before the restart is stopped, the new one starts
+world; mkdir -p "$S/c-900/lifetime"
+setsid bash "$T/mw/model-call-watch.sh" c-900 claude old %2 </dev/null >/dev/null 2>&1 & old=$!
+echo "$old" >"$WP"; wait_event 10 grep -qs '^c-900 claude old ' "$WL"
+act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
+[[ $rc -eq 0 ]] && wait_event 10 pid_gone "$old" && wait_event 10 w11 1 && [[ "$(cat "$WP")" != "$old" ]] &&
+  pass "11. the watcher of the earlier start is stopped before the new one starts" || fail "11. old: rc=$rc $(cat "$WL" 2>&1)"
+kill "$old" 2>/dev/null; rm -f "$S/c-900/lifetime/category.json"
 
 echo
 [[ $fails -eq 0 ]] && { echo "lane-restart: all passed"; exit 0; } || { echo "lane-restart: $fails failed"; exit 1; }

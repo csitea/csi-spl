@@ -208,13 +208,8 @@ _rs_model_pick() {  # ID -> RS_MODEL
 # pane or no model: nothing.
 _rs_model_watch() {  # ID PANE
   local m="${RS_MODEL:-}"
-  case "$RESTORE_KIND" in agy|claude) ;; *) return 0 ;; esac
-  [ "${SPAWN_MODEL_WATCH:-1}" != 0 ] && [ -n "${2:-}" ] || return 0
   [ -n "$m" ] || m="$(sed -nE "s/.*--model '([^']+)'.*/\1/p" <<<"${RESTORE_EXTRA_FLAGS:-}")"
-  [ -n "$m" ] || return 0
-  mkdir -p "$SPOOL_ROOT/$1/lifetime" 2>/dev/null
-  MODEL_WATCH_SINCE="$(( $(date +%s) - 5 ))" setsid -f bash "$_RS_DIR/model-call-watch.sh" "$1" "$RESTORE_KIND" "$m" "$2" \
-    </dev/null >>"$SPOOL_ROOT/$1/lifetime/model-watch.log" 2>&1 || true
+  spool_model_watch_start "$1" "$RESTORE_KIND" "$m" "${2:-}"
 }
 
 # _rs_write_model ID: lifetime/model.txt, the model this restore started on or

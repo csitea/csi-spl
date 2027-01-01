@@ -835,7 +835,11 @@ default was the model the owner had chosen against.
   pane and writes `agy model mismatch: wanted <id>, got <id>` to
   `lifetime/model-check.txt` and the journal, with one alert. A seat costs
   at most that one call. grok, mistral, qwen and codex have no log reader
-  yet: the list check is their guard.
+  yet: the list check is their guard. It starts after a spawn, a restore
+  and a lane restart (SPL-10389: once per claude that came up, the
+  fallback's respawn and a lane restarting itself included), the last two
+  through `spool_model_watch_start`, which first stops a watcher an earlier
+  start of the seat left running (`lifetime/model-watch.pid`).
 
 Code: `lib/model-guard.inc.sh`, `scripts/model-call-watch.sh`,
 `lib/agent-models.inc.sh`, `scripts/spawn-window.sh`,
@@ -845,7 +849,7 @@ Tests: `tests/test-model-guard.sh` (recorded transcripts in
 `tests/fixtures/model-guard`, no live CLI call),
 `tests/test-spawn-window-model-fallback.sh` and
 `csi-spl-orc/src/bash/tests/lane-rotate.tst.sh` case 37 and
-`csi-spl-orc/src/bash/tests/lane-restart.tst.sh` case 9.
+`csi-spl-orc/src/bash/tests/lane-restart.tst.sh` cases 9 and 11.
 
 ### 11.3 A login that changes account, and the daily audit
 

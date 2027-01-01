@@ -105,6 +105,30 @@ spool_model_refusal() {  # VENDOR WANT LIST
     "$1" "$2" "${l:-nothing}" "$1" "$2"
 }
 
+# spool_model_watch_start SEAT VENDOR WANT PANE [TASK]: spec 184 section 11
+# (SPL-7759), the one starter of model-call-watch.sh after a restore or a
+# lane restart: detached, its output in <spool root>/<SEAT>/lifetime/
+# model-watch.log, MODEL_WATCH_SINCE = now - 5 s. agy and claude only;
+# SPAWN_MODEL_WATCH=0, no WANT or no PANE: nothing. The watcher an earlier
+# start of SEAT left running (lifetime/model-watch.pid, still that script
+# for SEAT) is stopped first, so it never stops this session (SPL-10389).
+# MODEL_WATCH_CMD (tests) stands in for the script.
+spool_model_watch_start() {  # SEAT VENDOR WANT PANE [TASK]
+  case "${2:-}" in agy|claude) ;; *) return 0 ;; esac
+  [ "${SPAWN_MODEL_WATCH:-1}" != 0 ] && [ -n "${3:-}" ] && [ -n "${4:-}" ] || return 0
+  local life="$SPOOL_ROOT/$1/lifetime" w old
+  w="${MODEL_WATCH_CMD:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../scripts/model-call-watch.sh}"
+  mkdir -p "$life" 2>/dev/null || true
+  old="$(cat "$life/model-watch.pid" 2>/dev/null)"
+  if [[ "$old" =~ ^[0-9]+$ ]] && tr '\0' ' ' <"/proc/$old/cmdline" 2>/dev/null | grep -qF -- "model-call-watch.sh $1 "; then
+    kill -TERM "$old" 2>/dev/null || true
+  fi
+  # exec setsid in a non-leader subshell keeps its pid: $! is the watcher
+  ( MODEL_WATCH_SINCE="$(( $(date +%s) - 5 ))" exec setsid bash "$w" "$1" "$2" "$3" "$4" ${5:+"$5"} ) \
+    </dev/null >>"$life/model-watch.log" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+  printf '%s\n' "$!" >"$life/model-watch.pid" 2>/dev/null || true
+}
+
 # One alert for a refused start or a mismatch (c-003 msg 662833b8: "raise one
 # alert, so a lane does not just vanish"): SPOOL_MODEL_ALERT_CMD (tests: the
 # line on stdin), else a blocker to the orchestrator from FROM. Best effort.

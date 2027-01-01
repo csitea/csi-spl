@@ -296,12 +296,12 @@ _cs_swap_info() {
   _cs_say "INFO the source token expires earlier ($(_l2_utc $((CS_SEXP * 1000))), the target $(_l2_utc $((CS_DEXP * 1000)))): replaced anyway, the owner asked for the account, not the newer token"
 }
 
-# _cs_ident here|<dest> FILE: the renewal-blind id of the claude login FILE
+# _cs_ident here|<dest> FILE: the id (access token + expiry) of the claude login FILE
 # there (the filter of agent-login-cred.sh ident), hashed here from its fget: a
 # source may serve the read ops alone (laptop-login-serve.sh). Exit 1 = no id.
 _cs_ident() {
   local j
-  j="$(_cs_at "$1" fget "$2" 2>/dev/null | jq -S -c 'select(.claudeAiOauth | type == "object") | del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' 2>/dev/null)"
+  j="$(_cs_at "$1" fget "$2" 2>/dev/null | jq -S -c '.claudeAiOauth | select(type == "object") | {accessToken: ((.accessToken | strings) // ""), expiresAt}' 2>/dev/null)"
   [[ -n "$j" ]] || return 1
   printf '%s' "$j" | sha256sum | cut -c1-12
 }

@@ -60,7 +60,7 @@
 #      fetch and says so once; unchanged says nothing; a refused enroll is one
 #      WARN and the fetch still runs; a dry run registers nothing
 #   11. always install + resume (SPL-8156): the same expiry with other bytes
-#      is copied (changed=yes, ONE checker claude); an older one refused
+#      is copied (changed=no since SPL-8862); an older one refused
 #      (changed=no, the shell resume only); a dead target (expiresAt 0)
 #      replaced; a limited proof keeps the copy; a failing checker falls back
 #      to the shell resume with changed=1; a held checker lock skips; the same
@@ -77,6 +77,10 @@
 #      not renew) installs the login without refreshToken/refreshTokenExpiresAt,
 #      changed=no; =1 or no key (cnf default) keeps both; a bad value = FATAL,
 #      nothing installed.
+#   11q-t (SPL-8862): a field beside the login (known or not) never moves the
+#      id; another token of the same account and live expiry is changed=no, but
+#      changed=yes for another account or a login here that was dead; each of
+#      two renewals is a change. Red on master: 11a, 11q, 11r
 #      AR_RED=noalways replays the sync without CRED_ALWAYS: 11a/11c/11d/11g fail
 #  13. the cron wrapper auth-replicator-cron.sh (SPL-8513) on a stub ./run:
 #      a cred-sync[..]: REFUSED line and exit 2 -> the line is in the log and
@@ -371,8 +375,8 @@ alog() { paste -sd, "$T/ar.log"; }
 reset; rm -f "$T/checker.fail"; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1
 printf '{"claudeAiOauth":{"accessToken":"%s-other","expiresAt":1900000000000}}\n' "$SECRET" >"$HH/.claude/.credentials.json"
 o="$(r11)"; rc=$?; ALL+="$o"
-[[ $rc == 0 && "$o" == *"of the same expiry"*"proof is ok"* && "$o" == *"changed=yes"* && "$(alog)" == checker ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
-  && pass "11a the same expiry, other bytes: copied, proof ok, changed=yes, ONE checker claude, no shell resume" || { fail "11a equal expiry rc=$rc log=$(alog)"; echo "$o"; }
+[[ $rc == 0 && "$o" == *"of the same expiry"*"proof is ok"* && "$o" == *"no renewal, only stuck seats resume"*"changed=no"* && "$(alog)" == "resume changed=0 dry=0" && ! -e "$T/st/resume.pending" ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
+  && pass "11a the same account and expiry, another token: copied, proof ok, changed=no, no checker, the shell resume for stuck seats only" || { fail "11a equal expiry rc=$rc log=$(alog)"; echo "$o"; }
 # 11b older
 reset; mkclaude "$SH" 1800000000000 u-1; mkclaude "$HH" 1900000000000 u-1; cp "$HH/.claude/.credentials.json" "$T/before"
 o="$(r11)"; rc=$?; ALL+="$o"
@@ -547,6 +551,38 @@ printf '%s=no\n' "$RK" >"$T/spool/box.env"
 o="$(r11)"; rc=$?; ALL+="$o"
 [[ $rc == 1 && "$o" == *"FATAL box.env $RK must be 0 or 1"* && -z "$(alog)" ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" && [[ -z "$(ls -A "$T/shm")" ]] \
   && pass "11p a bad $RK value: FATAL, exit 1, nothing installed, the fetch dir removed" || { fail "11p bad value rc=$rc log=$(alog)"; echo "$o"; }
+# 11q-t (SPL-8862): fields beside the login; the same expiry; two renewals
+: >"$T/spool/box.env"
+cj="$HH/.claude/.credentials.json"; edit() { jq -c "$2" "$1" >"$T/c" && cat "$T/c" >"$1"; }
+meta='.newTop = {a: 1} | .accountUuid = "x" | .claudeAiOauth += {accountUuid: "x", organizationUuid: "y", scopes: ["a"], nobodyKnows: 1}'
+bad=0; for side in "$SH" "$HH"; do
+  reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; edit "$side/.claude/.credentials.json" "$meta"
+  o="$(r11)"; rc=$?; ALL+="$o"; [[ $rc == 0 && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] && cmp -s "$SH/.claude/.credentials.json" "$cj" || { bad=1; echo "  $side rc=$rc log=$(alog): $o"; }
+done
+((bad == 0)) && pass "11q accountUuid, organizationUuid or an unknown field beside the same login, there or here: installed, changed=no, no checker" || fail "11q metadata"
+reset; mkclaude "$HH" 1900000000000 u-1; i1="$(idof)"; edit "$cj" "$meta"; i2="$(idof)"
+i3="$(SNIPPET='CS_USER='"$ME"'; _cs_ident here .claude/.credentials.json' in_orc "${common[@]}" CRED_AGENT_HOME="$HH" CRED_SUDO= 2>&1)"
+edit "$cj" 'del(.claudeAiOauth.accessToken)'; i4="$(idof)"; edit "$cj" '.claudeAiOauth = {accessToken: "x", expiresAt: "soon"}'; i5="$(idof)"
+[[ "$i1" =~ ^[0-9a-f]{12}\ 1900000000000$ && "$i2" == "$i1" && "$i3" == "${i1% *}" && "$i4" =~ ^[0-9a-f]{12}\ 1900000000000$ && "$i4" != "$i1" && "$i5" =~ ^[0-9a-f]{12}\ 0$ ]] \
+  && pass "11r ident: no other field moves it, the sync's own id is the same, no access token = another id, an expiry that is no number = 0" || fail "11r ident '$i1' '$i2' '$i3' '$i4' '$i5'"
+# 11s: the copy is a stub, so the change rule alone is under test; $2 edits the login here
+printf '#!/usr/bin/env bash\ncp -a %q/.claude %q/.claude.json %q/\n' "$SH" "$SH" "$HH" >"$T/sync11"; chmod +x "$T/sync11"
+s11() { local e="$1" acct="$2" ed="$3"; shift 3; reset; mkclaude "$SH" "$e" u-1; mkclaude "$HH" "$e" "$acct"; edit "$cj" '.claudeAiOauth.accessToken += "-other"'; edit "$cj" "$ed"
+  o="$(r11 AUTH_REPLICA_SYNC_CMD="$T/sync11" "$@")"; ALL+="$o"; }
+while IFS='|' read -r name want e acct ed; do
+  s11 "$e" "$acct" "$ed"; l="$(alog)"; [[ "$want" == yes ]] && wl=checker || wl="resume changed=0 dry=0"
+  [[ "$o" == *"changed=$want"* && "$l" == "$wl" ]] && pass "11s the same expiry, $name: changed=$want" || { fail "11s $name log=$l"; echo "$o"; }
+done <<'C'
+another token|no|1900000000000|u-1|.
+another account|yes|1900000000000|u-2|.
+the expiry past|yes|1600000000000|u-1|.
+no access token here|yes|1900000000000|u-1|del(.claudeAiOauth.accessToken)
+C
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; edit "$cj" '.claudeAiOauth.accessToken += "-other"'
+o="$(r11 AUTH_REPLICA_FORCE=0 AUTH_REPLICA_DEAD_SHA="$(sha256sum "$cj" | cut -c1-12)")"; ALL+="$o"
+[[ "$o" == *"changed=yes"* && "$(alog)" == checker ]] && pass "11s the same expiry, the login here probed expired: changed=yes, its seats resume" || { fail "11s dead log=$(alog)"; echo "$o"; }
+reset; mkclaude "$HH" 1800000000000 u-1; l=""; for e in 1900000000000 1900000600000; do mkclaude "$SH" "$e" u-1; o="$(r11)"; ALL+="$o"; l+="$(alog) "; done
+[[ "$l" == "checker checker " ]] && grep -q 1900000600000 "$cj" && pass "11t two renewals one after the other: installed, changed=yes each time" || { fail "11t log=$l"; echo "$o"; }
 : >"$T/spool/box.env"
 
 # 13 the cron wrapper: a copy of the script in a temp ORC whose ./run is a stub

@@ -9,10 +9,10 @@
 #   agent-login-cred.sh ident   claude only: "<id12> <expiresAt ms>", "none" (no
 #                               or an empty file); a file it cannot read as JSON
 #                               (jq missing or failing) = a line on stderr, exit 1;
-#                               id12 = sha256 of the login's sorted JSON without
-#                               the renewal token (refreshToken and
-#                               refreshTokenExpiresAt): the same login with or
-#                               without it has one id (SPL-8374)
+#                               id12 = sha256 of the
+#                               login's accessToken and expiresAt, no other field:
+#                               one id with or without the renewal token (SPL-8374)
+#                               or any metadata key (SPL-8862)
 #   agent-login-cred.sh probe   "<ok|expired|limited|unknown> <one short line>"
 #   agent-login-cred.sh get     the credential on stdout (only ever into a pipe)
 #   agent-login-cred.sh put     the credential from stdin: checked, the old one
@@ -263,17 +263,18 @@ lc_stat() {
   printf '%s %s %s\n' "$sha" "$exp" "$mt"
 }
 
-# lc_ident: the renewal-blind id of the claude login (SPL-8374): a box that
-# strips the renewal token (only one box renews) and the hub copy that
-# carries it are the same login; any other field (access token, expiry,
-# account) changes the id.
+# lc_ident: the id of the claude login: the access token, which IS the sign-in
+# a seat uses, and its expiry. Named fields, not "all but ...": a box that strips
+# the renewal token (SPL-8374), an accountUuid beside it (SPL-8862) or a field
+# nobody knows yet never moves the id. _cs_ident (spl-agent-cred-sync) hashes
+# the same JSON: change both together.
 lc_ident() {
   local j id exp
   lc_as test -s "$LC_FILE" || { echo none; return 0; }
-  j="$(lc_as jq -S -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$LC_FILE" 2>/dev/null)" && [[ -n "$j" ]] ||
+  j="$(lc_as jq -S -c '.claudeAiOauth | {accessToken: ((.accessToken | strings) // ""), expiresAt}' "$LC_FILE" 2>/dev/null)" && [[ -n "$j" ]] ||
     { echo "ident: the login file cannot be read as JSON (jq missing or failing)" >&2; return 1; }
   id="$(printf '%s' "$j" | sha256sum | cut -c1-12)"
-  exp="$(jq -r '.claudeAiOauth.expiresAt // 0' <<<"$j" 2>/dev/null)"
+  exp="$(jq -r '.expiresAt // 0' <<<"$j" 2>/dev/null)"
   [[ "$exp" =~ ^[0-9]+$ ]] || exp=0
   printf '%s %s\n' "$id" "$exp"
 }

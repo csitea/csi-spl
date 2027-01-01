@@ -41,11 +41,12 @@
 # @description (no_blob) or that published the stored copy itself (own_copy)
 # @description logs one line and exits 0. One line per real run: "login
 # @description <sha12 before> -> <sha12 after>, expires <UTC>, changed=yes|no".
-# @description changed compares the login's renewal-blind id (agent-login-cred.sh
-# @description ident: the sorted JSON without refreshToken and
-# @description refreshTokenExpiresAt), never the file sha (SPL-8374: a box that
-# @description strips the renewal token and the hub copy that carries it are
-# @description one login; counted as a change, every seat restarted each run).
+# @description changed compares the login's id (agent-login-cred.sh ident: its
+# @description access token and expiry, no other field), never the file sha
+# @description (SPL-8374: a box that strips the renewal token and the hub copy that
+# @description carries it are one login; counted as a change, every seat restarted
+# @description each run). Another token of the same account with the same live
+# @description expiry is installed and is changed=no too (SPL-8862, _ar_changed).
 # @description On a box whose box.env says it does not renew the login (cnf
 # @description login_renew.box_env_key, SPOOL_LOGIN_RENEW=0; unset = cnf
 # @description login_renew.default, 1) the fetched login loses its renewal token (the
@@ -167,7 +168,7 @@ _ar_parked() {
 # _ar_tick: one tick, the fetch to the resume. AR_TRIED=1 = the resume after
 # a renewal was tried in it.
 _ar_tick() {
-  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user before after aexp bid aid ch sw go tr k
+  local dry="${DRY_RUN:-1}" here st every last now d out rc fsha user was is before ch sw go tr k
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   user="$(spl_auth_replica_agent_user 2>&1)" || { _ar_say "$user"; return 2; }
   k="$(spl_auth_replica_kind 2>&1)" || { _ar_say "$k"; return 2; }
@@ -191,7 +192,7 @@ _ar_tick() {
   rm -f -- "$st/untrusted"
   _ar_say "fetched $(jq -r '"\(.account_label) expires \(.expires_at), published \(.published_at)"' <<<"$out" 2>/dev/null)"
   _ar_strip_renewal "$d" || { rm -rf -- "$d"; return 1; }
-  before="$(spl_auth_replica_cred "$user" stat 2>/dev/null | cut -d' ' -f1)"; bid="$(_ar_ident "$user")"
+  was="$(_ar_here "$user")"; before="${was%% *}"
   fsha="$(sha256sum "$d/$(spl_auth_replica_files files | sed -n 1p)" 2>/dev/null | cut -c1-12)"
   if [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" && "$fsha" == "$before" ]]; then
     rm -rf -- "$d"; _ar_say "the hub still holds the login $before, which probes expired here: nothing installed"; return 0
@@ -208,13 +209,7 @@ _ar_tick() {
     printf '%s\n' "$fsha" >"$st/fetched.sha"
   ((rc == 0)) && _arn_fetched "$st" "$user" "$fsha" "$out" "$dry"
   ((dry == 0 && rc == 0)) || return "$rc"
-  read -r after aexp _ < <(spl_auth_replica_cred "$user" stat 2>/dev/null)
-  aid="$(_ar_ident "$user")"; ch=no; [[ "$bid" != "$aid" ]] && ch=yes
-  if [[ "$bid" == unreadable || "$aid" == unreadable ]]; then
-    _ar_say "WARN the login's id cannot be read (jq missing or failing): changed= falls back to the file sha"
-    ch=no; [[ "${before:-none}" != "${after:-none}" ]] && ch=yes
-  fi
-  _ar_say "login ${before:-none} -> ${after:-none} (id $bid -> $aid), expires $(_ar_utc "$aexp"), changed=$ch"
+  is="$(_ar_here "$user")"; _ar_changed "$was" "$is" "$now"
   _ar_resumes || return 0
   if [[ "$ch" == yes ]]; then _ar_checker "$st" "$user" "$here"; elif [[ -z "${AUTH_REPLICA_DEAD_SHA:-}" ]]; then _ar_resume 0; fi
   return 0
@@ -232,7 +227,38 @@ _ar_dead_due() {
   _ar_say "the login here ($sha) probes expired: fetching now"
 }
 
-# _ar_ident <user>: the login's renewal-blind id (agent-login-cred.sh ident);
+# _ar_here <user>: the login here, "<sha12|none> <expiresAt ms|?> <id> <account label|->"
+_ar_here() {
+  local sha exp lab
+  read -r sha exp _ < <(spl_auth_replica_cred "$1" stat 2>/dev/null)
+  lab="$(spl_auth_replica_cred "$1" acct 2>/dev/null)"
+  printf '%s %s %s %s\n' "${sha:-none}" "${exp:-?}" "$(_ar_ident "$1")" "${lab:--}"
+}
+
+# _ar_changed <_ar_here before> <_ar_here after> <now>: the run's login line,
+# and the caller's ch: yes = the running seats stand on a login that is gone,
+# so all of them resume. Another id is that, except another token of the same
+# account with the same live expiry (SPL-8862): no renewal, the seats still
+# work, and the changed=no resume takes the stuck ones. A login known dead
+# (it probed expired, AUTH_REPLICA_DEAD_SHA; its expiry is past or unknown; it
+# has no token) or an unknown account is never "the same".
+_ar_changed() {
+  local bs be bi bl as ae ai al
+  read -r bs be bi bl <<<"$1"; read -r as ae ai al <<<"$2"
+  ch=no; [[ "$bi" == "$ai" ]] || ch=yes
+  if [[ "$bi" == unreadable || "$ai" == unreadable ]]; then
+    _ar_say "WARN the login's id cannot be read (jq missing or failing): changed= falls back to the file sha"
+    ch=no; [[ "$bs" == "$as" ]] || ch=yes
+  elif [[ "$ch" == yes && -z "${AUTH_REPLICA_DEAD_SHA:-}" && "$bi" != "$(_ar_no_token "$be")" && "$bl" == acct-* && "$bl" == "$al" && "$be" =~ ^[0-9]+$ && "$be" == "$ae" ]] && ((be / 1000 > $3)); then
+    ch=no; _ar_say "another token of the same account and expiry: no renewal, only stuck seats resume"
+  fi
+  _ar_say "login $bs -> $as (id $bi -> $ai), expires $(_ar_utc "$ae"), changed=$ch"
+}
+
+# _ar_no_token <expiresAt ms>: the id of a login with that expiry and no access token
+_ar_no_token() { printf '{"accessToken":"","expiresAt":%s}' "$1" | sha256sum | cut -c1-12; }
+
+# _ar_ident <user>: the login's id (agent-login-cred.sh ident);
 # "none" when there is no login, "unreadable" when the helper cannot read it
 # (jq missing or failing, a broken file): the caller then compares the file
 # sha, never two equal "none"s (R7 c-339 W1).

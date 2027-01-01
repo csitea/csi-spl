@@ -259,19 +259,24 @@ keeps the copy under `CRED_ALWAYS`; `expired` or `unknown` still puts the old
 files back. Every run logs one line, sha prefixes and the expiry only:
 `auth-replicator: login <sha12 before> -> <sha12 after> (id <id12 before> -> <id12 after>), expires <UTC>, changed=yes|no`.
 
-**The change rule (SPL-8374).** `changed` compares the login's
-renewal-blind id, never the file sha: `agent-login-cred.sh ident` hashes the
-login's sorted JSON without `claudeAiOauth.refreshToken` and
-`refreshTokenExpiresAt`. A box where only another box renews removes the
+**The change rule (SPL-8374, SPL-8862).** `changed` compares the login's
+id, never the file sha: `agent-login-cred.sh ident` hashes
+`claudeAiOauth.accessToken` and `expiresAt` and no other field, so the renewal
+token, `accountUuid`, `organizationUuid` or a field nobody knows yet never
+moves it. A box where only another box renews removes the
 renewal token from its copy; the hub copy carries it. Counted by file sha,
 the same account with the same access token and expiry read as a new login
 on every run, and every claude seat of the box restarted about every 35
 minutes (one replica, 2026-12-17/18: waves of 5 to 19 seats). With the id, the two
-forms are one login (`changed=no`); a new access token, a new expiry or
-another account still is `changed=yes`. When the id cannot be read (jq
+forms are one login (`changed=no`); a new expiry or another account is
+`changed=yes`. Another access token of the same account with the same expiry
+is installed (2.6) but is `changed=no`: no renewal happened and the seats
+still work (2026-12-21: 15 healthy agents restarted). It stays `changed=yes`
+when the login here was dead: it probed expired (`AUTH_REPLICA_DEAD_SHA`), its
+expiry is past or unknown, or it has no access token. When the id cannot be read (jq
 missing or failing; `ident` exits 1), `changed` falls back to the file sha
 with a WARN line, never to two equal "none"s. Test: `spl-auth-replica.tst.sh`
-cases 11h to 11l.
+cases 11a, 11h to 11l and 11q to 11t.
 
 **A box that does not renew strips before it installs (SPL-8436).** Only
 one box renews the claude login; the others must never hold its renewal
@@ -331,7 +336,7 @@ the renewal to check that the agents are unstuck, if they are stuck to
 restart them and exit" (msg 3daa84d5). After a real run (`DRY_RUN=0`, the
 sync exit 0):
 
-- `changed=yes` (the login's id changed: a renewal reached this box): the
+- `changed=yes` (the change rule of 2.6: a renewal reached this box): the
   replicator starts ONE plain `claude -p --dangerously-skip-permissions` as
   the agent user, in its checkout, under a flock (`<state>/checker.lock`;
   held = skipped, the resume stays pending, below). Its prompt is fixed: run
@@ -413,8 +418,8 @@ sync exit 0):
   strip of another id, or a mark that cannot be read, still counts as a
   start, so no seat is started twice. Test:
   `test-agent-identity-restore-once.sh` cases 10 and 11.
-- `changed=no` (the same login, with or without its renewal token, or
-  nothing taken): the shell action alone,
+- `changed=no` (the same login by the change rule of 2.6, or nothing
+  taken): the shell action alone,
   with `AUTH_REPLICA_CHANGED=0`. It restarts only seats stuck on the login
   or the usage-limit screen, so an unchanged login with healthy seats
   restarts nothing.

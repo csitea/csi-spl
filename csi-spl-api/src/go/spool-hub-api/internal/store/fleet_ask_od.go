@@ -207,10 +207,16 @@ func askGate(a FleetAsk, u AskUpdate, now time.Time) error {
 		case AskRenew, AskReopen:
 			return ErrAskRole
 		case AskQueue:
-			return askClassGate(a, u)
+			if err := askClassGate(a, u); err != nil {
+				return err
+			}
+			return askLinkGate(a, u)
 		case AskPause:
 			if a.State != "queued" && a.State != "paused" && a.State != "declined" {
 				return ErrAskRole
+			}
+			if a.State == "declined" { // an old row already in line may still be parked
+				return askLinkGate(a, u)
 			}
 		case AskAck:
 			if a.State == "paused" || u.OnlyQueued && a.State != "queued" && a.State != "acked" {

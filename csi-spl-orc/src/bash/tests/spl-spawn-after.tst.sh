@@ -101,6 +101,8 @@
 #  22. SPL-10312: three held rows on far slugs, a counting lane map. RED before:
 #      6 full reads in the queue view, 3 in the fleet-stopped alarm; now one a
 #      run, the same verdicts, no copy left. A failed read is never kept: held
+#  23. SPL-10288: the cost of this file, processes counted, never timed: what one
+#      tick that places a row starts (case 4), and the real enqueues of the file
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -114,6 +116,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/briefs"
 export SPOOL_TEST=1
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false  # no gc start after each commit and fetch
 gq() { git -c user.name='FirstName LastName' -c user.email=dev@example.com "$@"; }
 # the specs repo the enqueue's epic+spec check reads (LI_SPEC_REPO)
 git init -q --bare "$T/specs.git" && git init -q -b master "$T/specs"
@@ -241,10 +244,70 @@ printf '#!/usr/bin/env bash\necho "{\\"lanes\\": []}"\n' >"$T/bin/lanes"; chmod 
 printf '#!/usr/bin/env bash\necho 12\n' >"$T/bin/windows"; chmod +x "$T/bin/windows"
 printf '#!/usr/bin/env bash\necho "pick=box-desk reason=below its low mark"\n' >"$T/bin/pick"; chmod +x "$T/bin/pick"
 mkdir -p "$T/spool/c-001/inbox" "$T/spool/dispatch"
+# SPL-10288: the hub stub above answers from ONE python process, started here, in place of a
+# new one for each of some 500 calls: its file as it is, run with the caller's args and env
+cat >"$T/hubd.py" <<'STUB'
+import contextlib, io, os, socket, sys, traceback
+stub, d = sys.argv[1:]; code = compile(open(stub).read(), stub, "exec")
+srv = socket.create_server(("127.0.0.1", 0)); srv.settimeout(5); n, test = 0, os.getppid()
+with open(d + "/port.new", "w") as f: f.write("%d\n" % srv.getsockname()[1])
+os.rename(d + "/port.new", d + "/port")
+while True:
+    try: conn, _ = srv.accept()
+    except socket.timeout:
+        if os.getppid() != test: sys.exit()  # the test was killed
+        continue
+    conn.settimeout(None); rd = conn.makefile("rb"); buf = b""
+    while buf.count(b"\0") < 1 or buf.count(b"\0") <= int(buf.split(b"\0")[0]):
+        part = rd.read1(65536)
+        if not part: break
+        buf += part
+    w = [x.decode() for x in buf.split(b"\0")[1:-1]]; n += 1; out, err, rc = io.StringIO(), io.StringIO(), 0
+    for k, v in zip(("HUB_DIR", "HUB_SKEW", "HUB_PRIOS", "SPOOL_DESK_BOX"), w):
+        os.environ.pop(k, None) if v == "" else os.environ.update({k: v})
+    sys.argv = [stub] + w[4:]
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try: exec(code, {"__name__": "__main__"})
+        except SystemExit as e: rc = e.code or 0
+        except BaseException: rc = 1; traceback.print_exc()
+    for k, v in (("out", out), ("err", err)):
+        with open("%s/%d.%s" % (d, n, k), "w") as f: f.write(v.getvalue())
+    conn.sendall(b"%d %d\n" % (n, rc)); rd.close(); conn.close()
+STUB
+mkdir "$T/hubd"; python3 "$T/hubd.py" "$T/bin/hub" "$T/hubd" >/dev/null 2>"$T/hubd.err" & HUBD=$!
+trap 'kill "$HUBD" 2>/dev/null; rm -rf "$T"' EXIT
+source "$TEST_DIR/wait-event.inc.sh"
+wait_event 60 test -s "$T/hubd/port" || { echo "FAIL: the hub stub's server did not start: $(cat "$T/hubd.err")"; exit 1; }
+# sourced by this shell and by each shell of `on`: the hub stub's path as a function that asks
+# the server, and the plain forms of dirname, basename and date with no new process; a nap of
+# under 1 s (the placer's look at a launcher) takes 10 ms
+cat >"$T/quick.sh" <<'STUB'
+quick_hub() {
+  local fd n rc x
+  exec {fd}<>"/dev/tcp/127.0.0.1/$(<"$QUICK_DIR/hubd/port")" || return 1
+  printf '%s\0' "$(( $# + 4 ))" "$HUB_DIR" "${HUB_SKEW:-}" "${HUB_PRIOS:-}" "${SPOOL_DESK_BOX:-}" "$@" >&"$fd"
+  read -r n rc <&"$fd"; exec {fd}>&-
+  IFS= read -rd '' x <"$QUICK_DIR/hubd/$n.err"; printf '%s' "$x" >&2
+  IFS= read -rd '' x <"$QUICK_DIR/hubd/$n.out"; printf '%s' "$x"
+  return "$rc"
+}
+eval "function $QUICK_DIR/bin/hub() { quick_hub \"\$@\"; }"
+for q in archived-live lanes windows pick; do eval "function $QUICK_DIR/bin/$q() ( source $QUICK_DIR/bin/$q )"; done
+dirname() { if [[ $# == 1 && "$1" == /*/*[^/] ]]; then echo "${1%/*}"; else command dirname "$@"; fi; }
+basename() { if [[ $# == 1 && "$1" == /*[^/] ]]; then echo "${1##*/}"; else command basename "$@"; fi; }
+date() {
+  case "$#:$*" in *%N*) command date "$@" ;; 1:+*) printf "%(${1:1})T\n" -1 ;; "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    "3:-d @"*[0-9]\ +*) printf "%(${3:1})T\n" "${2#@}" ;; *) command date "$@" ;; esac
+}
+cat() { local x; if [[ $# == 1 && -f "$1" && -r "$1" ]]; then IFS= read -rd '' x <"$1"; printf '%s' "$x"; else command cat "$@"; fi; }
+yq() { if [[ "${!#}" == /*.yaml && ! -e "${!#}" ]]; then echo "Error: open ${!#}: no such file or directory" >&2; return 1; fi; command yq "$@"; }
+sleep() { if [[ "$*" == 0.[0-9] ]]; then command sleep 0.01; else command sleep "$@"; fi; }
+STUB
+export QUICK_DIR="$T"; source "$T/quick.sh"
 printf 'LEASE_ORCH=c-001\nLEASE_FLEET=main\n' >"$T/spool/dispatch/lease.conf"
 
 on() {  # <action> [env...]
-  local a="$1"; shift
+  local a="$1"; shift; echo "$a" >>"$T/on.log"
   # shellcheck disable=SC2016 # the action runs in the child shell
   env SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_DESK_BOX=box-desk \
     ASKS_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" SPOOL_ORCHESTRATOR_ID=c-001 SPOOL_FLEET_RELAY=0 \
@@ -255,8 +318,10 @@ on() {  # <action> [env...]
     SPAWN_SHARE_BANDS='{"refactor": [0, 100], "bug": [0, 100], "feature": [0, 100]}' RHYTHM_NOW=2026-01-15T12:00Z \
     TOKEN_BURN_STATE_DIR="$T/burn" SPAWN_PLACE_BURN_CMD=true SPAWN_PLACE_ARCHIVED_CMD="$T/bin/archived-live" \
     SPAWN_AFTER_GIT_DIR="$T/app" LI_HUB_STATUS_CMD="$T/bin/issue" HUB_ISSUES="${HUB_ISSUES:-}" SPAWN_QUEUE_SHARE=0 \
-    PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPOOL_VENDOR_CLIS_CMD="echo claude,grok,agy,qwen,mistral" "$@" bash -c '
+    PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPOOL_VENDOR_CLIS_CMD="echo claude,grok,agy,qwen,mistral" LANE_BOX_SPOOL_CMD=false SPAWN_PLACE_MAP_CMD=true \
+    "$@" bash -c '
     set -uo pipefail
+    source "'"$T"'/quick.sh"
     do_log() { echo "$*"; }
     for f in spl-lane-map spl-asks-open spl-ask-ack spl-asks-tick spl-spawn-queue spl-spawn-share spl-spawn-enqueue spl-spawn-placed spl-spawn-place; do
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
@@ -270,8 +335,15 @@ put() {  # ID SLUG
     --topic 7c0de153-0000-4000-8000-000000003170 --summary "SPAWN REQUEST $2" >/dev/null
   printf '# Lane brief: %s\n%s\n' "$2" "$ES" >"$T/briefs/$2.md"
 }
+# A row as a real enqueue of ASK_ID=ID SPAWN_CLASS=feature SPAWN_PLACE=claude:SLUG SPAWN_AFTER=AFTER
+# leaves it (1 s each), for a case about the placer; case 1 holds the two equal
+queued() {  # ID SLUG [AFTER]
+  put "$1" "$2"; [[ -z "${3:-}" ]] || echo "After: $3" >>"$T/briefs/$2.md"
+  jq -c --arg i "$1" --arg p "claude:$2" 'map(if .ask_id == $i then . + {state: "queued", class: "feature", placement: $p, discussion: .topic, u: now, q: now} else . end)' "$T/hub/main.json" >"$T/h.json" && mv "$T/h.json" "$T/hub/main.json"
+}
 done_ask() { HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$1" --by c-001@box-desk --reason test >/dev/null; }
-tick() { rm -f "$T/spool/asks/.place.last"; on do_spl_spawn_place "$@" 2>&1; }
+# a tick: the supply check is not due (it is case 9's, which sets its own stamps; here no lane runs)
+tick() { rm -f "$T/spool/asks/.place.last"; touch "$T/spool/asks"/.share.{refactor,bug}.last; on do_spl_spawn_place "$@" 2>&1; }
 launched() { cat "$T/launch.log" 2>/dev/null | grep -cx "$1"; }
 export HUB_ISSUES="SPL-1=wip SPL-9001=wip SPL-9002=wip SPL-9003=wip SPL-9004=wip SPL-9005=diss SPL-77=wip"
 A1=a1a1a1a1-0000-4000-8000-000000009001; A2=a2a2a2a2-0000-4000-8000-000000009002
@@ -288,6 +360,11 @@ if (( rc == 0 )) && [[ "$(state "$A1")" == queued ]] && grep -qx 'After: SPL-900
   pass "1. SPAWN_AFTER=SPL-9001: queued, 'After: SPL-9001' in the brief, the sender told it waits on SPL-9001"
 else fail "1. rc $rc | $out | $(hubrow "$A1") | $(cat "$T/briefs/row-b3.md") | $(cat "$T/send.log" 2>/dev/null)"; fi
 
+q0="$(hubrow "$A1")" b0="$(cat "$T/briefs/row-b3.md")"; cp "$T/hub/main.json" "$T/hub1.json"; echo '[]' >"$T/hub/main.json"; queued "$A1" row-b3 SPL-9001
+[[ "$(hubrow "$A1" | jq -cS 'del(.c, .u, .q)')" == "$(jq -cS 'del(.c, .u, .q)' <<<"$q0")" && "$(cat "$T/briefs/row-b3.md")" == "$b0" ]] &&
+  pass "1. a row made by this test's queued() is the one the enqueue left, and its brief too" || fail "1. queued(): $(hubrow "$A1") | $q0"
+mv "$T/hub1.json" "$T/hub/main.json"
+
 # 2. not landed: held --------------------------------------------------------------
 out="$(tick)"
 if [[ "$(state "$A1")" == queued && "$(launched row-b3)" == 0 ]] &&
@@ -302,8 +379,7 @@ grep -q '^HELD a1a1a1a1 row-b3 after SPL-9001: waiting on SPL-9001: not landed o
 
 # 3. a docs commit does not close it; another ask's close leaves the row -------------
 land "docs(orc, SPL-9001): the plan only"
-put "$X1" other-row
-on do_spl_spawn_enqueue ASK_ID="$X1" SPAWN_CLASS=bug >/dev/null 2>&1
+queued "$X1" other-row
 done_ask "$X1"
 out="$(tick)"
 if [[ "$(state "$A1")" == queued && "$(launched row-b3)" == 0 ]] && grep -q 'waiting on SPL-9001: not landed' <<<"$out"; then
@@ -312,7 +388,9 @@ else fail "3. $out | $(hubrow "$A1")"; fi
 
 # 4. landed: placed exactly once --------------------------------------------------
 land "feat(orc, SPL-9001): the prerequisite"
-out="$(tick)"; out2="$(tick)"; out3="$(tick)"
+mkdir "$T/count"; for b in python3 dirname basename date; do  # a counter in front of four programs, read by case 23
+  printf '#!%s\necho %s >>"%s/started"\nexec %s "$@"\n' "$BASH" "$b" "$T" "$(type -P "$b")" >"$T/count/$b"; done; chmod +x "$T/count/"*
+out="$(tick PATH="$T/count:$PATH")"; out2="$(tick)"; out3="$(tick)"
 if [[ "$(launched row-b3)" == 1 && "$(state "$A1")" == "done" ]] &&
    grep -q 'INFO ask a1a1a1a1 (row-b3): SPL-9001 landed .*: released to the line' <<<"$out" &&
    ! grep -q "^$A1"$'\t' "$T/spool/asks/.place.wait" 2>/dev/null; then
@@ -325,9 +403,9 @@ grep -q $'^row-b3\tc-281@box-desk\tSPL-77\t[0-9]*$' "$T/spool/asks/.place.slugs"
 # 5. the delay --------------------------------------------------------------------
 land "fix(orc, SPL-9002): ten minutes ago" 600
 land "fix(orc, SPL-9003): forty minutes ago" 2400
-put "$A2" row-d10; put "$A3" row-d40
+put "$A2" row-d10
 on do_spl_spawn_enqueue ASK_ID="$A2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-d10 SPAWN_AFTER=SPL-9002 SPAWN_AFTER_DELAY=30 >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$A3" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-d40 SPAWN_AFTER=SPL-9003 SPAWN_AFTER_DELAY=30 >/dev/null 2>&1
+queued "$A3" row-d40 SPL-9003; echo "After-Delay: 30" >>"$T/briefs/row-d40.md"
 grep -qx 'After-Delay: 30' "$T/briefs/row-d10.md" || fail "5. no After-Delay line: $(cat "$T/briefs/row-d10.md")"
 out="$(tick)"; tick >/dev/null
 if [[ "$(launched row-d40)" == 1 && "$(launched row-d10)" == 0 && "$(state "$A2")" == queued ]] &&
@@ -349,8 +427,7 @@ tick >/dev/null; tick >/dev/null
 [[ "$(launched row-after-b)" == 1 ]] && pass "6. SPL-9004 landed: the slug's dependent row is placed once" || fail "6. landed: $(cat "$T/launch.log")"
 done_ask "$A4" 2>/dev/null
 # slug-l: launched by the placer, no Issue: in its brief; its key is the launcher's
-put "$A6" slug-l
-on do_spl_spawn_enqueue ASK_ID="$A6" SPAWN_CLASS=feature SPAWN_PLACE=claude:slug-l >/dev/null 2>&1
+queued "$A6" slug-l
 tick LAUNCH_ID=c-290 LAUNCH_KEY=SPL-9006 >/dev/null
 put "$A7" row-after-l
 HUB_ISSUES="$HUB_ISSUES SPL-9006=wip" on do_spl_spawn_enqueue ASK_ID="$A7" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-l SPAWN_AFTER=slug-l >/dev/null 2>&1
@@ -379,10 +456,9 @@ printf '# Lane brief: slug-far\n%s\n' "$ES" >"$T/briefs/slug-far.md"
 printf '# Lane brief: slug-reused\n%s\n' "$ES" >"$T/briefs/slug-reused.md"
 printf '# Lane brief: slug-nobranch\n%s\n' "$ES" >"$T/briefs/slug-nobranch.md"
 printf 'slug-far\tc-908@box-far\t\t%s\nslug-reused\tc-909@box-far\t\t%s\nslug-nobranch\tc-910@box-far\t\t%s\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" >>"$T/spool/asks/.place.slugs"
-put "$F1" row-after-far; put "$F2" row-after-reused; put "$F3" row-after-nobranch
-on do_spl_spawn_enqueue ASK_ID="$F1" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-far SPAWN_AFTER=slug-far >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$F2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-reused SPAWN_AFTER=slug-reused >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$F3" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-nobranch SPAWN_AFTER=slug-nobranch >/dev/null 2>&1
+queued "$F1" row-after-far slug-far
+queued "$F2" row-after-reused slug-reused
+queued "$F3" row-after-nobranch slug-nobranch
 export FAR_LOG="$T/far.log"
 out="$(tick SPAWN_AFTER_LANES_CMD="$T/bin/far-lanes" FAR_HUB=down)"
 [[ "$(launched row-after-far)" == 0 ]] && grep -q 'ask f1f1f1f1 (row-after-far) is waiting on slug-far: its lane has no issue key known on this box, and the hub lane map did not answer' <<<"$out" &&
@@ -516,13 +592,12 @@ touch -d '-120 min' "$T/spool/asks/.share.bug.last" "$T/spool/asks/.share.bug.he
 supply9 SPAWN_SHARE_HELD_REPEAT_MIN=90 >/dev/null
 [[ "$(sent 'SPAWN SHARE: bug')" == 3 ]] && pass "9d. SPL-7372: the same held set past SPAWN_SHARE_HELD_REPEAT_MIN: told again" ||
   fail "9d. $(sent 'SPAWN SHARE: bug') blockers | $(cat "$T/send.log")"
+done_ask "$A8"  # a row held for good costs every later tick
 
-put "$A9" row-dies
-on do_spl_spawn_enqueue ASK_ID="$A9" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-dies SPAWN_AFTER=SPL-9009 >/dev/null 2>&1
+queued "$A9" row-dies SPL-9009
 tick SPAWN_AFTER_CHECK_MIN=0 >/dev/null
 [[ "$(sent 'dependent row(s) held')" == 0 ]] && pass "10. CONTROL SPL-9009 wip: no dependent-row alarm" || fail "10. control: $(cat "$T/send.log")"
-put "$A10" row-hand
-on do_spl_spawn_enqueue ASK_ID="$A10" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-hand >/dev/null 2>&1
+queued "$A10" row-hand
 printf 'After: SPL-4244\n' >>"$T/briefs/row-hand.md"
 out="$(tick SPAWN_AFTER_CHECK_MIN=0 HUB_ISSUES="${HUB_ISSUES/SPL-9009=wip/SPL-9009=diss}")"
 if [[ "$(sent 'dependent row(s) held')" == 1 && "$(launched row-hand)" == 0 && "$(state "$A9")" == queued ]] &&
@@ -534,8 +609,7 @@ tick SPAWN_AFTER_CHECK_MIN=0 HUB_ISSUES="${HUB_ISSUES/SPL-9009=wip/SPL-9009=diss
 [[ "$(sent 'dependent row(s) held')" == 1 ]] && pass "10. W1: the next tick, still diss: not repeated" || fail "10. repeat: $(cat "$T/send.log")"
 done_ask "$A9"; done_ask "$A10"; done_ask "$A12"
 
-put "$A11" row-long
-on do_spl_spawn_enqueue ASK_ID="$A11" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-long SPAWN_AFTER=SPL-9011 >/dev/null 2>&1
+queued "$A11" row-long SPL-9011
 back "$A11" 1000
 tick >/dev/null
 [[ "$(sent 'ask abababab (row-long)')" == 0 ]] && pass "11. CONTROL held 1000 min, under the 1440 min default: no held-age alarm" || fail "11. control: $(cat "$T/send.log")"
@@ -546,6 +620,7 @@ tick >/dev/null; tick >/dev/null
 [[ "$(sent 'ask abababab (row-long)')" == 1 ]] && grep -q "ask abababab (row-long), 1500 min in line, waiting on SPL-9011: not landed on origin/master" "$T/send.log" &&
   grep -q 'The held-age limit is 1440 min' "$T/send.log" &&
   pass "11. W1: held 1500 min past the 1440 min limit: ONE held-age blocker, not repeated" || fail "11. age: $(cat "$T/send.log")"
+done_ask "$A11"
 
 # 12. SPL-6261: the row's own review/<slug> commits decide, not its key ----------------
 work() {  # BRANCH FILE SUBJECT: one commit changing FILE, pushed to origin BRANCH from the pusher
@@ -555,13 +630,12 @@ work() {  # BRANCH FILE SUBJECT: one commit changing FILE, pushed to origin BRAN
 }
 S1=d1d1d1d1-0000-4000-8000-000000009301
 export HUB_ISSUES="$HUB_ISSUES SPL-9301=wip"
-put "$S1" row-after-split
 printf '# Lane brief: slug-split\nIssue: SPL-9301\n%s\n' "$ES" >"$T/briefs/slug-split.md"
 work review/slug-split split.txt "feat(orc, SPL-9301): the row's own work"
 rev="$(git -C "$T/pusher" rev-parse HEAD)"
 git -C "$T/pusher" checkout -q -B w-master origin/master
 land "fix(api, SPL-9301): a split fix of the same lane, on the same key"
-on do_spl_spawn_enqueue ASK_ID="$S1" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-split SPAWN_AFTER=slug-split >/dev/null 2>&1
+queued "$S1" row-after-split slug-split
 out="$(tick)"
 if [[ "$(launched row-after-split)" == 0 && "$(state "$S1")" == queued ]] &&
    grep -q 'ask d1d1d1d1 (row-after-split) is waiting on slug-split: review/slug-split not on origin/master (1 of 1 commits missing)' <<<"$out"; then
@@ -593,11 +667,10 @@ grep -q 'WARN after: slug-b has no review/slug-b or review/<agent id>-slug-b on 
 # 12b. SPL-9701: the lane's branch carries its agent id -----------------------------
 S2=d2d2d2d2-0000-4000-8000-000000009701
 export HUB_ISSUES="$HUB_ISSUES SPL-9303=wip"
-put "$S2" row-after-idb
 printf '# Lane brief: slug-idb\nIssue: SPL-9303\n%s\n' "$ES" >"$T/briefs/slug-idb.md"
 work review/c-123-slug-idb idb.txt "feat(orc): piece 4a of a multi-piece issue (SPL-9303)"
 rev="$(git -C "$T/pusher" rev-parse HEAD)"
-on do_spl_spawn_enqueue ASK_ID="$S2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-idb SPAWN_AFTER=slug-idb >/dev/null 2>&1
+queued "$S2" row-after-idb slug-idb
 out="$(tick)"
 [[ "$(launched row-after-idb)" == 0 && "$(state "$S2")" == queued ]] &&
   grep -q 'ask d2d2d2d2 (row-after-idb) is waiting on slug-idb: review/c-123-slug-idb not on origin/master (1 of 1 commits missing)' <<<"$out" &&
@@ -632,9 +705,9 @@ judge slug-both
 # 13. the queue view tells a released row from a held one ---------------------------
 export HUB_ISSUES="$HUB_ISSUES SPL-9013=wip"
 E1=e1e1e1e1-0000-4000-8000-000000009401; E2=e2e2e2e2-0000-4000-8000-000000009402
-put "$E1" row-q-free; put "$E2" row-q-held
+put "$E1" row-q-free
 on do_spl_spawn_enqueue ASK_ID="$E1" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-q-free SPAWN_AFTER=SPL-9003 >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$E2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-q-held SPAWN_AFTER=SPL-9013 >/dev/null 2>&1
+queued "$E2" row-q-held SPL-9013
 [[ "$(state "$E1")" == queued && "$(state "$E2")" == queued ]] || fail "13. not queued: $(hubrow "$E1") $(hubrow "$E2")"
 out="$(on do_spl_spawn_queue 2>&1)"
 if ! grep -q '^HELD e1e1e1e1' <<<"$out" &&
@@ -643,15 +716,15 @@ if ! grep -q '^HELD e1e1e1e1' <<<"$out" &&
 else fail "13. released row: $out"; fi
 grep -q '^HELD e2e2e2e2 row-q-held after SPL-9013: waiting on SPL-9013: not landed on origin/master$' <<<"$out" &&
   pass "13. CONTROL a queued row whose After: key has not landed: still HELD, with the placer's reason" || fail "13. held row: $out"
+done_ask "$E1"; done_ask "$E2"
 
 # 14. the queue view is read-only (R7 a-768 W1 W2) -----------------------------------
 export HUB_ISSUES="$HUB_ISSUES SPL-9402=wip"
 V1=c1c1c1c1-0000-4000-8000-000000009301; V2=c2c2c2c2-0000-4000-8000-000000009302; V3=c3c3c3c3-0000-4000-8000-000000009303
 printf '# Lane brief: slug-v\n%s\n' "$ES" >"$T/briefs/slug-v.md"
-put "$V1" row-after-v; put "$V2" row-after-v2; put "$V3" row-after-late
-on do_spl_spawn_enqueue ASK_ID="$V1" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-v SPAWN_AFTER=slug-v >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$V2" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-v2 SPAWN_AFTER=slug-v >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$V3" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-late SPAWN_AFTER=SPL-9402 >/dev/null 2>&1
+queued "$V1" row-after-v slug-v
+queued "$V2" row-after-v2 slug-v
+queued "$V3" row-after-late SPL-9402
 printf 'slug-v\tc-930@box-far\t\t%s\n' "$(date +%s)" >>"$T/spool/asks/.place.slugs"
 cat >"$T/bin/v-lanes" <<'STUB'
 #!/usr/bin/env bash
@@ -704,9 +777,9 @@ shr_life "$T/spool/.retired/c-951.20260115T090000Z" slug-shr1
 shr_life "$T/spool/c-951" slug-other
 shr_life "$T/spool/c-952" slug-shr2
 H1=f1f1f1f1-0000-4000-8000-000000009501; H3=f3f3f3f3-0000-4000-8000-000000009503
-put "$H1" row-after-shr1; put "$H3" row-after-shr3
+put "$H1" row-after-shr1
 on do_spl_spawn_enqueue ASK_ID="$H1" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-shr1 SPAWN_AFTER=slug-shr1 >/dev/null 2>&1
-on do_spl_spawn_enqueue ASK_ID="$H3" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-shr3 SPAWN_AFTER=slug-shr3 >/dev/null 2>&1
+queued "$H3" row-after-shr3 slug-shr3
 [[ "$(state "$H1")" == queued && "$(state "$H3")" == queued ]] || fail "15. not queued: $(hubrow "$H1") $(hubrow "$H3")"
 shr_st() { on "spl_asks_init; spl_spawn_after_state $T/briefs/$1.md" 2>/dev/null; }
 shr_land "$T/spool/c-952" "perf(ci-b2): the sibling row's work (SPL-9501)"
@@ -858,7 +931,7 @@ put "$F3" row-after-none
 out="$(on do_spl_spawn_enqueue ASK_ID="$F3" SPAWN_CLASS=feature SPAWN_PLACE=claude:row-after-none SPAWN_AFTER=slug-nowhere 2>&1)"; rc=$?
 (( rc != 0 )) && [[ "$(state "$F3")" == open ]] && grep -qF 'slug-nowhere is no known row slug' <<<"$out" && grep -qF "no row placed as <vendor>:slug-nowhere on the hub's queue" <<<"$out" &&
   pass "17. CONTROL a slug on no box and not on the hub's queue: still refused" || fail "17. unknown: rc $rc | $out"
-out="$(on "spl_asks_init; spl_spawn_after_check slug-nowhere 0 row-x" ASKS_HUB_CMD=false 2>&1)"
+out="$(on "spl_asks_init; spl_spawn_after_check slug-nowhere 0 row-x" ASKS_HUB_CMD=false ASKS_HUB_BACKOFF=0 2>&1)"
 [[ "$out" == *"WARN SPAWN_AFTER slug-nowhere: no brief and no .place.slugs row on this box, and the hub's queue did not answer: queued, held by the placer"* &&
    "$out" != *"no known row slug"* ]] && pass "17. the hub's queue silent: no refusal, a WARN (the placer holds it)" || fail "17. hub silent: $out"
 
@@ -989,6 +1062,12 @@ run22 do_spl_spawn_queue DOWN22=1
 run22 do_spl_spawn_queue DOWN22=99
 [[ "$(grep -c 'the hub lane map did not answer$' <<<"$OUT22")" == 3 && -z "$LEFT22" ]] && pass "22. the hub silent: every row stays held" || fail "22. silent: $OUT22"
 printf '%s' "$HUB22" >"$T/hub/main.json"
+
+# 23. SPL-10288: the cost of this file, counted -----------------------------------
+n="$(grep -c . "$T/started")" py="$(grep -cx python3 "$T/started")" e="$(grep -cx do_spl_spawn_enqueue "$T/on.log")"
+(( n > 0 && n <= 30 && py <= 2 )) && pass "23. a tick that places a row starts at most 2 python3, and 30 with dirname, basename and date" ||
+  fail "23. a tick started $n: $(sort "$T/started" | uniq -c | tr '\n' ' ')"
+(( e <= 21 )) && pass "23. at most 21 real enqueues: a row that is only set-up is made by queued()" || fail "23. $e real enqueues"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

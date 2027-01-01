@@ -5,6 +5,10 @@
 #          The preamble (fake hub, placer sandbox) and the helper
 #          definitions of the sections before it are copied from
 #          spl-spawn-queue.tst.sh; the cases themselves are unchanged.
+# SPL-10288: the seat rows of cases 40 to 42 are put in line by one process
+#          (line_up), not by the real enqueue; case 43 compares the files the
+#          two leave and counts the processes of a row in line and of a tick.
+#          SEAT_Q_REAL=1 runs every case on the real enqueue.
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -38,7 +42,7 @@ ES=$'Spec: csi-spl-doc/specs/135-work-process\nEpic: SPL-1\nTopic: 7c0de153-0000
 
 # The hub stub: rdb 0097 + 0099 + 0180 rows in one JSON file, epoch times.
 cat >"$T/bin/hub" <<'STUB'
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I -S
 import json, os, sys, time
 a = sys.argv[1:]
 assert a[0] == "ask"; op = a[1]; kv = {}; i = 2
@@ -84,6 +88,20 @@ if op == "put":
          "summary": kv.get("summary", ""), "discussion": kv.get("discussion", ""), "state": "open", "acked_by": "", "closed_by": "", "reason": "", "raised_n": 0,
          "placement": "", "writer_box": os.environ.get("SPOOL_DESK_BOX", "box-desk"), "c": now, "u": now}
     rows.append(r); save(); answer([r], True)
+if op == "line":  # line_up: the row put before, its journal file, the seat's bypass line and the sender's note
+    r = [r for r in rows if r["ask_id"] == kv["id"]][0]; assert r["state"] == "open", "not an open ask"
+    root, go, who = os.environ["SPOOL_ROOT"], "994f2257-8ad1-4010-88c8-4f0a16230937", "c-001@box-desk"
+    r.update({"class": kv["class"], "placement": kv["placement"], "state": "queued", "q": now, "u": now, "discussion": r["discussion"] or "7c0de153-0000-4000-8000-000000003170"})
+    asks = os.path.join(root, "asks"); os.makedirs(asks, exist_ok=True)
+    if kv["placement"].endswith("-reviewer"):  # the standing GO: feature + bypass
+        r.update({"class": "feature", "flag": "bypass", "flag_msg": go, "flag_by": who, "flag_at": iso(now)})
+        open(os.path.join(asks, "bypass.tsv"), "a").write("\t".join((iso(now), r["ask_id"], go, who, r["summary"] + " ")) + "\n")
+    save(); positions()
+    j = {k: r[k] for k in ("ask_id", "role", "kind", "from", "topic", "summary", "discussion", "state", "acked_by", "closed_by", "reason", "raised_n")}
+    j.update(to="", deadline_at="", source_msg_ids=[], raised_at="", escalated_at="", created_at=iso(r["c"]), updated_at=iso(now), synced=True)
+    json.dump(j, open(os.path.join(asks, r["ask_id"] + ".json"), "w"))
+    open(os.environ["SEND_LOG"], "a").write("c-001 %s note %s queued, position %d of %d, placed when the box has room (ask %s; the queue: `./run -a do_spl_spawn_queue`) \n" %
+        (r["from"].replace("@box-desk", ""), r["topic"], r["position"], r["queue_len"], r["ask_id"][:8])); sys.exit(0)
 if op == "holds":  # spec 153 3.22.8 (row Q3): the whole map; a row of the line it leaves out is cleared
     if os.environ.get("HOLDS_LOG"): open(os.environ["HOLDS_LOG"], "a").write(kv["holds"] + "\n")
     if os.environ.get("HOLDS_FAIL"): print("hub refused: bad_frame (400): ask_op must be put, list, ...", file=sys.stderr); sys.exit(1)
@@ -191,6 +209,8 @@ done
 # cached reading taken under another account than the agent user's newest agy
 # log names (SPL-7759), so without the pin a box with agy signed in threw
 # 13b2b's fixtures away and read agy out (SPL-7923).
+# SPAWN_PLACE_LOAD_CMD: no lane map, as the real one (a whole ./run) answers here with no tenant;
+# LANE_MIX_INSTANCE: no instance settings, as the hub stub has none to give.
 menv() {
   local m="$1" box=box-desk; [[ "$m" == sat ]] && box=sat
   printf '%s\n' "SPOOL_ROOT=$T/$m/spool" "SPOOL_BOX_ENV=$T/$m/spool/box.env" "SPOOL_DESK_BOX=$box" \
@@ -199,7 +219,7 @@ menv() {
     "ASKS_OWNER_CMD=$T/bin/owner" "OWNER_LOG=$T/owner.log" "ASKS_MAX_RAISES=4" \
     "SPAWN_PLACE_WINDOWS_CMD=$T/bin/windows" "SPAWN_PLACE_PICK_CMD=$T/bin/pick" "SPAWN_PLACE_LAUNCH_CMD=$T/bin/launch" \
     "LAUNCH_LOG=$T/launch.log" "SPAWN_PLACE_BRIEF_DIR=$T/briefs" "SPAWN_PLACE_WORKDIR=$T" "SPAWN_PLACE_GAP_MIN=0" "SPOOL_AGENT_ID=" \
-    "SPAWN_SHARE_LANES_CMD=$T/bin/lanes" "SPAWN_SHARE_DISPATCH=c-002@box-desk" \
+    "SPAWN_PLACE_LOAD_CMD=true" "LANE_MIX_INSTANCE=0" "SPAWN_SHARE_LANES_CMD=$T/bin/lanes" "SPAWN_SHARE_DISPATCH=c-002@box-desk" \
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
@@ -218,6 +238,8 @@ on() {  # <machine> <action> [env...]
     for f in spl-lane-map spl-asks-open spl-ask-ack spl-asks-tick spl-spawn-queue spl-spawn-share spl-spawn-enqueue spl-spawn-placed spl-spawn-place; do
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
+    spl_box_stats_sample() { return 1; }  # no sample of the real box at each launch: no case reads one
+    sleep() { if [[ "$*" == 0.2 ]]; then command sleep 0.02; else command sleep "$@"; fi; }  # the poll on the launcher stub
     '"$a"
 }
 hubrow() { jq -c --arg i "$1" '.[] | select(.ask_id == $i)' "$T/hub/main.json" 2>/dev/null; }
@@ -507,6 +529,8 @@ tko() {  # N [env...]
   on pc do_spl_spawn_enqueue ASK_ID="c595000$n" SPAWN_CLASS=bug SPAWN_PLACE="claude:tko-$n" "$@" 2>&1
 }
 printf 'Takeover-Of: c-596\n' >>"$T/briefs/tko-2.md"
+# no case reads the hourly supply check: done for this run (it reads the whole share in every tick)
+mkdir -p "$T/pc/spool/asks"; touch -d '+1 day' "$T/pc/spool/asks/.share.refactor.last" "$T/pc/spool/asks/.share.bug.last"
 # 9. the cron line ----------------------------------------------------------------------
 cat >"$T/bin/crontab" <<'EOF'
 #!/usr/bin/env bash
@@ -726,11 +750,16 @@ seat_clear() {  # no other queued row in the way, no alarm or wait state
   K1="$(printf '40%06d-0000-4000-8000-000000000001' "$N40")"; K2="$(printf '40%06d-0000-4000-8000-000000000002' "$N40")"; K3="$(printf '40%06d-0000-4000-8000-000000000003' "$N40")"
 }
 heldfor() { printf '%s\t%s\t%s\n' "$1" "$(( $(date +%s) - $2 * 60 ))" "$(date +%s)" >>"$Q40/.place.seat-held"; }  # ASK MIN (SPL-10058)
+# line_up: the put ask ID in line as the real enqueue on pc leaves it (case 43), by one process
+line_up() {  # ID CLASS PLACEMENT
+  HUB_DIR="$T/hub" SPOOL_ROOT="$T/pc/spool" SEND_LOG="$T/send.log" "$T/bin/hub" ask line --fleet main --id "$1" --class "$2" --placement "$3"
+}
 seat_q() {  # ASK SLUG MIN_IN_LINE [HEADING]: queue SLUG as enqueue does, MIN minutes ago, held since
   heldfor "$1" "$3"
   printf '# Lane brief: %s\nClass: bug\nKind: tests\nWorkspace: t1\n%s\n' "${4:-R7 reviewer, review only}" "$ES" >"$T/briefs/$2.md"
   put "$1" c-002@box-desk "dispatch-$2" "SPAWN REQUEST $2"
-  on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="claude:$2" >/dev/null 2>&1
+  if [[ -n "${SEAT_Q_REAL:-}" ]]; then on pc do_spl_spawn_enqueue ASK_ID="$1" SPAWN_CLASS=bug SPAWN_PLACE="claude:$2" >/dev/null 2>&1
+  else line_up "$1" bug "claude:$2"; fi
   jq --arg i "$1" --argjson t "$(( $(date +%s) - $3 * 60 ))" 'map(if .ask_id == $i then .q = $t else . end)' "$T/hub/main.json" >"$T/h.$$" && mv "$T/h.$$" "$T/hub/main.json"
 }
 tick40() { on pc do_spl_spawn_place ASKS_ALERT_CMD="$T/bin/alert" LANES='[]' "$@" 2>&1; }
@@ -852,11 +881,23 @@ grep -qxF -e "- ask ${K3:0:8}, N min in line, held N min by: window ceiling; rev
   pass "40n. CONTROL an ordinary t1 job in the same post still shows its title" || fail "40n. control: $(cat "$AS" 2>/dev/null)"
 grep -q 'walrus' "$T/send.log" && grep -q 'ostrich' "$T/send.log" && pass "40n. the blocker to the dispatch holder keeps both titles" || fail "40n. blocker: $(sends)"
 # ... and which header lines make a brief private: "<private|shown>|<lines>"
+judge() { printf '%s\0' "$1" "$2" "$3" "$4" >>"$T/judge.in"; }  # WANT BRIEF SETUP LABEL: one line of judge_all
+judge_all() {  # every judge line so far, each in its own subshell of one shell (a fresh shell costs 0.15 s)
+  local want got lab n=0
+  # shellcheck disable=SC2016 # expanded in the child shell
+  on pc 'while IFS= read -rd "" w && IFS= read -rd "" b && IFS= read -rd "" s && IFS= read -rd "" l; do
+    got="$( (eval "$s"; spl_spawn_place_brief_private "$b" && echo private || echo shown) 2>&1 </dev/null | tail -1)"
+    printf "%s\0" "$w" "$got" "$l"; done <"$JUDGE_IN"' JUDGE_IN="$T/judge.in" >"$T/judge.out" 2>/dev/null
+  while IFS= read -rd "" want && IFS= read -rd "" got && IFS= read -rd "" lab; do
+    n=$((n + 1)); [[ "$got" == "$want" ]] && pass "40n. $want: $lab" || fail "40n. want $want, got $got: $lab"
+  done <"$T/judge.out"
+  [[ "$n" == "$1" ]] || fail "40n. $n of $1 briefs were judged"
+}
+n=0
 U=7c0de153-0000-4000-8000-000000003170
 while IFS='|' read -r want lines; do
-  printf '# Lane brief: x\n%b\n' "$lines" >"$T/priv.md"
-  got="$(on pc 'spl_spawn_place_brief_private "'"$T/priv.md"'" && echo private || echo shown' 2>&1 | tail -1)"
-  [[ "$got" == "$want" ]] && pass "40n. $want: $lines" || fail "40n. want $want, got $got: $lines"
+  n=$((n + 1)); printf '# Lane brief: x\n%b\n' "$lines" >"$T/priv$n.md"
+  judge "$want" "$T/priv$n.md" "" "$lines"
 done <<EOF
 shown|Kind: tests\nTopic: $U (t1; context only)\nDiscussion: $U\nIssue: SPL-1\nEpic: SPL-2
 shown|Kind: tests\nTopic: $U (owner HUM-10, t1)\nIssue: new
@@ -871,26 +912,22 @@ private|Kind: tests\nTopic: $U (t1; context only)\nIssue: ACME-7
 private|Kind: tests\nTopic: $U (t1; context only)\nEpic: acme SPL-7
 private|Kind: tests\nTopic: $U (t1; context only) and $U (acme; the order)
 EOF
-[[ "$(on pc 'spl_spawn_place_brief_private "'"$T/none.md"'" && echo private || echo shown' 2>&1 | tail -1)" == private ]] &&
-  pass "40n. private: a brief that cannot be read" || fail "40n. an unreadable brief is shown"
+judge private "$T/none.md" "" "a brief that cannot be read"
 # ... and a helper or a grep that fails never reads as public (the review of round 1):
 # "<private|shown>|<what runs before the call>", on a brief that is shown when all works
 printf '# Lane brief: x\nKind: tests\nWorkspace: t1\nTopic: %s (t1; context only)\nDiscussion: %s\nIssue: SPL-1\nEpic: SPL-2\n' "$U" "$U" >"$T/priv.md"
 printf '# Lane brief: x\nKind: tests\nWorkspace: t1\nIssue: SPL-1\n' >"$T/noepic.md"; : >"$T/empty.md"
-judge() {  # WANT BRIEF SETUP
-  local got; got="$(on pc "$3"'; spl_spawn_place_brief_private "'"$T/$2.md"'" && echo private || echo shown' 2>&1 | tail -1)"
-  [[ "$got" == "$1" ]] && pass "40n. $1: $2.md, $3" || fail "40n. want $1, got $got: $2.md, $3"
-}
-judge shown priv "set -o pipefail"; judge shown priv "set +o pipefail"; judge shown noepic "set -o pipefail"; judge private empty "set -o pipefail"
+judgef() { judge "$1" "$T/$2.md" "$3" "$2.md, $3"; }  # WANT BRIEF SETUP
+judgef shown priv "set -o pipefail"; judgef shown priv "set +o pipefail"; judgef shown noepic "set -o pipefail"; judgef private empty "set -o pipefail"
 for h in spl_spawn_place_data_rule spl_brief_workspaces; do
-  judge private priv "$h() { return 1; }"; judge private priv "$h() { echo t1; return 1; }"
+  judgef private priv "$h() { return 1; }"; judgef private priv "$h() { echo t1; return 1; }"
 done
-judge private priv "unset -f spl_spawn_place_data_rule"
-judge private priv "unset -f spl_brief_workspaces; source() { return 0; }"
-judge private priv "unset -f spl_brief_workspaces; PROJ_PATH=$T/none"
+judgef private priv "unset -f spl_spawn_place_data_rule"
+judgef private priv "unset -f spl_brief_workspaces; source() { return 0; }"
+judgef private priv "unset -f spl_brief_workspaces; PROJ_PATH=$T/none"
 # each grep of the function in turn ends with rc 2, found by a part of its pattern
 while IFS= read -r rx; do
-  judge private priv "RX='$rx'; "'grep() { [[ "${FUNCNAME[1]}" != spl_spawn_place_@(brief_private|grep) || "$*" != *"$RX"* ]] || return 2; command grep "$@"; }'
+  judgef private priv "RX='$rx'; "'grep() { [[ "${FUNCNAME[1]}" != spl_spawn_place_@(brief_private|grep) || "$*" != *"$RX"* ]] || return 2; command grep "$@"; }'
 done <<'EOF'
 Kind[
 ]*secret
@@ -903,6 +940,7 @@ Kind[
 [a-z0-9-]+[[:space:]]+
 [[:space:]]+\((owner
 EOF
+judge_all 34
 seat_clear
 
 # 41. SPL-5686 (alerts panel task 5.5, owner poll 80d656c5): 19 review-seat
@@ -987,6 +1025,35 @@ tick42 >/dev/null; out="$(tick42)"
 grep -q "^- ask ${K2:0:8}, 1[0-9] min in line, cannot start: box cordoned; row: no Issue: line, a private job; seat: claude$" "$AS" && ! grep -q walrus "$AS" && grep -q walrus "$T/send.log" &&
   pass "42c. a secret priority 1 row that cannot start: no title in the #alerts post, the blocker keeps it" || fail "42c. $(cat "$AS" 2>/dev/null) | $(sends) | $out"
 seat_clear
+# 43. SPL-10288: line_up leaves what the real enqueue leaves, and what a row in line and a tick cost
+mkdir -p "$T/shims"
+for c in jq yq git python3 grep sed awk cat date dirname spool tmux; do
+  real="$(command -v "$c")" || real=false  # no spool or tmux on a CI runner: counted all the same
+  printf '#!/bin/sh\necho %s >>"$SHIM_LOG"\nexec %s "$@"\n' "$c" "$real" >"$T/shims/$c"; chmod +x "$T/shims/$c"
+done
+counted() { : >"$T/$1.n"; SHIM_LOG="$T/$1.n" PATH="$T/shims:$PATH" "${@:2}"; }  # NAME CMD...: its processes, one per line in NAME.n
+left43() {  # every file under the hub, the spool root and the briefs, and the notes; the times as T, no journal.log and no empty .issue.lock
+  (cd "$T" && find hub pc briefs send.log -type f ! -name journal.log ! -name .issue.lock | sort | while read -r f; do
+    echo "== $f"; if [[ "$f" == *.json ]]; then jq -S . "$f"; else cat "$f"; fi; done) |
+    sed -E 's/[0-9]{10}(\.[0-9]+)?/T/g; s/20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/T/g'
+}
+echo '[]' >"$T/hub/main.json"; rm -f "$Q40"/*-*-*.json "$Q40/bypass.tsv"; rm -rf "$T/0"; mkdir "$T/0"; cp -a "$T/hub" "$T/pc" "$T/briefs" "$T/0/"
+for z in k43-reviewer hand-box-a-k43-p1-fix; do
+  for how in real line; do
+    rm -rf "$T/hub" "$T/pc" "$T/briefs"; cp -a "$T/0/." "$T/"; : >"$T/send.log"
+    SEAT_Q_REAL="$([[ "$how" == line ]] || echo 1)" counted "$how" seat_q "$K1" "$z" 31; left43 >"$T/$how.left"
+  done
+  if diff "$T/real.left" "$T/line.left" >"$T/left.diff" && grep -q '"state": "queued"' "$T/real.left"; then pass "43. $z: line_up leaves the files the real enqueue leaves"
+  else fail "43. $z: line_up is not the real enqueue: $(cat "$T/left.diff")"; fi
+done
+n="$(grep -c . "$T/line.n")" r="$(grep -c . "$T/real.n")"
+(( n <= 12 && r > 60 )) && pass "43. a seat row in line costs $n processes (CONTROL the real enqueue: $r)" || fail "43. a seat row in line costs $n processes, want at most 12 (the real enqueue: $r)"
+rm -f "$Q40/.place.last"; : >"$T/launch.log"
+# shellcheck disable=SC2016 # expanded in the child shell
+counted tick on pc 'eval "share_0() $(declare -f spl_spawn_share | tail -n +2)"; spl_spawn_share() { echo "share ${FUNCNAME[1]}" >>"$SHIM_LOG"; share_0; }; do_spl_spawn_place' LAUNCH_ID=c-571 LANES='[]' >/dev/null 2>&1
+if [[ "$(grep -c k43-p1-fix "$T/launch.log")" == 1 ]] && ! grep -qE 'spool|tmux|share spl_spawn_place_supply' "$T/tick.n"; then
+  pass "43. a tick that launches does no hourly supply check and takes no sample of the real box"
+else fail "43. tick: $(sort "$T/tick.n" | uniq -c | paste -sd' ') | $(cat "$T/launch.log")"; fi
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }
 echo "FAIL: $fails"

@@ -757,7 +757,7 @@ spl-spawn-place-source-msg.tst.sh 6
 spl-spawn-place-supply.tst.sh 2
 spl-spawn-queue-age.tst.sh 7
 spl-spawn-queue-agy-out.tst.sh 43
-spl-spawn-queue-cron.tst.sh 74
+spl-spawn-queue-cron.tst.sh 123
 spl-spawn-queue-dark.tst.sh 70
 spl-spawn-queue-gap.tst.sh 38
 spl-spawn-queue-issue.tst.sh 26

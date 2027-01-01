@@ -114,8 +114,9 @@ elif [ "$DRY_RUN" = 0 ] && [ -n "$other" ]; then
   _wfs_missed "$dir" "$date"
 else
   # WEEKLY_SCAN_CMD replaces the scan (tests); it runs in csi-spl-iac.
+  # nice: every scanner inherits it, the box's other work goes first.
   ( cd "$ROOT/csi-spl-iac" && export DRY_RUN WEEKLY_SCAN_DIR="$dir" WEEKLY_SCAN_DATE="$date" \
-      && eval "${WEEKLY_SCAN_CMD:-./run -a do_check_weekly_full_scan}" ) || { echo "weekly-full-scan-cron: the scan failed"; rc=1; }
+      && nice -n 19 bash -c "${WEEKLY_SCAN_CMD:-./run -a do_check_weekly_full_scan}" ) || { echo "weekly-full-scan-cron: the scan failed"; rc=1; }
   # another box may have posted its alert during the scan
   [ "$DRY_RUN" != 0 ] || [ ! -s "$missed" ] || _wfs_missed "$dir" "$date"
 fi

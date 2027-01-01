@@ -29,6 +29,7 @@
 #      alert, exit 1; DRY_RUN=1 prints the plan anywhere, no marker
 #      11d..11i: only a summary at the hub (or an own report) says last week
 #      was scanned, a marker never does; an unread hub is an alert of its own
+#      11j: the scan runs under nice -n 19 (SPL-9627)
 #  12. the post: c-685 on box-ci where that desk is, else the holder on the
 #      box's own desk; --agent / --box win; it always names the hub's ENV
 #------------------------------------------------------------------------------
@@ -168,7 +169,7 @@ export -f date
     do_check_weekly_full_scan ) >/dev/null 2>&1
 [[ -f "$S10/2026-10-02.md" && ! -e "$S10/2026-10-03.md" ]] \
   && pass "10a. 23:30Z under Europe/Helsinki: the report is named for the UTC day" || fail "10a. UTC report date" "$(ls "$S10" 2>&1)"
-# shellcheck disable=SC2016  # expanded by the cron script's eval
+# shellcheck disable=SC2016  # expanded by the cron script's bash -c
 out="$(TZ=Europe/Helsinki HOME="$T/home" DRY_RUN=1 WEEKLY_SCAN_DIR="$S10" WEEKLY_SCAN_CMD='echo "scan date $WEEKLY_SCAN_DATE"' \
   bash "$RUN_DIR/../scripts/weekly-full-scan-cron.sh" 2>&1)"
 grep -qx 'scan date 2026-10-02' <<<"$out" \
@@ -200,7 +201,7 @@ cron() {
   local lease="$1" dry="$2"; shift 2
   rm -rf "$D" "$T/scanned" "$T/posted" "$T/hub/dispatch/lease"; : >"$T/posted"
   [[ -z "$lease" ]] || echo "$lease" >"$T/hub/dispatch/lease"
-  # shellcheck disable=SC2016  # expanded by the cron script's eval
+  # shellcheck disable=SC2016  # expanded by the cron script's bash -c
   out="$(env -u SPOOL_BOX_TAG -u SPOOL_DESK_BOX -u SPOOL_FLEET_ENV -u SPOOL_DESK_USER -u SPOOL_AGENT_USER -u SPL_STATE_DIR \
     SPOOL_TEST=1 SPOOL_ROOT="$T/hub" SPOOL_BOX_ENV="$T/box.env" HOME="$T/home12" WEEKLY_SCAN_DIR="$D" DRY_RUN="$dry" \
     POSTED="$T/posted" SCANNED="$T/scanned" LEASE="$T/hub/dispatch/lease" MOVE_TO="${MOVE_TO:-}" \
@@ -242,6 +243,15 @@ done
 SCAN='echo m >"$WEEKLY_SCAN_DIR/$WEEKLY_SCAN_DATE.missed.txt"; false' HUB_SQL='0|0|1' cron 'c-003@box-a 1' 0
 [[ "$rc" == 1 && "$(wc -l <"$T/posted")" == 1 ]] && grep -q 'weekly-scan-missed: .*did NOT run' "$T/posted" \
   && pass "11i. the holder's scan fails: last week's alert still goes out, exit 1" || fail "11i. failed scan" "rc=$rc $(cat "$T/posted") $out"
+# 11j. `nice` is an exported function, like `date` in 10: the gate runs this
+# file at nice 19 already, so the priority alone proves nothing
+nice() { echo "$1 $2" >>"$POSTED.nice"; command nice "$@"; }
+export -f nice
+# shellcheck disable=SC2016  # expanded by the cron script's bash -c
+SCAN='ps -o ni= -p $$ >"$POSTED.ni"' cron 'c-003@box-a 1' 0
+unset -f nice
+[[ "$rc" == 0 && "$(cat "$T/posted.nice" 2>/dev/null)" == "-n 19" && "$(tr -d ' ' <"$T/posted.ni")" == 19 ]] \
+  && pass "11j. the scan runs under nice -n 19" || fail "11j. nice" "rc=$rc $(cat "$T/posted.nice" "$T/posted.ni" 2>&1) $out"
 
 MOVE_TO='c-009@box-b 2' cron 'c-003@box-a 1' 0
 [[ "$rc" == 0 && -e "$T/scanned" && "$(cat "$T/posted")" == "dev t1 c-003 desk-a spool-hub-ops" ]] \

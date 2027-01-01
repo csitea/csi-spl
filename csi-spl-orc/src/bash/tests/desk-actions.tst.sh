@@ -46,6 +46,8 @@
 #      fake sidecar reads as alive to spl_desk_alive before the runs
 #  14. do_spl_desk_check_mutes lists every other .no-poke seat (seat, tenant,
 #      age) and raises ONE ask per mute older than 24 h; a new mute again
+#  16. the cost (SPL-10288): a call's shell carries the functions of the run
+#      files in DA_RUN only, and no call missed a function left out of it
 #   6. spl_desk_detach leaves the caller's descriptors alone: a daemon started
 #      inside a command substitution must not hold it open. That regression hung
 #      `./run` after every step of do_spl_desk_up had passed (2026-09-21)
@@ -88,6 +90,16 @@ trap 'reap_groups' EXIT
 trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
 
 # --- in_orc, the libs sourced ONCE (r01-07, SPL-2225) -------------------------------
+# DA_RUN (SPL-10288): the run files the cases reach, in the order of the glob.
+# With all 883 the shell held 7600 functions in 110 MB and every process a call
+# starts first copied that map: 4.3 ms a fork, 1.2 ms with these (13 MB). A case
+# that needs one more file names its stem here; case 16 says which function missed.
+DA_RUN="spl-desk-check spl-desk-check-mutes spl-desk-down spl-desk-edit spl-desk-fleet-seat
+  spl-desk-issue-link-check spl-desk-live-proof spl-desk-placed-check spl-desk-planned-ask
+  spl-desk-poll-check spl-desk-post spl-desk-probe spl-desk-quiet-hours spl-desk-reply
+  spl-desk-running-ask spl-desk-up spl-desk-waits-zero spl-fleet-notice spl-issue-comment
+  spl-issue-create spl-issue-delete spl-issue-list spl-issue-update spl-lane-issue-applied
+  spl-post-time spl-react spl-topic-archive spl-topic-deploy-issue-check"
 # test-lib's in_orc sources all ~550 orc libs into a fresh bash per call, ~0.45 s,
 # and this file makes ~250 calls: that was its whole run time (124 s wall, 125 s
 # cpu, no sleep in it; measured 2026-10-16). Here they are sourced once into this
@@ -107,7 +119,9 @@ for _orc_n in $(compgen -v); do
 done
 do_log() { echo "$*"; }
 do_require_bin() { return 0; }
-for _orc_n in "$PROJ_ROOT"/lib/bash/funcs/*.func.sh "$PROJ_ROOT"/src/bash/run/*.func.sh; do
+for _orc_n in "$PROJ_ROOT"/lib/bash/funcs/*.func.sh $DA_RUN; do
+  [[ "$_orc_n" == /* ]] || _orc_n="$PROJ_ROOT/src/bash/run/$_orc_n.func.sh"
+  [[ -f "$_orc_n" ]] || { fail "DA_RUN: no file $_orc_n"; exit 1; }
   # shellcheck source=/dev/null
   source "$_orc_n"
 done
@@ -138,7 +152,7 @@ in_orc() {
   done
   (
     export PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state/dev" \
-      STUB_LOG="$T/calls.log" PATH="$T/stub:$PATH" ENV=dev
+      STUB_LOG="$T/calls.log" PATH="$T/stub:$PATH" ENV=dev DA_COST="$T/cost"
     # shellcheck disable=SC2163  # "$@" holds the call's VAR=value words
     (($# == 0)) || export "$@"
     declare -A _orc_ex=()
@@ -149,6 +163,7 @@ in_orc() {
         unset "$_orc_a" 2>/dev/null
     done
     unset _orc_a _orc_ex _ORC_FRESH _ORC_PRE _ORC_KEEP_VAR _ORC_TEST_FNS
+    command_not_found_handle() { echo "$1" >>"$DA_COST.missing"; echo "$1: command not found" >&2; return 127; }
     set --
     eval "$SNIPPET"
   )
@@ -1483,6 +1498,18 @@ out="$(cd "$PROJ_ROOT" && env -u SPL_STATE_DIR PATH="$T/stub:$PATH" HOME="$T/hom
   pass "./run -a do_spl_desk_check_mutes resolves and lists the mute, as the cron calls it" ||
   fail "./run -a do_spl_desk_check_mutes: $out"
 rm -rf "$T/state/dev/desk"
+
+# --- 16. the cost stays down (SPL-10288) --------------------------------------------
+# Counted, never timed: the functions each forked process of a call carries
+# (847 + this file's own; 7600 with every run file).
+n="$(SNIPPET='compgen -A function | wc -l' in_orc)"
+[[ "$n" -gt 100 && "$n" -le 1500 ]] && pass "a call's shell carries $n functions (at most 1500)" ||
+  fail "a call's shell carries $n functions, at most 1500: every process it starts copies them (DA_RUN)"
+[[ ! -s "$T/cost.missing" ]] && pass "no call missed a function of a run file outside DA_RUN" ||
+  fail "not loaded, name its run file in DA_RUN: $(sort -u "$T/cost.missing" | tr '\n' ' ')"
+SNIPPET='do_spl_no_such_action' in_orc >/dev/null 2>&1
+grep -qx do_spl_no_such_action "$T/cost.missing" 2>/dev/null && pass "CONTROL a missed function is logged" ||
+  fail "CONTROL a missed function left no line"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'all desk-actions.tst.sh assertions' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

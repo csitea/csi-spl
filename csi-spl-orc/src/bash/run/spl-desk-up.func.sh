@@ -20,6 +20,9 @@
 # @description   4. the wait for the hub roster to announce DESK_AGENT under
 # @description      DESK_BOX - which is also what makes the agent show ONLINE
 # @description      in the WUI roster and on its DM page
+# @description   5. a lane whose brief says `Channel: <tenant> #<channel>` for
+# @description      this tenant joins that channel on DESK_BOX (SPL-9183): the
+# @description      hub hands a channel post only to its subscribed agents
 # @description Prints one JSON line (box, agent, hub, pin, sidecar pid, the DM
 # @description URL a human opens, and the exact `do_spl_desk_reply` line the
 # @description agent answers with) and nothing secret: the root key is copied
@@ -145,7 +148,7 @@ print(json.dumps({"env": env, "tenant": tenant, "hub": hub, "box": box, "agent":
 EOF_PY
   (( announced )) || {
     do_log "FAIL $agent is not announced on $box within ${wait}s: see $d/spool/.hub/hub-run.log"; return 1; }
-  spl_desk_up_seated "$tenant" "$box" "$agent" "$wui"
+  spl_desk_up_seated "$tenant" "$box" "$agent" "$wui" "$d"
   do_log "OK the terminal leg is $notify (prompt poke for $agent: $poke, box-wide: $boxpoke); the agent answers with: $reply"
 }
 
@@ -166,7 +169,8 @@ spl_desk_once() {
   SPL_DESK_ONCE["$*|${ENV:-}|${SPL_STATE_DIR:-}|${APP_PATH:-}|${SPOOL_HUB_URL:-}"]=1
 }
 
-# spl_desk_up_seated <tenant> <box> <agent> <wui>: the OK line of a seat, then
+# spl_desk_up_seated <tenant> <box> <agent> <wui> [state dir]: the OK line of a
+# seat, its channel (spl_desk_up_channel, given the state dir), then
 # the agent's pending issue assignee (SPL-7172): a lane the hub could not
 # assign at its placement (not on the roster: bad_assignee) left
 # <fleet root>/<agent>/lifetime/issue-assignee-pending; announced now, the
@@ -174,14 +178,63 @@ spl_desk_once() {
 # every box passes here, and only a seated agent is on the hub's roster.
 # Best effort: a failed assign is a WARN, never a failed seat.
 spl_desk_up_seated() {
-  local fleet="${SPOOL_FLEET_ROOT-${SPL_WS_SPOOL_ROOT:-/var/spool-hub}}" p
+  local fleet p
+  fleet="$(spl_desk_fleet_root)"
   do_log "OK $3 is seated on $2 in $1 ($ENV): a human DMs it at $4/dm/$3@$2"
+  [[ -z "${5:-}" ]] || spl_desk_up_channel "$5" "$1" "$2" "$3"
   p="$fleet/$3/lifetime/issue-assignee-pending"
   [[ -n "$fleet" && -s "$p" ]] || return 0
   [[ "$(cut -f2,3 "$p" | sed -n 1p)" == "$1"$'\t'"$ENV" ]] || return 0
   ( TENANT_ID="$1" SPOOL_ROOT="$fleet" AGENT_ID="$3" LANE_ISSUE_OP=assign DESK_AGENT='' DESK_BOX="$2" DRY_RUN=0 do_spl_lane_issue ) ||
     do_log "WARN $3 is seated, but its pending issue assignee ($(cut -f1 "$p" | sed -n 1p)) was not set: AGENT_ID=$3 LANE_ISSUE_OP=assign DRY_RUN=0 ./run -a do_spl_lane_issue"
   return 0
+}
+
+# spl_desk_fleet_root: the fleet spool root, where a lane keeps lifetime/.
+spl_desk_fleet_root() { printf '%s' "${SPOOL_FLEET_ROOT-${SPL_WS_SPOOL_ROOT:-/var/spool-hub}}"; }
+
+# spl_desk_up_channel <state dir> <tenant> <box> <agent>: a seated lane joins
+# the channel its brief names (`Channel: <tenant> #<channel>`, the first
+# Channel: line of <fleet root>/<agent>/lifetime/brief.md), SPL-9183. The hub
+# hands a channel post only to the channel's subscribed agents
+# (channel_subscriptions), never to a seat that merely holds the topic. Seating
+# was two hand steps (this action, then do_spl_channel_agent_add_op); on prd
+# 2026-12-22 a customer-channel seat got only the first, had no subscription
+# row at all, and none of the 7 owner posts of its topic reached its desk
+# inbox; a second seat missed 12 of 12 the same way, 2026-12-27..12-30. The add is the operator path's, as the desk reconcile's
+# (system=1: a humans-only channel is skipped). Once per seat: the marker
+# <seat>/.channel-seat holds the joined "<tenant> #<channel>"; a failed add
+# leaves "failed ..." and is retried at most hourly, so a reconcile tick does
+# not open a proxy per seat. An orchestrator or dispatcher seat (the channel
+# reconcile do_spl_dispatch_subscribe seats those), a brief of another tenant
+# or with no channel, and ENV=self join nothing. A failure is a WARN with the
+# command, never a failed seat.
+spl_desk_up_channel() {
+  local d="$1" tenant="$2" box="$3" agent="$4" brief t="" c="" ch mark want
+  [[ "${ENV:-}" == dev || "${ENV:-}" == prd ]] || return 0
+  spl_desk_is_od "$agent" && return 0
+  brief="$(spl_desk_fleet_root)/$agent/lifetime/brief.md"
+  [[ -r "$brief" ]] || return 0
+  read -r t c _ < <(awk '/^Channel:/ { print $2, $3; exit }' "$brief") || true
+  [[ "$t" == "$tenant" && "$c" =~ ^#([a-z0-9][a-z0-9-]{0,63})$ ]] || return 0
+  ch="${BASH_REMATCH[1]}" mark="$d/spool/$agent/.channel-seat" want="$tenant #${BASH_REMATCH[1]}"
+  [[ "$(cat "$mark" 2>/dev/null)" == "$want" ]] && return 0
+  [[ -n "$(find "$mark" -mmin -60 2>/dev/null)" ]] && return 0
+  if spl_desk_channel_add "$tenant" "$ch" "$box" "$agent"; then
+    printf '%s\n' "$want" >"$mark"
+    do_log "OK $agent is in #$ch of $tenant on $box, the channel its brief names: the channel's posts reach its desk inbox"
+  else
+    printf 'failed %s\n' "$want" >"$mark"
+    do_log "WARN $agent is seated, but not in #$ch of $tenant, the channel its brief names: no post of #$ch reaches its desk inbox. Run: ENV=$ENV TENANT_ID=$tenant CHANNEL=$ch AGENTS=$agent AGENT_BOX=$box DRY_RUN=0 ./run -a do_spl_channel_agent_add_op"
+  fi
+  return 0
+}
+
+# spl_desk_channel_add <tenant> <channel> <box> <agent>: the operator add of
+# do_spl_channel_agent_add_op, as the env's project SA, with system=1.
+spl_desk_channel_add() {
+  ( do_gcp_pin_account "$SPL_CNF" && do_gcp_require_live_account "$GCP_ACCOUNT" &&
+    spl_via_proxy _spl_channel_agent_add_op_run "$1" "$2" "$3" "$4" 0 1 )
 }
 
 # spl_desk_seat_real <desk spool dir> <agent>: 0 when <agent> already has a

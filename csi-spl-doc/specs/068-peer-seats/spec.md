@@ -517,4 +517,27 @@ orchestrator (owner go `9fc96a25`):
   `spl-peer-ssh`).
 - Test: `csi-spl-orc/src/bash/tests/peer-ssh-gate.tst.sh`.
 
-<!-- version: 0.4.2 · updated: 2026-10-03 · last-edit: 2026-10-03T14:25:05Z -->
+## 11. A topic seat is a member of its channel (SPL-9183)
+
+The hub hands a channel post only to the channel's subscribed agents
+(`channel_subscriptions`); holding a topic delivers nothing. So a seat placed
+for a topic must also be a member of that topic's channel, or the owner's posts
+there never reach its desk inbox and `do_spl_desk_reply` refuses ("no human
+message in this desk's inbox").
+
+- Measured on prd, read-only: a seat placed on 2026-12-22 for a topic of a
+  customer workspace channel had no subscription row at all; 0 of the topic's
+  7 owner posts reached its desk inbox, while the 4 subscribed seats of that
+  channel got all 7. A second seat, of another channel, missed 12 of 12 the
+  same way, 2026-12-27..12-30. Both were seated with `do_spl_desk_up` only;
+  the second hand step, `do_spl_channel_agent_add_op`, was never run.
+- Now `do_spl_desk_up` does both: once the seat is announced, a lane (not an
+  orchestrator or dispatcher seat, whose channels are
+  `do_spl_dispatch_subscribe`'s) whose brief's first `Channel:` line reads
+  `<tenant> #<channel>` for the desk's tenant is added to that channel on the
+  desk's box by the operator path (origin invite; a humans-only channel is
+  skipped). The marker `<seat>/.channel-seat` makes it once per seat; a failed
+  add is a WARN with the exact command and is retried at most hourly.
+- Test: `csi-spl-orc/src/bash/tests/desk-up-channel-seat.tst.sh`.
+
+<!-- version: 0.4.3 · updated: 2027-01-01 · last-edit: 2027-01-01T06:30:00Z -->

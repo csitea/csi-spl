@@ -18,6 +18,9 @@
 #      (walk_dm_head_worst: walk_dm_head's own text for a reader in no DM) and
 #      walk_parent_head (parent=) run under the head scope, and their arguments
 #      are read only when they are measured
+#   6. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files the probe needs, and none it needs is missing.
+#      CONTROL: a shell that sources every run file is counted
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +33,16 @@ for b in gcloud psql; do
   printf '#!/bin/sh\necho "%s $*" >>"$STUB_LOG"\nexit 1\n' "$b" >"$T/stub/$b"
   chmod +x "$T/stub/$b"
 done
+# The two run files the probe's functions live in; all 883 of them cost 0.9 s in
+# each of some 40 shells below (SPL-10288). A function neither has goes to
+# $T/missing; a run file that forks dirname as it loads goes to $T/dirname (6).
+export T IN_ORC_RUN="spl-db-hot-measure spl-search-measure"
+command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$T/missing"; echo "$1: command not found" >&2; return 127; }
+export -f command_not_found_handle
+printf '#!/bin/sh\necho "$*" >>"$T/dirname"\nexec %q "$@"\n' "$(command -v dirname)" >"$T/stub/dirname"
+chmod +x "$T/stub/dirname"
+# other_runs -> how many dirname starts came from a run file other than the probe's own
+other_runs() { grep '/src/bash/run/' "$T/dirname" | grep -cv '/spl-db-hot-measure\.func\.sh$'; }
 
 # --- 1. bad arguments never reach the cloud ----------------------------------------
 ok_args=(TENANT_ID=t1 READER=HUM-10)
@@ -43,6 +56,9 @@ for bad in "TENANT_ID=T1;drop" "READER=x'y" MEASURE_N=2 MEASURE_N=51 MEASURE_JIT
 done
 SNIPPET='gcloud probe' in_orc >/dev/null 2>&1
 grep -q "gcloud probe" "$T/calls.log" && pass "CONTROL: the stub log records a call" || fail "CONTROL: stub log empty"
+: >"$T/calls.log"
+SNIPPET=do_spl_db_hot_measure in_orc "${ok_args[@]}" ACCOUNT=probe@example.com >"$T/o" 2>&1
+grep -q '^gcloud ' "$T/calls.log" && pass "CONTROL: good arguments do reach gcloud" || fail "CONTROL: good arguments never reached gcloud: $(cat "$T/o")"
 
 # --- 2. the script writes nothing ------------------------------------------------------
 sql=$(SNIPPET='spl_db_hot_measure_sql t1 HUM-10 3 both "" 1' in_orc 2>&1)
@@ -162,5 +178,13 @@ grep -qE 'AS (w|wmine|parent) ' <<<"$one" && fail "the walk-only run reads the h
 wo=$(SNIPPET='spl_db_hot_measure_sql t1 HUM-10 3 hub walk_dm_head_worst 0' in_orc 2>&1)
 grep -q "AS w \\\\gset$" <<<"$wo" && ! grep -q 'AS parent ' <<<"$wo" && grep -q "EXECUTE walk_dm_head_worst(.*:'w'," <<<"$wo" &&
   pass "MEASURE_ONLY=walk_dm_head_worst reads the worst reader only" || fail "worst only: $wo"
+
+# --- 6. the cost (SPL-10288) --------------------------------------------------------------
+[[ ! -s "$T/missing" ]] && pass "no run file is missing from IN_ORC_RUN" || fail "add to IN_ORC_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n=$(other_runs)
+(( n == 0 )) && pass "cost: no shell sourced another run file" || fail "cost: $n dirname starts from other run files, want 0: are all run files sourced again?"
+SNIPPET=: in_orc IN_ORC_RUN= >/dev/null 2>&1
+n=$(( $(other_runs) - n ))
+(( n > 0 )) && pass "CONTROL: one shell with every run file: $n such starts" || fail "CONTROL: every run file sourced and none counted"
 
 (( fails == 0 )) && echo "OK spl-db-hot-measure: all checks passed" || { echo "FAIL spl-db-hot-measure: $fails check(s)"; exit 1; }

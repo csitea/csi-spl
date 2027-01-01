@@ -30,6 +30,7 @@ const { useIssueComments } = await importTsStubbed('src/composables/useIssueComm
   '~/composables/useMentionPoke': { useMentionPoke: () => ({ poke: async () => {} }) },
   '~/composables/useFileAttach': { useFileAttach: () => ({ picked: vue.ref([]), pickLost: vue.ref(false), picking: () => false }) },
   '~/composables/useDeleteUndo': { onDeleteRestore: (fn) => { undo = fn; return noop }, pendingDeleteId },
+  '~/composables/useIssueCommentOrder': { useIssueCommentOrder: () => ({ landNewest: async () => {}, newestLast: vue.ref(false), shownComments: vue.computed(() => []), reverseComments: noop }) },
   '~/stores/omnibox': { useOmniboxStore: () => ({ register: noop, unregister: noop }) },
 })
 

@@ -104,6 +104,15 @@ ticked, and **Reverse** to flip the direction.
   On a phone, tap the **Description** or **Properties** heading to fold that
   part to its heading, and tap it again to open it; the title always stays.
   The phone remembers its own choice.
+- **The order of the comments**: they follow your **Message order** setting
+  (**Settings**, **Behaviour**), as a topic does: the newest at the top, or at
+  the bottom. The comment box sits next to the newest comment. The control at
+  the head of the comments says which order you see, **Newest at the top** or
+  **Newest at the bottom**; press it to reverse them. That changes the opened
+  issues only, never the setting, and this browser remembers it for every issue
+  until you press it again. An issue opens at its newest comment, and your own
+  new comment comes into view; a comment that arrives while you read leaves
+  your place where it is.
 - **Attachments**: an opened issue lists every file from its description and its
   comments in one place, newest first, with who added it and when; a comment's
   file links to that comment. Attach a file there with the paperclip; the control

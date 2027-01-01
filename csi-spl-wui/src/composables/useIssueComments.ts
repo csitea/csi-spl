@@ -11,6 +11,7 @@ import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 import { useMentionPicker } from '~/composables/useMentionPicker'
 import { useMentionPoke } from '~/composables/useMentionPoke'
 import { useFileAttach } from '~/composables/useFileAttach'
+import { useIssueCommentOrder } from '~/composables/useIssueCommentOrder'
 import { useIssueFiles, type IssueFiles } from '~/composables/useIssueFiles'
 import { onDeleteRestore, pendingDeleteId } from '~/composables/useDeleteUndo'
 import { useOmniboxStore } from '~/stores/omnibox'
@@ -104,10 +105,13 @@ export function useIssueComments(o: IssueCommentsOpts) {
     state: computed(() => open.value?.files.state.value || 'loading'),
   }
   const rows = useCommentRows(o, open)
-  const post = useCommentPost(o, { open, poke })
+  /* SPL-9244: the order the reader chose; the newest end into view once per
+     opened issue (its window's read says when) and after an own comment */
+  const { landNewest, ...order } = useIssueCommentOrder(comments)
+  const post = useCommentPost(o, { open, poke, landNewest })
   const box = useCommentBox(o, post)
   useDockComment(o, post)
-  return { comments, poke, issueFiles, ...rows, ...post, ...box }
+  return { comments, poke, issueFiles, ...rows, ...post, ...box, ...order }
 }
 
 /* the page's own copy of the comments; the card already told the stores */
@@ -183,14 +187,18 @@ function useCommentRows(o: IssueCommentsOpts, open: Ref<IssueWindow | null>) {
   return { onCommentEdited, onCommentDeleted, onCommentReacted }
 }
 
-type CommentPostDeps = { open: Ref<IssueWindow | null>, poke: ReturnType<typeof useMentionPoke>['poke'] }
+type CommentPostDeps = { open: Ref<IssueWindow | null>, poke: ReturnType<typeof useMentionPoke>['poke'], landNewest: (own?: boolean) => Promise<void> }
 
 /* the open issue's comments and its files from the hub, and its live subscription */
 function issueLoad(o: IssueCommentsOpts, issue: Issue, files: IssueFiles, rows: ReturnType<typeof issueRows>) {
   /* SPL-9441 W1: the reads of the issue window are numbered, as IssueHistory's
      are; only the newest writes the list, none once the window is closed */
   let loadSeq = 0
-  async function read() {
+  /* SPL-9244: this window's comments have been shown once (the newest end
+     brought into view); a new window, a new issue opened, starts without */
+  let landed = false
+  /** true for the read that first fills this window: its newest end goes into view */
+  async function read(): Promise<boolean> {
     const seq = ++loadSeq
     rows.readStarts()
     /* a topic already followed is not asked for twice (live-ws) */
@@ -208,10 +216,15 @@ function issueLoad(o: IssueCommentsOpts, issue: Issue, files: IssueFiles, rows: 
       /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
          elsewhere that name its key, each once (the client dedupes), oldest first */
       const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: COMMENTS_MAX, order: 'desc' }))
+      if (stale()) return false
       /* newest first from the hub, held oldest first as before */
-      if (!stale()) rows.readEnds(asNotes(data && data.messages).reverse())
+      rows.readEnds(asNotes(data && data.messages).reverse())
+      const first = !landed
+      landed = true
+      return first
     } catch {
       if (!stale()) rows.readEnds(null)
+      return false
     }
   }
   /* every file of the issue's own topic, page by page; the same read guard */
@@ -235,7 +248,7 @@ function issueLoad(o: IssueCommentsOpts, issue: Issue, files: IssueFiles, rows: 
 function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
   /* `issue` read again, if it is still the open one (a post that ends late) */
   async function loadComments(issue: Issue | null) {
-    if (issue && d.open.value?.taskId === issue.task_id) await d.open.value.read()
+    if (issue && d.open.value?.taskId === issue.task_id && await d.open.value.read()) void d.landNewest()
   }
   /* the post itself - a comment, or an AI action picked on the issue's menu */
   async function sendToDiscussion(issue: Issue, text: string, files: IssueFileRef[] = []) {
@@ -252,6 +265,8 @@ function useCommentPost(o: IssueCommentsOpts, d: CommentPostDeps) {
   async function postComment(issue: Issue, text: string, files: IssueFileRef[] = []) {
     await sendToDiscussion(issue, text, files)
     await loadComments(issue)
+    /* without this the only sign of a post from the phone's dock was an empty dock */
+    if (d.open.value?.taskId === issue.task_id) void d.landNewest(true)
   }
   /* each picked file up to the hub (POST /v1/files), as the composer's send does */
   const uploadFiles = (files: File[]) => uploadRefs(files, (f) => uploadWithFreshToken(o.api, o.live, f))
@@ -345,14 +360,8 @@ function useDockComment(o: IssueCommentsOpts, p: CommentPost) {
     } finally {
       o.busy.value = false
     }
-    /* another issue may have been opened during the upload */
-    if (o.detail.value?.key !== issue.key) return
-    /* the discussion is below the fold on a phone: without this the only sign
-       of the post was an empty dock - the owner's "does not create a comment"
-       again. Comments are oldest first, so the new one is the last card. */
-    await nextTick()
-    const cards = document.querySelectorAll('[data-test=issues-comment]')
-    cards[cards.length - 1]?.scrollIntoView({ block: 'center' })
+    /* the discussion is below the fold on a phone: postComment brings the new
+       comment into view, at the newest end of either order (SPL-9244) */
   }
   const dockComment = computed(() => Boolean(o.phone.value && o.detail.value && o.detail.value.task_id && !o.creating.value))
   watch(dockComment, (on) => {

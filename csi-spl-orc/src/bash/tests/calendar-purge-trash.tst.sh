@@ -16,6 +16,11 @@
 #   B2. the purge drops exactly those two, keeps a 29-day deletion and the
 #       live events; a series' exception goes with its series (CASCADE);
 #       CONTROL: at 28 days the 29-day one goes too, the live ones stay
+#   C1. the cost, counted, never seconds (SPL-10288): this file starts no `go`
+#       (a cold build of the whole hub was most of its time), with a control
+#       that the counter counts
+#   C2. the throwaway server synced its WAL 0 times, with a control that the
+#       server did write WAL
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +33,10 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 T=$(mktemp -d)
 cleanup() { [[ -n "${PG_CTR:-}" ]] && docker rm -fv "$PG_CTR" >/dev/null 2>&1; rm -rf "$T"; }
 trap cleanup EXIT
+# every `go` this file starts is counted (C1), then run for real; a function,
+# since use-go-toolchain.sh puts its own go first on PATH
+export GO_CALLS="$T/go.calls"; : >"$GO_CALLS"
+go() { echo "$*" >>"$GO_CALLS"; command go "$@"; }; export -f go
 
 # A ---------------------------------------------------------------------------
 # runa <days|-> [VAR=val ...]: the action with the cloud stubbed; - leaves the
@@ -75,23 +84,27 @@ if ! command -v docker >/dev/null || ! command -v psql >/dev/null || ! docker im
   echo "SKIP: part B, no docker / psql / cached $PG_IMAGE image"
   (( fails == 0 )) && { echo "ALL PASS"; exit 0; }; echo "$fails FAILED"; exit 1
 fi
-export GOFLAGS=-mod=mod GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
-# shellcheck source=../../../../csi-spl-api/src/bash/use-go-toolchain.sh
-source "$APP_ROOT/csi-spl-api/src/bash/use-go-toolchain.sh"
-spl_export_go_path || { echo "FAIL: no go toolchain"; exit 1; }
-BIN="$T/spool"
-(cd "$APP_ROOT/csi-spl-api/src/go/spool-hub-api" && go build -o "$BIN" ./cmd/spool) || { fail "spool build"; exit 1; }
-PG_CTR="spl-cal-purge-pg-$$"
-docker run -d --rm --pull never --name "$PG_CTR" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
-  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
+# fsync off: nothing of this server outlives the run, and syncing the commit of
+# each of the ~390 migrations cost more than applying them (C2).
+# PG_CTR is the id, not the name: the cleanup removes this container or none
+PG_CTR="$(docker run -d --rm --pull never --name "spl-cal-purge-pg-$$" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
+  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 \
+  -e POSTGRES_INITDB_ARGS=--no-sync "$PG_IMAGE" -c fsync=off)"
 # shellcheck source=pg-throwaway.inc.sh
 source "$TEST_DIR/pg-throwaway.inc.sh"
 PGPORT="$(pg_throwaway_port "$PG_CTR")" || exit 1
 for _ in $(seq 1 60); do docker exec "$PG_CTR" pg_isready -U spool -d spool_hub -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.5; done
 OWNER_DSN="postgres://spool:spool@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
 RT_DSN="postgres://spool_rt:rt@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
-"$BIN" migrate --db "$OWNER_DSN" --sql-dir "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub" >/dev/null || { fail "migrate"; exit 1; }
+# the real migrations by one psql, not a `go build` of the hub to reach `spool migrate`
+MIG_DIR="$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub"
+# shellcheck source=rdb-migrate-psql.inc.sh
+source "$TEST_DIR/rdb-migrate-psql.inc.sh"
+{ rdb_migrate_sql "$MIG_DIR" >"$T/migrate.sql" && PGPASSWORD=spool psql -X -q -f "$T/migrate.sql" "$OWNER_DSN" >/dev/null; } ||
+  { fail "migrate"; exit 1; }
 q() { PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -At "$OWNER_DSN" -c "$1"; }
+mig_files="$(find "$MIG_DIR" -maxdepth 1 -name '*.sql' | wc -l)"
+[[ "$mig_files" -gt 0 && "$(q "SELECT count(*) FROM spool_schema_migrations")" == "$mig_files" ]] || { fail "migrate: not all $mig_files files are recorded"; exit 1; }
 q "CREATE ROLE spool_rt LOGIN NOCREATEDB NOCREATEROLE PASSWORD 'rt'" >/dev/null
 PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 "$OWNER_DSN" -v runtime_role=spool_rt \
   -f "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql" >/dev/null || { fail "grants"; exit 1; }
@@ -136,5 +149,13 @@ runp 30 0; rc=$?
 runp 28 0; rc=$?
 [[ $rc -eq 0 && "$(tail -n 1 "$T/o")" == 1 && "$(left)" == "live1,live2" ]] &&
   pass "B2. CONTROL: at 28 days recent29 goes too, the live events stay" || fail "B2. control rc=$rc $(cat "$T/o") / $(left)"
+
+# C the cost ----------------------------------------------------------------
+n="$(wc -l <"$GO_CALLS")"
+[[ "$n" -eq 0 ]] && pass "C1. this file starts no go process" || fail "C1. $n go process(es), 0 wanted: $(head -3 "$GO_CALLS")"
+go version >/dev/null 2>&1
+[[ "$(wc -l <"$GO_CALLS")" -eq $((n + 1)) ]] && pass "C1. control: one go call is counted" || fail "C1. control: the go counter does not count"
+read -r n w <<<"$(q "SELECT wal_sync || ' ' || wal_write FROM pg_stat_wal")"
+[[ "$n" == 0 && "$w" -gt 0 ]] && pass "C2. the throwaway postgres wrote its WAL and synced it 0 times" || fail "C2. $n WAL syncs of $w writes, 0 wanted: is fsync on again?"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

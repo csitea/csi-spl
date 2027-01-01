@@ -67,7 +67,7 @@ box-sysstat.tst.sh 6
 box-vendor-facts.tst.sh 0
 box-workspace-isolation.tst.sh 16
 build-push-pdf-image.tst.sh 10
-calendar-purge-trash.tst.sh 170
+calendar-purge-trash.tst.sh 28
 canary-hub-deploy.tst.sh 20
 channel-agent-add-op.tst.sh 29
 channel-agent-add.tst.sh 8

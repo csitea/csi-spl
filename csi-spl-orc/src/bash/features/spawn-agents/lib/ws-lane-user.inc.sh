@@ -6,7 +6,9 @@
 # agy reads its login from the HOME of the user it runs as, and a launcher
 # takes that user from SPOOL_AGENT_USER. On a fleet box that is the fleet's
 # agent user, so a lane with a `Workspace: <W>` line ran on the fleet's login.
-# Nothing here changes the user: a start with the wrong one is refused.
+# ws_lane_user names the OS user such a lane starts as (SPL-10381), from the
+# box's binding below; ws_lane_refusal then judges the start, whoever set the
+# user: a start with the wrong one is refused.
 #
 # "Hosted on this box" is the box's own binding, never a brief's word:
 #   <fleet_workspace_base>/<W>/claim names W, its home is <that dir>/<W>
@@ -73,4 +75,66 @@ ws_lane_refusal() {
   fi
   grep -qx 'wlu-login=yes' <<<"$out" && return 0
   echo "workspace '$t' has no agy sign-in on this box: a person of the workspace signs in to agy first; no other sign-in is used"; return 1
+}
+
+# ws_lane_user KIND TENANT: "<OS user> <home>" when an agy lane whose brief
+# names TENANT starts as that workspace's user here; 1 = the user stays. A
+# start already set to ANOTHER hosted workspace's user is not moved: refused.
+ws_lane_user() {
+  local WLU_WB="" WLU_FB="" w u h own=""
+  { [ "$1" = agy ] && [ -n "${2:-}" ] && _wlu_bases; } || return 1
+  while read -r w u h; do
+    if [ "$w" = "$2" ]; then own="$u $h"; elif [ "$u" = "${SPOOL_AGENT_USER:-}" ]; then return 1; fi
+  done < <(_wlu_hosted)
+  [[ "$own" =~ ^[a-z_][a-z0-9_-]{0,31}\ / && "$own" != root\ * ]] || return 1
+  printf '%s\n' "$own"
+}
+
+# ws_lane_bin: the agy that the workspace's user runs, nothing when it has none.
+# Its home is closed to the box user, so that user's own login shell looks.
+ws_lane_bin() {
+  # shellcheck disable=SC2016  # $HOME and $PATH are the hop's
+  spool_agent_exec 'PATH="$HOME/.local/bin:$PATH"; command -v agy' </dev/null 2>/dev/null | grep '^/' | tail -n 1
+}
+
+# ws_lane_put SRC DST FILE...: the lane's dirs DST/{inbox,outbox,archive,lifetime}
+# in the workspace's own spool root, and the FILEs of SRC that exist copied to
+# DST/lifetime, all made by the workspace's user. It cannot enter the fleet's
+# spool root, and opening that one would show it every other lane.
+ws_lane_put() {
+  local src="$1" dst="$2" f; local -a fs=(); shift 2
+  for f in "$@"; do [ -r "$src/$f" ] && fs+=("$f"); done
+  [ "${#fs[@]}" -gt 0 ] || return 1
+  # shellcheck disable=SC2016  # $1 expands in the inner shell
+  (set -o pipefail; tar -C "$src" -cf - -- "${fs[@]}" | spool_as_agent sh -c \
+    'umask 077 && cd / && mkdir -p "$1/inbox" "$1/outbox" "$1/archive" "$1/lifetime" && tar -C "$1/lifetime" -xf -' _ "$dst")
+}
+
+# ws_lane_worktree WORKDIR HOME ID BRANCH LIVE REUSE: where the session runs,
+# five lines: dir, main checkout, branch, trunk, worktree (the last four empty
+# for a dir that is no git checkout with an origin: it runs in it). The workspace's user makes the
+# worktree, beside its own checkout in HOME; a checkout outside HOME is refused
+# (1, the reason on stdout): it is another's tree. LIVE=0 makes nothing.
+ws_lane_worktree() {
+  # shellcheck disable=SC2016  # the positionals expand in the inner shell
+  spool_as_agent env LC_ALL=C GIT_TERMINAL_PROMPT=0 bash -c '
+    no() { echo "$*"; exit 1; }
+    cd -- "$1" 2>/dev/null || no "the workspace user cannot enter $1"
+    if ! c="$(git rev-parse --path-format=absolute --git-common-dir 2>&1)"; then
+      case "$c" in *"not a git repository"*) printf "%s\n\n\n\n\n" "$PWD"; exit 0 ;; esac
+      no "git refuses $1: $c"
+    fi
+    top="$(cd "${c%/.git}" && pwd -P)"; home="$(cd "$2" && pwd -P)" || no "no home $2"
+    case "$top" in "$home"/?*) ;; *) no "the checkout $top is outside the home of the workspace ($home): name a checkout of the workspace" ;; esac
+    git -C "$top" remote get-url origin >/dev/null 2>&1 || { printf "%s\n\n\n\n\n" "$PWD"; exit 0; }
+    def="$(git -C "$top" symbolic-ref --quiet --short refs/remotes/origin/HEAD)"; def="${def#origin/}"; def="${def:-master}"
+    wt="$top-wt/$3" br="$4"
+    if [ -e "$wt" ]; then
+      [ "$6" = 1 ] || no "$wt is already there"
+      br="$(git -C "$wt" rev-parse --abbrev-ref HEAD)" || no "$wt is no worktree"
+    elif [ "$5" = 1 ]; then
+      timeout 60 git -C "$top" fetch -q origin "$def" >/dev/null 2>&1 </dev/null || echo "WARN: fetch in $top failed: the worktree starts from the last fetched origin/$def" >&2
+      out="$(git -C "$top" worktree add -q -b "$br" "$wt" "origin/$def" 2>&1)" || no "git worktree add: $out"
+    fi
+    printf "%s\n" "$wt" "$top" "$br" "$def" "$wt"' _ "$@"
 }

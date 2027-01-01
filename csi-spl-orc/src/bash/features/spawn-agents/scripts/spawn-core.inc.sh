@@ -824,6 +824,7 @@ _spawn_brief_step() {
     spawn_record_brief "$MSGDIR" "$BRIEF"
     ! spawn_topic_text "$MSGDIR" || BRIEF_READ="${MSGDIR}/lifetime/brief.md"
   fi
+  [ -z "$_SP_WS_HOME" ] || BRIEF_READ="${MSGDIR}/lifetime/brief.md"
   _sp_plan brief "${BRIEF} -> ${MSGDIR}/lifetime/brief.md 0664"
   ! grep -qE 'https?://[A-Za-z0-9.-]+/t/[0-9a-f]{8}-' "$BRIEF" 2>/dev/null ||
     _sp_plan topictext "the linked topics' human posts -> ${MSGDIR}/lifetime/brief.md (section Topic text), the seed reads that copy"
@@ -880,6 +881,7 @@ _spawn_seed_file() {
     [ -z "$rule" ] || [[ "$head" == "$rule"* ]] || head="${rule}"$'\n\n'"${head}"
     PROMPT="${head}"$'\n\n'"${PROMPT#"$rule "}"
   fi
+  [ -z "$_SP_WS_HOME" ] || _spawn_ws_seed_text
   if ! _sp_live; then
     [ -n "${SPAWN_PLAN_DIR:-}" ] && SEED_FILE="${SPAWN_PLAN_DIR}/prompt.txt"
   else
@@ -888,6 +890,12 @@ _spawn_seed_file() {
     chmod 0664 "$SEED_FILE" 2>/dev/null || true
   fi
   _sp_plan seed "${#PROMPT} bytes -> ${SEED_FILE} 0664 (argv carries only its path)"
+  if [ -n "$_SP_WS_HOME" ]; then
+    SEED_FILE="${_SP_SROOT}/${TITLE}/lifetime/prompt.txt"
+    ! _sp_live || ws_lane_put "${MSGDIR}/lifetime" "${_SP_SROOT}/${TITLE}" prompt.txt brief.md channel-rules.md ||
+      _sp_fail "cannot give '${SPOOL_AGENT_USER}' its seed and brief in ${_SP_SROOT}/${TITLE}"
+    _sp_plan session "SPOOL_ROOT=${_SP_SROOT}, seed and brief copied to ${SEED_FILE%/*}"
+  fi
   spool_dq_escape PROMPT_ESC "Read and follow your seed: ${SEED_FILE}"
   _sp_prompt_args=" ${SPAWN_PROMPT_FLAG:+${SPAWN_PROMPT_FLAG} }\"${PROMPT_ESC}\""
 }
@@ -1008,7 +1016,7 @@ spawn_guards_env() {
     . "${_SP_DIR}/../lib/seat-tree.inc.sh" || _sp_fail "cannot load ${_SP_DIR}/../lib/seat-tree.inc.sh"
     _sp_why="$(seat_need_window)" || _sp_fail "$_sp_why"
   fi
-  SPAWN_BIN="${!SPAWN_BIN_VAR}"
+  _spawn_ws_user
   # The permission flags come from the ONE helper (060 FR-061), never the adapter.
   SPAWN_PERM_FLAGS="$(spool_claude_perm_flags "$SPAWN_KIND")" || _sp_fail "no permission flags for ${SPAWN_KIND}"
   # The <P>_TMUX_PANE / _SOCK env names, and how a title of this kind looks.
@@ -1073,7 +1081,7 @@ spawn_init_dirs() {
     _spawn_brief_step
   fi
 
-  _spawn_worktree
+  if [ -n "$_SP_WS_HOME" ]; then _spawn_ws_worktree; else _spawn_worktree; fi
   # SPL-9316: a lane the hub has no row for does not start (spawn-window sets
   # the wait for a new lane of a fleet; else the put is in the background)
   _spawn_lane_put || [ "${SPAWN_REUSE_ID:-0}" = 1 ] ||
@@ -1214,7 +1222,7 @@ spawn_launch_session() {
   _sp_cfg_env=""
   [ "$SPAWN_KIND" = claude ] && [ -n "${SPAWN_CLAUDE_CONFIG_DIR:-}" ] && _sp_cfg_env=" CLAUDE_CONFIG_DIR='${SPAWN_CLAUDE_CONFIG_DIR}'"
   _spawn_mem_prefix
-  LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${TITLE}' SPOOL_SEAT_BOX_USER='${SPOOL_BOX_USER}' SPOOL_SEAT_TMUX_SOCKET='${SPOOL_TMUX_SOCKET}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${_sp_mem:+${_sp_mem} }${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args:+${SPAWN_EXTRA_END:-}}${_sp_prompt_args}"
+  LAUNCH="export ${_sp_pane_env}_TMUX_PANE='${PANE}' ${_sp_pane_env}_TMUX_SOCK='${SOCK}' SPOOL_ROOT='${_SP_SROOT}' SPOOL_AGENT_ID='${TITLE}' SPOOL_SEAT_BOX_USER='${SPOOL_BOX_USER}' SPOOL_SEAT_TMUX_SOCKET='${SPOOL_TMUX_SOCKET}' ${SPOOL_CLI_ENV}${_sp_cfg_env}; cd '${RUNDIR}' && exec ${_sp_mem:+${_sp_mem} }${SPAWN_EXEC_PREFIX:+${SPAWN_EXEC_PREFIX} }bash '${SPAWN_SCRIPTS_DIR}/spool-harness.sh' --as '${TITLE}' --mirror ${SPAWN_UMASK:+--umask '${SPAWN_UMASK}' }-- '${SPAWN_BIN}' ${_sp_name_args}${SPAWN_PERM_FLAGS}${SPAWN_EXTRA_FLAGS:+ ${SPAWN_EXTRA_FLAGS}}${SPAWN_MODEL_FLAGS}${_sp_prompt_args:+${SPAWN_EXTRA_END:-}}${_sp_prompt_args}"
 
   _spawn_model_record
   _spawn_extra_flags_record
@@ -1264,11 +1272,48 @@ spawn_launch_session() {
 # sign-in or not at all (lib/ws-lane-user.inc.sh, SPL-10374).
 _spawn_ws_lane() {
   local why
+  why="$(ws_lane_refusal "$SPAWN_KIND" "$(wr_tenant_of_brief "$BRIEF")")" || _sp_fail "$why"
+  [ -z "$_SP_WS_HOME" ] || [ -n "$SPAWN_BIN" ] || _sp_fail "'$SPOOL_AGENT_USER' has no agy CLI on this box"
+}
+
+# SPAWN_BIN, and for an agy lane of a workspace hosted on this box the OS user
+# it starts as (SPL-10381): the brief names the workspace, the box's claim its
+# user. The launcher stays the box user, in its tmux window, on the fleet's
+# spool root; the session gets the workspace's own: _SP_SROOT, <home>/spool.
+# _SP_WS_HOME is empty for every other lane, and nothing changes there.
+_spawn_ws_user() {
+  local x
   # shellcheck source=../lib/workspace-repo.inc.sh
   . "${_SP_DIR}/../lib/workspace-repo.inc.sh" || _sp_fail "cannot load workspace-repo.inc.sh"
   # shellcheck source=../lib/ws-lane-user.inc.sh
   . "${_SP_DIR}/../lib/ws-lane-user.inc.sh" || _sp_fail "cannot load ws-lane-user.inc.sh"
-  why="$(ws_lane_refusal "$SPAWN_KIND" "$(wr_tenant_of_brief "$BRIEF")")" || _sp_fail "$why"
+  _SP_WS_HOME="" _SP_SROOT="$SPOOL_ROOT" SPAWN_BIN="${!SPAWN_BIN_VAR}"
+  x="$(ws_lane_user "$SPAWN_KIND" "$(wr_tenant_of_brief "$BRIEF")")" || return 0
+  [ "$SPOOL_ROOT" != "${x#* }/spool" ] || return 0
+  # the seed's git and push lines name no other user: the session is its own
+  # shellcheck disable=SC2034  # SPOOL_GIT_USER is read by spool_git_user
+  SPOOL_AGENT_USER="${x%% *}" SPOOL_GIT_USER=""
+  _SP_WS_HOME="${x#* }" _SP_SROOT="${x#* }/spool"
+  SPAWN_BIN="$(ws_lane_bin)"
+}
+
+# RUNDIR REPO BRANCH WORKTREE_DIR DEFBRANCH of such a lane (ws_lane_worktree).
+_spawn_ws_worktree() {
+  local out live=0 slug
+  slug="$(printf '%s' "$SLUG" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed -E 's/^-//; s/-$//')"
+  ! _sp_live || live=1
+  out="$(ws_lane_worktree "$WORKDIR" "$_SP_WS_HOME" "$TITLE" "${TITLE}${slug:+-$slug}" "$live" "${SPAWN_REUSE_ID:-0}")" || _sp_fail "$out"
+  { read -r RUNDIR; read -r REPO; read -r BRANCH; read -r DEFBRANCH; read -r WORKTREE_DIR; } <<<"$out"
+  DEFBRANCH="${DEFBRANCH:-master}"
+  _sp_plan worktree "as ${SPOOL_AGENT_USER}: ${WORKTREE_DIR:-none, the session runs in ${RUNDIR}}${BRANCH:+ -b ${BRANCH} origin/${DEFBRANCH}}"
+}
+
+# The seed of such a lane names the workspace's spool root and no sudo (its
+# user has none); ws_lane_put copies it there with the brief.
+_spawn_ws_seed_text() {
+  PROMPT="${PROMPT//"$SPOOL_ROOT"/"$_SP_SROOT"}"
+  PROMPT="${PROMPT//"; all git as 'sudo -u ${SPOOL_BOX_USER}'"/}"
+  PROMPT="${PROMPT//"sudo -u ${SPOOL_BOX_USER} "/}"
 }
 
 # An adapter calls this with <TITLE> <WORKDIR> [BRIEF_FILE] [SLUG]. The steps

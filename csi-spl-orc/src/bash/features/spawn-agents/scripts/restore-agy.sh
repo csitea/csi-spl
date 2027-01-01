@@ -21,6 +21,10 @@ RESTORE_KICK_MODE=prompt
 }
 restore_args() { printf "%s" "--conversation $1"; }
 RESTORE_ARGS=restore_args
+# spawn-agy.sh's own line: the API keys a restored lane must not see either
+eval "$(sed -n '/^SPAWN_EXEC_PREFIX=/p' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spawn-agy.sh")"
+# shellcheck disable=SC2034  # read by the core
+RESTORE_EXEC_PREFIX="${SPAWN_EXEC_PREFIX:?no SPAWN_EXEC_PREFIX line in spawn-agy.sh}"
 _rs_core="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/restore-core.inc.sh"
 # shellcheck source=restore-core.inc.sh
 . "$_rs_core" || { echo "ERROR: cannot load $_rs_core" >&2; exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; }

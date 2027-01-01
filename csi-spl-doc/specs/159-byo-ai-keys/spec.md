@@ -285,17 +285,32 @@ has one, never as the fleet's agent user:
 - The lane talks to the spool like any lane. W's desk relays it, and the
   lane-map shows the lane with its box and OS user.
 
-**What holds today for an agy sign-in** (SPL-10374). The placer's half above
-(row T4) is not built: a queued `Workspace: <W>` lane still starts as the
-fleet's agent user. Until T4, the launcher and the restore refuse that start
-instead of running it on our sign-in: an agy lane of a workspace hosted on the
-box starts only as `<W>`'s OS user, with `<W>`'s home, and only while that home
-holds an agy sign-in. Any other start is refused with the reason, and nobody
-but `<W>` starts a lane as `<W>`'s OS user. "Hosted" is the box's own claim
-file, not the brief. After a sign-in, `do_spl_ws_vendor_restart` brings
-`<W>`'s seats back as `<W>`'s OS user. Not covered: a `Workspace:` lane on a
-box that does not host `<W>` runs on our sign-in as before (12.3), and the
-other agent kinds are not checked. Code:
+**What holds today for an agy sign-in** (SPL-10374, SPL-10381). On a box that
+hosts `<W>`, the launcher starts an agy lane with `Workspace: <W>` as `<W>`'s
+OS user. The brief names the workspace only; the user is the owner of the home
+beside the box's own claim file.
+
+- The window is in the box's tmux server, where the admins see it. Only the
+  session in it runs as `<W>`'s user, on `<W>`'s agy sign-in.
+- The session's spool root is `<W>`'s own, `<home>/spool`, which `<W>`'s desk
+  serves; its seed and brief are copied there. `<W>`'s user gets no access to
+  the fleet's spool root, which holds the other lanes.
+- Its worktree is made by `<W>`'s user beside `<W>`'s checkout in that home. A
+  checkout outside that home is refused; a plain directory is used as it is.
+- Refused, with the reason: `<W>` has no agy sign-in or no agy CLI on the box,
+  the user has another home, or the start is set to another hosted
+  workspace's user. Nobody but `<W>` starts a lane as `<W>`'s OS user.
+- Every agy lane, spawned or restored, starts without `GEMINI_API_KEY` and
+  `GOOGLE_API_KEY` in its environment. Whether agy would prefer such a key to
+  the sign-in is not established.
+
+Not built yet: the placer (row T4) does not choose the box that hosts `<W>` or
+name `<W>`'s checkout. A restore is judged by the same check, but still hands
+the session the fleet's spool root, which `<W>`'s user has no access to; this also
+holds for `do_spl_ws_vendor_restart`. Nothing rings the pane when a message
+lands in `<W>`'s spool root. A `Workspace:` lane on a box that does not host
+`<W>` runs on our sign-in as before (12.3), and the other agent kinds are not
+checked. Code:
 `csi-spl-orc/src/bash/features/spawn-agents/lib/ws-lane-user.inc.sh`; test:
 `spawn-agents/tests/test-ws-lane-login.sh`.
 
@@ -812,5 +827,7 @@ owners decide:
   the checker reads a markdown link and a page that could not be read.
 - v0.3 + the agy lane check (2027-01-01, c-461, SPL-10374): 5.3 says what
   holds for an agy lane of a hosted workspace until row T4 is built.
+- v0.3 + the agy lane start (2027-01-01, c-485, SPL-10381): 5.3, such a lane
+  starts as the workspace's own OS user; what is not built yet.
 
 <!-- version: 0.3.0 · updated: 2026-11-21 · last-edit: 2026-11-21T03:00:00Z -->

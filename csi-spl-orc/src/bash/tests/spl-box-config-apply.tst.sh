@@ -24,6 +24,9 @@
 #      printed value skips the temp folder's name and still catches the value
 #  10. the keys of the directive and box-os features: good values taken, bad ones
 #      refused, the value never printed
+#  11. the three keys of the hub units (SPL-10354), among them a list with spaces:
+#      written by apply without quotes, then do_box_os_apply (csi-spl-iac) renders
+#      the same list into the unit, as one quoted assignment
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -177,9 +180,14 @@ BOX_OS_DESK_USER|desk_user-1
 BOX_OS_DESK_HOME|/srv/home/desk_user-1
 BOX_OS_BOX_USER|boxuser
 BOX_OS_AGENT_USER|agent-usr
+BOX_OS_HUB_TENANT|own-ws1
+BOX_OS_HUB_SKIP|none
+BOX_OS_HUB_SKIP|ws-a
+BOX_OS_HUB_SKIP|ws-a ws-b 3c
+BOX_OS_REPO_DIR|/srv/acme/the.repo-1
 K
-[[ $rc -eq 0 ]] && grep -qx "box-config: OK ${#KS[@]} box file(s)" <<<"$out" && pass "10. ${#KS[@]} good values of the 7 keys: taken" || fail "10. good (rc $rc: $out)"
-rows bad <<K
+[[ $rc -eq 0 ]] && grep -qx "box-config: OK ${#KS[@]} box file(s)" <<<"$out" && pass "10. ${#KS[@]} good values of the 10 keys: taken" || fail "10. good (rc $rc: $out)"
+sp=" "; rows bad <<K
 DIRECTIVE_FPR|
 DIRECTIVE_FPR|s3cret
 DIRECTIVE_FPR|${f40:2}
@@ -199,6 +207,18 @@ BOX_OS_DESK_HOME|~/s3cret
 BOX_OS_DESK_HOME|
 BOX_OS_BOX_USER|S3cret,s3cret
 BOX_OS_AGENT_USER|s3cret:root
+BOX_OS_HUB_TENANT|
+BOX_OS_HUB_TENANT|s3cret ws
+BOX_OS_HUB_TENANT|../s3cret
+BOX_OS_HUB_SKIP|
+BOX_OS_HUB_SKIP|"ws-a s3cret"
+BOX_OS_HUB_SKIP|ws-a,s3cret
+BOX_OS_HUB_SKIP|ws-a  s3cret
+BOX_OS_HUB_SKIP|ws-a s3cret${sp}
+BOX_OS_HUB_SKIP|ws-a	s3cret
+BOX_OS_HUB_SKIP|S3cret s3cret
+BOX_OS_REPO_DIR|s3cret/repo
+BOX_OS_REPO_DIR|/srv/s3cret repo
 K
 [[ $rc -eq 1 ]] && grep -qx "box-config: FAIL ${#KS[@]} box file(s) read" <<<"$out" && ! shows 's3cret|A1A1|a1a1' \
   && pass "10. check-all FAILs on the bad values and prints none" || fail "10. bad (rc $rc: $out)"
@@ -206,5 +226,14 @@ for i in "${!KS[@]}"; do
   grep -qE "/bad$i/+spool.env: the value of ${KS[$i]} does not match" <<<"$out" \
     && pass "10. ${KS[$i]} '${VS[$i]}': refused" || fail "10. ${KS[$i]} '${VS[$i]}' taken: $(grep "/bad$i/" <<<"$out")"
 done
+
+fresh; printf 'BOX_OS_HUB_TENANT=own-ws1\nBOX_OS_HUB_SKIP=ws-a ws-b 3c\nBOX_OS_REPO_DIR=/srv/repo-1\nBOX_OS_BOX_USER=boxuser\nBOX_OS_AGENT_USER=agent-usr\n' >>"$F"
+out="$(act DRY_RUN=0)"; rc=$?
+[[ $rc -eq 0 ]] && grep -qx 'BOX_OS_HUB_SKIP=ws-a ws-b 3c' "$BE" && pass "11. apply writes the list without quotes" || fail "11. write (rc $rc: $out)"
+out="$(unset "${!BOX_OS_@}"; export PROJ_PATH="$APP_ROOT/csi-spl-iac" SPOOL_BOX_ENV="$BE" BOX_CLASS=pc BOX_OS_ROOT="$T/os" BOX_OS_FILES=hub-ws.service DRY_RUN=0
+  source "$PROJ_PATH/src/bash/run/box-os-apply.func.sh" && do_box_os_apply 2>&1)"; rc=$?
+U="$T/os/etc/systemd/system/spool-ws-hubs.service"
+[[ $rc -eq 0 ]] && grep -qx 'Environment="WS_HUBS_SKIP=ws-a ws-b 3c"' "$U" && grep -q '^Environment=SPOOL_NOTIFY_CMD=/srv/repo-1/' "$U" \
+  && pass "11. do_box_os_apply reads the same list back into the unit, one assignment" || fail "11. unit (rc $rc: $out)"
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

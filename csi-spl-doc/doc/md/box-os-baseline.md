@@ -164,7 +164,7 @@ in. Only a box whose config names its own workspace has them, others read `n/a`:
 
 ```bash
 BOX_OS_HUB_TENANT=<the box's own workspace>
-BOX_OS_HUB_SKIP="<workspaces never to connect to; none when there is none>"
+BOX_OS_HUB_SKIP=<workspaces never to connect to, one space between two, no quotes; none when there is none>
 BOX_OS_REPO_DIR=<the main checkout>
 ```
 

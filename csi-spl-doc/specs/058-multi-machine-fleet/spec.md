@@ -770,7 +770,7 @@ private overlay repo, KEY=VALUE lines; its keys and their shapes are
 `csi-spl-orc/cnf/box-config/box-config.schema`. A key the schema lacks, a value
 of another shape, a key twice and a missing `must` key are refused, and the
 value is not printed. A value that holds a space (`FILE_STREAMS_HUBS`,
-`FILE_STREAMS_FOLDERS`) is written without quotes; its regex says
+`FILE_STREAMS_FOLDERS`, `BOX_OS_HUB_SKIP`) is written without quotes; its regex says
 `<sp>`, one plain space, so a TAB between two values is refused.
 Each key is `must`, `may` or `hand` in the schema. `hand` is a key changed by
 hand on the box (`SPOOL_BOX_GATE_SLOTS`, with the load): it lives in box.env

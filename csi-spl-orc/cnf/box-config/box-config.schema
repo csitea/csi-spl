@@ -63,3 +63,6 @@ BOX_OS_DESK_USER         may   [a-z_][a-z0-9_-]*                        the desk
 BOX_OS_DESK_HOME         may   /[A-Za-z0-9._/-]+                        its home, the same
 BOX_OS_BOX_USER          may   [a-z_][a-z0-9_-]*                        the box user, the same
 BOX_OS_AGENT_USER        may   [a-z_][a-z0-9_-]*                        the agent user, the same
+BOX_OS_HUB_TENANT        may   [a-z0-9][a-z0-9-]{0,31}                  the box's own workspace: with it the OS baseline has the hub units (SPL-7885)
+BOX_OS_HUB_SKIP          may   [a-z0-9][a-z0-9-]{0,31}(<sp>[a-z0-9][a-z0-9-]{0,31})* the workspaces the hub units never connect to, one space between two, no quotes; none when there is none
+BOX_OS_REPO_DIR          may   /[A-Za-z0-9._/-]+                        the main checkout the hub units take the notify script from

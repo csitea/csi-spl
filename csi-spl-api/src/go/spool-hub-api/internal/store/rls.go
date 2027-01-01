@@ -296,11 +296,16 @@ type tenantRead struct {
 // scope ends with it. Results are read in queue order, so a read's each may
 // depend on what an earlier read's each stored.
 func (s *Postgres) queryTenantBatch(ctx context.Context, tenant string, reads ...tenantRead) error {
+	return s.queryTenantBatchUnder(ctx, pgScopeTenant, tenant, reads...)
+}
+
+// queryTenantBatchUnder is queryTenantBatch under scope, as queryTenantUnder.
+func (s *Postgres) queryTenantBatchUnder(ctx context.Context, scope, tenant string, reads ...tenantRead) error {
 	if err := checkTenant(tenant); err != nil {
 		return err
 	}
 	b := &pgx.Batch{}
-	b.Queue(budgeted(ctx, pgScopeTenant), tenant)
+	b.Queue(budgeted(ctx, scope), tenant)
 	for _, r := range reads {
 		b.Queue(r.sql, r.args...)
 	}

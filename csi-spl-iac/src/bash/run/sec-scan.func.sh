@@ -22,7 +22,8 @@
 # @param SEC_SCAN_GO_BIN SEC_SCAN_PNPM_BIN SEC_SCAN_GITLEAKS_BIN SEC_SCAN_TRIVY_BIN
 # @param        (optional) - override the tool, used by the hermetic test
 # @param SEC_SCAN_GITLEAKS_LOG_OPTS (optional) - git log range for secrets, default
-# @param        --all (full history); the pre-push lint part passes <base>..HEAD
+# @param        --all (full history); the pre-push lint part passes <base>..HEAD.
+# @param        Options that select no commit fail: nothing was read
 # @param SEC_SCAN_IMAGES (optional) - space-separated image refs; default the
 # @param        hub base gcr.io/distroless/static-debian12:nonroot
 # @example SEC_SCAN=go ./run -a do_sec_scan
@@ -243,57 +244,62 @@ for f in json.load(open(sys.argv[1])) or []:
   done
 }
 
-_sec_scan_secrets() {
+# A subshell body: its EXIT trap removes the temp files on a return and on INT or
+# TERM, and replaces no trap of the caller (run.sh has its own EXIT and ERR).
+_sec_scan_secrets() { (
   # an inherited GIT_DIR (a git hook's) beats git -C: the control's commit then
   # lands in the caller's clone, and the scan reads that clone (SPL-10377)
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
   local bin="${SEC_SCAN_GITLEAKS_BIN:-gitleaks}"
   _sec_scan_need "$bin" || return 1
-  local root cfg ctl rc log places
+  local root cfg ctl="" rc tmp log places
   root=$(_sec_scan_root) || return 1
   cfg="$root/.gitleaks.toml"
   [[ -f "$cfg" ]] || { do_log "FATAL no $cfg -- a scan on the default config alone is not this gate"; return 1; }
   git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     || { do_log "FATAL $root is not a git checkout -- history cannot be scanned"; return 1; }
 
+  # Options that select no commit: gitleaks reads nothing and says "no leaks",
+  # exit 0. Asked of git log, the command gitleaks runs, with the same options.
+  local opts="${SEC_SCAN_GITLEAKS_LOG_OPTS:---all}"
+  local -a sel; read -ra sel <<<"$opts"
+  if [[ -z "$(git -C "$root" log -n 1 --format=%H "${sel[@]}")" ]]; then
+    do_log "FATAL gitleaks: --log-opts=$opts selects no commit in $root -- the scan proved nothing"
+    return 1
+  fi
+
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp" "$ctl"' EXIT
+  log="$tmp/log"; places="$tmp/places.json"
   ctl=$(_sec_secrets_control_repo) || return 1
-  log=$(mktemp)
   do_log "INFO gitleaks $_SEC_SCAN_GITLEAKS_VER control (want leaks found, exit 1)"
   rc=0
   SEC_SCAN_PHASE=control "$bin" detect --source "$ctl" --no-banner --redact \
     --config "$cfg" --exit-code 1 >"$log" 2>&1 || rc=$?
-  rm -rf "$ctl"
   if [[ "$rc" -ne 1 ]] || ! grep -q 'leaks found' "$log"; then
     do_log "FATAL control: gitleaks did not report a leak (exit $rc) -- the check proved nothing"
     sed 's/^/  /' "$log"
-    rm -f "$log"
     return 1
   fi
-  rm -f "$log"
 
-  log=$(mktemp); places=$(mktemp)
-  local opts="${SEC_SCAN_GITLEAKS_LOG_OPTS:---all}"
   do_log "INFO gitleaks --log-opts=$opts on $root"
   rc=0
   SEC_SCAN_PHASE=scan "$bin" detect --source "$root" --log-opts="$opts" --no-banner --redact \
     --report-format json --report-path "$places" --config "$cfg" --exit-code 1 >"$log" 2>&1 || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     do_log "INFO gitleaks: no leaks outside the triaged allowlist"
-    rm -f "$log" "$places"
     return 0
   fi
   if [[ "$rc" -eq 1 ]]; then
     do_log "FATAL gitleaks: leaks found (redacted)"
     sed 's/^/  /' "$log"
     _sec_secrets_places "$root" "$places" || do_log "WARN the gitleaks report could not be read: no place to name"
-    rm -f "$log" "$places"
     return 1
   fi
   do_log "FATAL gitleaks failed (exit $rc) -- the scan proved nothing"
   sed 's/^/  /' "$log"
-  rm -f "$log" "$places"
   return 1
-}
+) }
 
 # A go.mod of a module version the vuln DB still lists. trivy fs reports it
 # without pulling a container image, which is the proof the binary works.

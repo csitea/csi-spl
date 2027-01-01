@@ -110,8 +110,10 @@ The `weekly-full-scan` rows (SPL-10377): `FAIL` is a finding, `DID NOT RUN` a
 missing tool or a failed control, `TIMEOUT` a row or lint part out of time. The
 scan looks for go in `/usr/local/go/bin` and for eslint where
 `do_install_lint_tools` puts it, never in another user's home. Its gitleaks row
-reads the refs of origin only; `SEC_SCAN=secrets ./run -a do_sec_scan` reads
-every local ref. Both name a finding's rule, file, line, commit and refs.
+reads the refs of origin only, after a fetch of every branch; a failed fetch is
+said in the report and the summary. `SEC_SCAN=secrets ./run -a do_sec_scan` reads
+every local ref. Both name a finding's rule, file, line, commit and refs, and
+both fail, as a scan that proved nothing, when their options select no commit.
 
 Every other line (the box-cron
 rows, the sweeps, the reaps, the identity and login checks)

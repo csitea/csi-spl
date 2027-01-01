@@ -123,7 +123,7 @@ func (s *Server) agentTopicPage(ctx context.Context, tenant, box, as string, sq 
 	if err != nil {
 		return page, err
 	}
-	lr, err := s.readListRules(ctx, tenant, lv, mod, rows[:len(out)])
+	lr, err := s.readListRules(ctx, tenant, lv, mod, rows[:len(out)], sq.Now)
 	if err != nil {
 		return page, err
 	}

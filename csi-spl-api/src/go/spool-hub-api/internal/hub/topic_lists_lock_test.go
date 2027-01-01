@@ -2,8 +2,12 @@ package hub_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +54,109 @@ func (r *viewRig) lists(t *testing.T, b *box, agent, channel, hum string, f map[
 	return ag, sel
 }
 
+// memberList is GET /v1/view/topics?q as member hum: task -> row, and next.
+func (r *viewRig) memberList(t *testing.T, q, hum string) (map[string]map[string]any, string) {
+	t.Helper()
+	code, body := r.get(t, "/v1/view/topics?"+q, hum)
+	var p struct {
+		Topics []map[string]any
+		Next   string
+	}
+	if err := json.Unmarshal([]byte(body), &p); code != http.StatusOK || err != nil {
+		t.Fatalf("topics?%s as %s: %d %v %s", q, hum, code, err, body)
+	}
+	out := map[string]map[string]any{}
+	for _, x := range p.Topics {
+		out[x["task_id"].(string)] = x
+	}
+	return out, p.Next
+}
+
+// The member's list follows the topic page in every shape of it: a channel,
+// all roots, priority order, inline messages, a delta, a tag and that tag's
+// count; a page whose rows are all left out keeps its next cursor.
+// RED CONTROL: take out the boxes lookup (readListRules).
+func TestMemberTopicListFollowsTopicPage(t *testing.T) {
+	r := newViewRig(t)
+	ctx, now := context.Background(), time.Now().UTC()
+	if err := r.e.st.CreateChannel(ctx, store.Channel{TenantID: r.tid, ChannelID: "side", Name: "side", CreatedBy: "hub", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := uuidV4(), uuidV4()
+	r.line(t, a, "ops", "CLE-02@box-sh", "ALL-0@box-wui", "numbat opens", 1)
+	r.line(t, a, "side", "CLE-01@box-own", "ALL-0@box-wui", "numbat side line", 2)
+	r.line(t, b, "", "CLE-01@box-own", "CLE-02@box-sh", "numbat direct", 3)
+	r.line(t, b, "ops", "CLE-02@box-sh", "ALL-0@box-wui", "numbat in ops", 4)
+	for _, task := range []string{a, r.shTask} { // b opens as a direct line: no tag
+		if code, out := addTag(t, r.e, r.tid, task, r.owner, "numbat"); code != http.StatusOK {
+			t.Fatalf("tag: %d %v", code, out)
+		}
+	}
+	since := base64.RawURLEncoding.EncodeToString([]byte(now.Add(-time.Hour).Format(time.RFC3339Nano) + "|x"))
+	for _, q := range []string{"channel=ops", "", "channel=ops&sort=priority", "channel=ops&per_topic=5", "channel=ops&since=" + since, "tag=numbat"} {
+		adm, _ := r.memberList(t, q, r.admin)
+		own, _ := r.memberList(t, q, r.owner)
+		for _, task := range []string{a, b} {
+			if adm[task] != nil {
+				t.Errorf("topics?%s: the admin's list has %s, whose page is 404", q, task)
+			}
+			if own[task] == nil && (task == a || !strings.HasPrefix(q, "tag=")) {
+				t.Errorf("CONTROL topics?%s: the lock owner's list misses %s", q, task)
+			}
+		}
+		if adm[r.shTask] == nil {
+			t.Errorf("CONTROL topics?%s: the admin's list misses CLE-02's own topic", q)
+		}
+	}
+	if adm, own := tagCounts(t, r.e, r.tid, "", r.admin)["numbat"], tagCounts(t, r.e, r.tid, "", r.owner)["numbat"]; adm != 1 || own != 2 {
+		t.Errorf("the tag's count: admin %d, owner %d, want 1 and 2 as the tag's list", adm, own)
+	}
+	rows, next := r.memberList(t, "channel=ops&limit=1", r.admin)
+	if len(rows) != 0 || next == "" {
+		t.Fatalf("the first page of one: %v next %q, want no row and a next", rows, next)
+	}
+	for i := 0; i < 9 && next != "" && rows[r.shTask] == nil; i++ {
+		rows, next = r.memberList(t, "channel=ops&limit=1&before="+next, r.admin)
+	}
+	if rows[r.shTask] == nil {
+		t.Error("the walk past the empty page misses CLE-02's own topic")
+	}
+}
+
+// Round trips of the member's list (Postgres over TCP): a reader no lock
+// applies to pays the walk alone, one under a lock one more a page, whatever
+// the page's size.
+func TestMemberTopicListRoundTrips(t *testing.T) {
+	dsn := os.Getenv("SPOOL_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("SPOOL_TEST_PG_DSN unset")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newPGProxy(t, u.Host)
+	u.Host = proxy.ln.Addr().String()
+	t.Setenv("SPOOL_TEST_PG_DSN", u.String())
+	r := newViewRig(t)
+	least := func(q, hum string) int64 { // the fewest of n: a background write may land in one
+		low := int64(1 << 30)
+		for range 6 {
+			before := proxy.packets.Load()
+			r.memberList(t, q, hum)
+			low = min(low, proxy.packets.Load()-before)
+		}
+		return low
+	}
+	for _, q := range []string{"channel=ops&limit=1", "channel=ops&limit=50"} {
+		own, adm := least(q, r.owner), least(q, r.admin)
+		t.Logf("topics?%s: packets %d with no lock on the reader, %d under one", q, own, adm)
+		if own != 1 || adm != 2 {
+			t.Errorf("topics?%s: packets %d and %d, want 1 and 2", q, own, adm)
+		}
+	}
+}
+
 // Cases A and B of the SPL-10291 brief: both lists follow the topic page,
 // read by `*`, by a pattern and by a tick. RED CONTROL: take out the boxes
 // lookup (readListRules).
@@ -85,7 +192,7 @@ func TestTopicListsFollowTopicPage(t *testing.T) {
 	}
 }
 
-// Cases C and D of the brief: the lobby row of both lists follows the
+// Cases C and D of the brief: the lobby row of the lists follows the
 // topic page. RED CONTROL: take out the lobby rule in listRules.row.
 func TestTopicListsLobbyFollowsTopicPage(t *testing.T) {
 	for _, d := range []bool{false, true} {
@@ -113,6 +220,12 @@ func TestTopicListsLobbyFollowsTopicPage(t *testing.T) {
 		ag, sel := r.lists(t, r.sh, "CLE-02", store.ChannelLobby, r.admin, selectFrame([]string{"*"}))
 		if s, ok := ag[lobby]; !ok || s != "" {
 			t.Errorf("D=%v: CLE-02's lobby row %q (%v), want an empty subject", d, s, ok)
+		}
+		if row, _ := r.memberList(t, "", r.admin); row[lobby] == nil || row[lobby]["subject"] != "" {
+			t.Errorf("D=%v: the admin's lobby row %v, want it with an empty subject", d, row[lobby])
+		}
+		if row, _ := r.memberList(t, "", r.owner); row[lobby] == nil || row[lobby]["subject"] != "bilby plans of the owner" {
+			t.Errorf("D=%v: CONTROL the lock owner's lobby row %v, want the first line", d, row[lobby])
 		}
 		if s, ok := sel[lobby]; !ok || s != "" {
 			t.Errorf("D=%v: the admin's lobby title %q (%v), want an empty title", d, s, ok)

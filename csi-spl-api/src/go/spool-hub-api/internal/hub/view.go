@@ -860,13 +860,17 @@ func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tena
 		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
 		return
 	}
-	out = lv.keepTopics(out, s.o.LobbyTaskID) // the box owner lock (row B5)
 	mod, err := s.moderation(r.Context(), t.ID, sq.Reader)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
 		return
 	}
-	out = mod.keepTopics(out) // specs/077 T016: a hidden opening message takes its topic row
+	lr, err := s.readListRules(r.Context(), t.ID, lv, mod, rows[:len(out)], sq.Now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
+		return
+	}
+	out = lr.keepTopics(out) // the rows follow the topic page; next is of the page as read
 	if per > 0 && !s.inlineMessages(w, r, t, sq, inlinePage{per: per, out: out, mod: mod, lv: lv}) {
 		return
 	}

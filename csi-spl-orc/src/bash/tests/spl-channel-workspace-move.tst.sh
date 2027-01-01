@@ -45,6 +45,9 @@
 #      later of it and the point-in-time logs); a value it cannot read is not
 #      sent and prints "RETENTION <copy>: not read: <why>"; the report prints
 #      each copy's date and .kept_until
+#  14. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files the move needs, and none it needs is missing.
+#      CONTROL: a shell that sources every run file is counted
 # Every hub op, probe and send is recorded (CONTROL: an absent call means
 # "not made", not "not recorded").
 #------------------------------------------------------------------------------
@@ -133,7 +136,14 @@ case "$*" in
   *) echo "ERROR: unexpected gcloud call" >&2; exit 9 ;;
 esac
 EOF
-chmod +x "$T/hub" "$T/probe" "$T/send" "$T/stub/gcloud"
+# dirname: a run file that forks it as it loads is counted in $T/dirname (14)
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/stub/dirname"
+chmod +x "$T/hub" "$T/probe" "$T/send" "$T/stub/gcloud" "$T/stub/dirname"
+
+# The two run files the move's functions live in; all 883 of them cost 1 s in each
+# of some 90 shells below (SPL-10288). CWM_RUN="" = every run file. A function that
+# no sourced file has goes to $T/missing (14).
+CWM_RUN="spl-channel-workspace-move spl-desk-up"
 
 reset_state() {
   rm -rf "$T/journal.json" "$T/state" "$T/spool"; mkdir -p "$T/spool"
@@ -146,10 +156,13 @@ in_orc() {
   env PATH="$T/stub:$PATH" HOME="$T/home" APP_PATH="$(dirname "$PROJ_ROOT")" SPL_PRIVATE_WARN=0 \
     GCP_ACCOUNT=pinned@example.com SPOOL_TEST=1 SPOOL_ROOT="$T/spool" CHANNEL_MOVE_STATE="$T/state" SPOOL_CHANNEL_RULES_MAP="$T/spool/channel-rules.tsv" \
     CHANNEL_MOVE_HUB_CMD="$T/hub" CMB_PROBE_CMD="$T/probe" CMB_SEND_CMD="$T/send" \
-    STUB_LOG="$T/calls.log" STUB_DIR="$T" STUB_MOVE="$MOVE" PROJ_PATH="$PROJ_ROOT" ENV=prd SNIPPET="$snip" "$@" bash -c '
+    STUB_LOG="$T/calls.log" STUB_DIR="$T" STUB_MOVE="$MOVE" PROJ_PATH="$PROJ_ROOT" ENV=prd SNIPPET="$snip" CWM_RUN="$CWM_RUN" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do|cr)_* ]] || echo "$1" >>"$STUB_DIR/missing"; echo "$1: command not found" >&2; return 127; }
+    runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+    [[ -z "$CWM_RUN" ]] || { read -ra runs <<<"$CWM_RUN"; runs=("${runs[@]/#/$PROJ_PATH/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done
     eval "$SNIPPET"' >"$T/out" 2>&1 </dev/null
 }
 ops() { grep -oE '^hub (step|mark) P[0-9b]+' "$T/calls.log" | awk '{print $3}' | paste -sd' ' -; }
@@ -476,6 +489,16 @@ in_orc do_spl_channel_workspace_move "${G[@]}" "${R[@]}" "STUB_P7=$P7A"; rc=$?
 [[ $rc -eq 0 ]] && grep -qx 'KEPT daily DB dumps until 2026-12-12' "$T/out" && grep -qx "KEPT hub logs until not read: no retention_days in P7's detail" "$T/out" \
   && grep -qx 'KEPT git history until never' "$T/out" && grep -qx 'KEPT_UNTIL not read: no date for hub logs' "$T/out" \
   && pass "13. the report prints each copy's date and .kept_until" || fail "13. report: rc=$rc $(grep KEPT "$T/out")"
+
+# --- 14. the cost (SPL-10288) -------------------------------------------------------------
+# other_runs -> how many dirname starts came from a run file other than the move's two
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" | grep -cvE "/(${CWM_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "14. no run file is missing from CWM_RUN" || fail "14. add to CWM_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "14. no shell sourced another run file" || fail "14. $n dirname starts from other run files, want 0: are all run files sourced again?"
+in_orc : CWM_RUN=; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "14. CONTROL: one shell with every run file: $n such starts" || fail "14. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 echo "spl-channel-workspace-move: $fails failure(s)"
 [[ $fails -eq 0 ]]

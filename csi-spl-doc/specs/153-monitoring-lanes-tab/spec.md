@@ -4028,7 +4028,7 @@ their issue's own discussion.
 
 | # | case | expected | where | red control |
 |---|---|---|---|---|
-| C215 | restore of a lane with `Issue:` and `Topic:`; one whose `Discussion:` is a task id the hub refuses; one whose `Topic:` is only a task id; a role seat | one put with topic, issue, branch, repo; refused, then put with the issue's own discussion; put with the issue's own discussion; no put | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | master `1f30f2044`: 14 of 19 checks fail |
+| C215 | restore of a lane with `Issue:` and `Topic:`; one whose `Discussion:` is a task id the hub refuses; one whose `Topic:` is only a task id; a role seat; the first, the last and a refused put again with `SPOOL_ROOT` unset, as the `@reboot` row runs it (SPL-10350) | one put with topic, issue, branch, repo; refused, then put with the issue's own discussion; put with the issue's own discussion; no put; with no root the same rows, origin issue included, exit 0, and the refused one still `FAILED` | `csi-spl-orc/src/bash/features/spawn-agents/tests/test-agent-identity-restore-lane-row.sh` | master `1f30f2044`: 14 of 19 checks fail; root unset, master `7e07d006a`: 7 of 35 |
 | C216 | a lane with no issue; a lane with no topic whose issue has none; a put refused for every topic | REFUSE, not started, one blocker each; FAILED, the orchestrator told, exit non-zero | same | same run |
 
 ### 3.43 No queue row and no lane without a live discussion (SPL-9316)

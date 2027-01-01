@@ -93,7 +93,7 @@
 # @param IDENTITY_SOCKET_OWNER (optional) - the owner the socket check reads, default the socket's own (read only under SPOOL_TEST=1)
 # @param GROK_BIN (optional) - the grok cli a grok seat restarts with, default grok on the agent user's login PATH
 # @param SPOOL_TMUX_SOCKET (optional) - default the box user's socket, /tmp/tmux-<uid>/default
-# @param SPOOL_ROOT (optional) - default /var/spool-hub
+# @param SPOOL_ROOT (optional) - default /var/spool-hub; exported for the length of the run, so the lane row's code finds it (an @reboot job has none, SPL-10350)
 # @example ./run -a do_spl_agent_identity_restore
 # @example DRY_RUN=0 ./run -a do_spl_agent_identity_restore
 # @example IDENTITY_RESTORE_IDS="CLE-07" IDENTITY_RESTORE_CAUSE=by-hand DRY_RUN=0 ./run -a do_spl_agent_identity_restore
@@ -116,7 +116,7 @@ do_spl_agent_identity_restore() {
   read -r box_user agent_user box_sock < <(SPOOL_ENV_NO_BINS=1 spool_env_resolve >/dev/null 2>&1; printf '%s %s %s\n' "$SPOOL_BOX_USER" "$SPOOL_AGENT_USER" "$SPOOL_TMUX_SOCKET")
   agent_user="${IDENTITY_RESTORE_USER:-$agent_user}"
   [[ -n "$agent_user" ]] || { do_log "FATAL no agent user: set SPOOL_AGENT_USER in \$SPOOL_ROOT/box.env (or IDENTITY_RESTORE_USER)"; return 1; }
-  local -x SPOOL_TMUX_SOCKET="$box_sock"
+  local -x SPOOL_TMUX_SOCKET="$box_sock" SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
   _ai_restore_socket "$box_user" || return 1
   local win="${IDENTITY_RESTORE_WINDOW:-15}" until
   [[ "$win" =~ ^[0-9]+$ ]] || { do_log "FATAL IDENTITY_RESTORE_WINDOW must be minutes, got: '$win'"; return 1; }

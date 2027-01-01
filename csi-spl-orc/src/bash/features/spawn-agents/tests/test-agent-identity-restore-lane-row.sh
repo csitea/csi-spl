@@ -26,6 +26,8 @@
 #      CONTROL: an archive state the hub did not answer refuses nothing
 #   7. li_issue_topic reads the issue-topic line of do_spl_issue_status
 #      ISSUE_STATUS_TOPIC=1 (a stub LI_HUB_STATUS_CMD)
+#   9. SPL-10350: cases 1, 5 and 6 with SPOOL_ROOT unset, as the @reboot row
+#      runs it: the row is put with its topic, issue and origin, no FAILED, rc 0
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
 t_sandbox
@@ -66,11 +68,11 @@ if [ "$verb" = archived ]; then
   exit 0
 fi
 [ "$verb" = put ] || exit 0
-a="" t="" i="" b="" r=""
+a="" t="" i="" b="" r="" o=""
 while [ $# -gt 0 ]; do
-  case "$1" in --agent) a="$2" ;; --topic) t="$2" ;; --issue) i="$2" ;; --branch) b="$2" ;; --repo) r="$2" ;; esac; shift
+  case "$1" in --agent) a="$2" ;; --topic) t="$2" ;; --issue) i="$2" ;; --branch) b="$2" ;; --repo) r="$2" ;; --origin-issue) o="$2" ;; esac; shift
 done
-echo "put $a topic=$t issue=$i branch=$b repo=$r" >> "$FAKE_CALLS"
+echo "put $a topic=$t issue=$i branch=$b repo=$r${o:+ origin=$o}" >> "$FAKE_CALLS"
 case " $FAKE_GOOD " in *" ${t:-none} "*) echo "[OK] lane put"; exit 0 ;; esac
 echo "[WARN] lane not written (live): bad_frame: topic $t names no single discussion (rdb 0264: a lane needs one)"; exit 2
 EOF
@@ -109,7 +111,8 @@ act() {
   : > "$FAKE_CALLS"; : > "$T_TMP/sent"; : > "$T_TMP/started"
   env PROJ_PATH="$T_REPO/csi-spl-orc" "$@" bash -c '
     set -uo pipefail; do_log() { echo "$*"; }
-    source "$PROJ_PATH/src/bash/run/spl-agent-identity-restore.func.sh"; do_spl_agent_identity_restore' 2>&1
+    source "$PROJ_PATH/src/bash/run/spl-agent-identity-restore.func.sh"; do_spl_agent_identity_restore; rc=$?
+    echo "ROOT-AFTER ${SPOOL_ROOT-unset}"; exit $rc' 2>&1
 }
 t_tmux
 
@@ -146,6 +149,40 @@ eq "6. ... and the orchestrator is told" "1" "$(grep -c -- '--task restore-lane-
 check "6. ... and the run exits non-zero" test "$rc" -ne 0
 has "6. ... its pane is up all the same" "STARTED c-506:" "$out"
 hasnt "1. no FAILED line for the lanes whose row landed" "FAILED  c-50[123]" "$(grep -E '^FAILED  c-50[123]' <<<"$out")"
+
+# --- 9 SPOOL_ROOT unset -------------------------------------------------------------
+# The default root is the box's real one, so these runs take the code from a
+# copy of the tree in which that literal names the sandbox; a copy that still
+# names the real root anywhere is not run. The live-root guard stays on, against
+# the real root: in the copy an unset SPOOL_ROOT means the sandbox to it too.
+C="$T_TMP/orc"; mkdir -p "$C/src/bash/features" "$T_TMP/fake9"
+cp -r "$T_REPO/csi-spl-orc/lib" "$C/"; cp -r "$T_REPO/csi-spl-orc/src/bash/run" "$C/src/bash/"; cp -r "$T_FEAT" "$C/src/bash/features/"
+grep -rlZ /var/spool-hub "$C" | xargs -0 sed -i "s#/var/spool-hub#$SPOOL_ROOT#g"
+sed -i "s#{SPOOL_ROOT:-\$live}#{SPOOL_ROOT:-$SPOOL_ROOT}#" "$C/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
+cp -r "$F/scripts" "$T_TMP/fake9/"; ln -s "$C/src/bash/features/spawn-agents/lib" "$T_TMP/fake9/lib"
+bare() { ( unset SPOOL_ROOT; act PROJ_PATH="$C" IDENTITY_RESTORE_LANE_DIR="$T_TMP/fake9/scripts" SPOOL_LIVE_ROOT=/var/spool-hub "$@" ); }
+if grep -rqF /var/spool-hub "$C" "$T_TMP/fake9/"; then nok "9. the copy still names the real spool root: not run"; else
+  lane c-507 "Topic: $GOOD\nIssue: SPL-507"; echo SPL-7 > "$SPOOL_ROOT/c-507/lifetime/origin-issue"
+  lane c-508 "Topic: $GOOD" SPL-508
+  lane c-509 "Topic: $GOOD"
+  lane q-002 "role seat"
+  out="$(bare IDENTITY_RESTORE_IDS="c-507 c-508 c-509 q-002")"
+  has "9. dry run, root unset: the row with its issue and origin" "--topic '$GOOD' --issue 'SPL-507' --origin-issue 'SPL-7'" "$(grep '^LANE    c-507:' <<<"$out")"
+  has "9. a lane with no issue is refused as with a root" "REFUSE  c-509: a lane with no discussion and issue is not resumed" "$out"
+  eq "9. ... nothing is put" "0" "$(wc -l < "$FAKE_CALLS")"
+  out="$(bare DRY_RUN=0 IDENTITY_RESTORE_IDS="c-507 c-508 q-002")"; rc=$?
+  eq "9. real run, root unset: exit 0" "0" "$rc"
+  eq "9. ... each lane's row is put, the key from the brief or lifetime/issue, none for the role seat" \
+    "put c-507 topic=$GOOD issue=SPL-507 branch= repo= origin=SPL-7|put c-508 topic=$GOOD issue=SPL-508 branch= repo=" "$(sort "$FAKE_CALLS" | paste -sd'|')"
+  eq "9. ... all three start" "c-507 c-508 q-002" "$(sort "$T_TMP/started" | paste -sd' ')"
+  hasnt "9. ... no FAILED line" "FAILED  " "$out"
+  hasnt "9. ... no unbound variable" "unbound variable" "$out"
+  has "9. ... the caller's SPOOL_ROOT stays unset" "ROOT-AFTER unset" "$out"
+  lane c-510 "Discussion: $TASK\nIssue: SPL-510"
+  out="$(bare DRY_RUN=0 IDENTITY_RESTORE_IDS=c-510)"; rc=$?
+  has "9. a put the hub refuses is still a FAILED line with the hub's words" "names no single discussion" "$(grep '^FAILED  c-510: its hub lane row is not written: WARN' <<<"$out")"
+  eq "9. ... and exit 1" "1" "$rc"
+fi
 
 # --- 7 li_issue_topic: the issue's own discussion from the hub read ---------------
 cat > "$T_TMP/hub-status" <<EOF

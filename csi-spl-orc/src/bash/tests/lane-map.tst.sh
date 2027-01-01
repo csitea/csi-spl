@@ -140,6 +140,10 @@
 #      record from before clears as before; the reopen keeps the scope rule;
 #      a raise and a clear at once leave record and post agreeing. RED on
 #      origin/master 66fd2ca481: post,clear,post
+#  26. the cost, counted, never timed (SPL-10288): the hub reads that really
+#      hang may ask for 6 s of cuts in all (23 before), and an interrupted
+#      scan leaves none of its hung git stand-ins running
+# Cases 21 to 23 have their own machines and run beside 24 and 25.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -636,6 +640,10 @@ out="$(wchk sat z/free.md)"; rc=$?
 [[ $rc -eq 4 && "$out" == *"unknown: c-722@box-desk"* && "$out" == *"unknown: c-723@box-desk"* && "$out" != *c-721* ]] &&
   pass "sat skips c-721 (clean per pc's BOX-0 row) and still calls c-722 and c-723 unknown" || fail "sat reads clean (rc=$rc): $out"
 
+# CLOCK: the read's clock is the test's: an unset SECONDS is a plain variable,
+# moved only by the read's own waits, which then take no time.
+CLOCK='unset SECONDS; SECONDS=0; sleep() { SECONDS=$(( SECONDS + $1 )); }; '
+
 # 15. the hub read retries; a fallback is marked and raises ONE alert
 reads() { cat "$T/hub/reads" 2>/dev/null | wc -l; }
 A=(LANE_ALERT_CMD="tee -a $T/alerts" LANE_ALERT_DIR="$T/alert-dir")
@@ -681,10 +689,9 @@ on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 >/dev/null
   pass "an epoch-only stamp from before (no post id) 15 min old is posted again" || fail "old stamp: $(cat "$T/alerts")"
 rm -rf "$T/alert-dir"
 rm -f "$T/hub/reads"
-s0=$SECONDS
-out="$(on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 LANE_HUB_TRIES=9 LANE_HUB_BACKOFF=1 LANE_HUB_BUDGET=3)"
-[[ "$(reads)" -le 3 && $(( SECONDS - s0 )) -le 6 ]] && pass "the budget bounds the tries: $(reads) reads in $(( SECONDS - s0 )) s for 9 tries asked, 3 s budget" ||
-  fail "budget: $(reads) reads in $(( SECONDS - s0 )) s"
+out="$(on pc "$CLOCK"'do_spl_lane_map; echo "clock $SECONDS"' "${F[@]}" "${A[@]}" HUB_DOWN=1 LANE_HUB_TRIES=9 LANE_HUB_BACKOFF=1 LANE_HUB_BUDGET=3)"
+[[ "$(reads)" -eq 3 && "$(tail -1 <<<"$out")" == "clock 2" ]] && pass "the budget bounds the tries: 3 reads, the last at 2 s, for 9 tries asked, 3 s budget" ||
+  fail "budget: $(reads) reads, $(tail -1 <<<"$out")"
 out="$(on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 LANE_FORMAT=json | tail -1)"
 [[ "$(jq -r '"\(.hub) \(.hub_tries)"' <<<"$out" 2>/dev/null)" == "unreachable 3" ]] && pass "json: hub unreachable, hub_tries 3" || fail "json fallback: $out"
 # a HUNG try is cut at its share of the budget (SPL-3503): before, try 1 ran
@@ -693,26 +700,35 @@ out="$(on pc do_spl_lane_map "${F[@]}" "${A[@]}" HUB_DOWN=1 LANE_FORMAT=json | t
 # wall time also holds git, the alert and the check, which a loaded box
 # stretches (17 s on sat at load ~85 against a 16 s wall bound, c-436, n=1).
 # The wall clock only guards against an uncut try (the hang is a 60 s sleep).
+# The hang on every try is cut at LANE_TIMEOUT=1, its 3 tries took 24 s with the
+# default cuts; those (7 s each) are asserted on CLOCK in 15b (SPL-10288).
 cuts() { paste -sd' ' "$T/hub/cuts" 2>/dev/null; }
+# beside the two hang cases, for its own 2 s wait; read in case 18
+printf '#!/usr/bin/env bash\ntrap "" TERM\nexec sleep 20\n' >"$T/bin/spool-deaf"; chmod +x "$T/bin/spool-deaf"
+{ s0=$SECONDS
+  on pc 'spl_lane_spool lane --fleet main' LANE_HUB_CMD= SPL_SPOOL="$T/bin/spool-deaf" LANE_TIMEOUT=1 LANE_DESK_DIR="$T" \
+    LANE_DESK_BOX=box-desk SPL_HUB_URL=http://127.0.0.1:9 LANE_TENANT=t1 >/dev/null 2>&1
+  echo "$? $(( SECONDS - s0 ))" >"$T/deaf.out"; } &
+deaf_pid=$!
 H=(LANE_HUB_CMD="$T/bin/hub-timed" LANE_ALERT_CMD="tee -a $T/alerts-hang" LANE_ALERT_DIR="$T/alert-dir-hang")
 rm -rf "$T/hub/reads" "$T/hub/cuts" "$T/alerts-hang" "$T/alert-dir-hang"
-s0=$SECONDS
+s0=$SECONDS hung=0
 out="$(on pc do_spl_lane_map "${F[@]}" "${H[@]}" HUB_HANG_FIRST=1 LANE_HUB_BUDGET=6 LANE_FORMAT=json | tail -1)"; rc=$?
 el=$(( SECONDS - s0 ))
 [[ $rc -eq 0 && "$(jq -r '"\(.hub) \(.hub_tries)"' <<<"$out" 2>/dev/null)" == "ok 2" && "$out" == *c-101* && "$(reads)" -eq 2 &&
   ! -e "$T/alerts-hang" && "$(cuts)" == "2 "* && $el -lt 45 ]] &&
   pass "a hub that hangs on try 1, bound by the cut not the wall clock: try 1 cut at 2 s (6 s budget / 3 tries), try 2 answers, hub_tries 2, no alert (cuts $(cuts), ${el} s)" ||
   fail "hang once (rc=$rc, reads=$(reads), cuts=$(cuts), ${el} s, alerts=$(cat "$T/alerts-hang" 2>/dev/null)): $out"
+hung="$(head -1 "$T/hub/cuts")"
 rm -rf "$T/hub/reads" "$T/hub/cuts" "$T/alerts-hang" "$T/alert-dir-hang"
 s0=$SECONDS
-out="$(on pc 'LANE_CHECK=z/nobody-owns-this do_spl_lane_map' "${F[@]}" "${H[@]}" HUB_HANG_FIRST=99 LANE_HUB_BACKOFF="1 2" LANE_AGENT=c-921)"; rc=$?
+out="$(on pc 'LANE_CHECK=z/nobody-owns-this do_spl_lane_map' "${F[@]}" "${H[@]}" HUB_HANG_FIRST=99 LANE_TIMEOUT=1 LANE_AGENT=c-921)"; rc=$?
 el=$(( SECONDS - s0 ))
-read -r -a c <<<"$(cuts)"
 [[ $rc -eq 5 && "$out" == *"LOCAL-ONLY: the hub did not answer after 3 tries"* && "$(grep -cx free <<<"$out")" -eq 0 && "$(reads)" -eq 3 &&
-  "$(grep -c ', 3 tries (last try timed out after ' "$T/alerts-hang")" -eq 1 && ${#c[@]} -eq 3 && "${c[0]}" -eq 7 &&
-  "${c[1]}" -ge 1 && "${c[1]}" -le 7 && "${c[2]}" -ge 1 && "${c[2]}" -le 7 && $el -lt 45 ]] &&
-  pass "a hub that hangs every try, bound by tries and cuts not the wall clock: 3 tries cut at most 7 s each ((24 s budget - backoff 1 2) / 3, SPL-5685), LOCAL-ONLY, exit 5 (cuts $(cuts), ${el} s)" ||
+  "$(grep -c ', 3 tries (last try timed out after ' "$T/alerts-hang")" -eq 1 && "$(cuts)" == "1 1 1" && $el -lt 45 ]] &&
+  pass "a hub that hangs every try, bound by tries and cuts not the wall clock: 3 tries each killed at its cut, LOCAL-ONLY, exit 5 (cuts $(cuts), ${el} s)" ||
   fail "hang always (rc=$rc, reads=$(reads), cuts=$(cuts), ${el} s, alerts=$(cat "$T/alerts-hang" 2>/dev/null)): $out"
+hung=$(( hung + $(paste -sd+ "$T/hub/cuts") )) # the seconds really hung, for case 26
 
 # 15b. the read of every row: two tries of 10 s (SPL-10312). The stub spends no
 # time: a try whose cut is not above the seconds its answer needs fails as cut.
@@ -729,12 +745,11 @@ exec "$T/bin/hub" "\$@"
 STUB
 chmod +x "$T/bin/hub-needs"
 # needs <seconds per try> <env...>: "<hub state> <hub_tries> <cuts>" of one map.
-# The read's clock is the test's: an unset SECONDS is a plain variable, moved
-# only by the read's own waits, so a slow runner spends none of the budget.
+# On CLOCK, so a slow runner spends none of the budget.
 needs() {
-  local s="$1" clock='unset SECONDS; SECONDS=0; sleep() { SECONDS=$(( SECONDS + $1 )); }; '; shift
+  local s="$1"; shift
   rm -f "$T/hub/cuts"
-  on pc "${clock}do_spl_lane_map" "${F[@]}" LANE_HUB_CMD="$T/bin/hub-needs" LANE_ALERT_CMD=true LANE_ALERT_DIR="$T/alert-dir-needs" \
+  on pc "${CLOCK}do_spl_lane_map" "${F[@]}" LANE_HUB_CMD="$T/bin/hub-needs" LANE_ALERT_CMD=true LANE_ALERT_DIR="$T/alert-dir-needs" \
     LANE_HUB_BACKOFF="1 2" LANE_FORMAT=json HUB_NEEDS="$s" "$@" | tail -1 | jq -r '"\(.hub) \(.hub_tries)"' | tr '\n' ' '
   cuts
 }
@@ -744,6 +759,8 @@ out="$(needs "60 7" LANE_ALL=1 HUB_LIVE=ok)"
 [[ "$out" == "ok 2 10 10" ]] && pass "every row, try 1 cut: try 2 (10 s) gets an answer that needs 7 s" || fail "second full try: $out"
 out="$(needs "60 6")"
 [[ "$out" == "ok 2 7 7" ]] && pass "control: the live rows keep equal shares of 3 tries ($out)" || fail "live shares: $out"
+out="$(needs 60)"
+[[ "$out" == "unreachable 3 7 7 7" ]] && pass "no try answers: 3 tries cut at 7 s each ((24 s budget - backoff 1 2) / 3, SPL-5685)" || fail "default cuts: $out"
 out="$(needs 60 LANE_ALL=1 HUB_LIVE=ok LANE_TIMEOUT=6) $(needs 60 LANE_ALL=1 HUB_LIVE=ok LANE_HUB_BUDGET=2)"
 [[ "$out" == "unreachable 2 6 6 unreachable 2 1 1" ]] && pass "a try is at most LANE_TIMEOUT, at least 1 s" || fail "share bounds: $out"
 # only the every-row read fails: what the live read beside it did is in the alert
@@ -884,10 +901,12 @@ jq -n -c '{agent_box: "box-desk", repo: "csi-spl", branch: "from-hub", scope: "s
              ($r + {agent_id: "c-749", agent_box: "sat", state: "live", files: ["q/sat.txt"]}),
              ($r + {agent_id: "c-750", state: "live", files: ["q/own.txt"]}), ($r + {agent_id: "c-750", agent_box: "sat"})]}' >"$T/hub/dn.json"
 printf '0 c-741@box-desk\n0 c-742@box-desk\n1 c-743@box-desk\n0 c-744@box-desk\n0 c-745@box-desk\n0 c-746@box-desk\n0 c-748@box-desk\n0 c-749@box-desk\n0 c-750@box-desk\n' >"$T/panes-d"
+# the map of the same settings is made once and kept: the rows of eight ids are read from it
 dn_row() {
-  local a="$1"; shift
-  on pc 'LANE_FORMAT=json LANE_ALL=1 do_spl_lane_map' "${D[@]}" "$@" | tail -1 |
-    jq -c --arg a "$a" '[.lanes[] | select(.agent_id == $a) | "\(.agent_box) \(.state) \(.src)"]'
+  local a="$1" k; shift; k="$T/dn.$(cksum <<<"$*" | tr ' ' .)"
+  [[ -s "$k" ]] ||
+    on pc 'LANE_FORMAT=json LANE_ALL=1 do_spl_lane_map' "${D[@]}" "$@" | tail -1 >"$k"
+  jq -c --arg a "$a" '[.lanes[] | select(.agent_id == $a) | "\(.agent_box) \(.state) \(.src)"]' "$k"
 }
 out="$(dn_row c-741 LANE_PANES_CMD="cat $T/panes-d")"
 [[ "$out" == '["box-desk live local"]' ]] && pass "hub done + a live pane here: the one row is the local one, live, src local" || fail "done over live: $out"
@@ -1054,12 +1073,7 @@ rm -rf "$T/hub/all-bad" "$T/hub/live-bad" "$T/alert-dir-sc" "$T/alerts-sc"
 out="$(on pc do_spl_lane_map "${F[@]}" "${E[@]}" LANE_HUB_CMD="$T/bin/hub-nolist" 2>&1)"
 [[ "$(grep -c '^WARN the hub read try [123]/3: rc 0 but no lane list in the answer$' <<<"$out")" -eq 3 ]] &&
   pass "a hub answer with no lane list: rc 0 but no lane list, each try" || fail "no lane list: $out"
-printf '#!/usr/bin/env bash\ntrap "" TERM\nexec sleep 20\n' >"$T/bin/spool-deaf"
-chmod +x "$T/bin/spool-deaf"
-s0=$SECONDS
-on pc 'spl_lane_spool lane --fleet main' LANE_HUB_CMD= SPL_SPOOL="$T/bin/spool-deaf" LANE_TIMEOUT=1 LANE_DESK_DIR="$T" \
-  LANE_DESK_BOX=box-desk SPL_HUB_URL=http://127.0.0.1:9 LANE_TENANT=t1 >/dev/null 2>&1; rc=$?
-el=$(( SECONDS - s0 ))
+wait "$deaf_pid"; read -r rc el <"$T/deaf.out"
 [[ $rc -eq 137 && $el -le 5 ]] && pass "a spool that ignores TERM is killed 1 s after its cut: rc 137 in ${el} s, not 20" ||
   fail "timeout -k (rc=$rc, ${el} s)"
 
@@ -1102,6 +1116,8 @@ out2="$(dchk pc n/no-row.txt "cat $T/panes-n" LANE_ALL=1)"; rc2=$?
    $rc2 -eq 0 && "$(head -1 <<<"$out2")" == free ]] &&
   pass "--check on its changed path: c-751 owns nothing with the live read and with every row, as before SPL-4630" || fail "check parity (rc=$rc/$rc2): $out / $out2"
 
+# 21 to 23 run beside 24 and 25; their lines and their FAILs are read after 25
+{
 # 21. one jq for the local rows (perf p7-02)
 machine many
 for i in $(seq 801 840); do lane many "c-$i" "slug-$i"; done
@@ -1203,11 +1219,11 @@ got1="$(scan spl_lane_wt_scan LANE_WT_JOBS=1)"
 # marker after the TERM pass removed it, and TERM measured before its scan's
 # mktemp (mid=0, c-806 and SPL-6234 run 7, TERM both times).
 mkdir -p "$T/slowshim"
-printf '#!/usr/bin/env bash\nif [[ " $* " == *" diff "* ]]; then : >>"${SLOW_MARK:?}"; exec sleep 300; fi\nexec %q "$@"\n' \
+printf '#!/usr/bin/env bash\nif [[ " $* " == *" diff "* ]]; then echo "$$" >>"${SLOW_MARK:?}"; exec sleep 300; fi\nexec %q "$@"\n' \
   "$(command -v git)" >"$T/slowshim/git"
 chmod +x "$T/slowshim/git"
 td_settled() { [[ -z "$(ls -A "$1")" ]] || pid_gone "$2"; }
-reach=300
+reach=300 stale=""
 for sig in INT TERM; do
   td="$T/tmp-$sig"; mk="$T/slow-$sig.started"; mkdir -p "$td"; rm -f "$mk" "$T/scan-parent.pid"
   set -m
@@ -1228,10 +1244,17 @@ for sig in INT TERM; do
   wait_event 120 td_settled "$td" "${sp:-0}"
   left="$(find "$td" -mindepth 1 -maxdepth 1 | wc -l)"
   kill -KILL -- -"$pg" 2>/dev/null
+  # the hung git stand-ins are in timeout's own groups: end them, or they hold
+  # a piped run of this file open for the 20 s of that timeout (SPL-10288)
+  while read -r p; do kill "$p" 2>/dev/null; wait_event 30 pid_gone "$p" || stale+=" $p"; done <"$mk"
   [[ "$sp" =~ ^[0-9]+$ && "$mid" -ge 1 && "$left" -eq 0 ]] &&
     pass "a scan stopped by $sig mid-way removes its temp dir ($mid there during the scan, $left left)" ||
     fail "a scan stopped by $sig left $left temp entr(ies) under TMPDIR ($mid there during the scan, scan pid '${sp}'): $(ls -A "$td" | tr '\n' ' ')"
 done
+[[ -z "$stale" ]] && pass "23. no hung git stand-in is left running (SPL-10288)" || fail "23. left running:$stale"
+echo "end of 21 to 23"
+} >"$T/par.out" 2>&1 &
+par=$!
 
 # 24. LANE_ARCHIVED_TOPICS (SPL-8774): the archive state of each discussion,
 #     `<id> TAB <rc> TAB <at>`, the placer's read; no map. The spawn's
@@ -1299,7 +1322,7 @@ al 'spl_lane_alert_same_scope && spl_lane_hub_up_clear' LANE_ALL=1
 [[ "$(ops)" == "post ,clear m-1,reopen m-1" && "$(sed -n 5p "$HR")" == live ]] &&
   pass "the scope rule holds (SPL-9379): re-opened by a live read, an every-row read does not clear it" || fail "scope: $(ops) / $(cat "$HR")"
 al_reset; al "$R; $C; $R"
-for _ in $(seq 20); do al "$C" & al "$R" & wait; done
+for _ in $(seq 20); do al "$C" & c=$!; al "$R" & wait "$c" "$!"; done # not a bare wait: 21 to 23 still run
 last="$(tail -1 "$AL/log")"
 if [[ -e "$rec" ]]; then [[ "$last" == "reopen m-1" || "$last" == "post "* ]]; else [[ "$last" == "clear m-1" ]]; fi &&
   [[ "$(grep -c '^post' "$AL/log")" -eq 1 ]] && pass "a raise and a clear at once, 20 rounds (one flock per alarm): one post, the record agrees with its last edit ($last)" ||
@@ -1308,6 +1331,13 @@ al_reset; al "$R"; s0=$SECONDS
 { flock 9; al "$C" LANE_ALERT_LOCK_S=2; } 9>>"$rec.lock"
 [[ "$(cat "$AL/out")" == *"no lock on $rec.lock in 2 s"* && $(( SECONDS - s0 )) -ge 2 && "$(ops)" == "post ,clear m-1" ]] &&
   pass "a clear waits on the alarm's lock while another read holds it (2 s, then goes on, logged)" || fail "lock: $(ops) / $(cat "$AL/out")"
+
+wait "$par"; sed '$d' "$T/par.out"
+[[ "$(tail -1 "$T/par.out")" == "end of 21 to 23" ]] || fail "cases 21 to 23 did not reach their end"
+fails=$(( fails + $(grep -c '^FAIL' "$T/par.out") ))
+
+# 26. the cost (SPL-10288)
+(( hung <= 6 )) && pass "26. the hub reads that really hang ask for $hung s of cuts in all (<= 6)" || fail "26. the hung reads ask for $hung s of cuts, over 6"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "lane-map: all passed"; exit 0; fi

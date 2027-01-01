@@ -43,6 +43,8 @@
 #  17. Rows held on purpose, by a work window or an After: line (SPL-10370): no
 #      post while no row may start, nor for quiet_min after one may; a quota
 #      hold, an unknown hold and an unreadable brief still count as a stop.
+#  18. An After: hold that rests on a failed read (hub lane map, git, a brief) is
+#      no hold on purpose: it posts, after quiet_min; one really read is silent.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -367,6 +369,43 @@ held_case "$REFACTOR"; tick 2026-11-06T12:05:00Z WORK_WINDOW_FORCE=held ASKS_HOL
 idle_at 12:10; tick 2026-11-06T12:10:00Z WORK_WINDOW_FORCE=open >/dev/null
 [ "$(n)" = 0 ] && pass "17. held while the role was elsewhere: the new holder waits too" || fail "17. moved ($(n))"
 [ ! -s "$MISSING" ] && pass "17. no run file is missing for the holds either" || fail "17. add the run file of: $(sort -u "$MISSING" | xargs)"
+
+# 18. a hold on a failed read. G: a trunk SPL-901 never landed on, and a review branch not on it.
+G="$T/git"; git init -q "$G"
+g() { git -C "$G" -c user.name=x -c user.email=x@example.com "$@"; }
+g commit -q --allow-empty -m base; g update-ref refs/remotes/origin/master HEAD
+echo x >"$G/f"; g add f; g commit -q -m work; g update-ref refs/remotes/origin/review/c901-pushed HEAD
+B="$T/spool/dispatch/briefs"; printf '# x\n\nAfter: SPL-901\n' >"$B/c901-key.md"; printf '# x\n\nAfter: c901-pushed\n' >"$B/c901-branch.md"
+KEY='{"class": "bug", "placement": "claude:c901-key"}' BRANCH='{"class": "bug", "placement": "claude:c901-branch"}'
+mkdir -p "$T/nolog"; printf '#!/bin/bash\n[[ " $* " != *" log "* ]] || exit 128\nexec %q "$@"\n' "$(command -v git)" >"$T/nolog/git"; chmod +x "$T/nolog/git"
+DOWN="SPAWN_AFTER_LANES_CMD=exit 1" GD="SPAWN_AFTER_GIT_DIR=$G"
+# unread WANT WHAT ROW [VAR=VALUE ...]: one tick, 155 min after the landing, on the rows of ROW.
+unread() {
+  local want="$1" what="$2" rows; mapfile -t rows <<<"$3"; shift 3
+  held_case "${rows[@]}"; tick 2026-11-06T12:05:00Z "$GD" "$@" >/dev/null
+  [ "$(n)" = "$want" ] && pass "18. $what: $want post(s)" || fail "18. $what ($(n), not $want)"
+}
+unread 1 "the lane map fails" "$AFTER" "$DOWN"
+unread 1 "the lane map answers empty" "$AFTER" SPAWN_AFTER_LANES_CMD=true
+unread 0 "the lane map answers, no such lane" "$AFTER" "${LANES[@]}"
+unread 0 "a key read on trunk needs no lane map" "$KEY" "$DOWN"
+unread 1 "one row really held, one on a failed read" "$KEY"$'\n'"$AFTER" "$DOWN"
+unread 1 "a key, no git" "$KEY" SPAWN_AFTER_GIT_DIR=/nonexistent
+unread 1 "a key, git log fails" "$KEY" PATH="$T/nolog:$PATH"
+unread 0 "a review branch not on trunk" "$BRANCH" "${LANES[@]}"
+unread 1 "a review branch, git log fails" "$BRANCH" PATH="$T/nolog:$PATH" "${LANES[@]}"
+unread 1 "another box's hold on a failed lane map" "${AFTER_FAR/: not landed/: no key known, and the hub lane map did not answer}"
+printf '# y\n' >"$B/c901-not-landed.md"; unread 0 "the prerequisite's brief names no issue" "$AFTER" "$DOWN"
+chmod 000 "$B/c901-not-landed.md"
+[ "$(id -u)" = 0 ] || unread 1 "the prerequisite's brief may not be read" "$AFTER" "$DOWN"
+rm -f "$B/c901-not-landed.md"
+held_case "$AFTER"; got=""
+for t in 12:05 12:10- 12:15 12:40- 12:45-; do  # "-": the lane map fails on this tick
+  idle_at "${t%-}"; if [[ "$t" == *- ]]; then lm="$DOWN"; else lm="${LANES[0]}"; fi
+  tick "2026-11-06T${t%-}:00Z" "$GD" "$lm" >/dev/null; got+="$(n)"
+done
+[ "$got" = 00001 ] && pass "18. one failed tick does not post; failed reads for 30 min after the last real one do" || fail "18. ticks: $got, not 00001"
+[ ! -s "$MISSING" ] && pass "18. no run file is missing" || fail "18. add the run file of: $(sort -u "$MISSING" | xargs)"
 
 [ "$fails" -eq 0 ] && { echo "OK fleet-stopped-alarm"; exit 0; }
 echo "FAILED: $fails"; exit 1

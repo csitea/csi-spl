@@ -72,10 +72,11 @@ do_spl_fleet_stopped_alarm() {
 # 0 = a row of ROWS may start, or stands on a hold that is a real stop (quota,
 # room, one this does not know); 1 = the queue is empty or every row is held on
 # purpose. The placer's own verdicts decide: spl_ww_ask_held_r for the window,
-# spl_spawn_after_held for an After: line, and the hub's reason for a row whose
-# brief is not on this box. A brief that cannot be read is a fault, not a hold
-# on purpose. Stops at the first such row; a row with no class and no placement
-# has nothing to be held by.
+# spl_fsa_after_held for an After: line, and the hub's reason for a row whose
+# brief is not on this box (there its text is all there is). A brief that cannot
+# be read, or a hold that rests on a failed read, is a fault, not a hold on
+# purpose. Stops at the first such row; a row with no class and no placement has
+# nothing to be held by.
 spl_fsa_startable() {  # ROWS
   local row hr place list
   # shellcheck disable=SC2034 # read by spl_ww_ask_held_r: this tick's window, not one read before
@@ -87,11 +88,20 @@ spl_fsa_startable() {  # ROWS
     ! spl_ww_ask_held_r "$row" || continue
     IFS=$'\x1f' read -r place hr < <(jq -r '[(.placement // ""), (.hold_reason // "" | gsub("[\u001f\n]"; " "))] | join("\u001f")' <<<"$row")
     spl_spawn_place_brief_r "${place#*:}"
-    if [[ -z "$REPLY" ]]; then [[ "$hr" != *"held: waiting on "* ]] || continue
-    elif [[ -r "$REPLY" ]]; then ! SPAWN_AFTER_READONLY=1 spl_spawn_after_held "$place" || continue; fi
+    if [[ -z "$REPLY" ]]; then [[ "$hr" != *"held: waiting on "* || "${hr%%;*}" == *"the hub lane map did not answer"* ]] || continue
+    elif [[ -r "$REPLY" ]]; then ! spl_fsa_after_held "$place" || continue; fi
     return 0
   done
   return 1
+}
+
+# 0 = the placer holds PLACEMENT on its After: line, and every read behind that
+# verdict was answered (no mark of spl_spawn_after_unread). Nowhere to put the
+# mark: not known, so 1.
+spl_fsa_after_held() {  # PLACEMENT
+  local mark="${SPL_AFTER_RUN_DIR:-}/unread"
+  [[ -d "${SPL_AFTER_RUN_DIR:-}" ]] && rm -f "$mark" || return 1
+  SPAWN_AFTER_READONLY=1 SPAWN_AFTER_UNREAD="$mark" spl_spawn_after_held "$1" && [[ ! -e "$mark" ]]
 }
 
 # The verdict on a queue of N, with the head already tracked. The quiet time

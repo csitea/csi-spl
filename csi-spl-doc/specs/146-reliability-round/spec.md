@@ -39,7 +39,8 @@ stopped. `do_spl_fleet_stopped_alarm` (box-crons row `fleet-stopped-alarm`, ever
 
 - the spawn queue holds a row that may start. A row held on purpose, by its
   work window or its `After:` line, does not count (SPL-10370); any other hold, a
-  vendor out of quota included, is a real stop and counts;
+  vendor out of quota included, is a real stop and counts. So does an `After:`
+  hold that rests on a read nobody answered (the hub lane map, git, a brief);
 - every box with a fresh sample (15 min) is under
   `env.ops_alarms.fleet_stopped.load_max_pct` of its cores, by load5 / cpus. No
   fresh sample on any box is no verdict, never "all idle";

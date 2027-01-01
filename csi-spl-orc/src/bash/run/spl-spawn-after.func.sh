@@ -88,11 +88,17 @@ spl_spawn_after_li() {
   declare -F li_landed >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/lane-issue.inc.sh" >&2
 }
 
+# A read of the judge below got no answer (hub, git, a file it may not read): a
+# mark in the file SPAWN_AFTER_UNREAD, for a caller to whom "held" on such a
+# read is no hold (do_spl_fleet_stopped_alarm, SPL-10370). Unset, as for the
+# placer: nothing; the row stays held either way.
+spl_spawn_after_unread() { [[ -z "${SPAWN_AFTER_UNREAD:-}" ]] || : >"$SPAWN_AFTER_UNREAD"; }
+
 # The issue key of AFTER: AFTER itself for a key; for a row slug its lane's
 # key (see the header); nothing when not known yet: rc 2 when the hub's lane
 # map was asked and did not answer, else rc 0.
 spl_spawn_after_key() {  # AFTER
-  local brief f k="" agent rc=0
+  local brief f k="" agent="" rc=0
   spl_spawn_after_is_key "$1" && { printf '%s\n' "$1"; return 0; }
   spl_spawn_after_li
   spl_spawn_place_brief_r "$1"; brief="$REPLY"
@@ -119,6 +125,7 @@ spl_spawn_after_key() {  # AFTER
     else rc=2
     fi
   fi
+  [[ -n "$k" || ( ( -z "$brief" || -r "$brief" ) && ( ! -e "$f" || -r "$f" ) ) ]] || spl_spawn_after_unread
   [[ -z "$k" ]] || printf '%s\n' "$k"
   (( rc != 2 )) || return 2
   return 0
@@ -188,7 +195,7 @@ spl_spawn_after_lanes() {
     out="$(LANE_FORMAT=json LANE_ALL=1 timeout "${SPAWN_AFTER_LANES_TIMEOUT:-90}" bash "$PROJ_PATH/run" -a do_spl_lane_map 2>/dev/null | grep -E '^\{' | tail -1)"
   fi
   # an empty answer is no answer: under -e jq 1.6 exits 0 on it, jq 1.7 exits 4 (SPL-8517)
-  [[ "$out" == *[![:space:]]* ]] && jq -e '.hub == "ok" and (.lanes | type == "array")' >/dev/null 2>&1 <<<"$out" || return 1
+  [[ "$out" == *[![:space:]]* ]] && jq -e '.hub == "ok" and (.lanes | type == "array")' >/dev/null 2>&1 <<<"$out" || { spl_spawn_after_unread; return 1; }
   [[ "${SPAWN_AFTER_READONLY:-0}" == 1 ]] || { printf '%s\n' "$out" >"$f.$$" && mv -f "$f.$$" "$f"; }
   [[ -z "$c" ]] || { printf '%s\n' "$out" >"$c.$BASHPID" && mv -f "$c.$BASHPID" "$c"; } 2>/dev/null
   printf '%s\n' "$out"
@@ -232,9 +239,11 @@ spl_spawn_after_landed() {  # KEY
     h="$(awk -F'\t' -v k="$1" '$1 == k { h = $2 } END { print h }' "$REPLY")"
   else
     while IFS= read -r l; do h="$l"; done < <(li_landed "$dir" "$1")
+    # li_landed is silent on a failed read; li_landed_all, the same rule, is not
+    [[ -n "$h" || -z "${SPAWN_AFTER_UNREAD:-}" ]] || li_landed_all "$dir" >/dev/null || spl_spawn_after_unread
   fi
   [[ -n "$h" ]] || return 1
-  li_git "$dir" log -1 --format=%ct "$h"
+  li_git "$dir" log -1 --format=%ct "$h" || { spl_spawn_after_unread; return 1; }
 }
 
 # REPLY = the file with every key the trunk of DIR closes (li_landed_all), its
@@ -267,7 +276,7 @@ spl_spawn_after_review_refs() {  # SLUG
   [[ -n "${SPOOL_AGENT_ID_NEW_RX:-}" ]] || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh" >&2
   while IFS= read -r b; do
     [[ "${b%"-$1"}" =~ ^review/${SPOOL_AGENT_ID_NEW_RX}$ ]] && printf '%s\n' "$b"
-  done < <(git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname:lstrip=3)' "refs/remotes/origin/review/*-$1" 2>/dev/null)
+  done < <(git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname:lstrip=3)' "refs/remotes/origin/review/*-$1" 2>/dev/null || spl_spawn_after_unread)
   return 0
 }
 
@@ -296,21 +305,21 @@ spl_spawn_after_branch_landed() {  # BRANCH
   local -A tpid=() tsub=() tct=()
   dir="$(spl_spawn_after_dir)"; ref="refs/remotes/origin/$1"
   git -C "$dir" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 || return 3
-  t="$(git -C "$dir" rev-parse -q --verify refs/remotes/origin/master 2>/dev/null)" || return 3
+  t="$(git -C "$dir" rev-parse -q --verify refs/remotes/origin/master 2>/dev/null)" || { spl_spawn_after_unread; return 3; }
   if git -C "$dir" merge-base --is-ancestor "$ref" "$t" 2>/dev/null; then
     git -C "$dir" log -1 --format=%ct "$ref"; return 0
   fi
-  base="$(git -C "$dir" merge-base "$ref" "$t" 2>/dev/null)" || return 3
-  while read -r c ct s; do tct["$c"]="$ct"; [[ -z "$s" ]] || tsub["$s"]="$ct"; done < <(git -C "$dir" log --no-merges --format='%H %ct %s' "$base..$t")
-  while read -r pid c; do tpid["$pid"]="${tct[$c]:-0}"; done < <(git -C "$dir" log --no-merges -p --format='commit %H' "$base..$t" | git -C "$dir" patch-id --stable)
+  base="$(git -C "$dir" merge-base "$ref" "$t" 2>/dev/null)" || { (( $? == 1 )) || spl_spawn_after_unread; return 3; }
+  while read -r c ct s; do tct["$c"]="$ct"; [[ -z "$s" ]] || tsub["$s"]="$ct"; done < <(git -C "$dir" log --no-merges --format='%H %ct %s' "$base..$t" || spl_spawn_after_unread)
+  while read -r pid c; do tpid["$pid"]="${tct[$c]:-0}"; done < <(git -C "$dir" log --no-merges -p --format='commit %H' "$base..$t" | git -C "$dir" patch-id --stable || spl_spawn_after_unread)
   while read -r c s; do
     m=$(( m + 1 ))
-    pid="$(git -C "$dir" show --format= -p "$c" | git -C "$dir" patch-id --stable | cut -d' ' -f1)"
+    pid="$(git -C "$dir" show --format= -p "$c" | git -C "$dir" patch-id --stable | cut -d' ' -f1)" || spl_spawn_after_unread
     if [[ -n "$pid" && -n "${tpid[$pid]:-}" ]]; then ct="${tpid[$pid]}"
     elif [[ -n "$s" && -n "${tsub[$s]:-}" ]]; then ct="${tsub[$s]}"
     else n=$(( n + 1 )); continue; fi
     (( ct > at )) && at="$ct"
-  done < <(git -C "$dir" log --no-merges --format='%H %s' "$base..$ref")
+  done < <(git -C "$dir" log --no-merges --format='%H %s' "$base..$ref" || spl_spawn_after_unread)
   (( n == 0 && m > 0 )) || { printf '%s of %s\n' "$n" "$m"; return 1; }
   printf '%s\n' "$at"
 }
@@ -412,6 +421,7 @@ spl_spawn_after_shared_landed() {  # SLUG KEY
   for life in "$SPOOL_ROOT/$id/lifetime" "$SPOOL_ROOT/.retired/$id".*/lifetime; do
     [[ -d "$life" ]] && grep -qxF -- "$head" <(grep -hm1 '^# ' "$life/brief.md" "$life/brief.keep.md" 2>/dev/null) || continue
     found=1; life="${life%/lifetime}"
+    [[ ! -e "$life/lifetime/push-master/pushes.log" || -r "$life/lifetime/push-master/pushes.log" ]] || spl_spawn_after_unread
     mapfile -t -O "${#own[@]}" own < <(li_own_cites "${life%/*}" "${life##*/}" "$dir" "$2")
   done
   if (( ! found )); then printf '%s@%s\n' "$id" "${ASKS_BOX:-${SPOOL_DESK_BOX:-this box}}"; return 2; fi
@@ -419,7 +429,7 @@ spl_spawn_after_shared_landed() {  # SLUG KEY
     ct="$(li_git "$dir" log -1 --format=%ct "$h")"
     (( ct > at )) && at="$ct"
   done
-  (( at > 0 )) || return 1
+  (( at > 0 )) || { git -C "$dir" rev-parse -q --verify "refs/remotes/origin/master^{commit}" >/dev/null 2>&1 || spl_spawn_after_unread; return 1; }
   printf '%s\n' "$at"
 }
 

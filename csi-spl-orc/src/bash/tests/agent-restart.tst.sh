@@ -138,6 +138,9 @@
 #      flight (a note, then the ACK) -> CONTINUE (origin/master: FINISH); a
 #      rotated lane with an unanswered blocker -> WAIT (the rotation note and
 #      the ACK's inbox copy answer nothing; origin/master: FINISH)
+#  26. SPL-10288: the cost of this file: the bash, small tools and yq one
+#      restart starts, and the real 1 s sleeps of a wait that runs out, are
+#      counted, never timed
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -154,20 +157,21 @@ printf 'SPOOL_AGENT_USER=%s\nSPOOL_BOX_USER=%s\nSPOOL_BOX_TAG=box1\nSPOOL_DESK_B
 
 # --- stubs --------------------------------------------------------------------
 printf '#!/usr/bin/env bash\ncat "%s/ps"\n' "$T" > "$T/bin/ps"
-# tmux: panes "$T/tmux/panes" as "<pane>\t<pane_pid>\t<session>\t<window>\t<fg>", under a lock (parallel runs)
+# tmux: panes "$T/tmux/panes" as "<pane>\t<pane_pid>\t<session>\t<window>\t<fg>"; a change holds the lock
+# (parallel runs), a read needs none (a change renames a whole file in)
 cat > "$T/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
-exec 9>>"$T/tmux/lock"; flock 9
 P="$T/tmux/panes"; L="$T/tmux/log"; cmd="$1"; shift; tgt="" fmt="" a=""
 esc=0
 while [ $# -gt 0 ]; do case "$1" in -t) tgt="$2"; shift 2 ;; -F) fmt="$2"; shift 2 ;; -e) esc=1; shift ;; -a|-p|-J|-l) shift ;; -S) shift 2 ;; *) a="$1"; shift ;; esac; done
-field() { awk -F'\t' -v p="$tgt" -v f="$1" '$1 == p {print $f}' "$P"; }
+row() { while IFS=$'\t' read -ra R; do [ "${R[0]}" = "$tgt" ] && return 0; done < "$P"; return 1; }
+case "$cmd" in rename-window|kill-window) exec 9>>"$T/tmux/lock"; flock 9 ;; esac
 case "$cmd" in
-  list-panes) if [ "$fmt" = '#{pane_pid} #{pane_id}' ]; then awk -F'\t' '{print $2" "$1}' "$P"; else cat "$P"; fi ;;
+  list-panes) if [ "$fmt" = '#{pane_pid} #{pane_id}' ]; then while IFS=$'\t' read -ra R; do echo "${R[1]} ${R[0]}"; done < "$P"; else cat "$P"; fi ;;
   list-clients) cat "$T/tmux/clients" 2>/dev/null ;;
-  display-message) grep -q "^$tgt	" "$P" || exit 1
-    case "$a" in *window_name*) field 4 ;; *session_id*) field 3 ;; *) echo "$tgt" ;; esac ;;
-  capture-pane) grep -q "^$tgt	" "$P" || exit 1
+  display-message) row || exit 1
+    case "$a" in *window_name*) echo "${R[3]}" ;; *session_id*) echo "${R[2]}" ;; *) echo "$tgt" ;; esac ;;
+  capture-pane) row || exit 1
     if [ -f "$T/tmux/screen.$tgt" ]; then cat "$T/tmux/screen.$tgt"; else printf 'working on the brief\n'; fi
     if [ "$esc" = 1 ] && [ ! -f "$T/tmux/screen.$tgt" ]; then printf '────────\n❯ \n────────\n'; fi ;;
   rename-window) awk -F'\t' -v OFS='\t' -v p="$tgt" -v n="$a" '$1 == p {$4 = n} {print}' "$P" > "$P.new.$$" && mv "$P.new.$$" "$P"
@@ -185,12 +189,11 @@ br="$(git -C "$3" symbolic-ref -q --short HEAD 2>/dev/null)"
 wip="$( [ -n "$br" ] && git -C "$3" ls-remote origin "refs/heads/wip/$br" 2>/dev/null | cut -c1-12)"
 echo "spawn $1 $2 wd=$3 SPAWN_REUSE_ID=${SPAWN_REUSE_ID:-} seed=$4 wip=${wip:-none}" >> "$T/spawn.log"
 echo "spawn $2" >> "$T/order.log"
-sleep "${SPAWN_SLEEP:-0}"
 [ -n "${SPAWN_GATE:-}" ] && for _ in $(seq 1200); do [ -e "$SPAWN_GATE" ] && break; sleep 0.1; done
 mode="$(cat "$T/spawn.mode.$id" 2>/dev/null || echo ok)"
 ( exec 9>>"$T/tmux/lock"; flock 9; printf '%s\t%s\t$1\t%s@box1\tclaude\n' "$pane" "$pid" "$id" >> "$T/tmux/panes" )
 if [ "$mode" != nostart ]; then mkdir -p "$T/proc/$pid"; echo "$1" > "$T/proc/$pid/comm"
-  printf 'SPOOL_AGENT_ID=%s\0' "$id" > "$T/proc/$pid/environ"; printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" > "$T/proc/$pid/status"; fi
+  printf 'SPOOL_AGENT_ID=%s\0' "$id" > "$T/proc/$pid/environ"; printf 'Uid:\t%s\t%s\n' "$EUID" "$EUID" > "$T/proc/$pid/status"; fi
 if [ "$mode" = ok ] && grep -q 'acknowledge the restart' "$4"; then
   rid="$(sed -n '1s/.*(\(.*\))$/\1/p' "$4")"
   jq -n --arg id "$id" --arg t "restart-$rid" '{v: 1, kind: "result", from: $id, task_id: $t, msg_id: "m1"}' > "$S/$id/outbox/ack.json"
@@ -235,6 +238,45 @@ cat > "$T/bin/act" <<'EOF'
 set -E
 trap '[[ $BASH_COMMAND == return* ]] || echo "ERRTRAP: $BASH_COMMAND (line $LINENO)" >&2' ERR
 do_log() { echo "$*"; }
+# SPL-10288, the same restart with fewer processes and no real waiting.
+# The clock: a wait of whole seconds moves this shell's SECONDS on by as much and
+# naps 0.01 s; every peer here is a stub that has acted before it returns. Real
+# time stays real for a part of a second (the id lock's holder is a real
+# process), for the detached resend loop (15) and with ROTATE_TEST_REAL=1 (13, "at once").
+sleep() {
+  [[ -n "${NAP:-}" ]] || exec {NAP}<> <(:)
+  if [[ "$1" == 0.05 ]] && (( NAPS++ < 5 )); then read -rt 0.01 -u "$NAP" || :; return 0; fi  # the first looks at the id lock
+  if [[ "${ROTATE_TEST_REAL:-0}" == 1 || ! "$1" =~ ^[0-9]+$ || "${FUNCNAME[1]:-}" == spl_ars_report_retry_bg ]]; then command sleep "$@"; return; fi
+  SECONDS=$((SECONDS + $1)); read -rt 0.01 -u "$NAP" || :
+}
+NAPS=0
+# The plain forms of these tools are answered by this shell with the same output;
+# any other form runs the real one. yq on the repo's cnf runs once per question.
+date() {
+  case "$#:$*" in *%N*) command date "$@" ;; 1:+*) printf "%(${1:1})T\n" -1 ;; "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    "4:-u -d @"*" +"*) TZ=UTC0 printf "%(${4:1})T\n" "${3:1}" ;; *) command date "$@" ;; esac
+}
+dirname() { if [[ $# == 1 && "$1" == /*/*[^/] && "$1" != *//* ]]; then echo "${1%/*}"; else command dirname "$@"; fi; }
+basename() { if [[ $# == 1 && "$1" == /*[^/] ]]; then echo "${1##*/}"; else command basename "$@"; fi; }
+cat() {
+  local l
+  if [[ $# == 1 && -f "$1" && -r "$1" && "$1" != "$T/proc/"* ]]; then mapfile l < "$1"; printf '%s' "${l[@]}"; else command cat "$@"; fi
+}
+rm() {  # -f of files that are not there: nothing to do
+  local f
+  if [[ "$1" == -f ]]; then for f in "${@:2}"; do [[ "$f" != -* && ! -e "$f" && ! -L "$f" ]] || { command rm "$@"; return; }; done
+  else command rm "$@"; fi
+}
+mkdir() { if [[ $# == 2 && "$1" == -p && -d "$2" ]]; then return 0; else command mkdir "$@"; fi; }
+yq() {
+  local k="$*" o
+  [[ "${!#}" == */csi-spl-cnf/csi-spl/all.env.yaml ]] || { command yq "$@"; return; }
+  k="$T/yq/${k//\//_}"; if [[ -e "$k" ]]; then cat "$k"; return; fi
+  o="$(command yq "$@")" || return; echo "$o" > "$k.$BASHPID" && mv "$k.$BASHPID" "$k"; echo "$o"
+}
+# the tmux and ai stubs in a subshell, not a new bash for each call; a child script runs the files
+for b in tmux ai; do eval "function $T/bin/$b() ( trap - ERR; source '$T/bin/$b' )"; done
+timeout() { if [[ "$1 $4" == "-k $T/bin/tmux" ]]; then "${@:4}"; else command timeout "$@"; fi; }
 source "$PROJ_PATH/src/bash/run/spl-agent-restart.func.sh"
 if [[ -n "${ROTATE_TEST_STRAY:-}" ]]; then
   eval "stray_$(declare -f "$ROTATE_TEST_STRAY")"
@@ -253,7 +295,10 @@ export T S PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" SPOOL_BOX_ENV="$S/box.env" LEA
   GIT_CONFIG_GLOBAL=/dev/null LOGIN_STATE_DIR="$T/lc"
 unset SPOOL_AGENT_ID REQ_FROM WD_EVIDENCE CLAUDE_BIN DRY_RUN
 
-git init -q --bare "$T/remote.git"
+git init -q --bare "$T/remote.git"; mkdir "$T/yq"
+# a lane's worktree is a copy of one real clone with one commit (SPL-10288)
+git clone -q "$T/remote.git" "$T/wt0" 2>/dev/null; git -C "$T/wt0" checkout -q -b lane0; echo base > "$T/wt0/f.txt"
+git -C "$T/wt0" add f.txt; git -C "$T/wt0" -c user.name=x -c user.email=x@example.com commit -q -m base
 world() {
   rm -rf "$T/proc/"[0-9]* "$T/tmux/"* "$T/"*.log "$T/sent" "$T/relay.down" "$T/spawn.mode."* "$T/ai."* "$D" "$S/peer" "$S"/[cgm]-[0-9]* "$S/registry"*
   mkdir -p "$D" "$S/peer"
@@ -265,9 +310,7 @@ world() {
 lane() {
   local id="$1" pane="$2" pid="$3" comm="${4:-claude}" wt="$T/wt-$1" shellpid
   shellpid=$(( ${pane#%} + 5000 ))
-  rm -rf "$wt"; git clone -q "$T/remote.git" "$wt" 2>/dev/null
-  git -C "$wt" checkout -q -b "lane-$id"; echo base > "$wt/f.txt"
-  git -C "$wt" add f.txt; git -C "$wt" -c user.name=x -c user.email=x@example.com commit -q -m base; echo dirty >> "$wt/f.txt"
+  rm -rf "$wt"; cp -a "$T/wt0" "$wt"; git -C "$wt" branch -q -m "lane-$id"; echo dirty >> "$wt/f.txt"
   mkdir -p "$S/$id/inbox" "$S/$id/outbox" "$S/$id/lifetime"
   printf '%s\t%s\t%s\t%s\t20270115T0600Z\n' "$id" "$comm" "$pane" "$wt" >> "$S/registry.tsv"
   win "$id" "$pane" "$pid" "$comm"
@@ -283,7 +326,7 @@ win() {  # win <id> <pane> <pid|-> [comm]
     echo "$pid 1 ${AGE:-3600} $comm" >> "$T/ps"
     mkdir -p "$T/proc/$pid"; echo "$comm" > "$T/proc/$pid/comm"
     printf 'SPOOL_AGENT_ID=%s\0' "$id" > "$T/proc/$pid/environ"
-    printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" > "$T/proc/$pid/status"
+    printf 'Uid:\t%s\t%s\n' "$EUID" "$EUID" > "$T/proc/$pid/status"
   fi
 }
 hb() {  # hb <id> <state> <progress age> [jq extra]
@@ -312,8 +355,14 @@ go ID=c-931 CAUSE=rebirth DRY_RUN=0 ROTATE_TEST_STRAY=do_spl_agent_restart >/dev
 grep -q "^ERRTRAP: command false" "$T/o" && pass "0. control: a planted stray failing command shows as ERRTRAP" || fail "0. stray control: $(cat "$T/o")"
 
 # --- 1. a lane rebirth ----------------------------------------------------------
+# a counter in front of six tools, read by case 26
+mkdir "$T/count"
+for b in bash date dirname basename sleep yq; do
+  printf '#!%s\necho "%s $*" >> "$T/started"\nexec %s "$@"\n' "$BASH" "$b" "$(command -v "$b")" > "$T/count/$b"
+done
+chmod +x "$T/count/"*
 world; lane c-931 %31 -; reborn c-931
-rc="$(go ID=c-931 CAUSE=rebirth DRY_RUN=0)"
+rc="$(PATH="$T/count:$PATH" go ID=c-931 CAUSE=rebirth DRY_RUN=0)"
 bad=""
 [[ "$rc" == 0 ]] || bad+=" rc=$rc"
 [[ "$(nproc c-931)" == 1 ]] && alive 3931 || bad+=" processes=$(nproc c-931)"
@@ -360,7 +409,8 @@ rc="$(go ID=c-004 CAUSE=S4 DRY_RUN=0 WD_EVIDENCE="tool=Bash")"
 [[ "$rc" == 0 ]] && ! alive 4004 && alive 3004 && [[ "$(tr '\n' ' ' < "$T/order.log")" == "spawn c-004 ack c-004 kill 4004 " ]] && [[ "$(rlog c-004 RS-ACK)" == 1 ]] &&
   pass "4. a seat: the new session acks before the old one retires" || fail "4. seat rc=$rc: $(cat "$T/order.log" 2>/dev/null) $(tail -4 "$T/o")"
 world; echo "c-004 claude" > "$S/peer/seats"; lane c-004 %4 4004; hb c-004 in-tool 1000 '| .tool = "Bash" | .tool_since = .progress_ts'; echo noack > "$T/spawn.mode.c-004"
-rc="$(go ID=c-004 CAUSE=S4 DRY_RUN=0 WD_EVIDENCE="tool=Bash")"
+mv "$T/started" "$T/started.1"
+rc="$(PATH="$T/count:$PATH" go ID=c-004 CAUSE=S4 DRY_RUN=0 WD_EVIDENCE="tool=Bash")"
 [[ "$rc" == 1 ]] && alive 4004 && ! alive 3004 && grep -q 'RS-ACK FAIL' "$D/rotate.log" && ! grep -q '^kill 4004' "$T/order.log" &&
   pass "4. control: no ack -> the old session keeps the seat, the new one is gone (exit 1)" || fail "4. noack rc=$rc: $(cat "$T/order.log") $(tail -4 "$T/o")"
 
@@ -480,7 +530,7 @@ world; lane c-943 %43 -; reborn c-943
 printf '  Settings Warning\n  ❯ 1. Continue\n    2. Fix with Claude\n    3. Exit and fix manually\n' > "$T/tmux/screen.%3943"
 # "at once" = well inside the check's wait: a whole restart under it took
 # 17 s on a loaded runner (gate 10 run 37976556608) against the old 15 of 20
-t0=$SECONDS; rc="$(go ID=c-943 CAUSE=rebirth DRY_RUN=0 ROTATE_START_CHECK_WAIT=120)"; took=$((SECONDS - t0))
+t0=$SECONDS; rc="$(go ID=c-943 CAUSE=rebirth DRY_RUN=0 ROTATE_START_CHECK_WAIT=120 ROTATE_TEST_REAL=1)"; took=$((SECONDS - t0))
 [[ "$rc" == 1 && "$took" -lt 60 && "$(nproc c-943)" == 0 ]] &&
   grep -q "RS-SPAWN FAIL the new session in %3943 is stopped on a 'Settings Warning' dialog" "$D/rotate.log" &&
   grep -q '^kill -TERM 3943$' "$T/kill.log" && ! grep -q '^keys %3943 ' "$T/tmux/log" 2>/dev/null &&
@@ -502,7 +552,7 @@ printf '%s\n' '  Settings Error' '' '  /srv/boxuser/.claude/settings.json' \
   '  Files with errors are skipped entirely, not just the invalid settings.' '' \
   '  ❯ 1. Fix with Claude' '    2. Exit and fix manually' '    3. Continue without these settings' '' \
   '  Enter to confirm · Esc to cancel' > "$T/tmux/screen.%3950"
-t0=$SECONDS; rc="$(go ID=c-950 CAUSE=rebirth DRY_RUN=0 ROTATE_START_CHECK_WAIT=120)"; took=$((SECONDS - t0))
+t0=$SECONDS; rc="$(go ID=c-950 CAUSE=rebirth DRY_RUN=0 ROTATE_START_CHECK_WAIT=120 ROTATE_TEST_REAL=1)"; took=$((SECONDS - t0))
 [[ "$rc" == 1 && "$took" -lt 60 && "$(nproc c-950)" == 0 ]] &&
   grep -q "RS-SPAWN FAIL the new session in %3950 is stopped on a 'Settings Error' dialog (not answered: fix its cause, a settings file the session cannot read" "$D/rotate.log" &&
   grep -q '^kill -TERM 3950$' "$T/kill.log" && ! grep -q '^keys %3950 ' "$T/tmux/log" 2>/dev/null &&
@@ -743,7 +793,7 @@ left19() {  # left19 <id> <pane> [ended]: a bash pane, two node jobs (ppid 1) ca
   world; lane "$id" "$pane" -
   for pid in "79$n" "89$n"; do
     echo "$pid 1 20000 node" >> "$T/ps"; mkdir -p "$T/proc/$pid"; echo node > "$T/proc/$pid/comm"
-    printf 'SPOOL_AGENT_ID=%s\0' "$id" > "$T/proc/$pid/environ"; printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" > "$T/proc/$pid/status"
+    printf 'SPOOL_AGENT_ID=%s\0' "$id" > "$T/proc/$pid/environ"; printf 'Uid:\t%s\t%s\n' "$EUID" "$EUID" > "$T/proc/$pid/status"
   done
   if [[ -n "${3:-}" ]]; then
     printf '%s\n' '════' " Restored claude session '$id' ended. Pane kept open so the" ' window stays visible.' '════' 'bash-5.2$' > "$T/tmux/screen.$pane"
@@ -1000,6 +1050,14 @@ brief18 c-961 '# Lane brief: bug - a blocked lane\n\nWork.'
 rc="$(go ID=c-961 CAUSE=rebirth DRY_RUN=0)"; sd="$(seed17 c-961)"
 [[ "$rc" == 0 ]] && grep -q '^4\. Then WAIT: your brief is blocked' <<<"$sd" && grep -q 'the blocker text' <<<"$sd" &&
   pass "25. a rotated lane with an unanswered blocker -> WAIT, the rotation answers nothing" || fail "25. lane blocked rc=$rc: $(step18 "$sd")"
+
+# --- 26. the cost of this file (SPL-10288): processes counted, never seconds ----------------
+# started.1: the rebirth of case 1; started: the ack wait of case 4 that runs out
+nb="$(grep -c '^bash ' "$T/started.1")"; ny="$(grep -c '^yq ' "$T/started.1")"; nt="$(grep -cE '^(date|dirname|basename) ' "$T/started.1")"
+ns="$(grep -cx 'sleep [1-9][0-9]*' "$T/started")"
+(( nb > 0 && nb <= 25 && nt <= 8 && ny <= 1 )) && pass "26. one restart starts at most 25 bash, 8 date, dirname and basename, 1 yq" ||
+  fail "26. one restart started $nb bash, $nt small tools, $ny yq: $(cut -d' ' -f1 "$T/started.1" | sort | uniq -c | tr '\n' ' ')"
+(( ns == 0 )) && pass "26. an ack wait that runs out starts no real sleep of whole seconds" || fail "26. $ns real sleeps of whole seconds in one ack wait"
 
 echo "agent-restart: $fails failure(s)"
 exit $(( fails > 0 ))

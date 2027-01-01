@@ -28,7 +28,7 @@ agent-install.tst.sh 4
 agent-mcp-gcp-alerts.tst.sh 6
 agent-mcp.tst.sh 23
 agent-model-audit.tst.sh 2
-agent-restart.tst.sh 161
+agent-restart.tst.sh 103
 agent-seats-prune.tst.sh 32
 agent-settings-check.tst.sh 3
 agent-split-reset.tst.sh 13

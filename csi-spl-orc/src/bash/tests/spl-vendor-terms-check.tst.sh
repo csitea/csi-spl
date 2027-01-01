@@ -37,7 +37,7 @@ cat >"$T/fixtures/claude.html" <<'EOFIX'
 <html>
 <body>
 <p>Each end user must authenticate with their own Anthropic API key, Claude subscription plan credentials, or 3P inference provider credential</p>
-<p>Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, or Max plan credentials on behalf of their users.</p>
+<p>Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users.</p>
 <p>Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic’s own flow.</p>
 <p>Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code</p>
 <p><strong>Customers may not pay for, resell, or intermediate Claude usage on their end users’ behalf.</strong></p>
@@ -66,7 +66,7 @@ cat >"$T/fixtures/agy-gemini-cli.html" <<'EOFIX'
 EOFIX
 
 cat >"$T/fixtures/agy-terms.html" <<'EOFIX'
-<html><body>Using third party software, tools, or services to access the Service (e.g. using OpenClaw with Antigravity OAuth) is a breach of this Agreement.</body></html>
+<html><body>Do not abuse, harm, interfere with, or disrupt the Service. This includes, but is not limited to: (a) using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party software, tools, or services outside the official Antigravity runtime; (b) modifying or bypassing the Antigravity runtime, or repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference backend; or (c) sharing, pooling, or reselling individual entitlements across multiple users. However, running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions)—is permitted.</body></html>
 EOFIX
 
 cat >"$T/fixtures/agy-api.html" <<'EOFIX'
@@ -75,7 +75,7 @@ EOFIX
 
 cat >"$T/fixtures/qwen.html" <<'EOFIX'
 <html><body>
-<p>free tier discontinued 2026-04-15</p>
+<p><a href="/a">Qwen Account with Subscription</a> is separate from the legacy free Qwen OAuth allowance, which was discontinued on 2026-04-15.</p>
 <p>When using your own API key, you are subject to the terms and privacy policies of your chosen API provider</p>
 </body></html>
 EOFIX
@@ -343,6 +343,63 @@ for want in 0 1; do
   else
     fail "14. hop rc $want (rc=$rc): missing: $missing; out: $out"
   fi
+done
+
+# --- SPL-10358, the reader: a markdown link is its visible text; an unreadable page is named ---
+# vt MODE PAGE QUOTE... : run the checker on one-page tables; MODE is the fetcher's exit code or "once"
+cat >"$T/onefetch" <<'EOFIX'
+#!/bin/sh
+echo "$1" >>"$TRIES"
+case "$MODE:$1" in once:*) [ "$(wc -l <"$TRIES")" -gt 1 ] || exit 28 ;; 0:*|*:*good*) ;; *) exit "$MODE" ;; esac
+cat "$PAGE"
+EOFIX
+chmod +x "$T/onefetch"
+vt() {
+  local mode="$1" q; printf '%s\n' "$2" >"$T/page"; shift 2
+  echo '### 4.1 The vendors'"'"' own words' >"$T/spec.md"
+  for q in "$@"; do echo "| \`v\` | a | b | $q |"; done >>"$T/spec.md"
+  : >"$T/tries"; rm -f "$T/r.json"
+  out="$(MODE="$mode" PAGE="$T/page" TRIES="$T/tries" VENDOR_TERMS_FETCH_CMD="$T/onefetch" \
+    python3 "$PROJ_ROOT/src/bash/scripts/vendor-terms-check.py" --spec "$T/spec.md" --report "$T/r.json" 2>&1)"; rc=$?
+}
+B='`https://example.com/bad`' G='`https://example.com/good`'
+while IFS='~' read -r want name page quote; do
+  vt 0 "$page" "$B: \"$quote\""
+  [[ $rc -eq $want ]] && pass "15. $name -> rc $want" || fail "15. $name: rc=$rc, want $want: $out"
+done <<'EOFIX'
+0~a link inside the quote~Use it within an [available region](/docs/regions) only.~Use it within an available region only.
+0~a link at the end, markdown in an html page~<html><p>x</p>Use it within an [available region](/docs/regions).</html>~within an available region.
+0~a link with a title, parentheses in its address~See [the terms](/a_(b) "Our terms") now.~See the terms now.
+0~brackets in the link text~See [the [new] terms](/a) and [the \[old\] ones](/b) now.~See the [new] terms and the [old] ones now.
+0~an image, and an image link~See ![logo](/l.png) the [![alt](/i.png)](/a) terms now.~See the terms now.
+0~a quote with a gap around a link~Use [tools](/t) or [other tools](/o) is a breach.~Use tools [...] is a breach.
+0~a plain page, brackets before a parenthesis~See item [1](b) of the list.~See item [1](b) of the list.
+1~RED CONTROL: one word differs~Use it within a [supported region](/docs/regions) only.~Use it within a available region only.
+1~RED CONTROL: the words stand only in the address~Use it [here](/available-region) only.~Use it available-region only.
+EOFIX
+
+for code in 28 22; do
+  vt "$code" "x" "$B: \"gone\"" "$B: \"also gone\""
+  [[ $rc -eq 0 && "$(wc -l <"$T/tries")" == 2 && "$(grep -c "^WARN could not be read.*example.com/bad: .*code $code" <<<"$out")" == 1 && "$out" == *"1 page(s) could not be read"* ]] &&
+    pass "16. only unreadable pages (exit $code), one address twice -> 2 tries, 1 WARN with address and cause, no finding" ||
+    fail "16. exit $code: rc=$rc tries=$(wc -l <"$T/tries") $out"
+done
+vt once "the words" "$B: \"the words\""
+[[ $rc -eq 0 && "$out" == *"OK vendor"* && "$out" != *"could not be read"* ]] && pass "17. a page read on the second try -> OK, no WARN" || fail "17. second try: rc=$rc $out"
+vt 28 "new words" "$B: \"unread\"" "$G: \"old words\""
+python3 - "$T/r.json" <<'EOFIX' && [[ $rc -eq 1 ]] && pass "18. one changed, one unreadable -> the report names both, only the changed one is a finding" || fail "18. rc=$rc $out"
+import json, sys
+r = json.load(open(sys.argv[1]))
+changed, unread = r["description"].split("### Could not be read")
+assert r["missing_count"] == 1 and "/good" in changed and "/bad" not in changed and "/bad" in unread
+EOFIX
+fp="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["fingerprints"][0])' "$T/r.json")"
+for have in "" "{\"issues\":[{\"key\":\"SPL-9999\",\"description\":\"$fp\",\"status\":\"todo\"}]}"; do
+  echo "$have" >"$T/existing.json"
+  out=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" MODE=28 PAGE="$T/page" TRIES="$T/tries" \
+    VENDOR_TERMS_SPEC="$T/spec.md" VENDOR_TERMS_FETCH_CMD="$T/onefetch" DRY_RUN=1 2>&1)
+  [[ "$out" == *"WARN could not be read"*"/bad"*"${have:+open issue already exists}"* && ( -n "$have" || "$out" == *PLAN* ) ]] &&
+    pass "19. the action's log names the unreadable page beside a changed one${have:+, also when its issue is open}" || fail "19. (${have:-no open issue}) $out"
 done
 
 exit "$fails"

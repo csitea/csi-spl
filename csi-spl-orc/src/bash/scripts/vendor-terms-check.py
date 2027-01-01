@@ -6,6 +6,7 @@ and reports when one changes or goes missing.
 """
 
 import argparse
+import concurrent.futures
 import datetime
 import hashlib
 import html
@@ -67,7 +68,7 @@ def fetch_url(url, fetch_cmd=None):
 
     cmd = [
         "curl",
-        "-fsL",
+        "-fsSL",
         "--max-time",
         "20",
         "-A",
@@ -78,8 +79,19 @@ def fetch_url(url, fetch_cmd=None):
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25
     )
     if res.returncode != 0:
-        raise RuntimeError(f"curl failed for {url} with exit code {res.returncode}")
+        why = res.stderr.decode("utf-8", errors="ignore").strip()
+        raise RuntimeError(f"curl exit code {res.returncode}: {why}")
     return res.stdout.decode("utf-8", errors="ignore")
+
+
+def read_page(url, fetch_cmd=None):
+    """The readings of a page, or the error of its second failed try."""
+    for last in (False, True):
+        try:
+            return page_readings(fetch_url(url, fetch_cmd=fetch_cmd))
+        except Exception as e:
+            if last:
+                return e
 
 
 def normalize_text(text):
@@ -102,6 +114,35 @@ def normalize_text(text):
     text = re.sub(r"\s+([.,;:?!\]\)])", r"\1", text)
     text = re.sub(r"([\[\(])\s+", r"\1", text)
     return text
+
+
+def read_pages(items, fetch_cmd=None):
+    """Each address once, as read_page gives it; an unreadable one is named."""
+    # side by side, so that slow pages with their second try
+    # stay inside the cron's 300 s
+    urls = list(dict.fromkeys(url for _, url, _ in items))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        pages = dict(zip(urls, pool.map(lambda u: read_page(u, fetch_cmd), urls)))
+    for url, page in pages.items():
+        if isinstance(page, Exception):
+            print(f"WARN could not be read, 2 tries: {url}: {page}", file=sys.stderr)
+    return pages
+
+
+# ](/to) or ](/to "title"); the text may hold one level of brackets, the address of parentheses
+LINK_TEXT = r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]"
+LINK_TO = r"\((?:[^()\s]|\([^()\s]*\))*(?:\s+[\"'][^()]*[\"'])?\)"
+
+
+def page_readings(content):
+    """The page as it is, and with each markdown link as its visible text.
+
+    Markdown comes inside an html page too, so the content type says nothing.
+    """
+    text = normalize_text(content)
+    shown = re.sub(r"\s*!" + LINK_TEXT + LINK_TO, "", text)
+    shown = re.sub(r" +", " ", re.sub(LINK_TEXT + LINK_TO, r"\1", shown))
+    return [text, shown.replace("\\[", "[").replace("\\]", "]")]
 
 
 def quote_matches(quote, norm_page):
@@ -231,25 +272,23 @@ def main():
         "%Y-%m-%dT%H:%M:%SZ"
     )
 
+    pages = read_pages(items, fetch_cmd)
     for kind, url, quotes in items:
         total_quotes += len(quotes)
-        try:
-            content = fetch_url(url, fetch_cmd=fetch_cmd)
-            norm_content = normalize_text(content)
-        except Exception as e:
-            print(f"WARN fetch failed for {url}: {e}", file=sys.stderr)
+        page = pages[url]
+        if isinstance(page, Exception):
             fetch_errors.append(
                 {
                     "kind": kind,
                     "url": url,
                     "quotes_count": len(quotes),
-                    "error": str(e),
+                    "error": str(page),
                 }
             )
             continue
 
         for q in quotes:
-            if not quote_matches(q, norm_content):
+            if not any(quote_matches(q, reading) for reading in page):
                 fp = quote_fingerprint(url, q)
                 missing.append(
                     {
@@ -265,7 +304,7 @@ def main():
         if fetch_errors:
             unmeasured = sum(fe["quotes_count"] for fe in fetch_errors)
             print(
-                f"WARN vendor terms check: {unmeasured} quotes not measured (fetch failed for {len(fetch_errors)} URL(s)); 0 terms changed"
+                f"WARN vendor terms check: {unmeasured} quotes not measured, {len({fe['url'] for fe in fetch_errors})} page(s) could not be read; no change found on the others"
             )
             status = "not_measured"
         else:
@@ -318,7 +357,7 @@ def main():
         desc_lines.append("")
 
     if fetch_errors:
-        desc_lines.append("### Not measured (fetch errors):")
+        desc_lines.append("### Could not be read (not measured, not a change):")
         for fe in fetch_errors:
             desc_lines.append(f"- **Vendor**: `{fe['kind']}`")
             desc_lines.append(f"  **URL**: {fe['url']}")

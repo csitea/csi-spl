@@ -517,4 +517,37 @@ orchestrator (owner go `9fc96a25`):
   `spl-peer-ssh`).
 - Test: `csi-spl-orc/src/bash/tests/peer-ssh-gate.tst.sh`.
 
-<!-- version: 0.4.2 · updated: 2026-10-03 · last-edit: 2026-10-03T14:25:05Z -->
+## 11. A topic seat is a member of its channel (SPL-9183)
+
+The hub hands a channel post only to the channel's subscribed agents
+(`channel_subscriptions`); holding a topic delivers nothing. So a seat placed
+for a topic must also be a member of that topic's channel, or the owner's posts
+there never reach its desk inbox and `do_spl_desk_reply` refuses ("no human
+message in this desk's inbox").
+
+- Measured on prd, read-only: a seat placed on 2026-12-22 for a topic of a
+  customer workspace channel had no subscription row at all; 0 of the topic's
+  7 owner posts reached its desk inbox, while the 4 subscribed seats of that
+  channel got all 7. A second seat, of another channel, missed 12 of 12 the
+  same way, 2026-12-27..12-30. Both were seated with `do_spl_desk_up` only;
+  the second hand step, `do_spl_channel_agent_add_op`, was never run.
+- Now `do_spl_desk_up` does both: once the seat is announced, a lane (not an
+  orchestrator or dispatcher seat, whose channels are
+  `do_spl_dispatch_subscribe`'s) whose brief's first `Channel:` line reads
+  `<tenant> #<channel>` for the desk's tenant is added to that channel on the
+  desk's box by the operator path (origin invite; a humans-only channel is
+  skipped). The marker `<seat>/.channel-seat` makes it once per seat; a failed
+  add is a WARN with the exact command and is retried at most hourly.
+- The text of a brief never seats an agent where it must not read: that add
+  also skips a private channel (`is_private`), a private-scope one
+  (`is_private_scope`, rdb 0219: only its dedicated agent reads it) and one
+  whose `channel_box_pins` (rdb 0246) name other boxes only. The add's SQL
+  guard decides it in the insert's transaction; the skip writes no row, logs
+  one OK line and leaves the marker `skipped <tenant> #<channel>`, retried
+  hourly like a failure, so a channel opened later is joined then. The
+  reconcile (`do_spl_dispatch_subscribe`) and the operator's own
+  `do_spl_channel_agent_add_op` do not skip these.
+- Test: `csi-spl-orc/src/bash/tests/desk-up-channel-seat.tst.sh`; the SQL on
+  Postgres: `csi-spl-orc/src/bash/tests/dispatch-inbound-pg.tst.sh` case 12.
+
+<!-- version: 0.4.4 · updated: 2027-01-01 · last-edit: 2027-01-01T07:45:00Z -->

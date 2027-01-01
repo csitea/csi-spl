@@ -21,6 +21,9 @@
 # @description A humans-only channel (rdb 0206, SPL-2423: its people removed
 # @description every agent) takes the add by hand and loses the mark; the
 # @description desk reconcile's add (do_spl_dispatch_subscribe) is skipped there.
+# @description The add a lane brief asks for (do_spl_desk_up, SPL-9183) also
+# @description skips a private or private-scope channel and one pinned to
+# @description other boxes only (rdb 0246); this action by hand does not.
 # @description DRY_RUN=1 (default): print the change, call no cloud.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the tenant slug
@@ -96,14 +99,17 @@ _spl_channel_agent_ids() {
 }
 
 # _spl_channel_agent_add_op_run <tenant> <channel> <box> <agents> [allowdef]
-# [system]: system=1 is the desk reconcile's add, which a humans-only channel
-# skips (OK, nothing written); 0 (by hand) adds and clears the mark.
+# [system] [brief]: system=1 is the desk reconcile's add, which a humans-only
+# channel skips (OK, nothing written); 0 (by hand) adds and clears the mark.
+# brief=1 is the add a lane's brief asks for (spl_desk_channel_add, SPL-9183):
+# the SQL guard also skips a private or private-scope channel and one whose
+# channel_box_pins name other boxes only; rc 3 with an OK line, nothing written.
 _spl_channel_agent_add_op_run() {
   local out rc=0 n_added n_already n_want=0 a mark
   for a in $4; do n_want=$((n_want + 1)); done
   out="$({ _spl_channel_agent_add_op_sql_guards; _spl_channel_agent_add_op_sql_apply; } |
     spl_pg_env "$SPL_PROXY_DSN" psql -X -q -At -v ON_ERROR_STOP=1 \
-      -v tenant="$1" -v channel="$2" -v box="$3" -v agents="$4" -v allowdef="${5:-0}" -v system="${6:-0}")" || rc=$?
+      -v tenant="$1" -v channel="$2" -v box="$3" -v agents="$4" -v allowdef="${5:-0}" -v system="${6:-0}" -v brief="${7:-0}")" || rc=$?
   # psql 18 treats "\quit 1" as \quit and exits 0 (the code is ignored), so a
   # refusal is recognised from the line the script printed, not from rc.
   if mark="$(spl_psql_mark "$out" refuse-not-a-member)"; then
@@ -115,6 +121,12 @@ _spl_channel_agent_add_op_run() {
   elif mark="$(spl_psql_mark "$out" skip-humans-only)"; then
     do_log "OK #$mark in $1 is humans-only (its people removed every agent): $4 not added"
     return 0
+  elif mark="$(spl_psql_mark "$out" skip-brief-private)"; then
+    do_log "OK #$mark in $1 is private: a brief does not seat $4 there, only the operator add by hand"
+    return 3
+  elif mark="$(spl_psql_mark "$out" skip-brief-pinned)"; then
+    do_log "OK #$mark in $1 is pinned to other boxes, not $3: a brief does not seat $4 there"
+    return 3
   elif mark="$(spl_psql_mark "$out" refuse-public)"; then
     do_log "FATAL #$mark is a default channel: an agent seat is not stored"
     return 1
@@ -171,6 +183,24 @@ SELECT (:'system' = '1' AND EXISTS (
 \if :hon
 ROLLBACK;
 SELECT format('skip-humans-only | %s', :'channel');
+\quit 1
+\endif
+-- brief=1 (a lane brief's add, SPL-9183): private = channels.is_private or
+-- is_private_scope (rdb 0219: only the channel's dedicated agent reads it);
+-- pinned = rdb 0246 rows exist and none names this box (no row = any box).
+SELECT CASE WHEN :'brief' <> '1' THEN ''
+            WHEN EXISTS (SELECT 1 FROM channels
+                          WHERE tenant_id = :'tenant' AND channel_id = :'channel'
+                            AND (is_private OR is_private_scope)) THEN 'private'
+            WHEN EXISTS (SELECT 1 FROM channel_box_pins
+                          WHERE tenant_id = :'tenant' AND channel_id = :'channel')
+             AND NOT EXISTS (SELECT 1 FROM channel_box_pins
+                              WHERE tenant_id = :'tenant' AND channel_id = :'channel' AND box_id = :'box') THEN 'pinned'
+            ELSE '' END AS bskip \gset
+SELECT (:'bskip' <> '')::int AS bskipping \gset
+\if :bskipping
+ROLLBACK;
+SELECT format('skip-brief-%s | %s', :'bskip', :'channel');
 \quit 1
 \endif
 SELECT coalesce(string_agg(s.a, ' ' ORDER BY s.a), '') AS missing

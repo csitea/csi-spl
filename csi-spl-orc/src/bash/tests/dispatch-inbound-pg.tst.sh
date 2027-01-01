@@ -36,6 +36,10 @@
 #      postFreeNotice) are stored unsigned with no box fan-out: neither
 #      _spl_dispatch_subs_read nor _spl_box_wui_pins_read counts them, while a
 #      real post-pin unsigned human post alongside one still alerts in BOTH
+#  12. SPL-9183: the add a lane brief asks for (brief=1) skips a private, a
+#      private-scope and a channel pinned to other boxes only (rc 3, no row);
+#      pinned to this box and another, or unpinned, it joins; the reconcile's
+#      add (brief=0) still joins the private one
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="$(cd "$HERE/../../.." && pwd)"; APP_ROOT="$(cd "$PROJ_ROOT/.." && pwd)"
@@ -415,6 +419,37 @@ tbl11="$(env PROJ_PATH="$PROJ_ROOT" ENV=prd BOX_WUI_PUBKEY="$HUB_B64" PINS_ROWS_
   grep -qE '^\| zh \| .* \| 1 \| GAP 1 unsigned post\(s\) after the pin \|$' <<<"$tbl11" &&
   grep -qE '^\| zi \| .* \| 1 \| GAP 1 unsigned post\(s\) after the pin \|$' <<<"$tbl11" &&
   pass "11d. pin check table: zf ok, zg/zh/zi controls post-pin GAP 1 (rc 1)" || fail "11d. rc=$trc11 $tbl11"
+
+# --- 12. SPL-9183: the brief add's private / pin guard ---------------------------------
+psql_owner <<'PSQL' >/dev/null || fail "12. seed"
+INSERT INTO channels (tenant_id, channel_id, name, created_by, is_private) VALUES ('wp', 'bpv', 'bpv', 'HUM-1', true);
+INSERT INTO channels (tenant_id, channel_id, name, created_by, is_private_scope) VALUES ('wp', 'bps', 'bps', 'HUM-1', true);
+INSERT INTO channels (tenant_id, channel_id, name, created_by) VALUES
+  ('wp', 'bfar', 'bfar', 'HUM-1'), ('wp', 'bboth', 'bboth', 'HUM-1'), ('wp', 'bopen', 'bopen', 'HUM-1');
+INSERT INTO pins (tenant_id, box_id, pubkey) VALUES ('wp', 'box-far', decode(repeat('d1', 32), 'hex')),
+  ('wp', 'box-desk', decode(repeat('d2', 32), 'hex'));
+INSERT INTO channel_box_pins (tenant_id, channel_id, box_id, pinned_by) VALUES
+  ('wp', 'bfar', 'box-far', 'HUM-10'), ('wp', 'bboth', 'box-far', 'HUM-10'), ('wp', 'bboth', 'box-desk', 'HUM-10');
+PSQL
+badd() {  # <channel> <brief>
+  env PROJ_PATH="$PROJ_ROOT" SPL_PROXY_DSN="$RT_DSN" GCP_ACCOUNT=test bash -c '
+    do_log() { echo "$*"; }
+    source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
+    source "$PROJ_PATH/src/bash/run/spl-channel-agent-add-op.func.sh"
+    _spl_channel_agent_add_op_run wp "$1" box-desk c-001 0 1 "$2"' _ "$1" "$2" 2>&1
+}
+bseat() { psql_owner -c "SELECT count(*) FROM channel_subscriptions WHERE tenant_id = 'wp' AND channel_id = '$1' AND agent_id = 'c-001'"; }
+for c in bpv:private bps:private bfar:pinned; do
+  o="$(badd "${c%%:*}" 1)"; rc=$?
+  [[ $rc -eq 3 && "$o" == *"is ${c#*:}"* && "$(bseat "${c%%:*}")" == 0 ]] &&
+    pass "12. brief add skips #${c%%:*} (${c#*:}): rc 3, no row" || fail "12. ${c%%:*}: rc=$rc $o rows=$(bseat "${c%%:*}")"
+done
+for c in bboth bopen; do
+  o="$(badd "$c" 1)"; rc=$?
+  [[ $rc -eq 0 && "$(bseat "$c")" == 1 ]] && pass "12. brief add joins #$c" || fail "12. $c: rc=$rc $o rows=$(bseat "$c")"
+done
+o="$(badd bpv 0)"; rc=$?
+[[ $rc -eq 0 && "$(bseat bpv)" == 1 ]] && pass "12. CONTROL the reconcile's add (brief=0) still joins the private one" || fail "12. bpv brief=0: rc=$rc $o"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

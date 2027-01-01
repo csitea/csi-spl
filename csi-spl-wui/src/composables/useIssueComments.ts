@@ -107,7 +107,7 @@ export function useIssueComments(o: IssueCommentsOpts) {
   const rows = useCommentRows(o, open)
   /* SPL-9244: the order the reader chose; the newest end into view once per
      opened issue (its window's read says when) and after an own comment */
-  const { landNewest, ...order } = useIssueCommentOrder(comments)
+  const { landNewest, ...order } = useIssueCommentOrder(comments, open)
   const post = useCommentPost(o, { open, poke, landNewest })
   const box = useCommentBox(o, post)
   useDockComment(o, post)

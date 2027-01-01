@@ -12,6 +12,7 @@ import type { Ref } from 'vue'
 import { storageGet, storageSet } from '~/utils/prefs.mjs'
 import { displayOrder, type MessageOrder } from '~/utils/view-prefs.mjs'
 import { layoutTop, scrollerOf } from '~/utils/scroll-anchor.mjs'
+import { cardScrollDelta } from '~/utils/parent-section.mjs'
 import { useViewPrefs } from '~/composables/useViewPrefs'
 import type { SpoolMessage } from '~/types/spool'
 
@@ -22,8 +23,8 @@ const cardsOf = (flow: HTMLElement) => [...flow.querySelectorAll<HTMLElement>('[
 /** What the reader looks at before a change: a comment, or the comment box's end. */
 type Held = { scroller: HTMLElement, y: () => number | null, before: number }
 
-/** `comments` oldest first, as the page holds them. */
-export function useIssueCommentOrder(comments: Ref<SpoolMessage[]>) {
+/** `comments` oldest first, as the page holds them; `opened` the opened issue's object, null = none. */
+export function useIssueCommentOrder(comments: Ref<SpoolMessage[]>, opened: Readonly<Ref<object | null>>) {
   const { messageOrder } = useViewPrefs()
   const choice = ref<MessageOrder | ''>('')
   onMounted(() => {
@@ -41,23 +42,126 @@ export function useIssueCommentOrder(comments: Ref<SpoolMessage[]>) {
     storageSet(ORDER_KEY, choice.value)
   }
 
-  const landNewest = (own = false) => land(newestLast.value, own)
-  useHeldPlace(() => shownComments.value.map((c) => c.msg_id), newestLast)
+  const view = shallowRef<IssueView | null>(null)
+  watch(opened, (issue, _was, onClose) => {
+    view.value = issue ? issueView() : null
+    if (view.value) onClose(view.value.close)
+  }, { immediate: true, flush: 'sync' })
+  const landNewest = async (own = false) => { await view.value?.land(newestLast.value, own) }
+  useHeldPlace(() => shownComments.value.map((c) => c.msg_id), newestLast, view)
   return { newestLast, shownComments, reverseComments, landNewest }
 }
 
-/* The newest end into view: an opened issue (newest last; newest first already
-   opens on it) and the reader's own new comment. */
-async function land(newestLast: boolean, own: boolean) {
-  await nextTick()
-  const flow = byId('issues-comment-flow')
-  if (!flow || (!own && !newestLast)) return
-  const scroller = scrollerOf(flow) as HTMLElement
-  const newest = cardsOf(flow)[0]
-  if (own && !newestLast && newest && inView(newest, scroller)) return
-  const { landCard } = await import('~/utils/parent-section-open.mjs')
-  if (flow.isConnected) landCard(flow, scroller, newestLast)
+/** How long a landing follows cards that still grow, while the reader has not moved. */
+const HOLD_MS = 2000
+const READER_INPUTS = ['wheel', 'touchstart', 'keydown', 'pointerdown']
+
+/* Has the reader moved in the open dialog? By a touch, wheel, key or press, or
+   by a scroll that neither `scrollBy` nor a list grown shorter made. */
+function readerWatch(onMoved: () => void) {
+  let moved = false
+  let landed = false
+  /* where each scroller was left */
+  const left = new WeakMap<Element, number>()
+  const now = byId('issues-comment-flow')
+  if (now) still(scrollerOf(now))
+
+  function still(s: Element) { left.set(s, s.scrollTop) }
+  function readerMoved() {
+    moved = true
+    onMoved()
+  }
+  function look(s: Element) {
+    const was = left.get(s) ?? 0
+    const top = s.scrollTop
+    const cut = top < was && (!landed || top >= s.scrollHeight - s.clientHeight - 1)
+    still(s)
+    if (Math.abs(top - was) > 1 && !cut) readerMoved()
+  }
+  function scrollBy(s: Element, by: number) {
+    look(s)
+    s.scrollTop += by
+    still(s)
+  }
+  /** a landing starts: what the reader did before it no longer counts */
+  function start(s: Element) {
+    still(s)
+    moved = false
+    landed = true
+  }
+  const onInput = () => { if (!moved && byId('issues-comment-flow')) readerMoved() }
+  const onScroll = (e: Event) => {
+    const flow = moved ? null : byId('issues-comment-flow')
+    if (flow && e.target === scrollerOf(flow)) look(e.target as Element)
+  }
+  const how = { capture: true, passive: true }
+  for (const t of READER_INPUTS) document.addEventListener(t, onInput, how)
+  document.addEventListener('scroll', onScroll, how)
+  function stop() {
+    for (const t of READER_INPUTS) document.removeEventListener(t, onInput, how)
+    document.removeEventListener('scroll', onScroll, how)
+  }
+  return { moved: () => moved, look, scrollBy, start, stop }
 }
+
+/* One opened issue's view, from its opening to its close. It brings the newest
+   end into view: of an opened issue (newest last; newest first already opens on
+   it) and after the reader's own new comment, and keeps it there while the cards
+   settle. The reader's first own move ends that, also one made before the
+   comments have arrived: they are never pulled back. */
+function issueView() {
+  let closed = false
+  let held: HTMLElement | null = null
+  let letGo = () => {}
+  const release = () => { letGo() }
+  const reader = readerWatch(release)
+
+  async function land(newestLast: boolean, own: boolean) {
+    await nextTick()
+    const flow = byId('issues-comment-flow')
+    if (closed || !flow || (!own && !newestLast)) return
+    const s = scrollerOf(flow) as HTMLElement
+    if (!own) {
+      reader.look(s)
+      if (reader.moved()) return
+    }
+    const newest = cardsOf(flow)[0]
+    if (own && !newestLast && newest && inView(newest, s)) return
+    reader.start(s)
+    hold(flow, s, newestLast)
+  }
+  function hold(flow: HTMLElement, s: HTMLElement, newestLast: boolean) {
+    release()
+    const put = () => {
+      const pad = parseFloat(getComputedStyle(s).paddingBottom) || 0
+      reader.scrollBy(s, cardScrollDelta(flow.getBoundingClientRect(), s.getBoundingClientRect(), newestLast, pad))
+    }
+    const sizes = new ResizeObserver(() => {
+      reader.look(s)
+      if (held && flow.isConnected) put()
+    })
+    const timer = setTimeout(release, HOLD_MS)
+    letGo = () => {
+      letGo = () => {}
+      held = null
+      sizes.disconnect()
+      clearTimeout(timer)
+      s.style.overflowAnchor = ''
+    }
+    held = s
+    /* the browser's own anchoring would read as the reader's scroll */
+    s.style.overflowAnchor = 'none'
+    put()
+    for (let el: Element | null = flow; el; el = el === s ? null : el.parentElement) sizes.observe(el)
+  }
+  function close() {
+    closed = true
+    release()
+    reader.stop()
+  }
+  return { land, release, close, scrollBy: reader.scrollBy, holds: (s: HTMLElement) => held === s }
+}
+type IssueView = ReturnType<typeof issueView>
 
 /* newest first: the box may stay in view over the list (.issues-compose), so
    what is seen of the list starts under it */
@@ -74,7 +178,7 @@ function inView(newest: HTMLElement, scroller: HTMLElement) {
 /* A comment that arrives, goes or comes back leaves what the reader looks at
    where it is; a reader at the box under the newest comment follows it, as in a
    feed read at its bottom. */
-function useHeldPlace(keys: () => string[], newestLast: Ref<boolean>) {
+function useHeldPlace(keys: () => string[], newestLast: Ref<boolean>, view: Ref<IssueView | null>) {
   let held: Held | null = null
   let scroller: HTMLElement | null = null
   let last = newestLast.value
@@ -92,15 +196,16 @@ function useHeldPlace(keys: () => string[], newestLast: Ref<boolean>) {
   function restore() {
     const s = scroller
     scroller = null
-    if (s) requestAnimationFrame(() => { s.style.overflowAnchor = '' })
+    if (s) requestAnimationFrame(() => { if (!view.value?.holds(s)) s.style.overflowAnchor = '' })
     const now = held?.y() ?? null
-    if (held && now !== null) held.scroller.scrollTop += now - held.before
+    if (held && now !== null) view.value?.scrollBy(held.scroller, now - held.before)
     held = null
     if (last === newestLast.value) return
     last = newestLast.value
+    view.value?.release()
     /* reversed: the view stays, so the control stays under the pointer; when it
        sits outside the scroller (the discussion fills the dialog) show the newest end */
-    if (s && !s.contains(byId('issues-comment-order'))) void land(last, true)
+    if (s && !s.contains(byId('issues-comment-order'))) void view.value?.land(last, true)
   }
 
   watch(keys, capture, { flush: 'pre' })

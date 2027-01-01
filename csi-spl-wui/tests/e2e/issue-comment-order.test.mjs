@@ -18,9 +18,15 @@
 //      oldest first, and dropped the rest; the mock cuts at the limit as the hub)
 //   O8 open it with the newest last, New issue, Cancel, open it again: the newest
 //      is in view again (round 2 of the review)
+//   O9 the landing obeys the reader: one who scrolls up in the very frame the
+//      issue landed stays there, also when a comment grows after it; with the
+//      reader still, a comment that grows leaves the newest end in view
+//   O10 no comment: the empty text and no control; one comment: the box on its
+//      newest side, in both orders
 //
 // CONTROL: on origin/master there is no control, the order is always oldest
 // first and the read is the oldest 50, so O1 (newest first), O5, O7 and O8 fail.
+// On 5125d5ab01 (the landing re-applied after any scroll it did not make) O9 fails.
 //
 //   BASE_URL=<generated bundle> pnpm run test:e2e issue-comment-order
 //   SHOTS=<dir> ... keeps screenshots of both orders, light and dark
@@ -57,7 +63,22 @@ const SEED = seedRows(N)
 /* more than the 50 rows one read of the dialog used to take */
 const LONG = 60
 
-async function openIssue(browser, base, width, order, folds = null, seed = SEED) {
+/* O9: what happens in the page in the first frame that shows the landing: the
+   scroller off its top, the newest comment in view */
+function atLanding(act, newest) {
+  const tick = () => {
+    const card = document.querySelector(`[data-msg-id="${newest}"]`)
+    let s = card
+    while (s && !/auto|scroll/.test(getComputedStyle(s).overflowY)) s = s.parentElement
+    if (!s || s.scrollTop <= 0 || card.getBoundingClientRect().bottom > innerHeight) { requestAnimationFrame(tick); return }
+    window.__landedAt = s.scrollTop
+    if (act === 'up') s.scrollTop = 0
+    else document.querySelector('[data-msg-id="seed-50"]').style.minHeight = '700px'
+  }
+  requestAnimationFrame(tick)
+}
+
+async function openIssue(browser, base, width, order, folds = null, seed = SEED, act = '') {
   const vp = width > 820 ? { width, height: 900 } : { width, height: 844, isMobile: true, hasTouch: true }
   const ctx = await browser.createBrowserContext()
   const p = await ctx.newPage()
@@ -70,14 +91,15 @@ async function openIssue(browser, base, width, order, folds = null, seed = SEED)
     localStorage.setItem('spool.mock.extra-messages', JSON.stringify(seed))
     if (folds) localStorage.setItem('spool.issue-dialog-collapsed', JSON.stringify(folds))
   }, order, seed, folds)
-  await load(p, base, vp)
+  if (act) await p.evaluateOnNewDocument(atLanding, act, `seed-${seed.length - 1}`)
+  await load(p, base, vp, Math.min(seed.length, N))
   return { p, ctx, vp }
 }
-async function load(p, base, vp) {
+async function load(p, base, vp, count = N) {
   await p.goto(`${base}/issues?issue=${KEY}`, { waitUntil: 'load', timeout: NAV })
   await applyViewport(p, vp)
   await p.waitForSelector(INPUT, { timeout: NAV })
-  await until(p, (n) => document.querySelectorAll('[data-test=issues-comment]').length >= n, N)
+  await until(p, (n) => document.querySelectorAll('[data-test=issues-comment]').length >= n, count)
   await settled(p)
 }
 
@@ -282,6 +304,49 @@ async function reopened(browser, base) {
   await ctx.close()
 }
 
+/* O9: round 1 of the rewrite's review. The landing put the view back after any
+   scroll it had not made itself */
+async function obeys(browser, base, width) {
+  const tag = `${width} newest-last`
+  const newest = `seed-${LONG - 1}`
+  const landed = (p) => until(p, () => window.__landedAt > 0)
+  const up = await openIssue(browser, base, width, 'newest-last', null, seedRows(LONG), 'up')
+  const came = await landed(up.p)
+  await settled(up.p)
+  const l = await look(up.p)
+  ok(`${tag} O9 scrolled up at once after the opening: the place stays`, came && l.top === 0 && !l.seen.includes(newest), { came, top: l.top })
+  await up.p.evaluate(() => { document.querySelector('[data-msg-id="seed-50"]').style.minHeight = '700px' })
+  await settled(up.p)
+  const later = await look(up.p)
+  ok(`${tag} O9 also when a comment below grows`, came && later.top === 0, { top: later.top })
+  ok(`${tag} O9 no page error`, up.p.errors.length === 0, up.p.errors)
+  await up.ctx.close()
+  const still = await openIssue(browser, base, width, 'newest-last', null, seedRows(LONG), 'grow')
+  const grew = await landed(still.p)
+  await settled(still.p)
+  const end = await look(still.p)
+  ok(`${tag} O9 a comment grows, the reader has not moved: the newest stays in view`, grew && end.seen.includes(newest), { grew, seen: end.seen })
+  await still.ctx.close()
+}
+
+/* O10 */
+async function few(browser, base, width, order) {
+  const tag = `${width} ${order}`
+  const empty = '[data-test=issues-comment-empty]'
+  const none = await openIssue(browser, base, width, order, null, [])
+  const shown = await until(none.p, (s) => document.querySelectorAll(s).length === 1, empty)
+  const l = await look(none.p)
+  ok(`${tag} O10 no comment: the empty text once, no control`, shown && l.ids.length === 0 && l.label === null, { shown, ids: l.ids, label: l.label })
+  ok(`${tag} O10 no comment: no page error`, none.p.errors.length === 0, none.p.errors)
+  await none.ctx.close()
+  const one = await openIssue(browser, base, width, order, null, seedRows(1))
+  const o = await look(one.p)
+  const noText = await one.p.evaluate((s) => !document.querySelector(s), empty)
+  ok(`${tag} O10 one comment: the box beside it, the control shown`, o.ids.join() === 'seed-0' && o.boxAbove === (order === 'newest-first') && o.label === LABEL[order] && noText, { ids: o.ids, boxAbove: o.boxAbove, label: o.label, noText })
+  ok(`${tag} O10 one comment: no page error`, one.p.errors.length === 0, one.p.errors)
+  await one.ctx.close()
+}
+
 const server = await startServer()
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS })
 try {
@@ -289,8 +354,10 @@ try {
     for (const width of [1440, 390]) await run(browser, server.base, width, order)
     await full(browser, server.base, order)
     for (const width of [1440, 390]) await long(browser, server.base, width, order)
+    for (const width of [1440, 390]) await few(browser, server.base, width, order)
   }
   await reopened(browser, server.base)
+  for (const width of [1440, 390]) await obeys(browser, server.base, width)
 } finally {
   await browser.close()
   await server.stop()

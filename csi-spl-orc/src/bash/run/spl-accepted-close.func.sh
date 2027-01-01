@@ -209,11 +209,22 @@ _spl_accepted_close_seats() {
 # of the newest ACCEPTED (first word) that a dispatch role seat (002 or 003 of
 # any vendor and box, by the envelope's from) sent since the seat registered;
 # n: what a dispatch seat, or anyone as a task, sent it at or after that.
+# A file whose NAME starts with a time over a day before the seat registered is
+# not parsed (SPL-10329). The name is a hint, `ts` decides: the day covers a ts
+# written with a UTC offset (at most 14 h; the name is in UTC) and clock skew.
+# A name with no time, or a registered time that cannot be read: parsed.
 _spl_accepted_close_mail() {
   python3 - "$1" "$2" <<'EOF_PY'
-import glob, json, re, sys
+import datetime, glob, json, os, re, sys
 mail = {}
+try:
+    floor = (datetime.datetime.strptime(sys.argv[2], "%Y%m%dT%H%M%SZ") - datetime.timedelta(days=1)).strftime("%Y%m%dT%H%M%SZ")
+except (ValueError, OverflowError):
+    floor = ""
 for f in glob.glob(sys.argv[1] + "/inbox/*.json") + glob.glob(sys.argv[1] + "/archive/*.json"):
+    at = re.match(r"(20[0-9]{6}T[0-9]{6}Z)--", os.path.basename(f))
+    if at and at[1] < floor:
+        continue
     try:
         with open(f) as h:
             m = json.load(h)

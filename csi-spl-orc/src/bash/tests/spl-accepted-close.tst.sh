@@ -592,5 +592,28 @@ echo 'SPOOL_BOX_ACCEPTED_CLOSE=1' >"$T/box.env"; got="$(swc SPOOL_BOX_ENV="$T/bo
 [[ "$got" == *"-a do_spl_accepted_close DRY_RUN=0 S=180 POST=0" ]] && pass "18. on by this box's box.env: a live run, 180 s, no end posts" || fail "18. on: $got"
 got="$(swc ACCEPT_CNF=/nonexistent)"; rc=$?; [[ $rc == 2 && "$got" == *"FATAL no switch"* ]] && pass "18. no cnf -> exit 2, one line that names the switch" || fail "18. bad: rc=$rc $got"
 
+# --- 19. mail older than the seat is skipped by its file name (SPL-10329) -------------------------
+# The work is counted, not timed: a sitecustomize logs each json.load.
+mkdir -p "$T/count"; printf 'import json, os\n_load = json.load\ndef load(h, *a, **k):\n    with open(os.environ["PARSED"], "a") as log:\n        log.write(h.name + "\\n")\n    return _load(h, *a, **k)\njson.load = load\n' >"$T/count/sitecustomize.py"
+# nm <file name> <ts> <msg_id> [body] [from]: one mail in the seat folder $T/nm
+nm() { jq -nc --arg t "$2" --arg i "$3" --arg b "${4:-a note}" --arg f "${5:-c-003@boxb}" '{v: 1, msg_id: $i, ts: $t, from: $f, kind: "note", body: $b}' >"$T/nm/archive/$1.json"; }
+# ml <label> <files parsed> <expected line> [registered]: one read of $T/nm
+ml() {
+  local got n; : >"$T/parsed"
+  # shellcheck source=../run/spl-accepted-close.func.sh
+  got="$(. "$PROJ_ROOT/src/bash/run/spl-accepted-close.func.sh"; PARSED="$T/parsed" PYTHONPATH="$T/count" _spl_accepted_close_mail "$T/nm" "${4-20261201T100000Z}" | tr '\037' ' ')"
+  n="$(grep -c . "$T/parsed")"
+  if [[ "$n" == "$2" && "$got" == "$3" ]]; then pass "19. $1 -> $n parsed, '$got'"; else fail "19. $1: parsed $n (want $2), got '$got' (want '$3')"; fi
+}
+mkdir -p "$T/nm/inbox" "$T/nm/archive"; ml "an empty folder" 0 ""
+for i in {100..199}; do nm "20261120T0${i:1:1}0${i:2}00Z--c-003-old-$i" "2026-11-20T0${i:1:1}:0${i:2}:00Z" "old-$i" "ACCEPTED: an older seat's"; done
+nm 20261201T110000Z--c-003-acc 2026-12-01T11:00:00Z acc "ACCEPTED: done"; nm 20261201T110100Z--c-003-more 2026-12-01T11:01:00Z more
+ml "100 old mails and 2 new ones" 2 "2026-12-01T11:00:00Z acc 1"
+ml "a seat whose start is not known" 102 "2026-12-01T11:00:00Z acc 1" ""
+nm 20261201T113000Z--c-003-late 2026-12-01T09:00:00Z late "ACCEPTED: before the seat"; ml "a name newer than its ts: the ts decides" 3 "2026-12-01T11:00:00Z acc 1"
+nm no-time 2026-12-01T12:00:00Z plain "ACCEPTED: again"; ml "a name with no time is parsed" 4 "2026-12-01T12:00:00Z plain 0"
+rm -f "$T"/nm/archive/{no-time,20261201T*}.json; nm 20261130T230000Z--c-003-offset 2026-12-01T13:00:00+14:00 offset "ACCEPTED: done"
+ml "an ACCEPTED whose name is inside the margin is found" 1 "2026-12-01T13:00:00+14:00 offset 0"
+
 echo "spl-accepted-close: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

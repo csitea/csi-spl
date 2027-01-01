@@ -17,7 +17,11 @@
 # @description word stripped, plus the box (a disk note: box + mount + blocks
 # @description or inodes; a GCP incident: env + policy), so the WARN and the
 # @description CRITICAL of one mount are one fingerprint. Then, per fingerprint:
-# @description   - its issue is open: ONE comment with the count, no lane
+# @description   - its issue is open: ONE comment with the count, no lane;
+# @description     when the alert's priority is higher (a smaller number) than
+# @description     the issue's and no person set it (priority_by_member false
+# @description     on the hub's list; absent = an old hub, nobody is raised),
+# @description     the issue is raised to it, never lowered (SPL-10195 part 6)
 # @description   - its issue is dismissed (diss): muted, the same ONE comment,
 # @description     never a new issue or a lane (SPL-8128)
 # @description   - no issue: file it at the alert's own priority (SPL-10195, spec
@@ -286,7 +290,7 @@ spl_ai_issues() {
   done < <(python3 "$PROJ_PATH/src/bash/scripts/alert-issue-fold.py" keys "$src" "$st" 2>/dev/null)
   if [[ "$hub" == 1 ]]; then
     fps="$(spl_ai_hub_fps)"
-    out="$(jq -c --argjson f "$fps" '.hub = $f.hub | .hub_lanes = $f.lanes | .cut = ($f.cut // false)' <<<"$out")"
+    out="$(jq -c --argjson f "$fps" '.hub = $f.hub | .hub_lanes = $f.lanes | .cut = ($f.cut // false) | .prio = ($f.prio // {})' <<<"$out")"
     while read -r k s; do
       [[ -n "$k" ]] && out="$(spl_ai_issue_put "$out" "$k" "$s")"
     done < <(jq -r '.status | to_entries[] | "\(.key) \(.value)"' <<<"$fps")
@@ -314,7 +318,9 @@ spl_ai_fixed_at() {
 # done or dismissed one too, SPL-10195): {hub: {hash: key}, status: {key: status},
 # lanes: {hash: epoch}}. Per hash an open issue wins over a done one, a done
 # one over a dismissed one, then the newest; lanes is the newest
-# "alert-lane-at: <epoch>" line of its descriptions. cut: the answer is no
+# "alert-lane-at: <epoch>" line of its descriptions; prio: {key: {p, m}}, each
+# live issue's priority and priority_by_member (null from a hub that does not
+# send it; SPL-10195 part 6). cut: the answer is no
 # list, has a next page, or holds fewer issues than its total.
 spl_ai_hub_fps() {
   local none='{"hub":{},"status":{},"lanes":{}}' raw
@@ -326,9 +332,12 @@ spl_ai_hub_fps() {
       | [.[].issues[] | select(.title | test("\\[fp:[0-9a-f]{8}\\]"))
       | {h: (.title | capture("\\[fp:(?<h>[0-9a-f]{8})\\]").h), key, status: (.status // ""), created_at: (.created_at // ""),
          lane: ([(.description // "") | scan("alert-lane-at: ([0-9]+)") | .[0] | tonumber] | max // 0),
+         p: (.priority // 0), m: (if has("priority_by_member") then .priority_by_member else null end),
+         gone: ((.archived_at // "") != ""),
          rank: (if (.status // "") == "done" then 1 elif (.status // "") == "diss" then 0 else 2 end)}]
       | {hub: (group_by(.h) | map({key: .[0].h, value: (sort_by([.rank, .created_at]) | last | .key)}) | from_entries),
          status: (map({key, value: .status}) | from_entries),
+         prio: (map(select(.gone | not) | {key, value: {p, m}}) | from_entries),
          lanes: (group_by(.h) | map({key: .[0].h, value: (map(.lane) | max)}) | map(select(.value > 0)) | from_entries), cut: $cut}' 2>/dev/null |
     grep . || jq -c '.cut = true' <<<"$none"
 }
@@ -352,14 +361,15 @@ spl_ai_apply() {
     if [[ "$AI_DRY" != 0 ]]; then
       jq -r '"PLAN \(.op) fp:\(.hash) \(.key // "" | if . == "" then "(new)" else . end) n=\(.n) count=\(.count)"
         + (if .op != "file" then "" elif .prio > 0 then " prio \(.prio)" else " prio of its discussion" end)
-        + (if .lane then " +lane" else "" end) + (if (.why | length) > 0 then " (\(.why | join("; ")))" else "" end)
+        + (if .lane then " +lane" else "" end) + (if .raise then " raise \(.raise.from) -> \(.raise.to)" else "" end)
+        + (if (.why | length) > 0 then " (\(.why | join("; ")))" else "" end)
         + ": \(.text[0:160])"' <<<"$a"
       continue
     fi
     case "$op" in
       # a write only while this machine still holds the orch role; a move
       # rolls the action back, its alerts stay unseen for the new holder
-      comment) spl_ai_holder_still && spl_ai_comment "$a" ;;
+      comment) spl_ai_holder_still && spl_ai_comment "$a" && spl_ai_raise "$a" ;;
       file) spl_ai_holder_still && spl_ai_file "$src" "$a" ;;
       reopen) spl_ai_holder_still && spl_ai_reopen "$src" "$a" ;;
       hold) jq -r '"INFO held fp:\(.hash) \(.key): \(.why | join("; "))"' <<<"$a"; true ;;
@@ -390,6 +400,18 @@ spl_ai_comment() {
   spl_ai_run ISSUE_REF="$key" ISSUE_BODY="$body" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_comment >/dev/null ||
     { do_log "WARN the comment on $key did not land"; return 1; }
   do_log "OK commented $key (fp:$(jq -r .hash <<<"$a"), count $(jq -r .count <<<"$a"))"
+}
+
+# An open issue whose alert came back worse and whose priority no person set
+# is raised to the alert's (SPL-10195 part 6). A refused write is one line;
+# the tick goes on and the next tick tries again.
+spl_ai_raise() {
+  local a="$1" key from to
+  [[ "$(jq -r '.raise != null' <<<"$a")" == true ]] || return 0
+  key="$(jq -r '.key' <<<"$a")"; from="$(jq -r '.raise.from' <<<"$a")"; to="$(jq -r '.raise.to' <<<"$a")"
+  spl_ai_run ISSUE_REF="$key" ISSUE_PRIORITY="$to" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_update >/dev/null ||
+    { do_log "WARN $key was not raised from priority $from to $to (fp:$(jq -r .hash <<<"$a"))"; return 0; }
+  do_log "OK raised $key from priority $from to $to: its alert came back worse (fp:$(jq -r .hash <<<"$a"))"
 }
 
 spl_ai_file() {

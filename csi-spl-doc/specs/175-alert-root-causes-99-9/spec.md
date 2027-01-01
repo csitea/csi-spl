@@ -299,9 +299,15 @@ of its brief; the hub never ranks a row above its discussion).
   and status, and keeps its priority. When the hub's list is cut or not read,
   the tick files no new issue, says so in one line and reads the alert again on
   the next tick.
-- Not built: an alert that comes back worse does not raise its open issue. An
-  agent cannot read whether a person set the priority (`issues.priority_set_at`
-  is in no agent answer), so that needs a hub change first.
+- Part 6: an alert that comes back worse raises its open issue to the alert's
+  priority when no person set that issue's priority (the agents' issue list
+  says so per issue in `priority_by_member`: a member changed it in its
+  history; an older hub that does not send it raises nobody). Never lowered;
+  a done, dismissed or archived issue and a cut list are left alone. Only an
+  alert whose priority the tick knows (a policy, a disk note) raises: an
+  `#alerts` alert's is on its discussion, which the agents' topic page does
+  not carry. The raise changes the issue only, never its discussion or its
+  queue row (spec 150 3.4 item 4 v2.2).
 
 Not in `#alerts`, so not in the table: the 10 Cloud Monitoring policies (step
 `070`) mail; disk, clock and runner checks send a spool note. The issue of a policy (5):

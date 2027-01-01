@@ -72,6 +72,13 @@
 #       any priority is found again, and a list cut or not read files nothing
 #       until it is whole. RED CONTROL: the parent code files all at 1 and
 #       does not find an issue at 4.
+#   17. an alert that comes back worse raises its open issue (SPL-10195 part
+#       6): a GCP alert at 2 and its open issue at 4 that no person set
+#       (priority_by_member false): raised to 2, one line; the next tick
+#       writes nothing. A person's 4 stays 4; an old hub (no field), a milder
+#       alert, a dismissed issue and a cut list raise nothing; a refused write
+#       is one line and the tick goes on; DRY_RUN=1 prints the raise.
+#       RED CONTROL: the parent code never raises.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -758,5 +765,43 @@ for x in '{"next_cursor":"c"}' '{"total":2}'; do
   new16; a16 1 "**ALERT** another one" 4; hub16 4 "$x"; cut16 "a cut list ($x)"
 done
 new16; a16 1 "**ALERT** another one" 4; : >"$T/list.fail"; cut16 "a list that was not read"
+
+# 17 (SPL-10195 part 6): an alert that comes back worse raises its open issue
+fp17="$(python3 -c 'import hashlib; print(hashlib.sha1(b"gcp|prd|hub 5xx rate").hexdigest()[:8])')"
+gcp17() {  # START: one "hub 5xx rate" incident (priority 2) at START
+  printf '== prd (csi-spl-prd)\n%s .. %s  hub 5xx rate   peak=0.3  spool-hub\n' "$1" "$1" >"$S/gcp.txt"
+}
+hub17() {  # PRIO [EXTRA FIELDS] [PAGE FIELDS]
+  jq -n -c --arg h "$fp17" --argjson p "$1" --argjson x "${2:-{\}}" --argjson g "${3:-{\}}" \
+    '{result: ({issues: [{key: "SPL-77", title: "Alert: 5xx [fp:\($h)]", status: "todo", priority: $p} + $x]} + $g)}' >"$T/hub-open.json"
+}
+raised17() { grep -c '^do_spl_issue_update ref=SPL-77 ' "$T/calls.log" 2>/dev/null; }
+new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":false}'; out="$(tick DRY_RUN=0)"; rc=$?
+[[ "$rc" == 0 && "$(raised17)" == 1 ]] && grep -q '^do_spl_issue_update ref=SPL-77 st= prio=2 ' "$T/calls.log" &&
+  grep -q '^do_spl_issue_comment ref=SPL-77 ' "$T/calls.log" && [[ "$(grep -c 'OK raised SPL-77 from priority 4 to 2' <<<"$out")" == 1 ]] &&
+  pass "17. an open issue at 4 whose alert now has 2 is raised to 2, one line" || fail "17. raise: rc $rc $(cat "$T/calls.log") $out"
+: >"$T/calls.log"; gcp17 2026-11-02T12:05Z; hub17 2 '{"priority_by_member":false}'; out="$(AT=$((NOW + 600)) tick DRY_RUN=0)"
+[[ "$(raised17)" == 0 ]] && grep -q '^do_spl_issue_comment ref=SPL-77 ' "$T/calls.log" &&
+  pass "17. the next tick writes no priority" || fail "17. second tick: $(cat "$T/calls.log") $out"
+for c in 'a person set it:4:{"priority_by_member":true}' 'an old hub:4:{}' 'a milder alert:1:{"priority_by_member":false}' \
+  'a dismissed issue:4:{"priority_by_member":false,"status":"diss"}'; do
+  IFS=: read -r what p x <<<"$c"
+  new16; gcp17 2026-11-02T11:00Z; hub17 "$p" "$x"; out="$(tick DRY_RUN=0)"
+  [[ "$(raised17)" == 0 ]] && grep -q '^do_spl_issue_comment ref=SPL-77 ' "$T/calls.log" &&
+    pass "17. $what: a comment, no raise" || fail "17. $what: $(cat "$T/calls.log") $out"
+done
+# the key is in the state: a cut list raises nothing, the next whole one does
+new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":true}'; tick DRY_RUN=0 >/dev/null
+: >"$T/calls.log"; gcp17 2026-11-02T12:05Z; hub17 4 '{"priority_by_member":false}' '{"next_cursor":"c"}'; out="$(AT=$((NOW + 600)) tick DRY_RUN=0)"
+[[ "$(raised17)" == 0 ]] && grep -q '^do_spl_issue_comment ref=SPL-77 ' "$T/calls.log" &&
+  pass "17. a cut list raises nothing" || fail "17. cut: $(cat "$T/calls.log") $out"
+: >"$T/calls.log"; gcp17 2026-11-02T12:15Z; hub17 4 '{"priority_by_member":false}'; out="$(AT=$((NOW + 1200)) tick DRY_RUN=0)"
+[[ "$(raised17)" == 1 ]] && pass "17. the key known from the state: the whole list is read and raises" || fail "17. known key: $(cat "$T/calls.log") $out"
+new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":false}'; : >"$T/update.fail"; out="$(tick DRY_RUN=0)"; rc=$?; rm -f "$T/update.fail"
+[[ "$rc" == 0 && "$(grep -c 'WARN SPL-77 was not raised from priority 4 to 2' <<<"$out")" == 1 ]] &&
+  pass "17. a refused raise is one line and the tick goes on (rc 0)" || fail "17. refused: rc $rc $out"
+new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":false}'; out="$(tick)"
+grep -q "^PLAN comment fp:$fp17 SPL-77 .* raise 4 -> 2" <<<"$out" && [[ "$(raised17)" == 0 ]] &&
+  pass "17. DRY_RUN=1 prints the raise and writes nothing" || fail "17. dry run: $out"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "FAILURES: $fails"; exit 1; }

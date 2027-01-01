@@ -39,7 +39,8 @@ topics prints the task id of each #alerts topic this state has not seen, in
 the window, one per line: the topics whose opener the tick reads.
 
 keys prints one "key <SPL-n>" line per issue whose status the plan needs,
-and "hub 1" when an alert has no issue in the state: the tick then reads the
+and "hub 1" when an alert has no issue in the state, or has a known priority
+(a GCP or disk alert, whose issue a worse one may raise): the tick then reads the
 hub's issues of EVERY priority and status for a "fp:<hash>" title (the tick also
 reads them whenever its state is missing or stale, a holder that moved to
 this box). A done one goes the done path and a lane recorded in an issue's
@@ -56,7 +57,10 @@ priority (SPL-10195): a GCP or disk alert's own, the highest of its alerts; 0 fo
 an #alerts alert, which takes the priority of its "topics" on the hub. Per
 fingerprint:
   comment  its issue is open: one comment with the count, no lane; its
-           issue is dismissed (diss): the same, it stays muted (SPL-8128)
+           issue is dismissed (diss): the same, it stays muted (SPL-8128).
+           "raise" {from, to} when the issue is open, its priority is
+           lower than the alert's known one, and ISSUES "prio" says no
+           person set it (m false; null or absent = nobody is raised)
   file     no issue: file it; "lane" says whether one lane is enqueued
   reopen   its issue is done and an alert came after the fix landed
   hold     its issue is done and every alert came before the fix landed
@@ -367,6 +371,21 @@ def closed_op(act, rec, group, info, st, now):
     act["lane"] = lane_ok(st, rec, now, act["why"])
 
 
+def raise_of(act, status, issues):
+    """{from, to} when an open issue of no person's priority is milder than
+    its alert's known priority (SPL-10195 part 6), else None."""
+    info = (issues.get("prio") or {}).get(act["key"]) or {}
+    p = info.get("p") or 0
+    if (
+        status in OPEN
+        and not issues.get("cut")
+        and info.get("m") is False
+        and 0 < act["prio"] < p
+    ):
+        return {"from": p, "to": act["prio"]}
+    return None
+
+
 def decide(h, group, st, issues, now):
     first = group[0]
     rec = st["fps"].get(h) or {
@@ -400,6 +419,7 @@ def decide(h, group, st, issues, now):
     if rec["key"] and (status in OPEN or not status):
         # an unknown status (a hub read that failed) comments, never files twice
         act["op"] = "comment"
+        act["raise"] = raise_of(act, status, issues)
     elif rec["key"] and status == "diss":
         # a dismissed issue mutes its fingerprint: a comment, never a new
         # issue or a lane (SPL-8128: SPL-8092 diss'd, re-filed prio 1)
@@ -483,11 +503,12 @@ def topics(src_dir, state_path):
 def keys(src_dir, state_path):
     st = load_state(state_path)
     out, hub = set(), False
-    for h in fresh(collect(src_dir), st, since(src_dir)):
+    for h, group in fresh(collect(src_dir), st, since(src_dir)).items():
         k = (st["fps"].get(h) or {}).get("key", "")
         if k:
             out.add(k)
-        else:
+        # no issue, or a known priority that may raise one: the hub's list
+        if not k or min(a["prio"] for a in group) > 0:
             hub = True
     for k in sorted(out):
         print("key " + k)

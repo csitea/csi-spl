@@ -107,11 +107,19 @@
 #      minute. Controls, nothing started: no role, the untrusted mark, a dry
 #      run, a probe that says ok, limited or unknown. The ticks themselves:
 #      spl-auth-replica.tst.sh case 17
+#  31. SPL-10288 the cost of this file, counted in processes, never seconds: one
+#      tick loads only the run files it needs and starts no sudo; controls: all
+#      run files loaded, a box with no box.env; no function was missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# Only the run file under test, which sources the others it needs: loading all
+# of them cost 0.7 s in each of about 130 ticks (SPL-10288).
+export IN_ORC_RUN=spl-agent-login-check MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(spl|spool|do|ai|_lc)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+export -f command_not_found_handle
 
 CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"
 mkdir -p "$T/bin" "$T/panes" "$T/turn" "$T/gone" "$T/panecmd"
@@ -171,7 +179,8 @@ rec() {
 }
 reset() {
   rm -rf "$T/spool" "$T/state" "$T/here" "$T/peer" "$T/calls" "$T/panes/"* "$T/turn/"* "$T/gone/"* "$T/panecmd/"* "${T:?}/wt" "${T:?}/home"
-  mkdir -p "$T/spool/dispatch" "$T/here" "$T/peer"; touch "$T/calls" "$T/peer/box.env"
+  # an empty box.env here too: for a missing one the cred script asks sudo, 6 times a tick
+  mkdir -p "$T/spool/dispatch" "$T/here" "$T/peer"; touch "$T/calls" "$T/peer/box.env" "$T/spool/box.env"
   rec c-701; rec c-702
   echo "c-002@box1 1791742397" >"$T/spool/dispatch/lease"
   echo "LEASE_ORCH=c-001" >"$T/spool/dispatch/lease.conf"
@@ -865,6 +874,25 @@ dead30 "You've hit your limit"; tick30; grep -q probe=limited <<<"$out" || got+=
 dead30 "some other error"; tick30; grep -q probe=unknown <<<"$out" || got+="not unknown"; got+="$(kicked)"
 reset; tick30; got+="$(kicked)"
 [ -z "$got" ] && pass "30. controls: no role, untrusted, a dry run, limited, unknown, ok: nothing started" || fail "30. controls ($got; $out)"
+PROBE_HERE="$PROBE_KEEP"
+
+# 31. the cost: processes, never seconds. cost [COMMAND]: after COMMAND, one
+# healthy tick; DIRNAME and SUDO = how many it started. T/cred-nosudo.sh (29)
+# is the cred script without its PATH line, so it meets the sudo stub.
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>"%s/starts"\nexec "%s" "$@"\n' "$T" "$(command -v dirname)" >"$T/shim/dirname"
+printf '#!/bin/sh\necho sudo >>"%s/starts"\nexit 1\n' "$T" >"$T/shim/sudo"; chmod +x "$T/shim/"*
+cost() {
+  reset; "$@"; : >"$T/starts"; out="$(PATH="$T/shim:$PATH" CRED="$T/cred-nosudo.sh" tick)"
+  DIRNAME=$(grep -cx dirname "$T/starts") SUDO=$(grep -cx sudo "$T/starts")
+}
+[ ! -s "$MISSING" ] && pass "31. no run file is missing from IN_ORC_RUN" || fail "31. add the run file of: $(sort -u "$MISSING" | xargs)"
+cost true
+grep -q 'probe=ok ' <<<"$out" && [ "$DIRNAME" -le 12 ] && pass "31. one tick does not load every run file (at most 12 dirname)" || fail "31. one tick: $DIRNAME dirname, over 12: are all run files sourced again? ($out)"
+[ "$SUDO" = 0 ] && pass "31. one tick starts no sudo" || fail "31. one tick: $SUDO sudo: is the fixture's box.env gone?"
+cost rm -f "$T/spool/box.env"; s31=$SUDO
+IN_ORC_RUN="" cost true
+[ "$s31" -gt 0 ] && [ "$DIRNAME" -gt 12 ] && pass "31. CONTROL: no box.env starts sudo, all run files loaded start over 12 dirname" || fail "31. CONTROL ($s31 sudo, $DIRNAME dirname)"
 
 echo "spl-agent-login-check: $fails failed"
 exit $(( fails > 0 ))

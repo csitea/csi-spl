@@ -457,7 +457,7 @@ spl-ack-take-quiet.tst.sh 16
 spl-agent-cred-sync.tst.sh 58
 spl-agent-invites-drop.tst.sh 0
 spl-agent-login2-sync.tst.sh 20
-spl-agent-login-check.tst.sh 116
+spl-agent-login-check.tst.sh 88
 spl-agent-login-proof.tst.sh 11
 spl-agent-login-usage.tst.sh 2
 spl-agent-log-pipe.tst.sh 1

@@ -87,8 +87,9 @@ type TopicPauseStore interface {
 }
 
 // AskHandPaused is the HoldReason of a row paused by hand (ask_op pause): the
-// resume or unarchive of its topic leaves it paused, a queue op clears it
-// (SPL-9351). A row that its topic's pause or archive parked has none.
+// resume or unarchive of its topic and the move of its issue to another one
+// (RelinkTopicAsks) leave it paused, a queue op clears it (SPL-9351). A
+// row that its topic's pause or archive parked has none.
 const AskHandPaused = "paused by hand"
 
 // AskParkReason is the reason of a pause op that parks a row for its paused

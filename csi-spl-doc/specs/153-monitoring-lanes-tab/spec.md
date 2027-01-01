@@ -4149,7 +4149,8 @@ and re-added to the queue". A queue row is 3.44's: `queued`, or `paused`.
   rank while its effective priority under the new discussion is the one it
   had (3.22.7, SPL-10313: a new discussion decided after the drag no longer
   hides it); another effective priority clears the rank. A
-  parked one is back in the queue, unless the new discussion is paused. A
+  parked one is back in the queue, unless the new discussion is paused. One
+  paused by hand stays paused until a queue op (spec 179 section 8). A
   claimed row keeps its state and is put back under the new discussion. The
   answer counts them, `asks_moved`.
 - **What stays**: the row of an issue that did not move (closed), an ask that

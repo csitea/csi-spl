@@ -137,3 +137,82 @@ func TestRelinkTopicAsks(t *testing.T) {
 		})
 	}
 }
+
+// TestRelinkTopicAsksKeepsHandPause (SPL-9351): a row paused by hand moves with
+// its issue at its place but stays paused with its mark, under a live and under
+// a paused discussion, until a queue op; a row that a topic parked and an old
+// paused row with no mark are queued by the move. RED CONTROL: drop
+// askPausedByHand from RelinkTopicAsks and pgRelinkAsks.
+func TestRelinkTopicAsksKeepsHandPause(t *testing.T) {
+	ctx, t0 := context.Background(), time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	const hand, unhand, park, off, on, move, moveOff, back = "hand", "unhand", "park", "off", "on", "move", "move to a paused one", "back"
+	cases := []struct {
+		name, want string
+		steps      []string
+	}{
+		{"by hand", "paused", []string{hand, move}},
+		{"by hand, the old topic paused too", "paused", []string{hand, off, move}},
+		{"by hand, to a paused one that is resumed", "paused", []string{hand, moveOff, on}},
+		{"by hand, moved twice", "paused", []string{hand, move, back, move}},
+		{"by hand, moved back", "paused", []string{hand, move, back}},
+		{"by hand, queued by hand after the move", "queued", []string{hand, move, unhand}},
+		{"parked by the topic, to a paused one that is resumed", "queued", []string{off, moveOff, on}},
+		{"parked by the park action (no mark, as an old row)", "queued", []string{park, move}},
+	}
+	for name, st := range drivers(t) {
+		for _, c := range cases {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				op, id, at, here, there := newTenant(t, st), uuid4(), t0, uuid4(), uuid4()
+				must := func(_ any, err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				upd := func(o, reason string) {
+					t.Helper()
+					must(st.UpdateFleetAsk(ctx, op, AskUpdate{Fleet: "main", AskID: id, Op: o, By: "c-001@box-a", Class: "feature", IssueKey: "SPL-1", Reason: reason}, "box-a", at))
+				}
+				read := func() FleetAsk {
+					t.Helper()
+					as, err := st.ListFleetAsks(ctx, op, "main", "orch", false, at)
+					if err != nil || len(as) != 1 {
+						t.Fatalf("list = %+v, err=%v", as, err)
+					}
+					return as[0]
+				}
+				_, _, err := st.PutFleetAsk(ctx, op, FleetAsk{Fleet: "main", AskID: id, Role: "orch", Kind: "task", From: "c-001@box-a",
+					Topic: "dispatch-x", Discussion: here, IssueKey: "SPL-1", Summary: "ask"}, "box-a", at)
+				must(nil, err)
+				upd(AskQueue, "")
+				must(st.(FleetAskOrder).SetFleetAskPriority(ctx, op, AskPrioritySet{Fleet: "main", AskID: id, By: "c-001@box-a", Priority: 2}, at))
+				for _, step := range c.steps {
+					at = at.Add(time.Minute)
+					switch step {
+					case hand:
+						upd(AskPause, "")
+					case park:
+						upd(AskPause, AskParkReason)
+					case unhand:
+						upd(AskQueue, "")
+					case off, on:
+						must(st.(TopicPauseStore).PauseTopicAsks(ctx, op, here, at, step == off))
+					default:
+						was := placeOf(read())
+						ids, err := st.(FleetAskRelinker).RelinkTopicAsks(ctx, AskRelink{AskTenant: op, From: here, To: there, IssueKeys: []string{"SPL-1"}, Paused: step == moveOff, At: at})
+						must(nil, err)
+						here, there = there, here
+						got := read()
+						was.Pos = int64(got.Position)
+						if len(ids) != 1 || got.Discussion != here || placeOf(got) != was {
+							t.Errorf("%s: moved %v to %s at %+v, want %s at %+v", step, ids, got.Discussion, placeOf(got), here, was)
+						}
+					}
+				}
+				if a := read(); a.State != c.want || (a.HoldReason == AskHandPaused) != (c.want == "paused") {
+					t.Errorf("state = %s (hold %q), want %s", a.State, a.HoldReason, c.want)
+				}
+			})
+		}
+	}
+}

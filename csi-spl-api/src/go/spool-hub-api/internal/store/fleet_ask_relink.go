@@ -14,7 +14,8 @@ import (
 // discussions MUST be re-linked to the issues and re-added to the queue").
 
 // AskRelink moves the queue rows of topic From in AskTenant, whose issue is
-// one of IssueKeys, to topic To. Paused: To is paused, so they are too.
+// one of IssueKeys, to topic To. Paused: To is paused, so they are too. A row
+// paused by hand (AskHandPaused) stays paused either way.
 type AskRelink struct {
 	AskTenant, From, To string
 	IssueKeys           []string
@@ -26,10 +27,11 @@ type AskRelink struct {
 type FleetAskRelinker interface {
 	// RelinkTopicAsks links the rows to To and answers their ask ids, sorted.
 	// A queued or paused row is queued after it (paused when Paused) and keeps
-	// its place: when it entered the queue, its rank and its priority. A
-	// claimed row (acked) that came from the queue keeps its state, so that its
-	// release puts it back under To. An ask that never was in the queue is a
-	// message: not touched.
+	// its place: when it entered the queue, its rank and its priority. A row
+	// paused by hand (AskHandPaused) moves too, but stays paused with its mark
+	// until a queue op, also when To is live (SPL-9351). A claimed row (acked)
+	// that came from the queue keeps its state, so that its release puts it back
+	// under To. An ask that never was in the queue is a message: not touched.
 	RelinkTopicAsks(ctx context.Context, r AskRelink) ([]string, error)
 }
 
@@ -53,6 +55,11 @@ func (r AskRelink) checked() (AskRelink, string, error) {
 	return r, "queued", nil
 }
 
+// askPausedByHand: a is out of the queue because a person paused it.
+func askPausedByHand(a FleetAsk) bool {
+	return a.State == "paused" && a.HoldReason == AskHandPaused
+}
+
 // RelinkTopicAsks implements FleetAskRelinker.
 func (s *Memory) RelinkTopicAsks(_ context.Context, r AskRelink) ([]string, error) {
 	r, state, err := r.checked()
@@ -67,6 +74,7 @@ func (s *Memory) RelinkTopicAsks(_ context.Context, r AskRelink) ([]string, erro
 			continue
 		}
 		switch {
+		case askPausedByHand(a): // moves as it is
 		case a.State == "queued" || a.State == "paused":
 			a.State, a.HoldReason = state, ""
 		case a.State != "acked" || a.EnqueuedAt.IsZero():
@@ -129,9 +137,10 @@ func pgRelinkAsks(ctx context.Context, tx pgx.Tx, r AskRelink, state string) ([]
 		}
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE fleet_asks SET updated_at = $4,
-					state = CASE state WHEN 'acked' THEN state ELSE $5 END,
-					hold_reason = CASE state WHEN 'acked' THEN hold_reason END
-				WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`, r.AskTenant, k[0], k[1], r.At, state)
+					state = CASE WHEN $6 THEN state ELSE $5 END,
+					hold_reason = CASE WHEN $6 THEN hold_reason END
+				WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`, r.AskTenant, k[0], k[1], r.At, state,
+				cur.State == "acked" || askPausedByHand(cur))
 		}
 		if err != nil {
 			return nil, err

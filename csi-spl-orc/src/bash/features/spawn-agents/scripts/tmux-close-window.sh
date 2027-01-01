@@ -76,7 +76,8 @@
 #   1  tmux/kill failure
 #   2  usage error
 #   3  REFUSED: ownership could not be established — nothing was closed
-#   4  REFUSED: resolved window does not belong to the named agent
+#   4  REFUSED: resolved window does not belong to the named agent, or carries
+#      another agent too
 #   5  REFUSED: a lane's SELF-close while its push runs or before its ACCEPTED
 #      (the self-close gate below, SPL-2095)
 #   6  REFUSED: the seat has no window and its worktree holds work that is on
@@ -270,25 +271,12 @@ norm_id() {
 # guessing defect one layer down. Every lookup below therefore reads the real
 # pane list and matches exactly, and every result is validated before use.
 
-pane_row() {
-  # echo "<pane_id>|<session>|<window_index>|<window_name>" for an exact pane id
-  [[ -n "${1:-}" ]] || return 1
-  "${TM[@]}" list-panes -a -F '#{pane_id}|#{session_name}|#{window_index}|#{window_name}' 2>/dev/null \
-    | awk -F'|' -v want="$1" '$1 == want { print; found = 1 } END { exit !found }'
-}
+pane_exists() { [[ "${1:-}" == %* ]] && window_row "$1" >/dev/null; }
 
-pane_exists() { pane_row "${1:-}" >/dev/null 2>&1; }
-
-pane_window_name() { pane_row "${1:-}" 2>/dev/null | cut -d'|' -f4- ; }
+pane_window_name() { window_row "${1:-}" | cut -d'|' -f3-; }
 
 # an_strip (the box tag is DISPLAY only: strip it before reading an id out of
 # a window name) is agent-state.inc.sh's, sourced above: its one copy.
-
-pane_window_target() {
-  local row
-  row="$(pane_row "${1:-}" 2>/dev/null)" || return 1
-  printf '%s:%s\n' "$(printf '%s' "$row" | cut -d'|' -f2)" "$(printf '%s' "$row" | cut -d'|' -f3)"
-}
 
 # A usable window target is "<session>:<index>" with BOTH halves present.
 valid_window_target() {
@@ -298,13 +286,14 @@ valid_window_target() {
 # ...and it must actually exist. `tmux kill-window -t main:99` on a missing
 # index degrades to the CURRENT window, so a typo'd explicit target is just as
 # destructive as the old active-pane fallback. Match against the real list.
-window_row() {
-  [[ -n "${1:-}" ]] || return 1
-  "${TM[@]}" list-windows -a -F '#{session_name}:#{window_index}|#{window_name}' 2>/dev/null \
-    | awk -F'|' -v want="$1" '$1 == want { print; found = 1 } END { exit !found }'
+# The number is only a label: tmux-sort-windows.sh renumbers the windows at any
+# moment, and a close by a number read earlier ended a live neighbour
+# (SPL-10326). The id (@N) never changes: every close goes by it.
+window_row() {  # %N | <session>:<index> | @N -> "<session>:<index>|@N|<name>", one read, first match
+  "${TM[@]}" list-panes -a -F '#{pane_id}|#{session_name}:#{window_index}|#{window_id}|#{window_name}' 2>/dev/null |
+    awk -F'|' -v k="${1:-}" '!f && k != "" && ($1 == k || $2 == k || $3 == k) { sub(/^[^|]*[|]/, ""); print; f = 1 } END { exit !f }'
 }
-
-window_exists() { window_row "${1:-}" >/dev/null 2>&1; }
+window_id_of() { window_row "$1" | cut -d'|' -f2; }
 
 # Does a window name carry AGENT_ID as its leading whole token?
 # "CLE-07 wip" and "CLE-07" match; "CLE-070 wip" does not.
@@ -474,39 +463,21 @@ if [[ -n "$AGENT_ID" && -n "$PANE" && "$SOURCE" == \$* ]]; then
   fi
 fi
 
-resolve_window_target() {
-  local pane="$1" explicit="$2"
-  if [[ -n "$explicit" ]]; then
-    if [[ "$explicit" == %* ]]; then
-      pane_window_target "$explicit" || true
-    else
-      printf '%s\n' "$explicit"
-    fi
-    return 0
-  fi
-  [[ -n "$pane" ]] || return 0
-  pane_window_target "$pane" || true
-}
-
-WINDOW_TARGET="$(resolve_window_target "$PANE" "$TARGET_ARG")"
-
-if ! valid_window_target "$WINDOW_TARGET"; then
+# The window's id, number and name, read ONCE. The detached --defer closer gets
+# the id its parent read: an explicit number may name another window by then.
+WINDOW_KEY="${TARGET_ARG:-$PANE}"
+[[ -n "${TCW_DETACHED:-}" && "${TCW_WINDOW_ID:-}" == @* ]] && WINDOW_KEY="$TCW_WINDOW_ID"
+if ! [[ "$WINDOW_KEY" =~ ^%[0-9]+$ || "$WINDOW_KEY" == "${TCW_WINDOW_ID:-}" ]] && ! valid_window_target "$WINDOW_KEY"; then
   echo "tmux-close-window: REFUSED — $SOURCE does not map to a <session>:<index> window" >&2
-  echo "                   (got '${WINDOW_TARGET}'); closed nothing" >&2
+  echo "                   (got '${WINDOW_KEY}'); closed nothing" >&2
   exit 3
 fi
-
-if ! window_exists "$WINDOW_TARGET"; then
-  echo "tmux-close-window: REFUSED — window '$WINDOW_TARGET' (from $SOURCE) does not exist" >&2
+if ! _row="$(window_row "$WINDOW_KEY")"; then
+  echo "tmux-close-window: REFUSED — window '$WINDOW_KEY' (from $SOURCE) does not exist" >&2
   echo "                   on $sock; closed nothing (tmux would have hit the current window)" >&2
   exit 3
 fi
-
-if [[ -n "$PANE" ]]; then
-  WINDOW_NAME="$(pane_window_name "$PANE")"
-else
-  WINDOW_NAME="$(window_row "$WINDOW_TARGET" | cut -d'|' -f2-)"
-fi
+IFS='|' read -r WINDOW_TARGET WINDOW_ID WINDOW_NAME <<<"$_row"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "tmux-close-window: [dry-run] would close window ${WINDOW_TARGET} ('${WINDOW_NAME}') pane=${PANE:-none} via ${SOURCE}"
@@ -684,7 +655,7 @@ tcw_is_self_close() {
   own="$(norm_id "${SPOOL_AGENT_ID:-${MCP_BOT_AGENT_ID:-}}" 2>/dev/null || true)"
   [[ -n "$own" && "$own" == "$AGENT_ID" ]] && return 0
   [[ -n "$_caller" ]] && pane_exists "$_caller" &&
-    [[ "$(pane_window_target "$_caller" 2>/dev/null)" == "$WINDOW_TARGET" ]]
+    [[ "$(window_id_of "$_caller")" == "$WINDOW_ID" ]]
 }
 # The push-master status files of the lane (spl-push-master.func.sh
 # _spl_push_master_state_dir): <spool root>/<id>/lifetime/push-master, else
@@ -835,17 +806,43 @@ seat_tree_snapshot() {  # PANE... -> one "<pid> <start>" line per process of the
 
 window_panes() { "${TM[@]}" list-panes -t "$1" -F '#{pane_id}' 2>/dev/null || true; }
 
+# Another agent that window WINDOW_ID carries, by its name or by the identity
+# record of a live process in one of its panes. Asked only when the seat was
+# named by its id: a human's explicit target or --pane names the window itself.
+foreign_agent_in_window() {
+  local wname f id pane re="^${SPOOL_AGENT_ID_RX}([[:space:]-]|\$)"
+  [[ -n "$AGENT_ID" && ( -n "$AGENT_ARG" || "$SOURCE" == \$* ) ]] || return 1
+  wname="$(window_row "$WINDOW_ID" | cut -d'|' -f3-)"
+  if [[ "$(an_strip "$wname")" =~ $re ]] && ! name_is_agent "$wname" "$AGENT_ID"; then
+    printf "its name '%s'" "$wname"; return 0
+  fi
+  # shellcheck source=../lib/agent-identity.inc.sh
+  type ai_pane_of >/dev/null 2>&1 || . "$(dirname "$_sp_lib")/agent-identity.inc.sh" 2>/dev/null
+  while read -r pane; do
+    while read -r f; do
+      id="${f##*/}"; id="${id%.json}"
+      [[ "$id" != "$AGENT_ID" ]] && ai_pane_of "$id" "$pane" >/dev/null 2>&1 && { printf 'the live agent %s in pane %s' "$id" "$pane"; return 0; }
+    done < <(grep -lF "\"$pane\"" "${SPOOL_ROOT}"/agents/*.json 2>/dev/null)
+  done < <(window_panes "$WINDOW_ID")
+  return 1
+}
+
 do_kill_window() {
-  local target="$1" snap
-  # Last line of defence: an unqualified target (":" , "" , "5") would let tmux
-  # fall back to the CURRENT window. Never hand it one.
-  if ! valid_window_target "$target" || ! window_exists "$target"; then
-    echo "tmux-close-window: REFUSED — '$target' is not a live <session>:<index> window; closed nothing" >&2
+  local target="$1" snap why own="$PANE"
+  [[ -z "$own" && "$TARGET_ARG" == %* ]] && own="$TARGET_ARG"
+  # Last line of defence, by the id: a target tmux cannot find would let it
+  # fall back to the CURRENT window, and the seat's pane may have left.
+  if [[ "$WINDOW_ID" != @* || "$(window_id_of "${own:-$WINDOW_ID}")" != "$WINDOW_ID" ]]; then
+    echo "tmux-close-window: REFUSED — window $WINDOW_ID ('$target') $([[ -n "$own" ]] && echo "no longer holds the seat's pane $own" || echo "is gone"); closed nothing" >&2
     return 3
   fi
+  if why="$(foreign_agent_in_window)"; then
+    echo "tmux-close-window: REFUSED — window $WINDOW_ID ('$target') of $AGENT_ID carries another agent ($why); closed nothing" >&2
+    return 4
+  fi
   # shellcheck disable=SC2046
-  snap="$(seat_tree_snapshot $(window_panes "$target"))"
-  if "${TM[@]}" kill-window -t "$target" 2>/dev/null; then
+  snap="$(seat_tree_snapshot $(window_panes "$WINDOW_ID"))"
+  if "${TM[@]}" kill-window -t "$WINDOW_ID" 2>/dev/null; then
     echo "tmux-close-window: killed window $target ('${WINDOW_NAME}')"
     seat_tree_end "$snap"
     return 0
@@ -1051,9 +1048,8 @@ if [[ -n "$PANE" ]]; then
   done < <(collect_agent_pids_for_pane "$PANE")
 fi
 
-# The window may be renamed or replaced while we wait. Re-verify at kill time
-# that the target still holds the pane we were given, so a deferred close can
-# never land on a window that took over the index in the meantime.
+# The window may be renumbered or renamed while we wait: the close goes by its
+# id, and do_kill_window proves again that it still holds this pane.
 GUARD_PANE="$PANE"
 
 # Re-run this script in a new session (see the header): the copy resolves the
@@ -1062,7 +1058,7 @@ GUARD_PANE="$PANE"
 if [[ -z "${TCW_DETACHED:-}" && -z "${TCW_NO_SETSID:-}" ]] && command -v setsid >/dev/null 2>&1; then
   # setsid -f returns before the child has left this session: wait for its
   # ready file, or a session kill right after we return still takes it.
-  if TCW_DETACHED=1 TCW_LOG="$LOG" TCW_READY="$LOG.ready" setsid -f bash "$TCW_SELF" "${TCW_ARGS[@]}" </dev/null >>"$LOG" 2>&1; then
+  if TCW_DETACHED=1 TCW_WINDOW_ID="$WINDOW_ID" TCW_LOG="$LOG" TCW_READY="$LOG.ready" setsid -f bash "$TCW_SELF" "${TCW_ARGS[@]}" </dev/null >>"$LOG" 2>&1; then
     for _ in $(seq 1 50); do [[ -e "$LOG.ready" ]] && break; sleep 0.1; done
     rm -f "$LOG.ready"
     echo "tmux-close-window: scheduled defer-close of $WINDOW_TARGET ('${WINDOW_NAME}') via ${SOURCE} (log=$LOG timeout=${TIMEOUT}s agent_pids=${AGENT_PIDS[*]:-none} session=detached)"
@@ -1187,9 +1183,9 @@ type_exit_when_idle() {
       retire_agent
       exit 0
     fi
-    now_target="$(pane_window_target "$GUARD_PANE" 2>/dev/null || true)"
+    now_target="$(window_row "$WINDOW_ID" | cut -d'|' -f1)"
     if valid_window_target "$now_target" && [[ "$now_target" != "$WINDOW_TARGET" ]]; then
-      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) window moved: $WINDOW_TARGET -> $now_target; retargeting to the pane we own"
+      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) window moved: $WINDOW_TARGET -> $now_target (still $WINDOW_ID)"
       WINDOW_TARGET="$now_target"
     fi
   fi

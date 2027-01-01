@@ -87,6 +87,14 @@
 #      window of another id stays. A --defer self-teardown also closes an old
 #      shell window of its id, but never one whose pane still runs an agent
 #      CLI (a rotation's new seat): that stays and the id is not retired
+#  18. SPL-10326 (a-262, 2027-01-01): the sorter renumbers the windows between
+#      the lookup and the close, and the close by number ended a live
+#      neighbour. A tmux shim moves the windows at that moment: only the seat's
+#      own window and process go, the neighbour's stay (swapped numbers, a move
+#      to another session, a --defer of an explicit number); a window with two
+#      panes and one shown by two grouped sessions still close; a window that
+#      carries another agent's name or live identity record, or lost the seat's
+#      pane, is left alone
 #
 # The sections run as parallel jobs (r01-03, SPL-2084: 166 s serial, ~94% of
 # it idle on the closer's timeouts and the controls' fixed waits). Each job
@@ -939,6 +947,82 @@ s17c() {  # --defer never closes another window of its id that still runs an age
   has "17. --defer: ... the log names the window it left open" "still runs an agent CLI; left open" "$(log14)"
 }
 
+# --- 18. the close goes by window id, never by a number read earlier (SPL-10326) -------
+tm() { tmux -S "$SPOOL_TMUX_SOCKET" "$@"; }
+pid_in() { tm display-message -p -t "$1" '#{pane_pid}'; }
+win_of() { tm display-message -p -t "$1" "${2:-#{session_name\}:#{window_index\}}"; }
+n_win() { tm list-windows -a -F '#{window_id}' | sort -u | grep -c .; }
+moving() {  # MOVE CMD...: CMD with a tmux that runs MOVE once, right before the closer reads the window's panes
+  local real; real="$(command -v tmux)"; mkdir -p "$T_TMP/shim"; rm -f "$T_TMP/moved"
+  printf '#!/usr/bin/env bash\ntm() { %q -S %q "$@"; }\nif [[ "$*" == *" list-panes -t "* && ! -e %q ]]; then : >%q; %s; fi\nexec %q "$@"\n' \
+    "$real" "$SPOOL_TMUX_SOCKET" "$T_TMP/moved" "$T_TMP/moved" "$1" "$real" >"$T_TMP/shim/tmux"
+  chmod +x "$T_TMP/shim/tmux"; shift
+  PATH="$T_TMP/shim:$PATH" "$@"
+}
+only_own_gone() {  # LABEL OWN OWN-PID NEIGHBOUR NEIGHBOUR-PID WINDOWS-BEFORE
+  eq "18. $1: exactly one window closed" "$(($6 - 1))" "$(n_win)"
+  check "18. $1: the seat's own window is gone" wait_gone "$2" 2
+  check "18. $1: ... and its process" bash -c "! kill -0 $3 2>/dev/null"
+  check "18. $1: the neighbour's window lives" alive "$4"
+  check "18. $1: ... and its process" kill -0 "$5"
+}
+s18() {
+  box
+  local own nei op np n mv cmd
+  tm new-session -d -s other 'sleep 600'
+  for mv in 'swapped numbers' 'moved to another session'; do
+    own="$(t_window 'a-262@tbox' 'sleep 600')" nei="$(t_window 'c-601@tbox' 'sleep 600')"
+    op="$(pid_in "$own")" np="$(pid_in "$nei")" n="$(n_win)"
+    case "$mv" in swapped*) cmd="tm swap-window -d -s $own -t $nei" ;;
+      *) cmd="tm move-window -d -s $own -t other:; tm move-window -d -s $nei -t $(win_of "$own")" ;; esac
+    moving "$cmd" bash "$SUT" --agent a-262 >"$T_TMP/o" 2>&1; eq "18. $mv: the close returns 0" 0 "$?"
+    check "18. $mv: the windows did move meanwhile" test -e "$T_TMP/moved"
+    only_own_gone "$mv" "$own" "$op" "$nei" "$np" "$n"
+    tm kill-window -t "$nei" 2>/dev/null
+  done
+  own="$(t_window 'plain shell' 'sleep 600')" nei="$(t_window 'c-601@tbox' 'sleep 600')"
+  op="$(pid_in "$own")" np="$(pid_in "$nei")" n="$(n_win)"
+  bash "$SUT" "$(win_of "$own")" --defer --timeout 5 >"$T_TMP/o" 2>&1; eq "18. --defer of a number, no agent id: returns 0" 0 "$?"
+  tm swap-window -d -s "$own" -t "$nei"
+  logged 'Z done$' 60
+  only_own_gone "--defer of a number" "$own" "$op" "$nei" "$np" "$n"
+}
+s18b() {  # two panes, grouped sessions; another agent's window, a pane that left
+  box
+  local own two nei
+  tm new-session -d -t t -s grouped
+  own="$(t_window 'a-263@tbox' 'sleep 600')"; two="$(tm split-window -d -t "$own" -P -F '#{pane_id}' 'sleep 600')"
+  CLE_TMUX_PANE="$own" MCP_BOT_AGENT_ID=a-263 bash "$SUT" --dry-run >"$T_TMP/o" 2>&1; eq "18. grouped sessions: the seat's own pane resolves" 0 "$?"
+  bash "$SUT" --agent a-263 >"$T_TMP/o" 2>&1; eq "18. grouped sessions, two panes: returns 0" 0 "$?"
+  check "18. ... both panes are gone" bash -c "! tmux -S '$SPOOL_TMUX_SOCKET' list-panes -a -F '#{pane_id}' | grep -qxE '$own|$two'"
+  nei="$(t_window 'c-602@tbox' 'sleep 600')"
+  bash "$SUT" --pane "$nei" --agent a-264 >"$T_TMP/o" 2>&1; eq "18. a window named for another agent is refused (4)" 4 "$?"
+  check "18. ... and stays" alive "$nei"
+  own="$(t_window 'a-265@tbox' 'sleep 600')"
+  two="$(tm split-window -d -t "$own" -P -F '#{pane_id}' "exec env SPOOL_AGENT_ID=c-603 bash -c 'exec -a claude sleep 600'")"
+  for _ in $(seq 1 50); do [ "$(tr '\0' ' ' <"/proc/$(pid_in "$two")/cmdline")" = 'claude 600 ' ] && break; sleep 0.1; done
+  mkdir -p "$SPOOL_ROOT/agents"
+  printf '{\n "alive": true,\n "id": "c-603",\n "kind": "claude",\n "pane_id": "%s",\n "pid": %s,\n "proc_start": "%s"\n}\n' "$two" "$(pid_in "$two")" \
+    "$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$(pid_in "$two")/stat")" >"$SPOOL_ROOT/agents/c-603.json"
+  bash "$SUT" --agent a-265 >"$T_TMP/o" 2>&1; eq "18. a window that holds another live agent's recorded pane is refused (4)" 4 "$?"
+  has "18. ... naming it" "the live agent c-603 in pane $two" "$(cat "$T_TMP/o")"
+  check "18. ... and both panes stay" eval 'alive "$own" && alive "$two"'
+  sed -i 's/"alive": true/"alive": false/' "$SPOOL_ROOT/agents/c-603.json"
+  bash "$SUT" --agent a-265 >"$T_TMP/o" 2>&1; eq "18. control: a dead record holds nothing back" 0 "$?"
+}
+s18c() {  # the seat's pane leaves its window while a --defer waits: nothing is closed
+  box
+  local own two
+  own="$(t_window 'a-266@tbox' 'sleep 600')"; two="$(tm split-window -d -t "$own" -P -F '#{pane_id}' 'sleep 600')"
+  AGY_TMUX_PANE="$own" bash "$SUT" --agent a-266 --defer --timeout 5 >"$T_TMP/o" 2>&1; eq "18. --defer, the pane leaves: returns 0" 0 "$?"
+  logged 'defer-close start' 60  # the detached closer has resolved its window
+  tm break-pane -d -s "$own"
+  logged 'Z done$' 60
+  has "18. ... the log says the window lost the seat's pane" "no longer holds the seat's pane $own" "$(log14)"
+  check "18. ... its old window stays" alive "$two"
+  check "18. ... and so does the pane" alive "$own"
+}
+
 # --- the runner ------------------------------------------------------------------------------
 # job NAME FN: FN in a subshell (its own sandbox), its ok/FAIL lines to
 # $J_DIR/NAME.out; NAME.end is written only when FN returned, so a job that
@@ -954,7 +1038,7 @@ sub() {
 }
 sub_wait() { local p; for p in "${S_PIDS[@]}"; do wait "$p"; done; }
 J_PIDS=(); J_NAMES=(); S_PIDS=()
-for j in s01 s05 s06 s07 s08 s09 s10 s11 s12 s12b s12c s13 s13b s13c s13d s13e s14 s14b s14c s14d s14e s14f s15 s15b s16 s16b s16c s17 s17b s17c; do
+for j in s01 s05 s06 s07 s08 s09 s10 s11 s12 s12b s12c s13 s13b s13c s13d s13e s14 s14b s14c s14d s14e s14f s15 s15b s16 s16b s16c s17 s17b s17c s18 s18b s18c; do
   job "$j" "$j"
 done
 deadline=$((SECONDS + ${TCW_JOB_MAX:-150}))

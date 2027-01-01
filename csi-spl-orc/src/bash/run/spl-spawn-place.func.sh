@@ -1888,6 +1888,7 @@ spl_spawn_place_hold_class() {  # WHY
     *"agy "*quota*) echo "agy quota" ;;
     *" weekly "*) echo "weekly quota" ;;  # with its spaces: a slug may hold the word
     *CORDONED*) echo "box cordoned" ;;
+    *" is draining "*) echo "box draining" ;;  # SPL-10341
     *"could not read the lane map"*) echo "lane map unread" ;;
     *"never runs on"*|*"WORKSPACE "*" never runs here"*|*"its brief is kept off "*) echo "workspace box rule" ;;
     *"HW THROTTLE"*) echo "hardware load" ;;
@@ -2971,6 +2972,7 @@ spl_spawn_place_launch_note() {  # ID AGENT OUT
 # only to a box under its band.
 spl_spawn_place_take() {  # HOLDER HEAD
   local holder="$1" id place hub_place brief vendor closed="" ps=() last prev rc=0 box
+  ! spl_spawn_place_closed_hold "$(jq -r '.ask_id' <<<"$2")" "" || return 10  # SPL-10341: before the claim
   spl_spawn_place_drop_archived "$holder" "$2" && return 10
   # spec 179 5.2 row 5: paused since the tick's hold read -> held, the next row
   [[ "$(spl_spawn_place_paused_hold "[$2]" take)" != "[]" ]] || return 10
@@ -4637,7 +4639,8 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     fi
   fi
   (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || return 0
-  if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" "$2" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}"; then return 10; fi  # SPL-9529, SPL-9352
+  if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" "$2" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}" ||
+    spl_spawn_place_closed_hold "$id" "${6:-}" "$holder"; then return 10; fi  # SPL-9529, SPL-9352, SPL-10341
   local -x BOX_PICK_HIGH=""  # SPL-10222: the launcher's own pick keeps an author row off a box over its high mark
   [[ "$seat" == 1 || -n "${6:-}" ]] || ! spl_spawn_place_author_row "$2" || BOX_PICK_HIGH=1
   # The lane row's topic (spec 153 3.4): the ask's topic, set once for both
@@ -4754,6 +4757,30 @@ spl_spawn_place_full_launch_hold() {  # HOLDER ASK_ID BOX
   why="this box is full: $SPAWN_PLACE_FULL_HERE is at its agent window ceiling ${SPOOL_AGENT_CEILING:-40} and the launch names no other box (SPL-9352)"
   spl_spawn_place_wait "$2" "$why"
   do_log "INFO hold: ask ${2:0:8}: $why; back in line"
+}
+
+# SPL-10341: 0 = this box is closed to new jobs: the row waits with the reason,
+# its claim given back when HOLDER is given. Both marks are files of this box,
+# so a silent hub changes nothing. Read before the claim and right before the
+# launch: on 2027-01-01 a drain began in the middle of a run.
+#   - draining (do_spl_box_leave): spawn-window refuses every start (exit 6),
+#     also one for another box, so nothing is launched whatever BOX is; another
+#     box's placer takes the row ("no room": it can start elsewhere)
+#   - cordoned, and BOX (the SPAWN_BOX) is this box: spawn-window obeys
+#     SPAWN_BOX. BOX "": its own pick leaves a cordoned box out
+spl_spawn_place_closed_hold() {  # ASK_ID BOX [HOLDER]
+  local why
+  if [[ -e "${SPOOL_ROOT:-/var/spool-hub}/dispatch/box.leave" ]]; then
+    why="no room: ${ASKS_BOX:-this box} is draining (do_spl_box_leave) and starts no job, here or on another box"
+  else
+    [[ -n "$2" ]] && [[ "$2" == local || "$2" == "${ASKS_BOX:-}" ]] || return 1
+    declare -F spl_box_cordon_active >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
+    spl_box_cordon_active | jq -e --arg b "${ASKS_BOX:-}" 'has($b)' >/dev/null || return 1
+    why="pinned to ${ASKS_BOX:-}: box $(spl_box_cordon_says "${ASKS_BOX:-}")"
+  fi
+  [[ -z "${3:-}" ]] || spl_spawn_q_op queue "$1" "$3" >/dev/null
+  spl_spawn_place_wait "$1" "$why"
+  do_log "INFO hold: ask ${1:0:8}: $why; it stays queued (SPL-10341)"
 }
 
 # 4a, the two refusals a retry does not change: 0 when RC is one of them, the

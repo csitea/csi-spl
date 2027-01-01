@@ -126,6 +126,10 @@ is "3. W1 the fill's box has no window left" "window ceiling" 60 60 "its sample 
 wrote "spl_spawn_place_flight_on() { printf 'a\nb\nc\n'; }; $fill" ID="$ID" SPAWN_PLACE_FILL_NOW=box-b
 is "3. W1 the fill's box has its starts in flight" "no free capacity" 60 60 "3 start(s) in flight to box-b"
 
+closed='mkdir -p "$SPOOL_ROOT/dispatch"; : >"$SPOOL_ROOT/dispatch/box.leave"; spl_spawn_place_closed_hold "$ID" ""; rm -f "$SPOOL_ROOT/dispatch/box.leave"'
+wrote "$closed" ID="$ID"
+is "3. this box is draining (SPL-10341)" "box draining" 15 30 "no room: box-a is draining"
+
 # 4. spawn-window's HOLD: the other box did not start it, this one takes none ------
 SW="$PROJ_ROOT/src/bash/features/spawn-agents/scripts/spawn-window.sh"
 tpl="$(sed -n 's/.*spawn-window: HOLD ${TITLE}: \(the spawn on .*\)\. Queue it; nothing was spawned\..*/\1/p' "$SW")"

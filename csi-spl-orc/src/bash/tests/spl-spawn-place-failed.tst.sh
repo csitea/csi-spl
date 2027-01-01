@@ -13,6 +13,11 @@
 #   4. edges: a silent box, three failures on three boxes, a failure here, only
 #      the failed box has room, a claim still held, a fault of every box
 #   5. the same with a box under its band (the fill) and with a start in flight
+#   6. SPL-10341: this box is closed to new jobs. Draining (box.leave): the
+#      launcher refuses every start, also one for another box, so nothing is
+#      claimed or launched and no box is blamed; cordoned right before the
+#      launch: no start here. Also with a hub that says nothing. A launch that
+#      names no box on a cordoned one: test-spawn-placement.sh case 16
 # RED control: copy this file into another tree's csi-spl-orc/src/bash/tests.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -41,6 +46,8 @@ age() {  # SECONDS FILE
 # the boxes in the pick's order, each in its band (75 %) or, UNDER, below it
 boxes() { printf '%s\n' "$@" >"$T/boxes"; }
 cat >"$T/pick" <<'E2'
+[[ "${SPAWN_PLACE_PICK_FRESH:-}" != 1 || ! -e "$T/how/at-look" ]] || . "$T/how/at-look"
+[[ -z "${SILENT:-}" ]] || { echo "WARN hub unreachable"; exit 1; }
 p=""; while read -r b; do m=""; [[ " ${BOX_PICK_FULL:-} " != *" $b "* ]] || m="  WINDOWS at the ceiling 40 on this box: not picked"
   l=19; [[ " ${OVER:-} " != *" $b "* ]] || l=30; [[ " ${UNDER:-} " != *" $b "* ]] || l=2
   echo "BOX $b  load5 $l  cpus 25  $((l * 4))%  x  band 70..85 (box)$m  idle 60% mem 40 GB"; [[ -n "$m" || -n "$p" ]] || p="$b"; done <"$T/boxes"
@@ -49,6 +56,7 @@ E2
 # the launcher: $T/how/<ask>@<box>, else $T/how/@<box>, else a lane
 cat >"$T/launch" <<'E2'
 b="${SPAWN_BOX:-$(sed -n 1p "$T/boxes")}"; echo "$SPAWN_ASK_ID@$b" >>"$T/sent"
+[[ ! -e "$SPOOL_ROOT/dispatch/box.leave" ]] || { echo "spawn-window: this machine is draining (x): spawn on another box" >&2; exit 6; }
 [[ "$b" == box-a ]] || echo "spawn-window: placing auto on $b (SPAWN_BOX), not on box-a" >&2
 for f in "$T/how/$SPAWN_ASK_ID@$b" "$T/how/@$b"; do [[ ! -e "$f" ]] || . "$f"; done
 n="$(cat "$T/n")"; echo $((n + 1)) >"$T/n"; s=""; [[ "$b" == box-a ]] || s="@$b"; echo "c-$n$s %1"
@@ -198,6 +206,31 @@ reset; boxes box-b box-a; q "$(row r1 1)"; how r1@box-b "for i in {1..400}; do [
 FLY=3 run UNDER="box-a box-b"; [[ "$(sent)" == r1@box-b && "$(state r1)" == acked ]] && pass "5 in flight: nothing is known yet, the row is not sent twice" || fail "5 flight"
 : >"$T/go"; wait_event 10 test -s "$A/.place.flight/r1/rc"; FLY=3 run UNDER="box-a box-b"
 is "5 the answer is a refusal: the run that lands it starts the row on the other box" "r1@box-b,r1@box-a"
+
+# 6. this box is closed to new jobs (SPL-10341) ------------------------------------------------
+LEAVE="$T/spool/dispatch/box.leave" CORDON="$T/spool/dispatch/cordon/box-a"
+cordon() { echo "until=$(( $(date +%s) + 900 )) at=x by=t min=15" >"$CORDON"; }
+shut() {  # NAME: nothing launched or claimed, r1 waits with the drain as its reason, no box is blamed
+  [[ -z "$(sent)" && "$(state r1)" == queued && ! -s "$A/.place.failed" ]] && grep -q $'^r1\t.*no room: box-a is draining' "$A/.place.wait" && pass "$1" || fail "$1 ($(state r1); wait '$(cat "$A/.place.wait" 2>/dev/null)'; failed '$(cat "$A/.place.failed" 2>/dev/null)')"
+}
+for c in "no cordon|" "a cordon too|cordon"; do for s in "" 1; do for b in "box-a box-b" "box-b box-a"; do
+  reset; boxes $b; q "$(row r1 2)"; echo x >"$LEAVE"; ${c#*|}; run SILENT=$s
+  shut "6 draining, ${c%%|*}, the pick $([[ -n "$s" ]] && echo "says nothing" || echo "names ${b%% *}"): no start, the row stays in line"
+done; done; done
+reset; boxes box-b box-a; q "$(row r1 2)"; echo x >"$LEAVE"; run UNDER="box-a box-b"; shut "6 draining, both boxes under their band: the fill starts nothing either"
+rm -f "$LEAVE"; run; is "6 CONTROL the drain ended: the row starts" "r1@box-b"
+[[ ! -s "$A/.place.wait" ]] && pass "6 and its wait line is gone" || fail "6 wait $(cat "$A/.place.wait")"
+reset; boxes box-a box-b; q "$(row r1 2 claude:hand-box-b-x)"; how at-look 'echo x >"$SPOOL_ROOT/dispatch/box.leave"'; run
+shut "6 the drain begins while the launch is prepared (2027-01-01): the claim is given back, box-b is not blamed"
+reset; boxes box-a box-b; q "$(row r1 2 claude:hand-box-a-y)"; cordon; run SILENT=1
+[[ -z "$(sent)" && "$(state r1)" == queued ]] && pass "6 cordoned, pinned here, the hub silent: it waits, as before" || fail "6 pinned"
+for w in "" 1; do
+  reset; boxes box-a box-b; q "$(row r1 2 claude:hand-box-a-y)"; how at-look 'echo "until=$(( $(date +%s) + 900 )) at=x by=t min=15" >"$SPOOL_ROOT/dispatch/cordon/box-a"'; [[ -z "$w" ]] || how at-look 'echo "until=5 at=x by=t min=15" >"$SPOOL_ROOT/dispatch/cordon/box-a"'; run
+  if [[ -z "$w" ]]; then
+    [[ -z "$(sent)" && "$(state r1)" == queued ]] && grep -q 'box-a is CORDONED' "$A/.place.wait" && pass "6 cordoned after the last look read its load: no start here" || fail "6 cordon late $(cat "$A/.place.wait" 2>/dev/null)"
+  else is "6 CONTROL a cordon that ended: it starts here as before" "r1@box-a"; fi
+done
+reset; boxes box-a; q "$(row r1 2)"; run SILENT=1; is "6 CONTROL this box open, the hub silent: the row starts here as before" "r1@box-a"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

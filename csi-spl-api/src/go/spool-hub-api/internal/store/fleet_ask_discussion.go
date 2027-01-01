@@ -91,28 +91,49 @@ func (s *Postgres) FleetsWithDiscussionAsks(ctx context.Context, tenant, discuss
 }
 
 // askBindRank is cur with its empty discussion filled; d is the discussion's
-// priority (zero: none set). The one rule of both stores (spec 153 3.22.7,
-// SPL-9217): a bind that leaves the row's effective priority as it was keeps
-// its rank, one that changes it clears the rank. Where the discussion's
-// decision is newer than a kept rank, the rank takes the time of that decision,
-// not of the bind: a list does not hide it, and a later change of the priority
-// still does, one in the same instant as the bind too. A row with no rank, or
-// one a list already hides, gets only the discussion.
+// priority (zero: none set), under askFollowRank (spec 153 3.22.7, SPL-9217).
 func askBindRank(cur FleetAsk, discussion string, d TopicPriority) FleetAsk {
-	bound := cur
-	bound.Discussion = discussion
-	was, is := []FleetAsk{cur}, []FleetAsk{bound}
-	prio := map[string]TopicPriority{discussion: d}
-	askFillPriorities(was, prio)
-	askFillPriorities(is, prio)
+	return askFollowRank(cur, discussion, TopicPriority{}, d)
+}
+
+// askFollowRank is cur linked to discussion; old is the priority of cur's own
+// discussion, d the new one's (zero: none set). The one rule of both stores for
+// a bind and a relink (spec 153 3.22.7 and 3.45, SPL-9217, SPL-10313): a link
+// that leaves the row's effective priority as it was keeps its rank, one that
+// changes it clears the rank. Where the new decision is newer than a kept rank,
+// the rank takes the time of that decision, not of the link: a list does not
+// hide it, and a later change of the priority still does, one in the same
+// instant as the link too. A row with no rank gets only the discussion; a rank
+// a list already hides stays hidden, cleared where the new discussion would
+// show it again.
+func askFollowRank(cur FleetAsk, discussion string, old, d TopicPriority) FleetAsk {
+	moved := cur
+	moved.Discussion = discussion
+	was, is := []FleetAsk{cur}, []FleetAsk{moved}
+	askFillPriorities(was, map[string]TopicPriority{cur.Discussion: old})
+	askFillPriorities(is, map[string]TopicPriority{discussion: d})
 	switch {
-	case was[0].QueueRank == 0:
-	case is[0].Priority != was[0].Priority:
-		bound.QueueRank, bound.RankBy, bound.RankAt = 0, "", time.Time{}
-	case is[0].QueueRank == 0: // only the discussion's decision can hide it here
-		bound.RankAt = d.SetAt
+	case cur.QueueRank == 0 || (was[0].QueueRank == 0 && is[0].QueueRank == 0):
+	case was[0].QueueRank == 0 || is[0].Priority != was[0].Priority:
+		moved.QueueRank, moved.RankBy, moved.RankAt = 0, "", time.Time{}
+	case is[0].QueueRank == 0: // only the new decision can hide it here
+		moved.RankAt = d.SetAt
 	}
-	return bound
+	return moved
+}
+
+// pgTopicPrio is the stored priority of discussion (zero: none set).
+func pgTopicPrio(ctx context.Context, tx pgx.Tx, tenant, discussion string) (TopicPriority, error) {
+	var d TopicPriority
+	if discussion == "" {
+		return d, nil
+	}
+	err := tx.QueryRow(ctx, `SELECT priority, set_at FROM topic_priorities WHERE tenant_id = $1 AND task_id = $2::uuid`,
+		tenant, discussion).Scan(&d.Priority, &d.SetAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return d, err
 }
 
 // pgAskBind fills the NULL discussion of the stored ask a names, with the rank
@@ -124,15 +145,17 @@ func pgAskBind(ctx context.Context, tx pgx.Tx, tenant string, a FleetAsk, now ti
 	if err != nil || cur.Discussion != "" {
 		return err
 	}
-	var d TopicPriority
-	err = tx.QueryRow(ctx, `SELECT priority, set_at FROM topic_priorities WHERE tenant_id = $1 AND task_id = $2::uuid`,
-		tenant, a.Discussion).Scan(&d.Priority, &d.SetAt)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	d, err := pgTopicPrio(ctx, tx, tenant, a.Discussion)
+	if err != nil {
 		return err
 	}
-	cur = askBindRank(cur, a.Discussion, d)
-	_, err = tx.Exec(ctx, `UPDATE fleet_asks SET discussion = $4::uuid, queue_rank = NULLIF($5, 0)::bigint,
+	return pgAskSetRank(ctx, tx, tenant, askBindRank(cur, a.Discussion, d))
+}
+
+// pgAskSetRank writes the discussion and the rank of a.
+func pgAskSetRank(ctx context.Context, tx pgx.Tx, tenant string, a FleetAsk) error {
+	_, err := tx.Exec(ctx, `UPDATE fleet_asks SET discussion = $4::uuid, queue_rank = NULLIF($5, 0)::bigint,
 		rank_by = NULLIF($6, ''), rank_at = $7 WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`,
-		tenant, a.Fleet, a.AskID, cur.Discussion, cur.QueueRank, cur.RankBy, nullTime(cur.RankAt))
+		tenant, a.Fleet, a.AskID, a.Discussion, a.QueueRank, a.RankBy, nullTime(a.RankAt))
 	return err
 }

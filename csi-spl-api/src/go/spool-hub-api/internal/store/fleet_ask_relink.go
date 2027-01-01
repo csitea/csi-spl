@@ -61,7 +61,7 @@ func (s *Memory) RelinkTopicAsks(_ context.Context, r AskRelink) ([]string, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := []string{}
+	ids, to := []string{}, s.topicPrio[[2]string{r.AskTenant, r.To}]
 	for k, a := range s.asks {
 		if k[0] != r.AskTenant || !askMatchesTopic(a, r.From) || !slices.Contains(r.IssueKeys, a.IssueKey) {
 			continue
@@ -72,7 +72,8 @@ func (s *Memory) RelinkTopicAsks(_ context.Context, r AskRelink) ([]string, erro
 		case a.State != "acked" || a.EnqueuedAt.IsZero():
 			continue
 		}
-		a.Discussion, a.UpdatedAt = r.To, r.At
+		a = askFollowRank(a, r.To, s.topicPrio[[2]string{r.AskTenant, a.Discussion}], to)
+		a.UpdatedAt = r.At
 		s.asks[k] = a
 		ids = append(ids, a.AskID)
 	}
@@ -88,19 +89,54 @@ func (s *Postgres) RelinkTopicAsks(ctx context.Context, r AskRelink) ([]string, 
 	}
 	var ids []string
 	err = s.inTenant(ctx, r.AskTenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE fleet_asks SET discussion = $3::uuid, updated_at = $4,
-				state = CASE state WHEN 'acked' THEN state ELSE $5 END,
-				hold_reason = CASE state WHEN 'acked' THEN hold_reason END
-			WHERE tenant_id = $1 AND role <> $6 AND issue_key = ANY($7::text[])
-				AND (state IN ('queued', 'paused') OR (state = 'acked' AND enqueued_at IS NOT NULL))
-				AND (discussion = $2::uuid OR (discussion IS NULL AND lower(topic) IN ($2::text, 'dispatch-' || left($2::text, 8))))
-			RETURNING ask_id::text`, r.AskTenant, r.From, r.To, r.At, state, OdRole, r.IssueKeys)
-		if err != nil {
-			return err
-		}
-		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		ids, err = pgRelinkAsks(ctx, tx, r, state)
 		return err
 	})
 	slices.Sort(ids)
 	return ids, mapFK(err)
+}
+
+// pgRelinkAsks moves the rows of r in one transaction, each with the rank
+// askFollowRank gives it (SPL-10313), and answers their ask ids.
+func pgRelinkAsks(ctx context.Context, tx pgx.Tx, r AskRelink, state string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT fleet, ask_id::text FROM fleet_asks
+		WHERE tenant_id = $1 AND role <> $3 AND issue_key = ANY($4::text[])
+			AND (state IN ('queued', 'paused') OR (state = 'acked' AND enqueued_at IS NOT NULL))
+			AND (discussion = $2::uuid OR (discussion IS NULL AND lower(topic) IN ($2::text, 'dispatch-' || left($2::text, 8))))
+		ORDER BY fleet, ask_id FOR UPDATE`, r.AskTenant, r.From, OdRole, r.IssueKeys)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) ([2]string, error) {
+		var k [2]string
+		return k, row.Scan(&k[0], &k[1])
+	})
+	if err != nil {
+		return nil, err
+	}
+	prio := map[string]TopicPriority{}
+	for _, d := range []string{r.From, r.To} {
+		if prio[d], err = pgTopicPrio(ctx, tx, r.AskTenant, d); err != nil {
+			return nil, err
+		}
+	}
+	ids := []string{}
+	for _, k := range keys {
+		cur, err := scanAsk(tx.QueryRow(ctx, `SELECT `+askCols+` FROM fleet_asks WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`,
+			r.AskTenant, k[0], k[1]), k[0], r.At)
+		if err == nil {
+			err = pgAskSetRank(ctx, tx, r.AskTenant, askFollowRank(cur, r.To, prio[cur.Discussion], prio[r.To]))
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `UPDATE fleet_asks SET updated_at = $4,
+					state = CASE state WHEN 'acked' THEN state ELSE $5 END,
+					hold_reason = CASE state WHEN 'acked' THEN hold_reason END
+				WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3`, r.AskTenant, k[0], k[1], r.At, state)
+		}
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, k[1])
+	}
+	return ids, nil
 }

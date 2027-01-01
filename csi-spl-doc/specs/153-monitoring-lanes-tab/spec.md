@@ -2131,6 +2131,7 @@ pick changes (3.22.8, row Q1): a head with a `rank_by` is taken as it is.
 | a new arrival behind a held row | the held row keeps its place in the line. A row behind it, a new arrival included, may be placed first while the hold lasts, as today, within `SPAWN_PLACE_HOLD_TRIES` tries a tick (default 5, `spl-spawn-place.func.sh:216`). The line's order does not change |
 | its priority changing (set on the row, or its discussion's newer) | `queue_rank` and `rank_by` are cleared: a new decision, and it joins the new priority by rule 3. Other rows keep theirs |
 | a discussion bound to it, where it had none (SPL-9217) | the same effective priority after the bind: it keeps its rank. When the discussion's decision is newer than the rank, `rank_at` moves to the time of that decision (its `set_at`), not to now, so any later change of the discussion's priority still clears the rank, one in the same instant as the bind too. Another effective priority: the rank is cleared, as in the row above. A rank already hidden before the bind does not come back |
+| its discussion replaced by another (3.45, SPL-10313) | the same rule as a bind (`askFollowRank`, one function for both): the effective priority under the new discussion is compared with the one under the old. The same: the rank is kept, with `rank_at` moved to the new decision's `set_at` when that is newer. Another: the rank is cleared. A rank a list hid before the move stays hidden (cleared where the new discussion would show it). Several rows moved at once keep their order among themselves; a claimed row is ruled at the move and keeps that when it is put back |
 | a stalled placement back in line | keeps its rank (the column is not touched, as `enqueued_at` is set once) |
 | closing | the rank goes with the row; no renumbering, the gaps are harmless |
 
@@ -4115,7 +4116,10 @@ and re-added to the queue". A queue row is 3.44's: `queued`, or `paused`.
 - **The open issues of a discussion move** to its re-incarnation (spec 034,
   `POST /v1/topics/{task_id}/issues/move` and `spool issue move-open`): the
   queue rows of the moved issues go with them (`store.RelinkTopicAsks`). A row
-  keeps its place: the time it entered the queue, its rank, its priority. A
+  keeps its place: the time it entered the queue, its own priority, and its
+  rank while its effective priority under the new discussion is the one it
+  had (3.22.7, SPL-10313: a new discussion decided after the drag no longer
+  hides it); another effective priority clears the rank. A
   parked one is back in the queue, unless the new discussion is paused. A
   claimed row keeps its state and is put back under the new discussion. The
   answer counts them, `asks_moved`.
@@ -4128,6 +4132,7 @@ and re-added to the queue". A queue row is 3.44's: `queued`, or `paused`.
 | # | case | expected | where | red control |
 |---|---|---|---|---|
 | C243 | the store moves the rows of one issue: queued, parked, claimed; to a paused discussion | linked to the new one at their old place, paused under a paused one; another issue's, another topic's and a message ask stay | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_ask_relink_test.go` | with `enqueued_at` written the place is lost |
+| C243b | SPL-10313: four rows, two dragged, moved to a discussion of the same priority decided after the drag; of another priority; no priority; found by topic; claimed; paused; a rank hidden before the move; a later change | the same order and ranks; the rank cleared on another priority or a later change; a hidden rank stays hidden. Memory and Postgres | `csi-spl-api/src/go/spool-hub-api/internal/store/fleet_ask_relink_rank_test.go` | master: 6 of 10 cases per store, the dragged place lost |
 | C244 | the issues of a discussion with queue rows are moved; another workspace moves a topic with the id of an operator's | the open issue's row is on the new one, `asks_moved` 1, the closed one's stays; `asks_moved` 0 | `csi-spl-api/src/go/spool-hub-api/internal/hub/topic_asks_relink_test.go` | without `relinkAsks`: 0 moved; without its workspace check: 1 moved |
 
 ## 4. Cases

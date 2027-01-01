@@ -235,7 +235,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 		if ae != nil {
 			return laneAnswer{}, ae
 		}
-		ls, err := s.o.Store.ListFleetLanes(ctx, x.tenant, f.Fleet, now)
+		ls, err := s.fleetLanesRead(ctx, x.tenant, f.Fleet, now)
 		if err != nil {
 			s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane list")
 			return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
@@ -259,6 +259,12 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 		return laneAnswer{}, &issueErr{http.StatusBadRequest, "bad_frame", "lane_op must be put, list, archived, archived_issues or paused"}
 	}
 	return out, nil
+}
+
+// fleetLanesRead is ListFleetLanes, read once more when the database
+// connection broke while it ran (SPL-10388, as laneTopicPauseRead).
+func (s *Server) fleetLanesRead(ctx context.Context, tenant, fleet string, now time.Time) ([]store.FleetLane, error) {
+	return retryPureReadOnBrokenConn(ctx, func() ([]store.FleetLane, error) { return s.o.Store.ListFleetLanes(ctx, tenant, fleet, now) })
 }
 
 // laneListQuery is a list frame's lane object {state, page, after}; none
@@ -312,10 +318,13 @@ func (s *Server) laneTopic(ctx context.Context, tenant, topic string) (string, *
 	if !ok {
 		return "", nil
 	}
-	ids, err := d.TopicsByPrefix(ctx, tenant, topic, 2)
-	if err == nil && len(ids) == 0 {
-		ids, err = s.laneTopicElsewhere(ctx, d, tenant, topic)
-	}
+	ids, err := retryPureReadOnBrokenConn(ctx, func() ([]string, error) {
+		own, err := d.TopicsByPrefix(ctx, tenant, topic, 2)
+		if err != nil || len(own) > 0 {
+			return own, err
+		}
+		return s.laneTopicElsewhere(ctx, d, tenant, topic)
+	})
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("fleet lane topic prefix")
 		return "", &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
@@ -337,7 +346,7 @@ func (s *Server) laneTopicPut(ctx context.Context, tenant string, l store.FleetL
 	if ae != nil || got != "" || l.Topic == "" {
 		return got, ae
 	}
-	rows, err := s.o.Store.ListFleetLanes(ctx, tenant, l.Fleet, s.o.Now())
+	rows, err := s.fleetLanesRead(ctx, tenant, l.Fleet, s.o.Now())
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("fleet lane kept topic")
 		return "", &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
@@ -360,21 +369,24 @@ func (s *Server) laneTopicIsElsewhere(ctx context.Context, tenant, topic string)
 	if !ok || err != nil || op == "" || op != tenant || !listed {
 		return "", nil
 	}
-	all, err := ws.ListWorkspaces(ctx)
-	for _, w := range all {
-		if err != nil || w.ID == op || !w.ArchivedAt.IsZero() {
-			continue
+	got, err := retryPureReadOnBrokenConn(ctx, func() (string, error) {
+		all, err := ws.ListWorkspaces(ctx)
+		for _, w := range all {
+			if err != nil || w.ID == op || !w.ArchivedAt.IsZero() {
+				continue
+			}
+			var ids []string
+			if ids, err = d.TopicsByPrefix(ctx, w.ID, topic[:8], laneTopicPrefixScan); slices.Contains(ids, topic) {
+				return topic, nil
+			}
 		}
-		var ids []string
-		if ids, err = d.TopicsByPrefix(ctx, w.ID, topic[:8], laneTopicPrefixScan); slices.Contains(ids, topic) {
-			return topic, nil
-		}
-	}
+		return "", err
+	})
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("tenant", tenant).Msg("fleet lane topic elsewhere")
 		return "", &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 	}
-	return "", nil
+	return got, nil
 }
 
 // laneTopicPrefixScan caps the topics one 8-hex prefix lists per workspace

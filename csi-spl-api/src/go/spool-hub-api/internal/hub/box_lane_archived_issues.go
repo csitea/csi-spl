@@ -30,8 +30,10 @@ func (s *Server) laneArchivedIssues(ctx context.Context, x *session, f wire.Fram
 		return laneAnswer{}, ae
 	}
 	out, seen := laneAnswer{Fleet: f.Fleet, Lanes: []LaneRow{}}, map[string]store.Issue{}
-	spaces, err := s.laneIssueSpaces(ctx, &laneScope{s: s, tenant: x.tenant, fleet: f.Fleet})
-	ls, lerr := s.o.Store.ListFleetLanes(ctx, x.tenant, f.Fleet, now)
+	spaces, err := retryPureReadOnBrokenConn(ctx, func() ([]laneIssueSpace, error) { // a scope per try: it keeps its error
+		return s.laneIssueSpaces(ctx, &laneScope{s: s, tenant: x.tenant, fleet: f.Fleet})
+	})
+	ls, lerr := s.fleetLanesRead(ctx, x.tenant, f.Fleet, now)
 	err = errors.Join(err, lerr)
 	for _, l := range ls {
 		if err != nil || !store.LaneOpen(l.State) || l.AgentBox != want.AgentBox {
@@ -39,7 +41,7 @@ func (s *Server) laneArchivedIssues(ctx context.Context, x *session, f wire.Fram
 		}
 		i, ok := seen[l.IssueKey]
 		if !ok {
-			i, err = s.laneKeyIssue(ctx, spaces, l.IssueKey)
+			i, err = retryPureReadOnBrokenConn(ctx, func() (store.Issue, error) { return s.laneKeyIssue(ctx, spaces, l.IssueKey) })
 			seen[l.IssueKey] = i
 		}
 		if i.Archived && i.ArchivedAt != nil {

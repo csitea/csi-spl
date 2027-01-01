@@ -16,7 +16,9 @@ import (
 // gated here; the store's askPauseReopens refuses a declined row that never
 // was a queued spawn ask (no class or no enqueued_at).
 func (s *Server) askPauseTopicGate(ctx context.Context, x *session, fleet, askID string) *issueErr {
-	as, err := s.o.Store.ListFleetAsks(ctx, x.tenant, fleet, "", true, s.o.Now())
+	as, err := retryPureReadOnBrokenConn(ctx, func() ([]store.FleetAsk, error) {
+		return s.o.Store.ListFleetAsks(ctx, x.tenant, fleet, "", true, s.o.Now())
+	})
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", fleet).Str("ask", askID).Msg("fleet ask pause: read")
 		return &issueErr{http.StatusInternalServerError, "internal", "asks unavailable"}
@@ -36,7 +38,9 @@ func (s *Server) askPauseTopicGate(ctx context.Context, x *session, fleet, askID
 	if !uuidRe.MatchString(a.Discussion) {
 		return refuse
 	}
-	lp, err := s.laneTopicPause(ctx, &laneScope{s: s, tenant: x.tenant, fleet: fleet}, a.Discussion)
+	lp, err := retryPureReadOnBrokenConn(ctx, func() (lanePause, error) { // a scope per try: it keeps its error
+		return s.laneTopicPause(ctx, &laneScope{s: s, tenant: x.tenant, fleet: fleet}, a.Discussion)
+	})
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", fleet).Str("ask", askID).Msg("fleet ask pause: topic read")
 		return &issueErr{http.StatusInternalServerError, "internal", "asks unavailable"}

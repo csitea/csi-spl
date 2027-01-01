@@ -66,7 +66,7 @@ func (s *Server) lanePaused(ctx context.Context, x *session, f wire.Frame, now t
 	if want.Topic != "" {
 		return s.laneOneTopicPaused(ctx, sc, want.Topic)
 	}
-	ls, err := s.o.Store.ListFleetLanes(ctx, x.tenant, f.Fleet, now)
+	ls, err := s.fleetLanesRead(ctx, x.tenant, f.Fleet, now)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane paused list")
 		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}

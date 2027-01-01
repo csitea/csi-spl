@@ -906,7 +906,7 @@ wd-reboot.tst.sh 62
 wd-reload-leak.tst.sh 1
 wd-restart-seed-stable-paths.tst.sh 2
 wd-s2-login-stale.tst.sh 0
-wd-self-update.tst.sh 119
+wd-self-update.tst.sh 61
 wd-situations-limits.tst.sh 45
 wd-situations-stuck.tst.sh 85
 wd-situations.tst.sh 67

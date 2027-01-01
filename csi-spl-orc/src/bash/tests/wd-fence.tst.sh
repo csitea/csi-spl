@@ -3,7 +3,8 @@
 # Purpose: the box beat and the fence of spec 102 10.2 (T017), in a sandbox:
 #          spl_wd_fence (the tick's one call) and spl_wd_takeover's gate.
 #          The hub is a stub that answers the beat with an ack, or is silent
-#          (hangs past WD_BEAT_TIMEOUT); the wip push, kill, spool-send.sh
+#          (rc 124 at once, as the timeout returns; two ticks really hang past
+#          WD_BEAT_TIMEOUT, SPL-10288); the wip push, kill, spool-send.sh
 #          and the restart are stubs that log. The clock is the NOW of each
 #          tick, 30 s apart.
 #   1. hub answering: 11 ticks over 5 min -> never fenced, nothing TERMed
@@ -103,12 +104,20 @@ mkdir -p "$T/bin"
 export T
 
 # ---- stubs -------------------------------------------------------------------
-# the hub: "$T/hub" says ok (an ack) or silent (no answer before the timeout)
+# the hub: "$T/hub" says ok (an ack), slow (an ack after 2 s), hang (no answer:
+# the real timeout kills it) or silent: rc 124 and no output at once, what
+# that timeout returns, so a silent tick costs no WD_BEAT_TIMEOUT wait (SPL-10288).
+# "$T/hub.calls" keeps start/end of every call; a killed call has no end.
 cat > "$T/bin/hub" <<'STUB'
 #!/usr/bin/env bash
-echo "beat $*" >> "$T/beats"
+echo "beat $*" >> "$T/beats"; echo "start $$" >> "$T/hub.calls"
 [ "$(cat "$T/hub")" != slow ] || { sleep 2; echo ok > "$T/hub"; }
-if [ "$(cat "$T/hub")" = ok ]; then echo '{"ok":true,"box":"box1","beat_at":"2027-01-15T08:00:00Z","box_down_min":2}'; else sleep 5; fi
+case "$(cat "$T/hub")" in
+  ok) echo '{"ok":true,"box":"box1","beat_at":"2027-01-15T08:00:00Z","box_down_min":2}' ;;
+  hang) sleep 5 ;;
+  *) echo "end $$" >> "$T/hub.calls"; exit 124 ;;
+esac
+echo "end $$" >> "$T/hub.calls"
 STUB
 printf '#!/usr/bin/env bash\necho "wip $ID" >> "$T/acts"\n' > "$T/bin/wip"
 printf '#!/usr/bin/env bash\necho "kill $*" >> "$T/acts"\n' > "$T/bin/kill"
@@ -166,8 +175,8 @@ reset
 ticks 0 0 ok
 ticks 30 90 silent
 [[ ! -e "$T/wd/fenced" ]] && pass "3. 90 s without an ack: not yet fenced" || fail "3. fenced before box_down_min"
-ticks 120 120 silent
-[[ -e "$T/wd/fenced" ]] && pass "3. 120 s without an ack: fenced" || fail "3. not fenced after box_down_min"
+ticks 120 120 hang
+[[ -e "$T/wd/fenced" ]] && pass "3. 120 s without an ack, the last beat hung: fenced" || fail "3. not fenced after box_down_min"
 grep -qx "kill -TERM 150" "$T/acts" && grep -qx "kill -TERM 151" "$T/acts" &&
   pass "3. both lanes TERMed" || fail "3. lanes not TERMed: $(cat "$T/acts" 2>/dev/null)"
 for l in 50 51; do
@@ -440,9 +449,9 @@ for s in 0 30; do echo slow > "$T/hub"; WD_BEAT_TIMEOUT=5 DRY_RUN=0 wd spl_wd_fe
   fail "12. beat.log after 2 slow acks: $(cat "$T/wd/beat.log" 2>/dev/null || echo 'no file')"
 grep -q "^BEAT - tick=2027-01-15T08:00:30.000Z sent=20[^ ]*Z ack=20[^ ]*Z ms=[0-9]*\$" "$T/wd/beat.log" 2>/dev/null &&
   pass "12. the line names the tick, the call start and the ack" || fail "12. line format: $(tail -1 "$T/wd/beat.log" 2>/dev/null)"
-ticks 60 60 silent
+ticks 60 60 hang
 grep -q " ack=none ms=[0-9]* rc=124 err=-\$" <<<"$(tail -1 "$T/wd/beat.log" 2>/dev/null)" && grep -q "BEAT: no ack" "$T/wd.log" &&
-  pass "12. control: a silent hub writes ack=none and the BEAT no ack line" ||
+  pass "12. control: a hung hub, killed by the timeout, writes ack=none rc=124 and the BEAT no ack line" ||
   fail "12. control: silent beat: $(tail -1 "$T/wd/beat.log" 2>/dev/null) | $(grep -c 'BEAT: no ack' "$T/wd.log")"
 WD_BEAT_LOG_MAX=3 ticks 90 180 ok
 [[ "$(n wd/beat.log '^BEAT ')" == 3 ]] && grep -q "tick=2027-01-15T08:03:00.000Z" "$T/wd/beat.log" &&
@@ -637,6 +646,13 @@ echo "$T0" > "$T/wd/fenced"; out="$(wd spl_wd_fence_why)"; rc=$?
 rm -f "$T/wd/fenced"; : > "$T/wd/held"
 out="$(env -u WD_DIR WD_STATE_DIR="$T/wd" bash -c 'do_log() { :; }; source "$1"; spl_wd_fence_why' _ "$RUN_DIR/spl-watchdog.func.sh" 2>/dev/null)"; rc=$?
 [[ $rc -eq 0 && "$out" == held:* ]] && pass "18. spl_wd_fence_why without WD_DIR reads WD_STATE_DIR: held" || fail "18. fence_why held rc=$rc out=$out"
+
+# ---- cost: only the two hang ticks wait for the beat timeout (SPL-10288) --------
+# A hub call killed by the timeout has a start and no end line; each one costs
+# WD_BEAT_TIMEOUT (1 s). ~100 silent ticks that hung made this file 140 s.
+killed="$(awk '$1 == "start" {s[$2]} $1 == "end" {delete s[$2]} END {print length(s)}' "$T/hub.calls" 2>/dev/null)"
+[[ "$killed" == 2 ]] && pass "cost: 2 hub calls killed by the beat timeout (cases 3 and 12), the silent ones answer at once" ||
+  fail "cost: ${killed:-no} hub calls killed by the beat timeout, want 2 (a silent tick hangs again?)"
 
 if (( fails )); then echo "wd-fence: $fails FAILED"; exit 1; fi
 echo "wd-fence: all passed"

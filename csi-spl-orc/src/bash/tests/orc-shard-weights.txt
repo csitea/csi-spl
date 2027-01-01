@@ -887,7 +887,7 @@ wd-agy-s1-progress.tst.sh 2
 wd-beat-failure-reason.tst.sh 2
 wd-boot-queue.tst.sh 43
 wd-ensure.tst.sh 4
-wd-fence.tst.sh 214
+wd-fence.tst.sh 50
 wd-fork-budget.tst.sh 8
 wd-gate-hold.tst.sh 4
 wd-go-gather.tst.sh 19

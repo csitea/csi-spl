@@ -5,7 +5,7 @@
 # or with no seat at all, cannot open a topic link; the brief then hangs on
 # text the lane cannot see.
 #
-#   topic-text.sh [--spool-root <dir>] <brief file>
+#   topic-text.sh [--spool-root <dir>] [--workspace <W>] <brief file>
 #   topic-text.sh [--spool-root <dir>] --ndjson <topic uuid>
 #
 # --ndjson (SPL-6835): the topic's hub-tail NDJSON, every post, through the
@@ -29,6 +29,11 @@
 # tenant of the fleet env; in each, the box's desk box (SPOOL_DESK_BOX, else
 # lease.conf LEASE_DESK_BOX) first, then its other desk boxes.
 #
+# --workspace <W> (SPL-10384): the brief goes into the home of the hosted
+# workspace W, so only W's desk is asked, whatever host a link names and also
+# when that desk is silent. Every other topic gets one line that it cannot be
+# read. A W that is no workspace name is a usage error, never "ask them all".
+#
 # Data rule: the text is personal data of its workspace. It goes only into
 # the lane's brief on this box (the caller's file); never git, never a spool
 # body to another workspace's agent.
@@ -37,10 +42,11 @@
 # <uuid>`, prints hub-tail NDJSON, non-zero = this desk cannot read it.
 set -uo pipefail
 
-ROOT="${SPOOL_ROOT:-/var/spool-hub}" BRIEF="" NDJSON=""
+ROOT="${SPOOL_ROOT:-/var/spool-hub}" BRIEF="" NDJSON="" ONLY=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --spool-root) [ "$#" -ge 2 ] || exit 2; ROOT="$2"; shift 2 ;;
+    --workspace) [ "$#" -ge 2 ] && [[ "$2" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || exit 2; ONLY="$2"; shift 2 ;;
     --ndjson) [ "$#" -ge 2 ] || exit 2; NDJSON="$2"; shift 2 ;;
     *) [ -z "$BRIEF" ] || exit 2; BRIEF="$1"; shift ;;
   esac
@@ -75,6 +81,7 @@ DESKS="$STATE/${ENVN:-none}/desk"
 # The seated tenants to try for a link on HOST, best first.
 tenants_for() {  # HOST
   local first="${1%%.*}" t
+  [ -z "$ONLY" ] || { echo "$ONLY"; return; }
   { [ -d "$DESKS/$first" ] && echo "$first"
     [ -n "$FT" ] && [ -d "$DESKS/$FT" ] && echo "$FT"
     for t in "$DESKS"/*/; do [ -d "$t" ] && basename "$t"; done
@@ -182,6 +189,7 @@ for l in "${LINKS[@]}"; do
       render "$t" "$uuid" <<<"$out"; got=1; break
     fi
   done < <(tenants_for "$host")
+  [ -n "$got" ] || [ -z "$ONLY" ] || { echo "Topic ${uuid}: cannot be read: the desk of workspace ${ONLY}, the only one asked for this lane, returned no post of it."; echo; continue; }
   [ -n "$got" ] || { echo "Topic ${uuid}: no desk on this box returned a post of it (env ${ENVN:-?}, desks tried in: $(tenants_for "$host" | paste -sd, -)): a desk not seated there, or one that holds none of it; ask the dispatcher for its text."; echo; }
 done
 exit 0

@@ -256,6 +256,10 @@
 #        fence under Evidence or Never -> dropped with its section, a fenced
 #        test in ran: or read: NOT RUN -> covered, a sibling row's
 #        rc<NN>-<round>.sh in a fence -> skipped, an inline test -> rc 1
+#        ; a test named only as an example (SPL-10367): under `Example to
+#        copy`, or in a marked sentence under Inputs -> not required;
+#        CONTROLS the same name under Red test, an unmarked Inputs name, a
+#        brief that names no other test -> rc 1
 #    50. a round row brief's C4 reads only its own plan row's test or red
 #        control cell and `## Files: ONLY` (SPL-7948): RED CONTROLS a
 #        NOT-list test, the author's do_check_pre_push, another row's test
@@ -2149,6 +2153,16 @@ c49 ctrl_fence_in_ran 0 'bash own.tst.sh' ok $'## Do\n```\nbash csi-spl-orc/src/
 c49 ctrl_fence_not_run 0 'bash own.tst.sh' 'NOT RUN foo.tst.sh: needs the hub' $'## Do\n```\nbash foo.tst.sh\n```'
 c49 ctrl_fence_sibling_rc 0 'bash own.tst.sh; bash rc02-b55.sh <sha>' ok $'## Do\n```\nbash rc02-b55.sh <sha>\nbash rc01-b55.sh <sha>\n```'
 c49 ctrl_inline_holds 1 'bash own.tst.sh' ok $'## Do\n1. Run `bash foo.tst.sh`.' foo.tst.sh
+# A test named only as an example is not the lane's (SPL-10367: 10 of 19 rc 12 holds in a day named one such file).
+EX49=$'## Inputs, read by the holder on 2027-01-01\n- lesson.md, and a.tst.sh, which counts processes: the way to do it.\n'
+RT49=$'## Red test\nbash b.tst.sh'
+c49 red_example_to_copy 0 'bash b.tst.sh' ok $'## Example to copy\nCase 1 of a.tst.sh.\n'"$RT49"
+c49 red_example_in_inputs 0 'bash b.tst.sh' ok "$EX49$RT49"
+c49 ctrl_example_other_test_holds 1 'bash a.tst.sh' ok "$EX49$RT49" b.tst.sh
+c49 ctrl_example_also_red_test 1 'bash b.tst.sh' ok "$EX49$RT49"$'\nbash a.tst.sh' a.tst.sh
+c49 ctrl_inputs_unmarked 1 'bash b.tst.sh' ok $'## Inputs and tests to run\n- a.tst.sh. Case 2 of c.tst.sh is an example to copy.\n'"$RT49" a.tst.sh
+c49 ctrl_example_heading_with_tests 1 'bash b.tst.sh' ok $'## Example to copy and tests to run\na.tst.sh\n'"$RT49" a.tst.sh
+c49 ctrl_example_is_the_only_test 1 'go test ./...' ok "$EX49"$'## Do\nRepair it.' a.tst.sh
 
 # --- 50. a round row brief's C4 reads its own row's test column and Files: ONLY (SPL-7948) ----------------
 # review_go held r20-05 (a-790's PASS 6ed4a6db) rc 12 for the tests its brief

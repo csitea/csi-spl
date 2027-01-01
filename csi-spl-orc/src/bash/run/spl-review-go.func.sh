@@ -93,7 +93,9 @@
 # @description       C4, b52-02); not read from a Why / Never / Files you
 # @description       must NOT touch / At brief time / Lane-map clearance
 # @description       section (a fenced block in it too; elsewhere a fenced
-# @description       block is read, b55-02), a `>` quote, a NOT / never /
+# @description       block is read, b55-02), an `Example to copy` section or
+# @description       a sentence under Inputs marked as an example (SPL-10367;
+# @description       read when the brief names no other test), a `>` quote, a NOT / never /
 # @description       except / excluding / stay off name or name run, nor
 # @description       the ( ) or : list after its object (`NOT row 02's
 # @description       files (`a.test.mjs`, ...)`, SPL-6838), nor a sibling row's
@@ -2756,6 +2758,33 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 ' "${1:-/dev/null}"
 }
 
+# _spl_review_go_c4_examples: stdin (_spl_review_go_c4_narrow) to stdout, the
+# text that names a test only as an example moved to the end, under the heading
+# `# Named only as an example` (SPL-10367): an `Example to copy` section, and a
+# sentence of an `Inputs` section that says so (SAYS). Inputs is not moved
+# whole: briefs name there, and nowhere else, tests the lane must run. Any next
+# heading ends the section; the narrowed scope's own line is never an example.
+_spl_review_go_c4_examples() {
+  python3 -c '
+import re, sys
+HEAD = re.compile(r"(?i)#{1,6}\s+(?:(examples?\s+to\s+(?:copy|follow)\s*$)|inputs?\b)")
+SAYS = re.compile(r"(?i)\b(?:the way to do it|examples?\s+to\s+(?:copy|follow)|as\s+an\s+example)\b")
+sec, fence, moved = None, False, []
+for l in sys.stdin.read().splitlines():
+    mark = re.match(r"\s*(?:`{3}|~~~)", l)
+    fence ^= bool(mark)
+    if not mark and not fence and re.match(r"#{1,6}\s", l):
+        sec = HEAD.match(l)
+    elif sec and not mark and not l.startswith("Scope as narrowed: "):
+        part = re.split(r"(?<=[.;])\s+", l)
+        moved += [p for p in part if sec.group(1) or SAYS.search(p)]
+        l = " ".join(p for p in part if not (sec.group(1) or SAYS.search(p)))
+    print(l)
+if moved:
+    print("\n".join(["~~~"] * fence + ["# Named only as an example"] + moved))
+'
+}
+
 # _spl_review_go_c4_missing <author brief> <review line> [<reviewer brief>]:
 # rc 0 when every test (as the reviewer brief's `Scope as narrowed` leaves
 # them, _spl_review_go_c4_narrow) the author brief's instruction text requires is named in ran: or as `NOT RUN
@@ -2784,8 +2813,10 @@ print("\n".join(src[:1] + [TEST.sub(cut, l) for l in src[1:]] + ["Scope as narro
 # A fenced block is dropped only with the section it stands in; elsewhere its
 # lines are read like prose (b55-02: a test
 # the brief names only in a fenced block under `## Do` is required).
+# A test named only as an example is not required (_spl_review_go_c4_examples);
+# when no other line names a test file, the examples' are (fails closed).
 _spl_review_go_c4_missing() {
-  python3 - <(_spl_review_go_c4_lines "$1" | _spl_review_go_c4_narrow "${3:-}") "$2" <<'EOF_PY'
+  python3 - <(_spl_review_go_c4_lines "$1" | _spl_review_go_c4_narrow "${3:-}" | _spl_review_go_c4_examples) "$2" <<'EOF_PY'
 import re, sys
 path, line = sys.argv[1:3]
 if " ran: " not in line:
@@ -2834,11 +2865,11 @@ for l in lines:
         continue
     l = NOT_LIST.sub("", NOT_OBJ.sub("", SCOPE_LBL.sub("", re.sub(r"\([^()]*\)", COND, l))))
     out.append(re.sub(r"(?i)\b(?:sibling|other row|another row)\b[^.;\n]*\brc[0-9]{2}[A-Za-z0-9._-]*\.sh\b", "", l))
-txt = "\n".join(out)
+txt, _, example = "\n".join(out).partition("\n# Named only as an example\n")
 # a name ends before `.` `,` `;` `:` `)`, never in `x.tst.sh.bak` (SPL-6857)
 END = r"(?![\w-]|\.[\w/-])"
 req = []
-for m in re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\.sh|test\.mjs)|test-[A-Za-z0-9._-]+\.sh|rc[0-9]{2}[A-Za-z0-9._-]*\.sh)" + END, txt):
+for m in next(filter(None, (re.findall(r"(?<![\w/.-])(?:[A-Za-z0-9._-]+/)*([A-Za-z0-9._-]+\.(?:tst\.sh|test\.mjs)|test-[A-Za-z0-9._-]+\.sh|rc[0-9]{2}[A-Za-z0-9._-]*\.sh)" + END, t) for t in (txt, example))), []):
     rc = re.match(r"rc(\d{2})(?:-([A-Za-z0-9._-]+))?\.sh$", m)
     if m.endswith(".inc.sh") or m in req or (rc and own and rc.group(1) != own[1] and rc.group(2) in (None, own[0])):
         continue

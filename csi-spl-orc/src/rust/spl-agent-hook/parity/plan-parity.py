@@ -1,6 +1,6 @@
 """plan-parity.py <hook.sh> <binary>: `plan <event>` against what the hook itself writes"""
 
-import concurrent.futures, json, os, subprocess, sys, tempfile
+import concurrent.futures, itertools, json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HOOK, BIN, NOW, jobs = sys.argv[1], sys.argv[2], 1798400000, []
@@ -10,15 +10,15 @@ BASE |= {"HOOK_PID": "77", "PATH": os.environ["PATH"], "HOOK_ERR_FALLBACK": "TOP
 
 def tree(top, dirs):
     """What lies directly in each directory the case made: a new one shows as "<dir>"."""
-    text = lambda p: (
-        "<dir>" if p.is_dir() else open(p, newline="", errors="replace").read()
-    )
+    read = lambda p: open(p, newline="", errors="replace").read()
+    text = lambda p: "<dir>" if p.is_dir() else read(p) if os.access(p, 4) else "-"
     names = [p for d in dirs for p in Path(top, d).iterdir()]
     return {str(p): (text(p), p.stat().st_mtime_ns) for p in names}
 
 
 def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
     """want: the plan's last line. The files it names must end as the hook leaves them."""
+    hide = env.pop("hide", ())  # mode 000
     with tempfile.TemporaryDirectory() as top:
         env = {**BASE, "SPOOL_ROOT": top, "SPOOL_HARNESS": kind, **env}
         env = {k: v.replace("TOP", top) for k, v in env.items() if v}
@@ -31,8 +31,10 @@ def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
         os.chmod(top + "/c-900", mode)
         for name in ro:
             os.chmod(f"{top}/{name}", 0o444)
+        for name in hide:
+            os.chmod(f"{top}/{name}", 0)
         before = tree(top, dirs)
-        opt = {"input": pay.encode(), "env": env, "stdout": -1}
+        opt = {"input": pay.replace("TOP", top).encode(), "env": env, "stdout": -1}
         plan = subprocess.run([BIN, "plan", event], **opt)
         wrote = tree(top, dirs) != before
         hook = subprocess.run(["bash", HOOK, event], **opt, stderr=-3)
@@ -63,14 +65,15 @@ FULL = '{"session_id": "s\\u00e9\\ud83d", "tool_name": "B\\"ash", "cwd": "/"}'
 OLD = '{"calls": [{"sig": "a"}], "v": 1, "x": 1.50, "session": "old", "state": "idle"}'
 HELD = [("peer/c-900/held", "m1 x\n\n \x1f m2\n"), ("c-900/heartbeat.log", "a\n" * 99)]
 LOG = "a heartbeat file this user may not write"
+HELDJ = "held or offered jobs"
 EVENTS = "SessionStart UserPromptSubmit PreToolUse PostToolUse Stop StopFailure"
 for event in EVENTS.split():
     for kind in ("claude", "vibe", "grok", "qwen", "agy", ""):
-        stop = event == "Stop" and kind == "claude"
-        want = "this harness's event" if stop or kind == "agy" else REST
         for hb in ("", OLD, OLD.replace("1,", "true,"), OLD.replace("1,", "2,"), "[]"):
             old = [*HELD, ("c-900/heartbeat.json", hb)] if hb else []
-            case(event, want, FULL, kind, old)
+            jobs_ = HELDJ if hb and (event, kind) == ("Stop", "claude") else REST
+            jobs_ = "this harness's event" if kind == "agy" else jobs_
+            case(event, jobs_, FULL, kind, old)
     for pay in ("", " ", "[]", '{"session_id": "", "tool_name": null}'):
         case(event, REST, pay, files=[("c-900/heartbeat.json", OLD)])
     for pay in ("{", "nope", '{"a":' * 2000, '{"a":' + "[" * 994 + "]" * 994 + "}"):
@@ -83,7 +86,6 @@ for event in EVENTS.split():
     for t in ("0", "951782399", "951782400", "1709251199", "4102444800"):
         case(event, REST, HOOK_NOW=t)
 case("Nope", "this event")
-case("UserPromptSubmit", "the transcript", '{"transcript_path": "/x"}', "claude")
 # 2b, heartbeat.json: what the old file keeps, the session, the tool name, held
 for hb in (
     '{"v": 1.0, "v": 1, "state": "x"}',
@@ -196,6 +198,66 @@ for n, sid, want in (
     )
 hb = '{"v": 1, "session": NaN, "state": "idle", "api_error": "x", "stop_denies": 3}'
 case("Stop", INBOX, "{}", "vibe", [("c-900/heartbeat.json", hb), MSG])
+# 2d-2: the claude Stop, the transcript claude's Stop and UserPromptSubmit read
+TP, TX = '{"transcript_path": "TOP/t.jsonl"}', "t.jsonl"
+A = '{"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}'
+E = '{"type": "assistant", "isApiErrorMessage": true, "message": {"content": "%s"}}'
+ERR, U = E % ("API Error: 529 " + "\\u00e9" * 130), '{"type": "user"}\n'
+M = E.replace('{"content": "%s"}', "%s")  # the message itself
+PARTS = '{"type": "image"}, {"type": "text", "text": "b"}, {"type": "text"}'
+MSGS = 'null|[]|""|{}|{"content": ""}|{"content": null}|{"content": []}|{"content": {"a": 1}}'
+MSGS = [
+    *MSGS.split("|"),
+    '{"content": [%s]}' % PARTS,
+    '{"content": [{"type": "text", "text": null}]}',
+]
+NU = 20000  # 340 KB of lines: more than the 256 KiB tail, less than 512
+TRANSCRIPTS = [
+    *("", "\n\n", A + "\n" + U, ERR + "\n", ERR + "\n" + A, A + "\n" + ERR[:40]),
+    *(
+        ERR + "\nnope\n",
+        ERR + "\r\n" + U.replace("\n", "\r") * 3,
+        ERR + "\n" + U * NU,
+    ),
+    *(A + "\n" + U * NU + ERR, ERR + "\n" + "x" * 9**6, E.replace("true", "0") % "x"),
+    (E % "a\\u2028b").encode()[:-4] + b'\xff\xfe\xe9"}}\n',
+    '{"type": "user", "type": "assistant", "isApiErrorMessage": 1}',
+    *(M % m for m in MSGS),
+]
+EV3 = ("Stop", "UserPromptSubmit", "PostToolUse")
+for kind, t, event in itertools.product(("claude", "grok"), TRANSCRIPTS, EV3):
+    case(event, REST, TP, kind, [(TX, t)])
+for m in ('"x"', "[1]", '{"content": 5}', '{"content": [{"type": "text", "text": 5}]}'):
+    case("Stop", "a transcript entry the hook cannot read", TP, "claude", [(TX, M % m)])
+DEEP = (
+    '{"type": "assistant", "x": %s}' % ("[" * 400 + "]" * 400),
+    A + "\n" + "[" * 2000,
+)
+for t in DEEP:
+    case("UserPromptSubmit", "a deep transcript line", TP, "claude", [(TX, t)])
+PATHS = [(REST, p) for p in ("null", '""', "0", "false", '"TOP/none/t"', '"t.none"')]
+PATHS += [("a transcript that is no file", p) for p in ('"TOP"', '"TOP/t.jsonl/x"')]
+NOTEXT_P = ("5", "true", "[1]", '{"a": 1}', '"a\\u0000b"', '"TOP/\\udc80"')
+PATHS += [("a transcript path that is not text", p) for p in NOTEXT_P]
+for want, path in PATHS:
+    case("Stop", want, '{"transcript_path": %s}' % path, "claude", [(TX, A)])
+if os.getuid():
+    case("Stop", "a transcript it cannot read", TP, "claude", [(TX, A)], hide=[TX])
+# the claude Stop: what Python still decides (the inbox, .hook-seen, the paused state, held jobs)
+ON = TP.replace("{", '{"stop_hook_active": true, ')
+for pay, files, want in (
+    (TP, [(TX, A), MSG], INBOX),
+    (TP, [(TX, ERR), MSG], HELDJ),
+    (ON, [(TX, ERR), MSG, *HELD], REST),
+    (ON, [(TX, A), *HELD, ("c-900/inbox/m.txt", "")], REST),
+    ("{}", [("c-900/.hook-seen", b"\xff")], NOUTF),
+    ("{}", [("c-900/lifetime/brief.md", b"Task: \xff")], NOUTF),
+    ("{}", [("c-900/lifetime/topic-paused.state", "")], PAUSED),
+    ('{"stop_hook_active": 0}', HELD, HELDJ),
+):
+    case("Stop", want, pay, "claude", files)
+hb = '{"v": 1, "session": NaN, "state": "idle", "api_error": "x", "stop_denies": 0}'
+case("Stop", REST, "{}", "claude", [("c-900/heartbeat.json", hb)])
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
     done = list(pool.map(lambda j: run(*j[0], **j[1]), jobs))
 bad = [why for ok, why in done if not ok]

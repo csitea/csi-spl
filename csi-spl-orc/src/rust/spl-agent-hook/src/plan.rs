@@ -66,10 +66,8 @@ fn decide(event: &str) -> Known<Vec<Vec<String>>> {
     let text = io::read_to_string(io::stdin()).map_err(|_| "a payload that is not UTF-8")?;
     let comm = || fs::read_to_string(format!("/proc/{}/comm", parent_id())).unwrap_or_default();
     let kind = var("SPOOL_HARNESS", || comm().trim_matches(space).into())?;
-    match (kind.as_str(), event) {
-        ("agy" | "", _) | ("claude", "Stop") => return Err("this harness's event"),
-        ("claude", "UserPromptSubmit") if text.contains("transcript_path") => return Err("the transcript"),
-        _ => {}
+    if matches!(kind.as_str(), "agy" | "") {
+        return Err("this harness's event");
     }
     // The hook reads an empty text as {}. A broken one mostly ends it (a
     // SystemError), as does a deep one: its dumps fails from about 330 levels,
@@ -192,7 +190,7 @@ fn heartbeat(who: &Who, event: &str, state: &str, ts: &str, (old, pay, held): (&
     ]) {
         set(&mut hb, k, v, keep && k == "session");
     }
-    let fields = fields(who, event, ts, (&mut pay, &mut hb), capped)?;
+    let fields = fields(who, event, ts, (&mut pay, &mut hb), (held, capped))?;
     for (k, v) in [("state", str(state))].into_iter().chain(fields) {
         set(&mut hb, k, v, false);
     }
@@ -210,7 +208,7 @@ fn fields<'a>(
     event: &str,
     ts: &str,
     (pay, hb): Turn<'_, 'a>,
-    capped: bool,
+    (held, capped): (&str, bool),
 ) -> Known<Vec<(&'static str, Value<'a>)>> {
     let moved = [("progress_ts", str(ts)), ("api_error", null())];
     Ok(match event {
@@ -219,7 +217,10 @@ fn fields<'a>(
             ("tool_since", null()),
             ("calls", Value::Arr(Vec::new())),
         ],
-        "UserPromptSubmit" => vec![("turn_since", str(ts))],
+        "UserPromptSubmit" => match (who.kind == "claude").then(|| crate::stop::last(pay)).transpose()? {
+            Some(crate::stop::Entry::ApiError(t)) => vec![("turn_since", str(ts)), ("api_error", str(&t))],
+            _ => vec![("turn_since", str(ts))],
+        },
         "PreToolUse" => {
             let tool = Value::Str(text(pop(pay, "tool_name"), "?")?);
             let rest = [("tool", tool), ("tool_since", str(ts))];
@@ -240,7 +241,9 @@ fn fields<'a>(
         }
         _ => {
             let f = [("tool", null()), ("tool_since", null())];
-            f.into_iter().chain(crate::stop::fields(who, ts, capped)?).collect()
+            f.into_iter()
+                .chain(crate::stop::fields(who, ts, pay, held, capped)?)
+                .collect()
         }
     })
 }

@@ -544,7 +544,7 @@ spl-db-connect.tst.sh 6
 spl-db-cost-reinsert.tst.sh 18
 spl-db-export-audit.tst.sh 2
 spl-db-health.tst.sh 13
-spl-db-hot-measure.tst.sh 130
+spl-db-hot-measure.tst.sh 79
 spl-db-insights.tst.sh 7
 spl-db-load-probe.tst.sh 8
 spl-db-maint.tst.sh 28

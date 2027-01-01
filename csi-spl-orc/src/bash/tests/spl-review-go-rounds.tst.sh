@@ -30,7 +30,7 @@ run() {
     for f in $RG_SOURCES; do source "$PROJ_PATH/$f.func.sh"; done
     do_spl_review_line_check() { [[ -z "${BAD:-}" || "$REVIEW_LINE" != *"$BAD"* ]]; }
     spl_spawn_q_init() { return "${QRC:-0}"; }; spl_spawn_q_rows() { echo "${QROWS:-[]}"; }; do_spl_ask_put() { :; }
-    do_spl_spawn_enqueue() { echo "$SPAWN_PLACE $SPAWN_CLASS $ASK_DISCUSSION" >>"$CALLS"; [[ -z "${CUT:-}" ]] || kill -9 $BASHPID; }
+    do_spl_spawn_enqueue() { echo "$SPAWN_PLACE $SPAWN_CLASS $ASK_DISCUSSION" >>"$CALLS"; SPAWN_ENQUEUE_PARKED="${PARKED:-}"; [[ -z "${CUT:-}" ]] || kill -9 $BASHPID; }
     do_spl_review_go' >"$T/out" 2>&1
 }
 # want <label> <rows queued> <FAIL ROUNDS lines> [<text of one>]
@@ -71,6 +71,12 @@ Q='[{"placement":"claude:c003-spl7-rewrite","issue_key":"SPL-7"}]'; two; run QRO
 two; run CUT=1; run; run; want "cut off while it queued: no second row" 1 1 "not queued for sure"
 two; run CUT=1; run QROWS="$Q"; want "cut off, the row is there" 1 1 "is in the queue already"
 two; run; echo "VERDICT 2026-10-28T11:59:00Z 09 t-r1 g-111@boxa PASS $(printf '1%.0s' {1..40}) pass" >>"$S/dispatch/verdicts.log"; briefs 3; failed 3 4; run; want "a FAIL withdrawn after the rewrite" 1 2 "a FAIL was withdrawn since"
+# SPL-9351: the hub parked the rewrite (its discussion is archived)
+W="its discussion $D is archived: parked until it is unarchived"
+two; run PARKED="$W"; run; want "a parked rewrite: told as PARKED once, no second row" 1 1 "its rewrite spl7-rewrite-r2 is PARKED, not queued: $W (ask "
+grep -q "unarchive discussion $D, .* Discussion: line" "$S/sent" && ! grep -q 'is queued' "$S/sent" && grep -q ' SPL-7 2 rewrite$' "$L" &&
+  pass "a parked rewrite: what to do, never queued, its rewrite row" || fail "parked: $(cat "$S/sent" "$L")"
+two; run PARKED="$W" CUT=1; run PARKED="$W"; run; want "cut off while the hub parked it: no second row" 1 1 "not queued for sure"
 for x in fail-rounds.tmp:"not counted" briefs/spl7-rewrite-r2.tmp:"cannot be written" fail-rounds.log:"no failed review is acted on"; do
   two; mkdir -p "$S/dispatch/${x%%:*}/d"; run; run; want "${x%%:*} not writable: told once, the tick ends well" 0 "$([[ $x == *tmp:not* ]] && echo 2 || echo 1)" "${x#*:}"; grep -q '^OK review GO' "$T/out" || fail "the tick died"
 done

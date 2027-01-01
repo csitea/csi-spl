@@ -262,10 +262,13 @@ _spl_review_split_write() {
 # _spl_review_split_enqueue <brief> <vendor:CODE slug> <vendor:TESTS slug>:
 # the CODE seat on REVIEW_SPLIT_ASK, the TESTS seat on its own ask (one row
 # per ask), both through do_spl_spawn_enqueue. The TESTS ask id is uuid5 of
-# the R7 ask and the TESTS slug: a re-run puts and queues the same ask.
+# the R7 ask and the TESTS slug: a re-run puts and queues the same ask. A seat
+# the hub parked (its discussion is archived, SPL-9351) is named as PARKED,
+# rc 0: its ask is stored and the unarchive queues it.
 _spl_review_split_enqueue() {
-  local id task disc
+  local id task disc code SPAWN_ENQUEUE_PARKED=""
   ASK_ID="$REVIEW_SPLIT_ASK" SPAWN_PLACE="$2" do_spl_spawn_enqueue || { do_log "FATAL the CODE seat $2 was not queued"; return 1; }
+  code="$SPAWN_ENQUEUE_PARKED"
   id="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-review-split:" + sys.argv[1] + ":" + sys.argv[2]))' "$REVIEW_SPLIT_ASK" "${3#*:}")" || return 1
   task="$(_spl_review_split_field "$1" Task '[A-Za-z0-9._-]+')"
   disc="$(_spl_review_split_discussion "$1")"
@@ -274,6 +277,10 @@ _spl_review_split_enqueue() {
     ASK_SUMMARY="R7 TESTS half ${3#*:} (SPL-8408 two-seat review)" do_spl_ask_put ||
     { do_log "FATAL the TESTS seat's ask $id was not put: queue ${3} by hand"; return 1; }
   ASK_ID="$id" SPAWN_PLACE="$3" ASK_DISCUSSION="$disc" do_spl_spawn_enqueue || { do_log "FATAL the TESTS seat $3 was not queued (ask $id)"; return 1; }
+  if [[ -n "$code$SPAWN_ENQUEUE_PARKED" ]]; then
+    do_log "WARN not both seats are in the queue: CODE $2 on ask $REVIEW_SPLIT_ASK ${code:+PARKED: }${code:-queued}; TESTS $3 on ask $id ${SPAWN_ENQUEUE_PARKED:+PARKED: }${SPAWN_ENQUEUE_PARKED:-queued}. A parked seat starts only after its discussion is unarchived: the hub then queues it by itself"
+    return 0
+  fi
   do_log "OK queued both seats: $2 on ask $REVIEW_SPLIT_ASK, $3 on ask $id"
 }
 

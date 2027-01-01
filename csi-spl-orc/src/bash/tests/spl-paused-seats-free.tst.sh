@@ -652,6 +652,25 @@ W14=$'[FATAL] 2026-12-03 11:00:00 CET [x] ask 5ca1ab1e not queued: the reason\n[
 [[ "$(why14 'FATAL Command do_x failed at line 1 with status 1')" == 'FATAL Command do_x failed at line 1 with status 1' ]] &&
   pass "14d the wrapper's line alone: it is all there is, kept" || fail "14d: $(why14 'FATAL Command do_x failed at line 1 with status 1')"
 
+# 14h. SPL-9351: the hub parked the resume row: told as PARKED, its row dropped
+source "$TEST_DIR/parked-line.inc.sh"
+W14="its discussion $P is archived: parked until it is unarchived"
+A14="$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, "spl-paused-resume:" + sys.argv[1]))' "c-940/$P/$AT")"
+printf '#!/usr/bin/env bash\n"%s/bin/run" "$@" || exit\n[ "$2" != do_spl_spawn_enqueue ] || cat "%s/parked14"\n' "$T" "$T" >"$T/bin/run-parked"; chmod +x "$T/bin/run-parked"
+for m in compact full queued; do
+  printf '%s\n' "$L14" >>"$TSV"; : >"$T/bodies"
+  if [[ $m == queued ]]; then echo "OK ask ${A14:0:8} queued (bug): position 1 of 1" >"$T/parked14"; else parked_line "$A14" "$W14" claude:c001-s7146-row-resume-1 "$m" >"$T/parked14"; fi
+  out="$(SNIPPET='spl_paused_lane_resume "$S14" 0 "$L14"' run S14="$SP" L14="$L14" PAUSED_SEATS_RUN="$T/bin/run-parked")"
+  grep -qF "$L14" "$TSV" && fail "14h $m: its row stays, the next run enqueues it again"
+  if [[ $m == queued ]]; then
+    grep -q "^RESUMED: discussion $P is live again; lane c-940 .* is re-enqueued as claude:" "$T/bodies" && grep -q "RESUMED c-940 as" <<<"$out" && ! grep -q PARKED "$T/bodies" &&
+      pass "14h control: a queued resume is told as before" || fail "14h queued: $out | $(cat "$T/bodies")"
+  else
+    grep -qF "PARKED, not in the queue: $W14. It starts only" "$T/bodies" && grep -qF "(ask ${A14:0:8}, class bug" "$T/bodies" && ! grep -qE 'RESUMED|re-enqueued' <<<"$out$(cat "$T/bodies")" &&
+      grep -qF "PARKED c-940, not queued, as claude:" <<<"$out" && pass "14h a resume the hub parked ($m log): PARKED with the reason and the ask, its row dropped" || fail "14h $m: $out | $(cat "$T/bodies")"
+  fi
+done
+
 # 15. SPL-7169: an R7 review seat's Ask-Topic: is its review ask's task, its
 # Topic:/Discussion: the reviewed topic. Bound to any of them, it is drained
 # (a-313 was skipped: "its brief binds it to 61f0fd95"). A brief that names

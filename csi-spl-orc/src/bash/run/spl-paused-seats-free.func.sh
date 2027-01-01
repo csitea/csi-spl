@@ -607,9 +607,11 @@ spl_paused_issue_open() {
 }
 
 # spl_paused_lane_resume ROOT DRY LINE: one closed lane re-enqueued: the
-# resume brief, the ask, the queue row, the holder's note; then its row goes.
+# resume brief, the ask, the queue row, the holder's note; then its row goes,
+# also when the hub parked the queue row (SPL-9351): the ask is stored and the
+# unarchive queues it, a kept row would enqueue it again at every run.
 spl_paused_lane_resume() {
-  local root="$1" dry="$2" line="$3" at topic key id vs class wip copy st rc=0 ts rslug brief ask out from
+  local root="$1" dry="$2" line="$3" at topic key id vs class wip copy st rc=0 ts rslug brief ask out from parked said
   IFS=$'\t' read -r at topic key _ id vs class wip copy <<<"$line"
   if awk -F'\t' -v a="$id" '$1 == a { f = 1 } END { exit !f }' "$root/registry.tsv" 2>/dev/null; then
     if [[ "$(cut -f1,2 "$root/$id/lifetime/issue-end" 2>/dev/null)" == "onhold"$'\t'"discussion paused"* ]]; then
@@ -638,10 +640,22 @@ spl_paused_lane_resume() {
     { do_log "WARN $id: the resume ask was not recorded: $(spl_paused_why "$out" | cut -c1-200)"; return 0; }
   out="$(spl_paused_run ASK_ID="$ask" SPAWN_CLASS="$class" SPAWN_PLACE="${vs%%:*}:$rslug" ASK_BY="$from" ASK_DISCUSSION="$topic" \
     -- do_spl_spawn_enqueue)" || { do_log "WARN $id: the resume lane was not enqueued: $(spl_paused_why "$out" | cut -c1-200)"; return 0; }
+  parked="$(spl_paused_parked "$out" "$ask")" said="RESUMED: discussion $topic is live again; lane $id (closed by its pause at $at, issue $key) is re-enqueued as"
+  [[ -z "$parked" ]] || said="PARKED, not in the queue: $parked. It starts only after that discussion is unarchived, the hub then queues it by itself. Lane $id (closed by its pause at $at, issue $key) waits as"
   spl_paused_send note "$(spl_paused_holder)" "dispatch-${topic:0:8}" \
-    "RESUMED: discussion $topic is live again; lane $id (closed by its pause at $at, issue $key) is re-enqueued as ${vs%%:*}:$rslug (ask ${ask:0:8}, class $class, wip ${wip:--}). Spec 179 4.2 step 3." || true
+    "$said ${vs%%:*}:$rslug (ask ${ask:0:8}, class $class, wip ${wip:--}). Spec 179 4.2 step 3." || true
   spl_paused_row_drop "$root" "$line"
+  [[ -z "$parked" ]] || { do_log "PARKED $id, not queued, as ${vs%%:*}:$rslug (ask ${ask:0:8}, issue $key): $parked"; return 0; }
   do_log "RESUMED $id as ${vs%%:*}:$rslug (ask ${ask:0:8}, issue $key)"
+}
+
+# spl_paused_parked OUT ASK: why the hub parked the row ASK, from the PARKED line
+# of the enqueue's output (spl_spawn_q_enqueue_said, compact or full log mode:
+# the enqueue ran in its own ./run, its variables are gone); nothing when queued.
+spl_paused_parked() {
+  local why
+  why="$(sed -nE "s/^ ?\\[?PARKED\\]? (.* )?ask ${2:0:8} \\([^)]*\\), not in the queue: (.*)/\\2/p" <<<"$1" | sed -n 1p)"
+  printf '%s' "${why%, placement *}"
 }
 
 # spl_paused_why OUT: why a ./run of spl_paused_run failed: OUT's first

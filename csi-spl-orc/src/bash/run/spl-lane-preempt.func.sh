@@ -310,11 +310,13 @@ spl_lane_preempt_holder() {  # KIND TEXT
 
 # B16b. Who is told of a pause: the holder, the lane's issue, the event log.
 spl_lane_preempt_told() {  # ASK ID ROW BRANCH
-  local issue p box text
+  local issue p box text resume
   issue="$(jq -r '.origin_issue.key // .issues[0].key // ""' <<<"${3:-{\}}")"
   p="$(jq -r "$(spl_lane_preempt_jq)"' lprio' <<<"${3:-{\}}")"
   box="$(spl_lane_preempt_here)"
-  text="**Paused $2@$box (priority $p${issue:+, $issue}) for priority 1 ask ${1:0:8}${PREEMPT_TOPIC:+ (topic ${PREEMPT_TOPIC:0:8})}** (spec 150 3.4.1, row B16b): WIP on refs/heads/wip/$4, worktree and branch kept, $SPOOL_ROOT/$2/lifetime/paused.json. Resume ask: ${PREEMPT_RESUME_ASK:+${PREEMPT_RESUME_ASK:0:8} (Resume-Lane: $2, at the front of priority $p; row B16c)}${PREEMPT_RESUME_ASK:-NOT queued (see the blocker)}."
+  resume="${PREEMPT_RESUME_ASK:+${PREEMPT_RESUME_ASK:0:8} (Resume-Lane: $2, at the front of priority $p; row B16c)}${PREEMPT_RESUME_ASK:-NOT queued (see the blocker)}"
+  [[ -z "${PREEMPT_RESUME_PARKED:-}" ]] || resume="$PREEMPT_RESUME_ASK (Resume-Lane: $2; row B16c) is PARKED, not queued: $PREEMPT_RESUME_PARKED. $2 comes back only after that discussion is unarchived (the hub then queues the ask by itself), or by hand: \`cd csi-spl-orc && RESUME_LANE=$2 DRY_RUN=0 ./run -a do_spl_lane_resume\`"
+  text="**Paused $2@$box (priority $p${issue:+, $issue}) for priority 1 ask ${1:0:8}${PREEMPT_TOPIC:+ (topic ${PREEMPT_TOPIC:0:8})}** (spec 150 3.4.1, row B16b): WIP on refs/heads/wip/$4, worktree and branch kept, $SPOOL_ROOT/$2/lifetime/paused.json. Resume ask: $resume."
   spl_lane_preempt_holder note "$text"
   if [[ -n "$issue" ]] && declare -F spl_lane_preempt_issue >/dev/null; then spl_lane_preempt_issue "$issue" "$text"; fi
   mkdir -p "$SPOOL_ROOT/dispatch" &&
@@ -338,10 +340,12 @@ spl_lane_preempt_issue() {  # ISSUE TEXT
 # queue row (do_spl_spawn_enqueue, SPAWN_PLACE=<vendor>:<slug>) on the lane's
 # discussion and class, at the lane's priority and the front of that tier
 # (spl_lane_preempt_resume_front); its id goes to paused.json and
-# PREEMPT_RESUME_ASK. 0 queued; 1 not, the reason in PREEMPT_WHY.
+# PREEMPT_RESUME_ASK. 0 queued; 1 not, the reason in PREEMPT_WHY. A row the hub
+# parked (SPL-9351) is 0 too, the hub's reason in PREEMPT_RESUME_PARKED: its id
+# stays in paused.json, the unarchive queues it; it has no place to move yet.
 spl_lane_preempt_resume_ask() {  # ASK ID ROW
   local id="$2" row="${3:-{\}}" life="$SPOOL_ROOT/$2/lifetime" p topic vendor class slug brief rask from out at
-  PREEMPT_RESUME_ASK=""
+  PREEMPT_RESUME_ASK="" PREEMPT_RESUME_PARKED=""
   p="$(jq -r "$(spl_lane_preempt_jq)"' lprio' <<<"$row")"
   topic="$(jq -r '.topic_id // ""' <<<"$row")"
   [[ "$topic" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || topic=""
@@ -364,12 +368,25 @@ spl_lane_preempt_resume_ask() {  # ASK ID ROW
   out="$(spl_lane_preempt_run ASK_ID="$rask" SPAWN_CLASS="$class" SPAWN_PLACE="$vendor:$slug" ASK_BY="$from" ${topic:+ASK_DISCUSSION="$topic"} \
     -- do_spl_spawn_enqueue)" ||
     { PREEMPT_WHY="do_spl_spawn_enqueue refused: $(grep -m1 FATAL <<<"$out" | cut -c1-200)"; return 1; }
-  PREEMPT_RESUME_ASK="$rask"
+  PREEMPT_RESUME_ASK="$rask" PREEMPT_RESUME_PARKED="$(spl_lane_preempt_parked "$out" "$rask")"
   jq --arg r "$rask" --arg s "$vendor:$slug" '.resume_ask_id = $r | .resume_place = $s' "$life/paused.json" >"$life/paused.json.$$" &&
     mv -f "$life/paused.json.$$" "$life/paused.json"
+  if [[ -n "$PREEMPT_RESUME_PARKED" ]]; then
+    do_log "WARN prio-1 preemption: resume ask ${rask:0:8} of $id ($vendor:$slug) is PARKED, not queued: $PREEMPT_RESUME_PARKED"
+    return 0
+  fi
   spl_lane_preempt_resume_front "$rask" "$p"
   do_log "INFO prio-1 preemption: resume ask ${rask:0:8} queued for $id ($vendor:$slug, $class, priority $p)"
   return 0
+}
+
+# B16c. Why the hub parked the row RASK, from the PARKED line of the enqueue's
+# output OUT (spl_spawn_q_enqueue_said, compact or full log mode: the enqueue
+# ran in its own ./run, its variables are gone); nothing for a queued row.
+spl_lane_preempt_parked() {  # OUT RASK
+  local why
+  why="$(sed -nE "s/^ ?\\[?PARKED\\]? (.* )?ask ${2:0:8} \\([^)]*\\), not in the queue: (.*)/\\2/p" <<<"$1" | sed -n 1p)"
+  printf '%s' "${why%, placement *}"
 }
 
 # B16c. The resume brief of the lane ID paused for ASK: the Resume-Lane: line

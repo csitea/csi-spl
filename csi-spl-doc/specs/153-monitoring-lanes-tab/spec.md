@@ -4123,6 +4123,12 @@ parts; each adds its lines below.
   after the write, so the row ends parked whether the archive came just
   before or just after the op. A row of a non-operator workspace is left as
   the archive leaves it.
+- **The tools say so.** Each tool that queues a row and reports it (the
+  enqueue, the lander, the rewrite after failed reviews, the two review seats,
+  the restore of a parked row, the resume of a preempted lane and of a paused
+  discussion's lane) says PARKED with the hub's reason, never queued. It keeps
+  its own record as for a queued row: the hub holds the ask and the unarchive
+  queues it, so no later run enqueues it again.
 - **No endless retry.** The hub's refusal of a queue row for a missing link,
   409 `ask_unlinked`, is final. The placer ticks that put a claimed row back
   in line (`spl_spawn_q_requeue`) decline such a row once, with the reason;

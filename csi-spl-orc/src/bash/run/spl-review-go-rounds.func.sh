@@ -103,7 +103,7 @@ _spl_rounds_no() { _spl_rounds_rec "$issue" "$n" told "$issue has $n failed roun
 
 # _spl_rounds_rewrite: the one rewrite row (the caller's issue, n, out), else one line
 _spl_rounds_rewrite() {
-  local slug ab kind why disc cls ask live old
+  local slug ab kind why disc cls ask live old SPAWN_ENQUEUE_PARKED=""
   slug="$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-rewrite-r$n"
   old="$(awk -v i="$issue" -v n="$n" '$4 == i && $5 == n && $6 == "rewrite" { print $3; exit }' "$RR_LOG" 2>/dev/null)"
   [[ "$old" != "$task" ]] || { _spl_rounds_rec "$issue" "$n" same; return; }
@@ -120,5 +120,7 @@ _spl_rounds_rewrite() {
   ASK_ID="$ask" ASK_KIND=task ASK_FROM="$holder@$(_spl_review_go_here)" ASK_TOPIC="dispatch-$slug" ASK_DISCUSSION="$disc" ASK_SUMMARY="REWRITE $issue after $n failed rounds" do_spl_ask_put || { _spl_rounds_no ": the ask $ask of $slug was refused"; return; }
   _spl_rounds_rec "$issue" "$n" queuing || return
   ASK_ID="$ask" SPAWN_CLASS="$cls" SPAWN_PLACE="claude:$slug" ASK_DISCUSSION="$disc" do_spl_spawn_enqueue || { _spl_rounds_no ": the queue refused $slug (ask $ask)"; return; }
+  # parked by the hub (SPL-9351): the rewrite row too, the stored ask is queued by the unarchive
+  [[ -z "$SPAWN_ENQUEUE_PARKED" ]] || { _spl_rounds_rec "$issue" "$n" rewrite "$issue has $n failed rounds: its rewrite $slug is PARKED, not queued: $SPAWN_ENQUEUE_PARKED (ask $ask, brief $RR_B/$slug.md). Queue no takeover. Nothing rewrites it until you do one of two: (1) unarchive discussion $disc, the hub then queues it by itself; or (2) close the parked ask (ASK_ID=$ask ASK_STATE=declined ASK_REASON='queued by hand' ./run -a do_spl_ask_close) and queue the brief by hand as a new ask on a live discussion (change its Discussion: line)"; return; }
   _spl_rounds_rec "$issue" "$n" rewrite "$issue has $n failed rounds: its rewrite $slug is queued (ask $ask, brief $RR_B/$slug.md). Queue no takeover"
 }

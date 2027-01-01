@@ -66,6 +66,8 @@
 #        the one-seat brief, both halves and a re-queued pair; a dry run or an
 #        up-to-date head writes none
 #    18. a repair not here yet is fetched with origin/master, then refused
+#    19. SPL-9351: a seat the hub parked is named PARKED with the reason and its
+#        ask, the other as queued, rc 0, never "OK queued both"; both parked
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -103,7 +105,7 @@ run() {
     set -uo pipefail
     do_log() { echo "$*"; }
     spl_role_seat() { echo c-001; }
-    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; echo "enqueue disc=${ASK_DISCUSSION:-}" >>"$CALLS.disc"; [[ "$SPAWN_PLACE" != "${FAIL_PLACE:-}" ]]; }
+    do_spl_spawn_enqueue() { echo "enqueue ask=$ASK_ID place=$SPAWN_PLACE class=$SPAWN_CLASS" >>"$CALLS"; echo "enqueue disc=${ASK_DISCUSSION:-}" >>"$CALLS.disc"; SPAWN_ENQUEUE_PARKED=""; [[ " ${PARK_PLACES:-} " != *" $SPAWN_PLACE "* ]] || SPAWN_ENQUEUE_PARKED="$PARKED"; [[ "$SPAWN_PLACE" != "${FAIL_PLACE:-}" ]]; }
     do_spl_ask_put() { echo "put ask=$ASK_ID kind=$ASK_KIND from=$ASK_FROM topic=$ASK_TOPIC" >>"$CALLS"; echo "put disc=${ASK_DISCUSSION:-}" >>"$CALLS.disc"; }
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     do_spl_review_split' "$FUNC" >"$T/out" 2>&1
@@ -393,6 +395,21 @@ fresh 3 "$HAS" has; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_BASE_OK="
 echo "$NEW landed just now" >"$NEEDS"; fresh 3 "$HAS" has; run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_REPO="$T/repo5"; rc=$?
 (( rc == 3 )) && untouched && grep -q "lacks ${NEW:0:7}" "$T/out" && pass "18. a repair not here yet is fetched, then refused" ||
   fail "18. fetch rc=$rc out=$(cat "$T/out")"
+
+# --- 19. a seat the hub parked (SPL-9351) ------------------------------------------------------------
+W="its discussion 3830d600-3a38-4278-81d6-1c88a494d056 is archived: parked until it is unarchived"
+rm -f "$T/spool/dispatch/review-base-needs"
+CS=agy:c001-spl1-r7 TE=grok:c001-spl1-tests-r7
+for c in "$CS|PARKED: $W|queued" "$TE|queued|PARKED: $W" "$CS $TE|PARKED: $W|PARKED: $W"; do
+  IFS='|' read -r pl w1 w2 <<<"$c"
+  rm -rf "$B"; brief c001-spl1-r7 1 "$S10" s10; : >"$T/calls"
+  run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature PARK_PLACES="$pl" PARKED="$W"; rc=$?
+  id="$(sed -nE 's/^put ask=([^ ]+).*/\1/p' "$T/calls")"
+  (( rc == 0 )) && grep -qF "WARN not both seats are in the queue: CODE $CS on ask 8a70dfd7 $w1; TESTS $TE on ask $id $w2. A parked" "$T/out" &&
+    ! grep -q 'OK queued' "$T/out" && [[ "$(grep -c '^enqueue' "$T/calls")" == 2 ]] && pass "19. parked: $pl" || fail "19. $pl rc=$rc out=$(tail -3 "$T/out")"
+done
+run REVIEW_BRIEF="$B/c001-spl1-r7.md" REVIEW_SPLIT_ASK=8a70dfd7 SPAWN_CLASS=feature SPAWN_ENQUEUE_PARKED=stale
+grep -q "^OK queued both seats: $CS on ask 8a70dfd7, $TE on ask $id$" "$T/out" && pass "19. control: both queued, as before, on the same two asks" || fail "19. control: $(tail -3 "$T/out")"
 
 echo "spl-review-split: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

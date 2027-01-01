@@ -134,6 +134,9 @@ for r in rows:
         r["state"] = "queued"; r.setdefault("q", now)
         if kv.get("placement"): r["placement"] = kv["placement"]
         if kv.get("flag"): r["flag"], r["flag_msg"] = kv["flag"], kv.get("flag-msg", "")
+        if os.environ.get("HUB_PARKS"):  # SPL-9351: its discussion is archived, said in this answer only
+            r["state"] = "paused"; save(); o = out(r); o["parked"] = os.environ["HUB_PARKS"]
+            print(json.dumps({"fleet": kv["fleet"], "created": False, "asks": [o]})); sys.exit(0)
     elif op in ("ack", "done"): r["state"] = {"ack": "acked", "done": "done"}[op]
     else: print("hub refused: bad_frame (400): ask_op", file=sys.stderr); sys.exit(1)
     save(); answer([r])
@@ -666,6 +669,19 @@ out="$(park pc DRY_RUN=0 2>&1)"
 park pc DRY_RUN=0 >/dev/null 2>&1
 [[ "$(grep -c "dispatch-f1f1f1f1 not put back in the queue: its issue SPL-200 is done" "$T/send.log")" == 1 && "$(jq -r .state <<<"$(jline "$F1")")" == finished ]] &&
   pass "SPL-10315: its sender is told once; a re-run asks and tells nothing again" || fail "SPL-10315 told: $(cat "$T/send.log")"
+
+# SPL-9351: the hub parks the restore's new ask (its discussion is archived) -----
+AP=abababab-0000-4000-8000-000000009351 W="its discussion is archived: parked until it is unarchived"
+put "$AP" abababab row-p SPL-51; echo abababab >"$T/archived.txt"; park pc DRY_RUN=0 >/dev/null 2>&1; : >"$T/archived.txt"
+[[ "$(jq -r .state <<<"$(jline "$AP")")" == parked ]] || fail "SPL-9351 fixture: $(jline "$AP")"
+out="$(park pc DRY_RUN=0 HUB_PARKS="$W" 2>&1)"; new="$(jq -r .new_ask <<<"$(jline "$AP")")"
+[[ "$(jq -r .state <<<"$(jline "$AP")")" == restored && "$(jq -r .state <<<"$(hubrow "$new")")" == paused ]] &&
+  grep -qF "PARKED ask ${AP:0:8}, not back in the queue: its restore ${new:0:8} is held by the hub: $W. " <<<"$out" &&
+  grep -q "OK 0 parked row(s) restored" <<<"$out" && ! grep -q "RESTORED ask" <<<"$out" &&
+  pass "SPL-9351: a restore the hub parks is told as PARKED, its line ends with the new ask" || fail "SPL-9351: $out | $(jline "$AP")"
+n="$(jq length "$T/hub/main.json")"; : >"$T/send.log"; out="$(park pc DRY_RUN=0 2>&1)"
+[[ "$(jq length "$T/hub/main.json")" == "$n" && "$(jq -r .state <<<"$(hubrow "$new")")" == paused && ! -s "$T/send.log" ]] &&
+  pass "SPL-9351: the next run enqueues it no second time" || fail "SPL-9351 re-run: $out"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

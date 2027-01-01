@@ -352,7 +352,7 @@ spl_park_restore() {  # HOLDER DRY ROWS
       2) continue ;;
     esac
     if (( $2 )); then do_log "WOULD restore ask ${id:0:8} ($(jq -r .bind <<<"$line")) at the back of its band"; n=$((n + 1)); continue; fi
-    if spl_park_requeue "$1" "$line"; then n=$((n + 1)); else rc=1; fi
+    if ! spl_park_requeue "$1" "$line"; then rc=1; elif [[ -z "${SPAWN_ENQUEUE_PARKED:-}" ]]; then n=$((n + 1)); fi
   done < <(jq -sc 'map(select(.state == "parked")) | unique_by(.ask_id) | .[]' "$j")
   do_log "OK $n parked row(s) $( (( $2 )) && echo 'to restore (dry run)' || echo restored)"
   return $rc
@@ -407,7 +407,10 @@ spl_park_new_id() {  # ASK_ID PARKED_AT
   printf '%s-%s-4%s-8%s-%s' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
 }
 
-# One restore: the ask put again, then enqueued (its time in line is now).
+# One restore: the ask put again, then enqueued (its time in line is now). A
+# new ask the hub parked (its discussion is archived, SPL-9351) ends the line
+# as restored too: the hub holds it and the unarchive queues it, so a next run
+# must not enqueue it again. SPAWN_ENQUEUE_PARKED tells the caller.
 spl_park_requeue() {  # HOLDER LINE
   local id new disc out flag
   id="$(jq -r '.ask_id' <<<"$2")"
@@ -429,6 +432,10 @@ spl_park_requeue() {  # HOLDER LINE
     return 1
   fi
   spl_park_locked spl_park_set "$id" restored "$new" || do_log "WARN ask ${id:0:8}: restored as ${new:0:8}, but the journal line did not turn"
+  if [[ -n "${SPAWN_ENQUEUE_PARKED:-}" ]]; then
+    do_log "PARKED ask ${id:0:8}, not back in the queue: its restore ${new:0:8} is held by the hub: $SPAWN_ENQUEUE_PARKED. The unarchive queues it"
+    return 0
+  fi
   do_log "RESTORED ask ${id:0:8} as ${new:0:8} at the back of its priority band"
 }
 

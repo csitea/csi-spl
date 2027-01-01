@@ -236,6 +236,7 @@ printf '%s ASK_ID=%s ASK_FROM=%s ASK_TOPIC=%s ASK_DISCUSSION=%s SPAWN_CLASS=%s S
   "${ASK_TOPIC:-}" "${ASK_DISCUSSION:-}" "${SPAWN_CLASS:-}" "${SPAWN_PLACE:-}" >>"$T/runs"
 printf '%s' "${ASK_ID:-}" >"$T/rask"
 [[ ! -e "$T/run-fail.$2" ]] || { echo "FATAL $2 refused by the test"; exit 1; }
+[[ ! -e "$T/run-parked.$2" ]] || sed "s/RASK/${ASK_ID:0:8}/" "$T/run-parked.$2"
 RUNEOF
 chmod +x "$T/run.sh"
 gq() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=master -c advice.detachedHead=false "$@" >/dev/null 2>&1; }
@@ -250,7 +251,7 @@ wt() {
   printf '%s\tclaude\t%%1\t%s\t20261216T000000Z\n' "$1" "$T/wt/$1" >>"$T/spool/registry.tsv"
 }
 wipref() { git -C "$T/origin.git" rev-parse -q --verify "refs/heads/wip/$1-x" 2>/dev/null; }
-reset6() { reset; rm -rf "$T/wt" "$T/closed" "$T/issue" "$T"/gc.* "$T/gate-late" "$T"/gp.* "$T/gate-push" "$T/runs" "$T/rask" "$T/ops" "$T/queue.json" "$T/briefs" "$T"/run-fail.*; gq -C "$T/repo" worktree prune
+reset6() { reset; rm -rf "$T/wt" "$T/closed" "$T/issue" "$T"/gc.* "$T/gate-late" "$T"/gp.* "$T/gate-push" "$T/runs" "$T/rask" "$T/ops" "$T/queue.json" "$T/briefs" "$T"/run-fail.* "$T"/run-parked.*; gq -C "$T/repo" worktree prune
   for b in $(git -C "$T/repo" for-each-ref --format='%(refname:short)' refs/heads/ | grep -- '-x$'); do gq -C "$T/repo" branch -D "$b"; done
   for r in $(git -C "$T/origin.git" for-each-ref --format='%(refname)' refs/heads/wip/); do gq -C "$T/origin.git" update-ref -d "$r"; done; }
 ISS='{"issues":[{"key":"SPL-11","status":"wip"}],"vendor":"claude","topic_id":"45c362c9-1d33-40c3-974d-7bf630dd9b40"}'
@@ -421,6 +422,20 @@ run DRY_RUN=0
 [[ -f "$T/spool/w5/lifetime/paused.json" ]] && jq -e '.resume_ask_id == null' "$T/spool/w5/lifetime/paused.json" >/dev/null &&
   grep -q '^c-002@boxa|blocker|\*\*SPAWN QUEUE: the resume ask of paused lane w5 was NOT queued\*\*.*do_spl_spawn_enqueue refused: FATAL.*RESUME_LANE=w5 DRY_RUN=0 ./run -a do_spl_lane_resume' "$T/sent" &&
   grep -q "Resume ask: NOT queued" "$T/sent" && pass "9a a refused enqueue: the pause stands, one blocker names the hand restore" || fail "9a refused: $(cat "$T/sent")"
+
+# SPL-9351: the hub parked the resume ask: told as PARKED, kept in paused.json, not moved
+source "$TEST_DIR/parked-line.inc.sh"
+W9="its discussion $TOPIC9 is archived: parked until it is unarchived"
+for m in compact full; do
+  reset6; wt w5; hb w5 idle; lanes "$(lane w5 5 boxa 100 "$ISS")"
+  printf '[{"ask_id":"a5555555-0000-4000-8000-000000000000","state":"queued","priority":5,"position":1}]' >"$T/queue.json"
+  parked_line RASK "$W9" claude:resume-lane-w5-1 "$m" >"$T/run-parked.do_spl_spawn_enqueue"
+  run DRY_RUN=0; R="$(cat "$T/rask" 2>/dev/null)"
+  grep -qF "Resume ask: $R (Resume-Lane: w5; row B16c) is PARKED, not queued: $W9. w5 comes back only after" "$T/sent" && ! grep -q "at the front of priority" "$T/sent" &&
+    grep -qF "resume ask ${R:0:8} of w5 (claude:resume-lane-w5-" "$T/out" && ! grep -q "resume ask ${R:0:8} queued" "$T/out" && [[ ! -e "$T/ops" ]] &&
+    jq -e --arg r "$R" '.resume_ask_id == $r' "$T/spool/w5/lifetime/paused.json" >/dev/null &&
+    pass "9a a resume ask the hub parked ($m log): PARKED with the reason, its id in paused.json, no move" || fail "9a parked $m: $(cat "$T/sent" "$T/out")"
+done
 
 # 9c. the placer: logged review seat -> Resume-Lane: -> class-band peers (Q11 = B / Q13 = A)
 PLACE_FUNC="$PROJ_ROOT/src/bash/run/spl-spawn-place.func.sh"

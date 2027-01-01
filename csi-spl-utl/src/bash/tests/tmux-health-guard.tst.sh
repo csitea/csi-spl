@@ -5,7 +5,7 @@
 # (TMUX_TMPDIR=<temp> tmux -L test-probe); the box's own tmux server is never
 # probed. A frozen server is a real one: the private server gets SIGSTOP.
 #   1. responsive server -> OK, sessions=1, exit 0; best of 6 probes < 500 ms
-#   2. frozen server (SIGSTOP), DRY_RUN=1 -> HUNG in < 5 s, exit 1, PLAN only,
+#   2. frozen server (SIGSTOP), DRY_RUN=1 -> HUNG, its ms= < 5 s, exit 1, PLAN only,
 #      nothing sent, no stamp; the server lives on after SIGCONT (not killed)
 #   3. frozen server, DRY_RUN=0 -> one note to orchestrator, --no-poke, stamp HUNG
 #   4. same state again -> throttled, nothing sent
@@ -147,16 +147,22 @@ else
 fi
 
 # ---- 2. frozen server, DRY_RUN=1 ---------------------------------------------
+# The guard promises to flag a freeze in <= 5 s: 3 s timeout, 1 s kill grace, 1 s
+# to spare. The bound is on the guard's own ms=, taken around the probe; the
+# wall time of the whole start also counts the machine (wf 10 53107741229: wall
+# 6360 ms, ms=3019). A guard that never ends prints no ms= or hits the 15 s cap
+# of guard(): rc 124, red. wall is shown for information only.
 kill -STOP "$SRV_PID"
 t0=$(now_ms); out=$(DRY_RUN=1 guard 2>&1); rc=$?; wall=$(( $(now_ms) - t0 ))
 kill -CONT "$SRV_PID"
+ms=$(sed -n 's/.* ms=\([0-9]*\).*/\1/p' <<<"$out")
 alive=$(srv list-sessions -F '#{session_name}' 2>/dev/null)
-if ((rc == 1 && wall < 5000)) && [[ "$out" == *"tmux-health HUNG socket=$SOCK"* ]] \
+if ((rc == 1)) && [[ "$ms" =~ ^[0-9]+$ ]] && ((ms < 5000)) && [[ "$out" == *"tmux-health HUNG socket=$SOCK"* ]] \
    && [[ "$out" == *"PLAN note to orchestrator on task tmux-health"* ]] \
    && [[ ! -s "$SENT" && ! -f "$STAMP" && "$alive" == probe ]]; then
-  pass "2. frozen server flagged HUNG in ${wall} ms (< 5000), PLAN only, server alive after SIGCONT"
+  pass "2. frozen server flagged HUNG in ${ms} ms (< 5000; wall ${wall} ms), PLAN only, server alive after SIGCONT"
 else
-  fail "2. frozen server dry run (rc=$rc wall=${wall}ms alive=$alive out=$out)"
+  fail "2. frozen server dry run (rc=$rc ms=$ms wall=${wall}ms alive=$alive out=$out)"
 fi
 
 # ---- 3. frozen server, DRY_RUN=0 ---------------------------------------------

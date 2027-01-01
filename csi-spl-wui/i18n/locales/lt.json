@@ -2629,6 +2629,8 @@
       "key_kind": "Šis tiekėjas naudoja API raktą, nustatomą skiltyje Agentų raktai.",
       "key_link": "Atidaryti Agentų raktus",
       "switch_off": "Šiam tiekėjui neįjungta.",
+      "subscription_notice": "Prenumerata priklauso vienam asmeniui: tam, kuris prisijungia. Galioja to asmens plano limitai, o kiti šios darbo srities nariai prenumerata naudojasi tik per darbo srities agentus.",
+      "shared_box_notice": "Kompiuteryje, kuriuo dalijamasi su kitomis darbo sritimis, išsaugotus prisijungimo failus gali skaityti ir agentas, turintis administratoriaus teises.",
       "login_all": "Prisijungti visuose kompiuteriuose",
       "switch": "Keisti paskyrą",
       "logout_all": "Atsijungti visuose kompiuteriuose",

@@ -3,8 +3,10 @@
      the ops that reach every box at once: Log in (one sign-in, then a copy
      to the other boxes, spec 7.1), Switch account (spec 6.1) and Log out,
      the last two after a confirm that names the boxes and the running seats
-     they restart or stop (spec 6.2). A vendor whose switch is off shows
-     "not switched on" and no button; Mistral and Qwen show their state and
+     they restart or stop (spec 6.2). Above the first button that starts a
+     sign-in the card says whose subscription it is, who uses it, and who can
+     read its files on a shared box (spec 159 4.3). A vendor whose switch is
+     off shows "not switched on" and no button; Mistral and Qwen show their state and
      link to Agent keys [Q-5 B]; a vendor the split gives 0 is folded. -->
 <template>
   <details class="avc" data-test="av-card" :data-kind="kind.kind" :data-switch="kind.switchOn ? 'on' : 'off'" :open="!folded">
@@ -17,6 +19,10 @@
       <NuxtLink :to="localePath('/tenant-settings/agent-keys')" data-test="av-agent-keys-link">{{ t('tenant_settings.vendor_logins.key_link') }}</NuxtLink>
     </p>
     <p v-else-if="!kind.switchOn" class="muted avc-line" data-test="av-switch-off">{{ t('tenant_settings.vendor_logins.switch_off') }}</p>
+    <div v-if="actions && canLogin" class="avc-notice" data-test="av-sub-notice">
+      <p class="avc-line">{{ t('tenant_settings.vendor_logins.subscription_notice') }}</p>
+      <p class="avc-line">{{ t('tenant_settings.vendor_logins.shared_box_notice') }}</p>
+    </div>
     <div v-if="actions" class="avc-actions">
       <button v-if="canLogin" type="button" class="btn" :disabled="busy" data-test="av-login-all" @click="emit('op', kind.kind, 'login', '')">
         {{ t('tenant_settings.vendor_logins.login_all') }}
@@ -112,6 +118,7 @@ function confirm() {
 .avc { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--color-border); }
 .avc-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; cursor: pointer; }
 .avc-line { margin: 0; }
+.avc-notice { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; overflow-wrap: anywhere; }
 .avc-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .avc-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .avc-error { color: var(--color-danger); overflow-wrap: anywhere; }

@@ -2629,6 +2629,8 @@
       "key_kind": "See teenusepakkuja kasutab API-võtit, mis seatakse lehel Agentide võtmed.",
       "key_link": "Ava Agentide võtmed",
       "switch_off": "Selle teenusepakkuja jaoks pole sisse lülitatud.",
+      "subscription_notice": "Tellimus kuulub ühele inimesele: sellele, kes sisse logib. Kehtivad tema paketi piirangud ja teised selle tööruumi liikmed kasutavad tellimust ainult tööruumi agentide kaudu.",
+      "shared_box_notice": "Teiste tööruumidega jagatud masinas saab ka administraatoriõigustega agent salvestatud sisselogimisfaile lugeda.",
       "login_all": "Logi sisse igas masinas",
       "switch": "Vaheta kontot",
       "logout_all": "Logi välja igas masinas",

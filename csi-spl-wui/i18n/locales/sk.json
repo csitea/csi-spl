@@ -2629,6 +2629,8 @@
       "key_kind": "Tento dodávateľ používa kľúč API, ktorý sa nastavuje v časti Kľúče agentov.",
       "key_link": "Otvoriť Kľúče agentov",
       "switch_off": "Pre tohto dodávateľa nie je zapnuté.",
+      "subscription_notice": "Predplatné patrí jednej osobe: tej, ktorá sa prihlási. Platia limity plánu tejto osoby a ostatní členovia tohto pracovného priestoru používajú predplatné iba cez agentov pracovného priestoru.",
+      "shared_box_notice": "Na stroji zdieľanom s inými pracovnými priestormi môže uložené prihlasovacie súbory čítať aj agent s oprávneniami správcu.",
       "login_all": "Prihlásiť na každom stroji",
       "switch": "Zmeniť účet",
       "logout_all": "Odhlásiť na každom stroji",

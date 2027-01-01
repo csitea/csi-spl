@@ -2629,6 +2629,8 @@
       "key_kind": "Šis piegādātājs izmanto API atslēgu, ko iestata sadaļā Aģentu atslēgas.",
       "key_link": "Atvērt Aģentu atslēgas",
       "switch_off": "Šim piegādātājam nav ieslēgts.",
+      "subscription_notice": "Abonements pieder vienai personai: tai, kas piesakās. Ir spēkā šīs personas plāna ierobežojumi, un pārējie šīs darbvietas dalībnieki abonementu izmanto tikai ar darbvietas aģentu starpniecību.",
+      "shared_box_notice": "Datorā, kas ir koplietots ar citām darbvietām, saglabātos pieteikšanās failus var lasīt arī aģents ar administratora tiesībām.",
       "login_all": "Pieteikties visos datoros",
       "switch": "Mainīt kontu",
       "logout_all": "Atteikties visos datoros",

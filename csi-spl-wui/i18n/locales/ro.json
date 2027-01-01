@@ -2629,6 +2629,8 @@
       "key_kind": "Acest furnizor folosește o cheie API, setată în Chei pentru agenți.",
       "key_link": "Deschide Chei pentru agenți",
       "switch_off": "Nu este activat pentru acest furnizor.",
+      "subscription_notice": "Un abonament aparține unei singure persoane: cea care se conectează. Se aplică limitele planului acelei persoane, iar ceilalți membri ai acestui spațiu de lucru folosesc abonamentul doar prin agenții spațiului de lucru.",
+      "shared_box_notice": "Pe o mașină partajată cu alte spații de lucru, și un agent cu drepturi de administrator poate citi fișierele de conectare salvate.",
       "login_all": "Conectare pe fiecare mașină",
       "switch": "Schimbă contul",
       "logout_all": "Deconectare de pe fiecare mașină",

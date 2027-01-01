@@ -2629,6 +2629,8 @@
       "key_kind": "Este proveedor usa una clave de API, que se configura en Claves de agentes.",
       "key_link": "Abrir Claves de agentes",
       "switch_off": "No está activado para este proveedor.",
+      "subscription_notice": "Una suscripción pertenece a una sola persona: la que inicia sesión. Se aplican los límites del plan de esa persona, y los demás miembros de este espacio de trabajo usan la suscripción solo a través de los agentes del espacio de trabajo.",
+      "shared_box_notice": "En una máquina compartida con otros espacios de trabajo, un agente con derechos de administrador también puede leer los archivos de inicio de sesión guardados.",
       "login_all": "Iniciar sesión en todas las máquinas",
       "switch": "Cambiar de cuenta",
       "logout_all": "Cerrar sesión en todas las máquinas",

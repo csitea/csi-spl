@@ -2629,6 +2629,8 @@
       "key_kind": "Den här leverantören använder en API-nyckel, som anges under Agentnycklar.",
       "key_link": "Öppna Agentnycklar",
       "switch_off": "Inte påslaget för den här leverantören.",
+      "subscription_notice": "En prenumeration tillhör en person: den som loggar in. Den personens plangränser gäller, och de andra medlemmarna i den här arbetsytan använder prenumerationen endast via arbetsytans agenter.",
+      "shared_box_notice": "På en maskin som delas med andra arbetsytor kan även en agent med administratörsrättigheter läsa de sparade inloggningsfilerna.",
       "login_all": "Logga in på alla maskiner",
       "switch": "Byt konto",
       "logout_all": "Logga ut på alla maskiner",

@@ -2629,6 +2629,8 @@
       "key_kind": "Deze leverancier gebruikt een API-sleutel, in te stellen bij Agentsleutels.",
       "key_link": "Agentsleutels openen",
       "switch_off": "Niet ingeschakeld voor deze leverancier.",
+      "subscription_notice": "Een abonnement is van één persoon: degene die zich aanmeldt. De limieten van het abonnement van die persoon gelden, en de andere leden van deze werkruimte gebruiken het abonnement alleen via de agents van de werkruimte.",
+      "shared_box_notice": "Op een machine die met andere werkruimten wordt gedeeld, kan ook een agent met beheerdersrechten de opgeslagen aanmeldbestanden lezen.",
       "login_all": "Aanmelden op elke machine",
       "switch": "Account wisselen",
       "logout_all": "Afmelden op elke machine",

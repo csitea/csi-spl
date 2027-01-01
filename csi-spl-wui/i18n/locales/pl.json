@@ -2629,6 +2629,8 @@
       "key_kind": "Ten dostawca używa klucza API, ustawianego w sekcji Klucze agentów.",
       "key_link": "Otwórz Klucze agentów",
       "switch_off": "Nie włączono dla tego dostawcy.",
+      "subscription_notice": "Subskrypcja należy do jednej osoby: tej, która się loguje. Obowiązują limity planu tej osoby, a pozostali członkowie tego obszaru roboczego korzystają z subskrypcji tylko przez agentów obszaru roboczego.",
+      "shared_box_notice": "Na maszynie współdzielonej z innymi obszarami roboczymi zapisane pliki z danymi logowania może odczytać także agent z uprawnieniami administratora.",
       "login_all": "Zaloguj na każdej maszynie",
       "switch": "Zmień konto",
       "logout_all": "Wyloguj na każdej maszynie",

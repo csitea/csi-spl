@@ -147,6 +147,9 @@ check. Under 127 Q-1 A, that kind's tasks go to the backup vendor.
   the 127 L9 redaction covers the vendor's token shape (T8).
 - On a fleet box, a fleet lane that uses sudo can read these files too
   (5.4). The page says so before the person signs in.
+- Where the page says both, this one and the next: Settings -> AI vendors, on
+  each vendor's card, above its first sign-in button
+  (`csi-spl-wui/src/components/AiVendorCard.vue`).
 - One subscription is one person's. The page says so: the subscriber's own
   plan limits apply, and other members of W use it only through W's agents.
   Whether that use is "making your account available to anyone else" in the

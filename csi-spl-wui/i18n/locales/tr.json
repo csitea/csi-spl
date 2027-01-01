@@ -2629,6 +2629,8 @@
       "key_kind": "Bu sağlayıcı, Ajan anahtarları bölümünde ayarlanan bir API anahtarı kullanır.",
       "key_link": "Ajan anahtarlarını aç",
       "switch_off": "Bu sağlayıcı için açık değil.",
+      "subscription_notice": "Abonelik tek bir kişiye aittir: oturum açan kişiye. O kişinin planının sınırları geçerlidir ve bu çalışma alanının diğer üyeleri aboneliği yalnızca çalışma alanının ajanları aracılığıyla kullanır.",
+      "shared_box_notice": "Diğer çalışma alanlarıyla paylaşılan bir makinede, yönetici haklarına sahip bir ajan da kayıtlı oturum açma dosyalarını okuyabilir.",
       "login_all": "Her makinede oturum aç",
       "switch": "Hesap değiştir",
       "logout_all": "Her makinede oturumu kapat",

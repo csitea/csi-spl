@@ -2629,6 +2629,8 @@
       "key_kind": "This vendor takes an API key, set on Agent keys.",
       "key_link": "Open Agent keys",
       "switch_off": "Not switched on for this vendor.",
+      "subscription_notice": "A subscription belongs to one person: the one who signs in. That person's plan limits apply, and the other members of this workspace use the subscription only through the workspace's agents.",
+      "shared_box_notice": "On a box shared with other workspaces, an agent with administrator rights can read the saved sign-in files too.",
       "login_all": "Log in on every box",
       "switch": "Switch account",
       "logout_all": "Log out on every box",

@@ -2629,6 +2629,8 @@
       "key_kind": "Tämä toimittaja käyttää API-avainta, joka asetetaan kohdassa Agenttien avaimet.",
       "key_link": "Avaa Agenttien avaimet",
       "switch_off": "Ei kytketty päälle tälle toimittajalle.",
+      "subscription_notice": "Tilaus kuuluu yhdelle henkilölle: sille, joka kirjautuu sisään. Hänen tilauksensa käyttörajat ovat voimassa, ja tämän työtilan muut jäsenet käyttävät tilausta vain työtilan agenttien kautta.",
+      "shared_box_notice": "Koneella, joka on jaettu muiden työtilojen kanssa, myös agentti, jolla on järjestelmänvalvojan oikeudet, voi lukea tallennetut kirjautumistiedostot.",
       "login_all": "Kirjaudu kaikilla koneilla",
       "switch": "Vaihda tiliä",
       "logout_all": "Kirjaudu ulos kaikilta koneilta",

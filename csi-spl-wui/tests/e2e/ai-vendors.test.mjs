@@ -11,6 +11,10 @@
 //      on box-a: "sign in at the terminal", no Log in / Renew, Log out stays);
 //   3. the pasted code left in any input, the page text, the Pinia store,
 //      localStorage or sessionStorage after the send -> step 5 goes red.
+// The notice of spec 159 4.3 (whose subscription, who uses it, who can read its
+// files on a shared box) stands above every sign-in button and nowhere else ->
+// steps 2b and 3c..3e; drop av-sub-notice from components/AiVendorCard.vue and
+// 3c..3e go red, drop its v-if and 2b and 3e do.
 // Also: the five cards in order with mistral and qwen linking to Agent keys,
 // a switched-off vendor with no button, each box's word (done, offline,
 // re-join needed, copied from), the label name refusing an @, the Log out
@@ -116,6 +120,8 @@ try {
   const offButtons = await p.$$eval(`${card('claude')} button`, (b) => b.length)
   ok('2 switch off: claude says not switched on and has no button', Boolean(await p.$(`${card('claude')} [data-test=av-switch-off]`)) && offButtons === 0, { offButtons })
 
+  ok('2b no sign-in offered, only API keys: no subscription notice', !(await p.$('[data-test=av-sub-notice]')))
+
   // 3. switch on: grok on box-a cannot be relayed -> no Log in / Renew there; Log out stays
   await p.evaluate(() => localStorage.setItem('spool.mock.signin_relay_kinds', 'claude,grok'))
   await open(p, server.base, BIZ)
@@ -124,6 +130,30 @@ try {
     Boolean(await p.$(`${nr} [data-test=av-no-relay]`)) && !(await p.$(`${nr} [data-test=av-login]`)) && !(await p.$(`${nr} [data-test=av-renew]`)) &&
     (await p.$eval(nr, (e) => e.dataset.noRelay).catch(() => '')) === '1')
   ok('3b the same vendor on a box it can drive offers Log in', Boolean(await p.$(`${row('grok', 'box-desk')} [data-test=av-login]`)))
+
+  // the sign-in buttons of a card, and whether its notice comes before the first
+  const notices = () => p.$$eval('[data-test=av-card]', (cards) => cards.map((c) => {
+    const n = c.querySelector('[data-test=av-sub-notice]')
+    const b = c.querySelector('[data-test=av-login-all], [data-test=av-login], [data-test=av-renew]')
+    return { kind: c.dataset.kind, signIn: Boolean(b), notice: Boolean(n), seen: Boolean(n && n.getClientRects().length && n.innerText.trim()),
+      before: Boolean(n && b && n.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), wide: Boolean(n && n.scrollWidth > n.clientWidth) }
+  }))
+  const shown = await notices()
+  ok('3c claude and grok: the subscription notice is visible before the first sign-in button',
+    ['claude', 'grok'].every((k) => shown.some((c) => c.kind === k && c.signIn && c.seen && c.before)), shown)
+  const phone = []
+  for (const lang of ['', '/he', '/el']) {
+    await p.setViewport({ width: 360, height: 800 })
+    await p.goto(server.base + lang + '/tenant-settings/ai-vendors', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    await p.waitForSelector('[data-test=av-card]', { timeout: 15000 })
+    const c = (await notices()).find((x) => x.kind === 'claude')
+    phone.push({ lang, dir: await p.evaluate(() => document.documentElement.dir), ok: c.seen && c.before && !c.wide,
+      scroll: await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth) })
+  }
+  ok('3d at 360 px it fits, in English, Hebrew (right to left) and Greek', phone.every((x) => x.ok && !x.scroll) && phone[1].dir === 'rtl', phone)
+  await p.setViewport({ width: 1400, height: 900 })
+  await open(p, server.base, BIZ)
+  ok('3e a card with no sign-in button (agy off, mistral, qwen) has no notice', shown.every((c) => c.signIn === c.notice) && shown.filter((c) => !c.notice).length === 3, shown)
 
   // 4. claude's rows: signed in here with its label and weekly %, offline, re-join needed, not signed in
   const words = ['box-a', 'box-desk', 'box-b', 'box-x'].map((b) => b)

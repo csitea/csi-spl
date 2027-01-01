@@ -409,21 +409,21 @@ func (s *Memory) ChannelMembers(_ context.Context, tenant, channel string) (map[
 }
 
 func (s *Memory) ViewChannelStats(_ context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
-	return s.viewChannelStats(tenant, now, reads, reader, lobby, false), nil
+	return s.viewChannelStats(tenant, ChannelStatsQuery{Now: now, Reads: reads, Reader: reader, Lobby: lobby}, false), nil
 }
 
 // ViewChannelStatsIssues is ViewChannelStats plus the #issues row (SPL-9231).
 func (s *Memory) ViewChannelStatsIssues(_ context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
-	return s.viewChannelStats(tenant, now, reads, reader, lobby, true), nil
+	return s.viewChannelStats(tenant, ChannelStatsQuery{Now: now, Reads: reads, Reader: reader, Lobby: lobby}, true), nil
 }
 
-func (s *Memory) viewChannelStats(tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string, issues bool) []ChannelStat {
+func (s *Memory) viewChannelStats(tenant string, q ChannelStatsQuery, issues bool) []ChannelStat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ch.init()
-	reads = s.withStoredChannelMarksLocked(tenant, reader, reads)
+	q.Reads = s.withStoredChannelMarksLocked(tenant, q.Reader, q.Reads)
 	by := s.seedChannelStatsLocked(tenant)
-	posters := s.tallyChannelStatsLocked(by, tenant, now, reads, reader, lobby)
+	posters := s.tallyChannelStatsLocked(by, tenant, q)
 	s.channelStatMembersLocked(by, tenant, posters)
 	return s.visibleChannelStatsLocked(by, tenant, issues)
 }
@@ -463,16 +463,16 @@ func (s *Memory) seedChannelStatsLocked(tenant string) *channelStatSet {
 }
 
 // tallyChannelStatsLocked counts the live messages per channel (count, last, unread) and returns each channel's posters.
-func (s *Memory) tallyChannelStatsLocked(by *channelStatSet, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) map[string]map[string]bool {
+func (s *Memory) tallyChannelStatsLocked(by *channelStatSet, tenant string, q ChannelStatsQuery) map[string]map[string]bool {
 	posters := map[string]map[string]bool{}
-	for _, m := range s.liveLocked(tenant, now) { // oldest first
-		if m.Channel == "" || m.LoopID != "" { // spec 182 5.2
+	for _, m := range s.liveLocked(tenant, q.Now) { // oldest first
+		if m.Channel == "" || m.LoopID != "" || q.Skip.skips(m) { // spec 182 5.2
 			continue
 		}
 		st := by.get(m.Channel)
 		st.Count++
 		st.LastAt, st.LastMsgID = m.ReceivedAt, m.MsgID
-		if r, ok := reads[m.Channel]; (!ok || s.markedNewLocked(tenant, reader, m, r)) && !OwnLine(m.FromID, m.TypedBy, reader, ok) && !s.archivedHiddenLocked(tenant, m, lobby) {
+		if r, ok := q.Reads[m.Channel]; (!ok || s.markedNewLocked(tenant, q.Reader, m, r)) && !OwnLine(m.FromID, m.TypedBy, q.Reader, ok) && !s.archivedHiddenLocked(tenant, m, q.Lobby) {
 			st.Unread++
 		}
 		if posters[m.Channel] == nil {

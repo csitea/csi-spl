@@ -18,6 +18,16 @@ type LineSkip struct {
 	Topics             [][2]string
 }
 
+func (k LineSkip) any() bool { return len(k.Tasks)+len(k.Boxes)+len(k.Msgs)+len(k.Topics) > 0 }
+
+// pgScopeTenantCustomPlan is pgScopeTenant plus a custom plan on every run of
+// the batch's statements, for the counts that leave lines out. Their lists
+// make a custom plan look dearer than the generic one, which Postgres then
+// takes from the 6th run on a connection; that plan expects one line of
+// messages and reads the archived lines once per line (pg 16, 100k lines,
+// 2 500 archived: over 30 s, not 0.5). Local to the batch's transaction.
+const pgScopeTenantCustomPlan = `SELECT set_config('app.tenant_id', $1, true), set_config('plan_cache_mode', 'force_custom_plan', true)`
+
 func (k LineSkip) skips(m *Message) bool {
 	return slices.Contains(k.Boxes, m.FromBox) || slices.Contains(k.Boxes, m.ToBox) || slices.Contains(k.Tasks, strings.ToLower(m.TaskID)) ||
 		slices.Contains(k.Msgs, m.MsgID) || slices.Contains(k.Topics, [2]string{strings.ToLower(m.TaskID), m.Channel})

@@ -873,7 +873,11 @@ func (s *Server) listTopics(w http.ResponseWriter, r *http.Request, t store.Tena
 	if counts && !s.attachDMCounts(w, r, t, sq, reads, out) {
 		return
 	}
-	if !s.attachDMPointers(w, r, t, sq, mod, &body) {
+	if !s.attachDMPointers(w, r, t, sq, mod, lv, &body) {
+		return
+	}
+	if err := s.lobbyRow(r.Context(), t.ID, lv, sq, out); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "topics unavailable")
 		return
 	}
 	body.Topics, body.Next = out, nextCur

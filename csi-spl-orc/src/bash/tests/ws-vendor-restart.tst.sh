@@ -11,8 +11,9 @@
 #   2. (n=1) R9: the login probes expired -> 0 stops, no hub call
 #   3. (n=2) a seat with no transcript (unrestorable) is not stopped and is
 #      named, in the report and in the unpause
-#   4. (n=2) R10: on a shared box, W1's switch stops none of W2's seats; a
-#      desk that serves W2 never sends W1's pause
+#   4. (n=3) R10: on a shared box, W1's switch stops none of W2's seats; a
+#      desk that serves W2 never sends W1's pause; W2's seat is restored as
+#      W2's OS user
 #   5. (n=2) a sign-out (none) pauses (W, kind) on this box for 8 days less
 #      a minute, reason "logged out"; no seat is stopped
 #   6. (n=2) DRY_RUN unset: the plan only, no stop, no restore, no hub call
@@ -45,11 +46,11 @@ rec() {
 # shellcheck disable=SC2016  # the stubs expand their own args
 printf '#!/bin/sh\necho "kill $*" >>"%s/calls"\n' "$T" >"$T/bin/kill"
 # shellcheck disable=SC2016
-printf '#!/bin/sh\necho "restore $IDENTITY_RESTORE_IDS" >>"%s/calls"\necho "STARTED $IDENTITY_RESTORE_IDS"\n' "$T" >"$T/bin/restore"
+printf '#!/bin/sh\necho "restore $IDENTITY_RESTORE_IDS" >>"%s/calls"\necho "$IDENTITY_RESTORE_IDS ${IDENTITY_RESTORE_USER:-box}" >>"%s/restore-as"\necho "STARTED $IDENTITY_RESTORE_IDS"\n' "$T" "$T" >"$T/bin/restore"
 printf '#!/bin/sh\necho "hub $*" >>"%s/calls"\necho "{}"\n' "$T" >"$T/bin/hub"
 chmod +x "$T/bin/"*
 reset() {
-  rm -rf "$T/spool/agents/"* "$T/wt" "$T/home/.claude"; : >"$T/calls"
+  rm -rf "$T/spool/agents/"* "$T/wt" "$T/home/.claude"; : >"$T/calls"; : >"$T/restore-as"
   # W's user ($ME): c-701 stuck, c-702 and c-703 working (claude); g-704 grok.
   # W2's user (w2usr) on the same box: c-801 claude.
   printf '%s\n' "c-701 999999701 %11 claude $ME" "c-702 999999702 %12 claude $ME" "c-703 999999703 %13 claude $ME" \
@@ -105,6 +106,9 @@ if (( rc == 0 )) && [[ "$(n '^kill TERM')" == 1 ]] && grep -qx 'kill TERM 999999
    ! grep -qE '99999970[1-4]' "$T/calls"; then
   pass "4 R10: W2's switch restarts W2's seat only; W1's seats untouched"
 else fail "4 R10 seats: rc=$rc $(cat "$T/o") calls: $(cat "$T/calls")"; fi
+if [[ "$(cat "$T/restore-as")" == "c-801 w2usr" ]]; then
+  pass "4 W2's seat comes back as W2's OS user, not as the box's agent user (SPL-10374)"
+else fail "4 restored as: $(cat "$T/restore-as")"; fi
 reset
 wvr WS_VENDOR_LOGIN=none DRY_RUN=0 SPOOL_TENANT=wsb; rc=$?
 if [[ "$(n '^hub ')" == 0 ]] && grep -q "this desk serves 'wsb'" "$T/o" && [[ "$(report)" == *"pause=kept" ]]; then

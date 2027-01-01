@@ -132,7 +132,8 @@ spl_wvr_restart() {
     if (( dry )); then WVR_PLAN+=("stop $id (pane $pane, pid $pid) and restore it"); continue; fi
     if _lc_stop "$id" "$pid" "$pane" "${WS_VENDOR_STOP_WAIT:-15}"; then
       WVR_STOPPED=$((WVR_STOPPED + 1))
-      _lc_restore "$id" >&2
+      # as the workspace's user, never the box's agent user (SPL-10374)
+      IDENTITY_RESTORE_USER="$user" _lc_restore "$id" >&2
     else
       do_log "WARN FAILED to stop $id (pid $pid): left running"; WVR_SKIPPED+=("$id")
     fi

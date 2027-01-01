@@ -274,6 +274,20 @@ has one, never as the fleet's agent user:
 - The lane talks to the spool like any lane. W's desk relays it, and the
   lane-map shows the lane with its box and OS user.
 
+**What holds today for an agy sign-in** (SPL-10374). The placer's half above
+(row T4) is not built: a queued `Workspace: <W>` lane still starts as the
+fleet's agent user. Until T4, the launcher and the restore refuse that start
+instead of running it on our sign-in: an agy lane of a workspace hosted on the
+box starts only as `<W>`'s OS user, with `<W>`'s home, and only while that home
+holds an agy sign-in. Any other start is refused with the reason, and nobody
+but `<W>` starts a lane as `<W>`'s OS user. "Hosted" is the box's own claim
+file, not the brief. After a sign-in, `do_spl_ws_vendor_restart` brings
+`<W>`'s seats back as `<W>`'s OS user. Not covered: a `Workspace:` lane on a
+box that does not host `<W>` runs on our sign-in as before (12.3), and the
+other agent kinds are not checked. Code:
+`csi-spl-orc/src/bash/features/spawn-agents/lib/ws-lane-user.inc.sh`; test:
+`spawn-agents/tests/test-ws-lane-login.sh`.
+
 ### 5.4 The risk the owner accepted, and what still limits it
 
 **Any fleet lane that uses sudo on a box can read every workspace key and
@@ -785,5 +799,7 @@ owners decide:
 - v0.3 + today's words (2027-01-01, c-424, SPL-10358): 4.1 carries the words
   of 2027-01-01 for claude, agy and qwen, 12.3 the claude ones; 11.2 says how
   the checker reads a markdown link and a page that could not be read.
+- v0.3 + the agy lane check (2027-01-01, c-461, SPL-10374): 5.3 says what
+  holds for an agy lane of a hosted workspace until row T4 is built.
 
 <!-- version: 0.3.0 · updated: 2026-11-21 · last-edit: 2026-11-21T03:00:00Z -->

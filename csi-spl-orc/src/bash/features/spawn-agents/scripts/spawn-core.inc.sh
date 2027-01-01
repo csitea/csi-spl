@@ -1260,12 +1260,24 @@ spawn_launch_session() {
   exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc
 }
 
+# An agy lane of a workspace hosted on this box runs on that workspace's own
+# sign-in or not at all (lib/ws-lane-user.inc.sh, SPL-10374).
+_spawn_ws_lane() {
+  local why
+  # shellcheck source=../lib/workspace-repo.inc.sh
+  . "${_SP_DIR}/../lib/workspace-repo.inc.sh" || _sp_fail "cannot load workspace-repo.inc.sh"
+  # shellcheck source=../lib/ws-lane-user.inc.sh
+  . "${_SP_DIR}/../lib/ws-lane-user.inc.sh" || _sp_fail "cannot load ws-lane-user.inc.sh"
+  why="$(ws_lane_refusal "$SPAWN_KIND" "$(wr_tenant_of_brief "$BRIEF")")" || _sp_fail "$why"
+}
+
 # An adapter calls this with <TITLE> <WORKDIR> [BRIEF_FILE] [SLUG]. The steps
 # share its locals (bash dynamic scope).
 spawn_main() {
   TITLE="${1:-}"; WORKDIR="${2:-}"; BRIEF="${3:-}"; SLUG="${4:-}"
   local _sp_cli _sp_idl _sp_name_args="" _sp_prompt_args="" _sp_mem=""
   spawn_guards_env
+  _spawn_ws_lane
   spawn_init_dirs
   spawn_register_agent
   spawn_launch_session

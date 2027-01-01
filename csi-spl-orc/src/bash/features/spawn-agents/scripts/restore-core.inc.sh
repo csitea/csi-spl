@@ -69,6 +69,10 @@ _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$_RS_DIR/../lib/lane-mem.inc.sh"
 # shellcheck source=../lib/seat-tree.inc.sh
 . "$_RS_DIR/../lib/seat-tree.inc.sh"
+# shellcheck source=../lib/workspace-repo.inc.sh
+. "$_RS_DIR/../lib/workspace-repo.inc.sh"
+# shellcheck source=../lib/ws-lane-user.inc.sh
+. "$_RS_DIR/../lib/ws-lane-user.inc.sh"
 
 _rs_fail() { echo "ERROR: $*" >&2; [ "${RESTORE_PRINT:-0}" = 1 ] && exit 1; exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; }
 
@@ -245,6 +249,16 @@ _rs_need_window() {
   [ "${RESTORE_PRINT:-0}" = 1 ] || why="$(seat_need_window)" || _rs_fail "$why"
 }
 
+# An agy seat of a workspace hosted on this box comes back on that workspace's
+# own sign-in or not at all (lib/ws-lane-user.inc.sh, SPL-10374). Its workspace:
+# the brief it was started with, else the one its issue was filed in.
+_rs_ws_lane() {  # ID
+  local d="${SPOOL_ROOT}/$1" t why
+  t="$(wr_tenant_of_brief "$d/lifetime/brief.md" || wr_tenant_of_brief "$d/brief.md")" ||
+    t="$(cut -f1 "$d/lifetime/issue-tenant" 2>/dev/null | sed -n 1p)"
+  why="$(ws_lane_refusal "$RESTORE_KIND" "$t")" || _rs_fail "$why"
+}
+
 # A RUNDIR closed to the box user counts when the agent user can enter it (SPL-7926).
 restore_main() {
   local title="${1:-}" rundir="${2:-}" sid="${3:-}" arg4="${4:-}" bin_var bin branch kick="" kick_esc kick_file display cur args cmd stub pane sock pane_env fresh=""
@@ -254,7 +268,7 @@ restore_main() {
   [ "$sid" = - ] && [ "${RESTORE_SID_FRESH:-0}" = 1 ] && { sid=""; fresh=1; }
   [ "$sid" = - ] && [ "${RESTORE_SID_OPTIONAL:-0}" = 1 ] && sid=""
   [ -n "$sid" ] || [ "${RESTORE_SID_OPTIONAL:-0}" = 1 ] || [ -n "$fresh" ] || _rs_fail "a session id is required"
-  _rs_extra_flags "$title"
+  _rs_ws_lane "$title"; _rs_extra_flags "$title"
   pane_env="${RESTORE_ID_PREFIX:-${RESTORE_KIND^^}}"
   bin_var="$RESTORE_BIN_VAR"; bin="${!bin_var:-$RESTORE_KIND}"
   branch="$(spool_dir_git "$rundir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"

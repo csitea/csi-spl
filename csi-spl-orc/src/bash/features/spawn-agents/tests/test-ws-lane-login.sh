@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# An agy lane of a customer's workspace works on that workspace's own agy
+# sign-in or does not start (spec 159 5.3, SPL-10374; lib/ws-lane-user.inc.sh).
+#
+# Hermetic: two workspaces (wsa, wsb) hosted on one fixture fleet box, three
+# fake OS users (usra, usrb, fleetusr) with their own homes, each with a fake
+# agy login file. PATH stubs stand for sudo (`su - <user>`: a clean env and
+# that user's HOME), stat (the owner of a home) and getent. A stub agy prints
+# the user, the HOME and the login file it would read. The launch line is the
+# launcher's own, run through spool_agent_exec and the real spool-harness.sh.
+# No real user, login, agent or hub.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.inc.sh"
+t_sandbox
+export SPAWN_DRY_RUN=1 SPOOL_BOX_USER=boxusr SPOOL_RUN_AS_AGENT=su-dash
+printf 'env:\n  box:\n    agent_model:\n      default: { claude: "" }\n      by_kind: {}\n' > "$T_TMP/model.yaml"
+export SPOOL_AGENT_MODEL_CNF="$T_TMP/model.yaml" FX="$T_TMP/fx" SPL_FLEET_WS_BASE="$T_TMP/fleet" SPL_WS_BASE="$T_TMP/none"
+HF="$FX/home-fleet" HA="$SPL_FLEET_WS_BASE/wsa/wsa" HB="$SPL_FLEET_WS_BASE/wsb/wsb"
+WD="$T_TMP/plain"; mkdir -p "$FX/bin" "$WD" "$HF" "$HA" "$HB"
+printf 'wsa\n' > "$SPL_FLEET_WS_BASE/wsa/claim"; printf 'wsb\n' > "$SPL_FLEET_WS_BASE/wsb/claim"
+touch "$SPOOL_ROOT/.mirror-off"
+users() { printf 'fleetusr %s\nusra %s\nusrb %s\n' "$HF" "${1:-$HA}" "$HB" > "$FX/users"; }
+TOK=.gemini/antigravity-cli/antigravity-oauth-token-unified
+sign_in() { mkdir -p "$1/${TOK%/*}"; echo fixture > "$1/$TOK"; : > "$1/.gemini/antigravity-unified-session"; }
+fixtures() { users; sign_in "$HF"; sign_in "$HA"; sign_in "$HB"; rm -f "$FX/ran"; }
+
+REAL_STAT="$(command -v stat)" REAL_GETENT="$(command -v getent)"
+cat > "$FX/bin/sudo" <<STUB
+#!/usr/bin/env bash
+# sudo su [--pty] - USER -c CMD: a login shell has a clean env and USER's HOME
+[ "\$1" = su ] || exit 1
+shift; [ "\$1" = --pty ] && shift
+[ "\$1" = - ] && [ "\$3" = -c ] || exit 1
+home="\$(awk -v u="\$2" '\$1 == u { print \$2 }' "$FX/users")"
+[ -n "\$home" ] || exit 1
+exec env -i PATH="\$PATH" USER="\$2" HOME="\$home" bash -c "\$4"
+STUB
+cat > "$FX/bin/stat" <<STUB
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "-c %U" ]; then case "\$3" in "$HA"|"$T_TMP/vm/wsa") echo usra; exit;; "$HB") echo usrb; exit;; esac; fi
+exec "$REAL_STAT" "\$@"
+STUB
+cat > "$FX/bin/getent" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = passwd ] && h="\$(awk -v u="\${2:-}" '\$1 == u { print \$2 }' "$FX/users")" && [ -n "\$h" ]; then
+  echo "\$2:x:1:1::\$h:/bin/bash"; exit; fi
+exec "$REAL_GETENT" "\$@"
+STUB
+cat > "$FX/bin/agy" <<STUB
+#!/usr/bin/env bash
+. "$T_FEAT/lib/agy-login.inc.sh"
+echo "user=\$USER home=\$HOME login=\$HOME/\$(spool_agy_login_file "\$HOME")" > "$FX/ran"
+STUB
+chmod +x "$FX/bin/"*
+export PATH="$FX/bin:$PATH" AGY_BIN="$FX/bin/agy"
+LOGIN_A="user=usra home=$HA login=$HA/$TOK" LOGIN_B="user=usrb home=$HB login=$HB/$TOK" LOGIN_F="user=fleetusr home=$HF login=$HF/$TOK"
+
+brief() { printf '# Lane\n%s\nwork\n' "${1:+Workspace: $1}" > "$T_TMP/brief.md"; }
+run_as() { # USER CMD: the launch, as the launcher runs it
+  # shellcheck disable=SC2034  # read by spool_agent_exec
+  (SPOOL_AGENT_USER="$1"; . "$T_FEAT/lib/spool-env.inc.sh"; spool_agent_exec "$2" </dev/null) >"$T_TMP/run.out" 2>&1
+}
+# lane USER WORKSPACE [KIND]: start a lane; RC, OUT and what agy saw in RAN
+lane() {
+  rm -rf "$FX/ran" "$T_TMP/plan"; mkdir -p "$T_TMP/plan"; brief "$2"
+  local k="${3:-agy}" id=a-077; [ "$k" = claude ] && id=c-077
+  OUT="$(SPOOL_AGENT_USER="$1" SPAWN_PLAN_DIR="$T_TMP/plan" bash "$T_SCRIPTS/spawn-$k.sh" "$id" "$WD" "$T_TMP/brief.md" x 2>&1)"; RC=$?
+  [ "$k" = agy ] && [ -s "$T_TMP/plan/launch.cmd" ] && run_as "$1" "$(cat "$T_TMP/plan/launch.cmd")"
+  RAN="$(cat "$FX/ran" 2>/dev/null)"
+}
+refused() { # LABEL TEXT: refused with TEXT, agy never ran, nothing planned after
+  check "$1: refused" [ "$RC" -ne 0 ]
+  has "$1: says why" "$2" "$OUT"
+  eq "$1: agy did not run on any login" "" "$RAN"
+  hasnt "$1: no launch line" "PLAN launch" "$OUT"
+}
+
+# ---- 1. two workspaces on one box, each on its own login ----------------------
+fixtures
+lane usra wsa; eq "1 wsa's lane runs as wsa's user on wsa's login" "$LOGIN_A" "$RAN"
+lane usrb wsb; eq "1 wsb's lane runs as wsb's user on wsb's login" "$LOGIN_B" "$RAN"
+
+# ---- 2. never on another login ------------------------------------------------
+lane fleetusr wsa; refused "2 wsa's lane as the fleet's user" "workspace 'wsa' is hosted on this box: its agy lane runs as its own OS user 'usra', never as 'fleetusr'"
+lane usrb wsa; refused "2 wsa's lane as wsb's user" "never as 'usrb'"
+users "$HF"; lane usra wsa; refused "2 wsa's user with the fleet's HOME" "does not have the home of workspace 'wsa'"
+users; lane usra ""; refused "2 a fleet lane as wsa's user" "'usra' is the OS user of workspace 'wsa'"
+lane usra wsz; refused "2 a lane of a workspace not hosted here as wsa's user" "a lane of 'wsz' never runs"
+
+# ---- 3. no login, logged out ----------------------------------------------------
+rm -f "$HA/$TOK"
+lane usra wsa; refused "3 wsa logged out, wsb and the fleet signed in" "workspace 'wsa' has no agy sign-in on this box"
+sign_in "$HA"; rm -f "$HA/.gemini/antigravity-unified-session"
+lane usra wsa; refused "3 a token without its companion file is no login" "workspace 'wsa' has no agy sign-in on this box"
+lane usrb wsb; eq "3 CONTROL wsb still runs on its own login" "$LOGIN_B" "$RAN"
+
+# ---- 4. a start from the workspace's own spool root ---------------------------
+fixtures
+printf 'SPOOL_AGENT_USER=usra\nSPOOL_FLEET_TENANT=wsa\n' > "$SPOOL_ROOT/box.env"
+lane "" ""; eq "4 its box.env gives wsa's user" 0 "$RC"
+run_as usra "$(cat "$T_TMP/plan/launch.cmd")"; eq "4 ... and wsa's login" "$LOGIN_A" "$(cat "$FX/ran" 2>/dev/null)"
+lane fleetusr ""; refused "4 an inherited fleet SPOOL_AGENT_USER" "never as 'fleetusr'"
+rm -f "$SPOOL_ROOT/box.env"
+
+# ---- 5. a restore after a restart of the box --------------------------------
+# restore USER: restore-agy.sh's own line, then run like the launch
+restore() {
+  rm -f "$FX/ran"
+  OUT="$(SPOOL_AGENT_USER="$1" RESTORE_PRINT=1 bash "$T_SCRIPTS/restore-agy.sh" a-077 "$WD" conv-1 2>&1)"; RC=$?
+  [ "$RC" -eq 0 ] && run_as "$1" "$OUT"
+  RAN="$(cat "$FX/ran" 2>/dev/null)"
+}
+L="$SPOOL_ROOT/a-077/lifetime"; mkdir -p "$L"
+brief wsa; cp "$T_TMP/brief.md" "$L/brief.md"
+restore usra; eq "5 wsa's seat comes back on wsa's login" "$LOGIN_A" "$RAN"
+restore fleetusr; refused "5 wsa's seat restored as the fleet's user" "never as 'fleetusr'"
+rm -f "$HA/$TOK"; restore usra; refused "5 wsa's seat after a log-out" "has no agy sign-in"
+sign_in "$HA"; rm -f "$L/brief.md"; printf 'wsa\tdev\n' > "$L/issue-tenant"
+restore fleetusr; refused "5 no brief left, the issue's workspace counts" "never as 'fleetusr'"
+rm -rf "${SPOOL_ROOT:?}/a-077"
+
+# ---- 6. what does not change --------------------------------------------------
+lane fleetusr ""; eq "6 a fleet lane runs on the fleet's login" "$LOGIN_F" "$RAN"
+lane fleetusr wsz; eq "6 a workspace not hosted here: as before, the fleet's login (spec 159 T4 is open)" "$LOGIN_F" "$RAN"
+lane fleetusr wsa claude; eq "6 another kind is not judged" 0 "$RC"
+
+# ---- 7. a private VM: the claim under workspace_base ------------------------
+VM="$T_TMP/vm"; mkdir -p "$VM/wsa"; printf 'wsa\n' > "$VM/claim"; sign_in "$VM/wsa"; users "$VM/wsa"
+export SPL_WS_BASE="$VM" SPL_FLEET_WS_BASE="$T_TMP/none"
+lane usra wsa; eq "7 a private VM's lane runs on its workspace's login" "user=usra home=$VM/wsa login=$VM/wsa/$TOK" "$RAN"
+lane fleetusr wsa; refused "7 ... and never as another user" "never as 'fleetusr'"
+
+t_done

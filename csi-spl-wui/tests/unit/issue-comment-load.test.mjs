@@ -37,6 +37,8 @@ const A = { key: 'SPL-1', task_id: 'task-a' }
 const B = { key: 'SPL-2', task_id: 'task-b' }
 const msg = (msg_id, task_id = A.task_id, body = msg_id) => ({ msg_id, task_id, body, from: 'HUM-1', ts: '2026-12-24T00:00:00Z' })
 const answer = (...messages) => ({ messages })
+/* the hub answers order=desc newest first (SPL-9244); the cases write their rows oldest first */
+const hubOrder = (q, done) => (d) => done(q?.order === 'desc' && Array.isArray(d?.messages) ? { ...d, messages: d.messages.slice().reverse() } : d)
 const tick = () => new Promise((r) => setImmediate(r))
 
 /** The composable on a hub whose reads the test answers, a socket it drives, and the page's own steps. */
@@ -52,7 +54,7 @@ function page() {
   const scope = vue.effectScope()
   const c = scope.run(() => useIssueComments({
     api: {
-      getIssueComments: (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })),
+      getIssueComments: (key, q) => new Promise((resolve, reject) => reads.push({ key, resolve: hubOrder(q, resolve), reject })),
       getTopic: async () => ({ messages: p.topic, next: null }),
     },
     live: { ensure: () => sock, onMessage: on('message'), onEdited: on('edited'), onDeleted: on('deleted'), onReaction: on('reaction') },

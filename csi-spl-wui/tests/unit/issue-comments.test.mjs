@@ -89,6 +89,8 @@ describe('issue-comments: the mock answer', () => {
 /* ---- round 1 W1: a late read never writes over the issue now open ---- */
 const noop = () => {}
 let undo = noop
+/* the hub answers order=desc newest first (SPL-9244); the cases write their rows oldest first */
+const hubOrder = (q, done) => (d) => done(q?.order === 'desc' && Array.isArray(d?.messages) ? { ...d, messages: d.messages.slice().reverse() } : d)
 Object.assign(globalThis, {
   ref: vue.ref, computed: vue.computed, watch: vue.watch, nextTick: vue.nextTick,
   onMounted: (f) => f(), onUnmounted: vue.onScopeDispose, onBeforeUnmount: noop,
@@ -120,7 +122,7 @@ function openWindow() {
   const detail = vue.ref(null)
   const c = scope.run(() => useIssueComments({
     api: {
-      getIssueComments: (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })),
+      getIssueComments: (key, q) => new Promise((resolve, reject) => reads.push({ key, q, resolve: hubOrder(q, resolve), reject })),
       getTopic: (id, q) => new Promise((resolve, reject) => topicReads.push({ id, q, resolve, reject })),
     },
     live: { ensure: () => sock, onMessage: on(), onEdited: on(), onDeleted: on(), onReaction: on() },
@@ -265,5 +267,35 @@ describe('issue-comments: nothing of an issue outlives it', () => {
     void w.show(B)
     undo(a2)
     assert.equal(w.ids(), '')
+  })
+})
+
+/* SPL-9244: the read is the NEWEST 200 (the hub's most a read), held oldest
+   first; it read the oldest 50, so an issue with 60 comments never showed its
+   newest 10 */
+describe('issue-comments: the newest comments are read', () => {
+  const sixty = Array.from({ length: 60 }, (_, i) => ({ msg_id: `c${i}`, task_id: A.task_id, channel: 'issues', from: 'HUM-1', body: `c${i}`, is_parent: 0, parent_task_id: null, ts: new Date(Date.UTC(2026, 11, 24, 0, 0, i)).toISOString() }))
+  it('asks the hub for the newest 200 and holds them oldest first', async () => {
+    const w = openWindow()
+    const done = w.show(A)
+    w.reads[0].resolve({ messages: [row('a1'), row('a2'), row('a3')] })
+    await done
+    assert.deepEqual(w.reads[0].q, { limit: 200, order: 'desc' })
+    assert.equal(w.ids(), 'a1 a2 a3')
+  })
+  it('60 comments over the mock hub: all of them, the newest last in the list', async () => {
+    const w = openWindow()
+    const done = w.show(A)
+    /* the mock's oldest-first page of the asked size; the stub above turns it
+       newest first when order=desc is asked, as the hub answers */
+    w.reads[0].resolve(mockIssueCommentFeed({ messages: sixty }, A, { limit: w.reads[0].q?.limit }))
+    await done
+    const ids = w.c.comments.value.map((m) => m.msg_id)
+    assert.deepEqual([ids.length, ids[0], ids[59]], [60, 'c0', 'c59'])
+  })
+  it('the mock answers order=desc with the newest `limit`, newest first, as the hub', () => {
+    const feed = mockIssueCommentFeed({ messages: sixty }, A, { limit: 50, order: 'desc' })
+    assert.deepEqual([feed.messages.length, feed.messages[0].msg_id, feed.messages[49].msg_id], [50, 'c59', 'c10'])
+    assert.equal(mockIssueCommentFeed({ messages: sixty }, A, { limit: 50 }).messages[49].msg_id, 'c49')
   })
 })

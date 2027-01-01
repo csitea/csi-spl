@@ -183,6 +183,12 @@ Refined the same morning (binding where it differs from the first request):
   file in **Attachments**, while its Undo is offered, also when the issue is
   closed and opened again. Test: `tests/unit/issue-comment-load.test.mjs`. Not
   built yet: the order of the comments with its control (part 2).
+- **The newest comments are read (SPL-9244, part 2a)**: the dialog reads the
+  newest 200 comments (`GET /v1/issues/{ref}/comments?order=desc`, the hub's
+  most rows a read) and holds them oldest first, as before. It read the oldest
+  50 and no further page, so an issue with 60 comments never showed its newest
+  10. Above 200 only the newest 200 show; there is no paging. Tests:
+  `tests/unit/issue-comments.test.mjs`, `tests/e2e/issue-comment-newest.test.mjs`.
 
 ## Attributes (FR-001)
 

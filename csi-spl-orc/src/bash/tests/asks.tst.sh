@@ -479,6 +479,38 @@ for i in 1 2 3 4; do hub raise --fleet kq --id "$B3" --by c-001@sat; done
 out="$(tick HUB_SKEW=3800 ASKS_MAX_RAISES=4)"
 [[ "$(kqrow "$B3" | jq -r '.state + "|" + .reason')" == "dead|max delivery count 4 reached (raised 4x); no DO seat to tell" && "$out" == *"no DO seat besides c-001@sat"* ]] &&
   pass "no DO seat: at the limit it is still dead-lettered, the reason says nobody was told" || fail "dead no seat: $(kqrow "$B3") / $out"
+# 10b. SPL-8086: at the limit an ask whose last acker is live is kept open (fleet kh, no ASKS_SEATS_CMD: the real agent-run.tsv)
+khrun() { printf '# agent-run v1 %s\nc-002\trun\nc-115\trun\nc-003\tstop\twd\n' "$(( $(date +%s) - $1 ))" >"$T/sat/spool/dispatch/agent-run.tsv"; }
+# khtick ACKER [env...]: one quiet ask acked by ACKER ("" = never), raised 4x, through one tick; sets out and K ("<state> <raised_n>")
+khtick() {
+  local id=dddddddd-8086-4086-8086-808680868086 by="$1" i; shift
+  rm -f "$T/hub/kh.json" "$T/sat/spool/asks/$id.json"; : >"$T/sat/alert.log"
+  hub put --fleet kh --id "$id" --kind task --from c-009@sat --summary held
+  for i in 1 2 3 4; do hub raise --fleet kh --id "$id" --by c-001@sat; done
+  [[ -z "$by" ]] || HBOX="${by##*@}" hub ack --fleet kh --id "$id" --by "$by"
+  [[ "${REL:-0}" == 0 ]] || hub release --fleet kh --id "$id" --by c-001@sat
+  [[ "${ESC:-0}" == 0 ]] || hub escalate --fleet kh --id "$id" --by c-001@sat
+  out="$(on sat do_spl_asks_tick ASKS_FLEET=kh ASKS_HOLDER=c-001@sat ASKS_SEATS_CMD= ASKS_MAX_RAISES=4 HUB_SKEW=3700 "$@")"
+  K="$(jq -r '.[0] | "\(.state) \(.raised_n)"' "$T/hub/kh.json")"
+}
+khis() { [[ "$K" == "$2" && "$out" == *"$3"* ]] && pass "$1" || fail "$1: got '$K': $out"; }
+mkdir -p "$T/sat/spool/dispatch"; echo c-001@sat >"$T/sat/spool/asks/.holder"; khrun 0
+khtick c-002@sat; khis "at the limit, acked by a live seat, lock expired: kept open, not raised again" "open 4" "dead-letter due 0 (raised >= 4); kept 1 "
+REL=1 khtick c-002@sat; khis "already released, acker live: kept open" "open 4" "kept 1 "
+ESC=1 khtick c-002@sat ASKS_ALERT_MIN=30 ASKS_MAX_RAISES=5; [[ -s "$T/sat/alert.log" ]] && pass "CONTROL: below the limit the unanswered fallback raises the owner alert" || fail "alert control: $out"
+rm -f "$T/sat/spool/asks/.alert.fallback"
+ESC=1 khtick c-002@sat ASKS_ALERT_MIN=30; [[ "$K" == "open 4" && ! -s "$T/sat/alert.log" ]] && pass "a kept ask raises no owner alert" || fail "kept alert: $K / $(cat "$T/sat/alert.log")"
+khtick c-115@sat; khis "a running lane of this box holds it: kept open" "open 4" "kept 1 "
+khtick c-004@sat; khis "CONTROL: the acker is gone: dead" "dead 4" "dead-letter due 1 (raised >= 4)"
+khtick c-003@sat; khis "the acker is listed as stopped: dead" "dead 4" "dead-letter due 1 (raised >= 4)"
+khtick ""; khis "never acked: dead" "dead 4" "dead-letter due 1 (raised >= 4)"
+khtick c-002@east; khis "an acker on another box this box knows nothing of: dead" "dead 4" "dead-letter due 1 (raised >= 4)"
+khtick c-002@sat ASKS_MAX_RAISES=0; khis "no delivery limit: nothing is kept or dead, the re-raise goes on" "open 5" "dead-letter due 0 (raised >= 0)"
+khrun 999; khtick c-002@sat; khis "an old agent-run list proves nobody live: dead" "dead 4" "dead-letter due 1 (raised >= 4)"
+rm -f "$T/sat/spool/dispatch/agent-run.tsv"; khtick c-002@sat; khis "no agent-run list: dead" "dead 4" "dead-letter due 1 (raised >= 4)"
+bare="$(khrun 0; on sat 'ASKS_BOX=sat; spl_asks_keep "$BR" ""' ASKS_MAX_RAISES=4 BR='[{"acked_by":"c-002","state":"open","raised_n":4},{"acked_by":"c-004","state":"open","raised_n":4}]' | jq -c 'map(.kept)')"
+[[ "$bare" == "[true,false]" ]] && pass "an acker id without @box is this box's own" || fail "bare id: $bare"
+rm -f "$T/sat/spool/dispatch/agent-run.tsv"
 out="$(on sat do_spl_asks_open ASKS_FLEET=kq)"
 [[ "$out" == *"${B1:0:8}"* && "$out" != *"${B2:0:8}"* ]] && pass "the open book drops the dead-lettered asks" || fail "open book: $out"
 

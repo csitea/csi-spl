@@ -38,7 +38,8 @@
 # @description      d. DEAD-LETTER (CLE-77942, Kafka's archived after the
 # @description         delivery limit) - an open ask raised ASKS_MAX_RAISES
 # @description         times is closed as dead with the reason (op dead) and
-# @description         named in the same fallback blocker, never to the owner
+# @description         named in the same fallback blocker, never to the owner.
+# @description         Kept open instead while its last acker is live (SPL-8086)
 # @description      e. ALERT - the owner gets ONE line in #alerts only for a
 # @description         real failure: an ask the fallback seats left unacked
 # @description         ASKS_ALERT_MIN minutes, or no fallback seat at all. Once
@@ -96,9 +97,10 @@ do_spl_asks_tick() {
   spl_asks_load || return 1
   rows="$(jq -c --argjson l "$(( ${ASKS_LOCK_MIN:-60} * 60 ))" '[.[] | select(.state == "open" or .state == "acked")
     | . + {lock_expired: ($l > 0 and .state == "acked" and .quiet_s >= $l)}]' <<<"$ASKS_ROWS")"
+  seats="$(spl_asks_seats "$holder")"
+  rows="$(spl_asks_keep "$rows" "$seats")"
   spl_asks_summary "$holder" "$rows"
   rows="$(spl_asks_release "$holder" "$rows")"
-  seats="$(spl_asks_seats "$holder")"
   spl_asks_handover "$holder" "$rows" || spl_asks_reraise "$holder" "$rows" "$seats"
   spl_asks_fallback "$holder" "$rows" "$(spl_asks_fallback_seats "$holder" "$seats")"
   spl_asks_fallback_alert "$holder" "$rows" "$(spl_asks_fallback_seats "$holder" "$seats")"
@@ -131,8 +133,22 @@ spl_asks_summary() {
     + "re-raise due \([.[] | select(.quiet_s >= $r and (.state == "open" or .overdue))] | length) (quiet >= \($rm) min); "
     + "fallback due \([.[] | select(.state == "open" and .age_s >= $o and ((.escalated_at // "") == ""))] | length) (open >= \($om) min); "
     + "lock expired \([.[] | select(.lock_expired)] | length) (acked quiet >= \($lm) min); "
-    + "dead-letter due \([.[] | select((.state == "open" or .lock_expired) and $x > 0 and (.raised_n // 0) >= $x)] | length) (raised >= \($x))"' <<<"$2" |
+    + "dead-letter due \([.[] | select((.state == "open" or .lock_expired) and $x > 0 and (.raised_n // 0) >= $x and (.kept | not))] | length) (raised >= \($x)); "
+    + "kept \([.[] | select(.kept)] | length) (at that limit, last acker live)"' <<<"$2" |
     while IFS= read -r line; do do_log "INFO $line"; done
+}
+
+# ROWS with kept set on each ask at the delivery limit whose last acker
+# (acked_by, which a release keeps) is live (SPL-8086): it is held on purpose,
+# so it is not closed as dead and raises no owner alert. Live = one of SEATS,
+# or any agent this box's fresh agent-run.tsv shows running. An acker on
+# another box that is not in SEATS is unknown here, so not live. An id with
+# no @box comes from this box's own journal.
+spl_asks_keep() {  # ROWS SEATS
+  jq -c --arg live "$2"$'\n'"$(spl_asks_run_here)" --arg box "$ASKS_BOX" --argjson x "${ASKS_MAX_RAISES:-4}" '
+    ($live | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
+    | map((.acked_by // "") as $a | . + {kept: ((.state == "open" or .lock_expired) and $x > 0 and (.raised_n // 0) >= $x
+        and ($l[if ($a | contains("@")) then $a else "\($a)@\($box)" end] // false))})' <<<"$1"
 }
 
 # The orch holder as <ID>@<box>: ASKS_HOLDER, else the fleet lease mirror
@@ -294,16 +310,26 @@ spl_asks_seats() {  # HOLDER
   } | spl_asks_seat_filter
 }
 
-# This box's DO seats (ids 001-003) in a fresh agent-run.tsv ("# agent-run
-# v1 <epoch>", then "<id>\t<state>" rows; run = live and able).
+# This box's DO seats (ids 001-003) among its running agents.
 spl_asks_seats_here() {
+  local s
+  declare -F spl_is_role_seat >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
+  while IFS= read -r s; do
+    spl_is_role_seat "$s" && printf '%s\n' "$s"
+  done < <(spl_asks_run_here)
+  return 0
+}
+
+# Every agent of this box, as <ID>@<box>, that a fresh agent-run.tsv ("#
+# agent-run v1 <epoch>", then "<id>\t<state>" rows) shows running (run = live
+# and able). An old or missing file proves nobody live.
+spl_asks_run_here() {
   local f="$SPOOL_ROOT/dispatch/agent-run.tsv" at="" id st
   [[ -r "$f" ]] || return 0
-  declare -F spl_is_role_seat >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh"
   read -r _ _ _ at _ <"$f"
   [[ "$at" =~ ^[0-9]+$ ]] && (( $(date +%s) - at <= ${ASKS_SEAT_STALE:-300} )) || return 0
   while IFS=$'\t' read -r id st _; do
-    spl_is_role_seat "$id" && [[ "$st" == run ]] && printf '%s@%s\n' "$id" "$ASKS_BOX"
+    [[ "$id" != \#* && "$st" == run ]] && printf '%s@%s\n' "$id" "$ASKS_BOX"
   done <"$f"
   return 0
 }
@@ -340,7 +366,7 @@ spl_asks_fallback_seats() {  # HOLDER SEATS
 spl_asks_fallback() {  # HOLDER ROWS FALLBACK_SEATS
   local holder="$1" seats="$3" due n seat sent=0 id maxed told why tail
   due="$(jq -c --argjson m "$(( ${ASKS_OWNER_MIN:-60} * 60 ))" --argjson x "${ASKS_MAX_RAISES:-4}" \
-    '[.[] | select(.state == "open") | . + {maxed: ($x > 0 and (.raised_n // 0) >= $x)}
+    '[.[] | select(.state == "open") | . + {maxed: ($x > 0 and (.raised_n // 0) >= $x and (.kept | not))}
       | select(.maxed or (.age_s >= $m and ((.escalated_at // "") == "")))]' <<<"$2")"
   n="$(jq length <<<"$due")"
   (( n > 0 )) || return 0
@@ -382,7 +408,7 @@ spl_asks_fallback_alert() {  # HOLDER ROWS FALLBACK_SEATS
   local holder="$1" stuck n=0 text="" none=false
   [[ -z "$3" ]] && none=true
   stuck="$(TZ=UTC jq -c --argjson m "$(( ${ASKS_ALERT_MIN:-${ASKS_OWNER_MIN:-60}} * 60 ))" --argjson o "$(( ${ASKS_OWNER_MIN:-60} * 60 ))" --argjson none "$none" '
-    [.[] | select(.state == "open")
+    [.[] | select(.state == "open" and (.kept | not))
       | ((.created_at // "") | try fromdateiso8601 catch 0) as $c | ($c + (.age_s // 0)) as $t # TZ=UTC jq
       | ((.escalated_at // "") | if . == "" then null else (try fromdateiso8601 catch null) end) as $e # TZ=UTC jq
       | select(($e != null and $c > 0 and $t - $e >= $m) or ($none and .age_s >= $o))]' <<<"$2")"

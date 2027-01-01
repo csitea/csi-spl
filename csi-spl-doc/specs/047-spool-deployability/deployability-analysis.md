@@ -337,7 +337,12 @@ tested *estate* recovery; A has neither.
    catch-up rolls the hub, then the WUI (SPL-7520, run 48069535682): 21
    holds the WUI dispatch at trunk head while a hub is lagging or pending.
    Only a hub provably behind (it serves an ancestor without the commit's
-   hub inputs) counts as held. Tests:
+   hub inputs) counts as held. The same skip covers the gap after the hold
+   (SPL-10378, wf 30 run 53117020170: the hold ended 35 s before a prd leg
+   read the hub, 21 rolled it only 20 min later, past its grace, and the leg
+   failed red after 1800 s): hold over and no workflow 20 run queued or
+   running (workflow 30 reads `gh run list`, `HUB_ROLLING=0`) skips green;
+   a running roll, or an unreadable run list, waits as before. Tests:
    `csi-spl-orc/src/bash/tests/wait-for-hub-version.tst.sh`,
    `csi-spl-iac/src/bash/tests/deploy-overlap-gate.tst.sh`.
 5. The WUI waits only for the hub inputs of the commit it deploys (SPL-8114,

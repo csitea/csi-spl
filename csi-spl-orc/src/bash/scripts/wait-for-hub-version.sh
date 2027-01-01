@@ -32,6 +32,14 @@
 # hold is workflow 20's own math (hub-deploy-coalesce.sh hold-version on the
 # served /version; on prd also dev's). Not held -> wait and refuse as before.
 #
+# SPL-10378 (2027-01-01, wf 30 run 53117020170): the hold had ended 35 s
+# before a prd leg read the hub, and no roll came for 20 more minutes (21
+# dispatches 20 only past its 30-min grace), so the leg waited 1800 s and
+# failed red. The same skip now covers that gap: behind, hold over, and no
+# workflow 20 run queued or running (HUB_ROLLING=0, read by workflow 30) ->
+# held=true, green; 21 rolls the hub, then this WUI. A roll running, or
+# HUB_ROLLING unknown, waits as before.
+#
 # Env:
 #   HUB_URL      - required: the env's hub base (https://<api_fqdn>); any
 #                  scheme curl reads, so the test serves file://
@@ -54,6 +62,8 @@
 #                  holds prd while dev lacks SHA's hub inputs, SPL-8320)
 #   HUB_DEPLOY_COALESCE_MIN - optional, default 30: the hold window in
 #                  minutes, as workflow 20 reads it (0 = no hold)
+#   HUB_ROLLING  - optional: 0 = no workflow 20 run is queued or running on
+#                  master, 1 = one is; anything else = unknown (wait)
 #   GITHUB_OUTPUT - optional: held=true|false is appended to it
 # Exit: 0 hub is new enough, or behind and held (held=true: do not deploy),
 #       1 timed out (hub behind or unreachable), 2 bad input.
@@ -69,6 +79,7 @@ sha="${SHA:-}"
 app="${APP_PATH:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 hold_on="${HUB_HOLD:-0}"
 dev_hub="${DEV_HUB_URL:-}"
+rolling="${HUB_ROLLING:-}"
 guard="$(dirname "$0")/hub-deploy-guard.sh"
 coalesce="$(dirname "$0")/hub-deploy-coalesce.sh"
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -180,6 +191,12 @@ while :; do
   if ((behind)) && hub_held; then
     until_ts="$(date -u -d "@$(( $(date +%s) + held_s ))" +%FT%TZ)"
     echo "::notice::hub ${hub%/} runs '${got}' (${why}) and workflow 20 holds its roll until ${until_ts} (SPL-5641): NOT deploying the WUI ahead of its hub; skipped, green. Workflow 21's catch-up rolls the hub after the hold, then this WUI."
+    output true
+    exit 0
+  fi
+  # SPL-10378: hold over, but no roll is coming inside this wait either
+  if ((behind)) && [[ "$hold_on" == 1 && "$rolling" == 0 ]]; then
+    echo "::notice::hub ${hub%/} runs '${got}' (${why}), workflow 20's hold is over and no hub roll is queued or running (SPL-10378): NOT deploying the WUI ahead of its hub; skipped, green. Workflow 21's catch-up rolls the hub, then this WUI."
     output true
     exit 0
   fi

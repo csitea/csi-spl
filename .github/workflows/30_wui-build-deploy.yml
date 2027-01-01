@@ -536,7 +536,8 @@ jobs:
       # HELD by 20's 30-min hold (SPL-5641; on prd also dev's) does not wait
       # out the hold and the roll after it: it writes held=true and stays
       # green, every deploy step below skips, and 21's catch-up rolls the hub,
-      # then the WUI.
+      # then the WUI. SPL-10378: so does one whose hold is over while no 20
+      # run is queued or running (HUB_ROLLING=0): 21 rolls the hub later.
       - name: Wait for the hub this WUI needs (hub /version >= .version)
         id: hubwait
         if: steps.ver.outputs.stale != 'true'
@@ -549,6 +550,7 @@ jobs:
           INPUT_ENV: ${{ github.event.inputs.environment }}
           DEV_API_FQDN: ${{ steps.cfg.outputs.dev_api_fqdn }}
           HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN || '30' }}
+          GH_TOKEN: ${{ github.token }}
         # .version is a cycle-1 floor: past the 9.9.9 wrap the hub shows
         # 1.0.x of cycle 2, LATER than it (c-316: every WUI deploy waited
         # 1800 s and failed on hub 1.0.8 vs floor 1.1.3). The mint step above
@@ -558,7 +560,13 @@ jobs:
           source csi-spl-orc/lib/bash/funcs/spl-release-version.func.sh
           HUB_HOLD=0
           if [[ "$EVENT" == push || "$INPUT_ENV" == all ]]; then HUB_HOLD=1; fi
-          export HUB_HOLD DEV_HUB_URL="${DEV_API_FQDN:+https://$DEV_API_FQDN}"
+          HUB_ROLLING=""
+          if [[ "$HUB_HOLD" == 1 ]]; then
+            n="$(gh run list --workflow=20_hub-build-deploy.yml --branch master --limit 20 --json status \
+              --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null)" || n=""
+            [[ "$n" =~ ^[0-9]+$ ]] && HUB_ROLLING=$(( n > 0 ? 1 : 0 ))
+          fi
+          export HUB_HOLD HUB_ROLLING DEV_HUB_URL="${DEV_API_FQDN:+https://$DEV_API_FQDN}"
           RELEASE_CYCLE="$(spl_release_cycle_now .)" bash csi-spl-orc/src/bash/scripts/wait-for-hub-version.sh
 
       # spec 111 T006b: the pictures the blog index names, from the env's

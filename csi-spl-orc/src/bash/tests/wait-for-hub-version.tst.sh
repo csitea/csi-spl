@@ -158,6 +158,22 @@ hub_at_built 1.1.0 "$cs"; : >"$tmp/gho"
 rc=$(HUB_URL="file://$tmp" WANT_VERSION=1.1.3 APP_PATH="$repo" TIMEOUT_S=0 INTERVAL_S=1 GITHUB_OUTPUT="$tmp/gho" HUB_HOLD=1 SHA="$c2" bash "$S" >"$tmp/out" 2>&1; echo $?)
 [[ $rc == 1 ]] && nogho && pass "cycle 1: floor miss on an off-line commit, held window -> refused" || fail "cycle-1 off-line spoofed held: $(cat "$tmp/out")"
 
+# SPL-10378 (wf 30 run 53117020170): the hold ended 35 s before the prd leg
+# read the hub, no roll ran (21 dispatches 20 only past its grace), so the
+# leg waited 1800 s and failed. Behind, hold over, no 20 run queued or
+# running (HUB_ROLLING=0) -> skip green as in the hold; a roll running (1) or
+# unknown (unset) -> wait and refuse as before.
+hub_built "$tmp" "$c0" "$old"
+[[ $(runhold HUB_ROLLING=0 "$c1") == 0 ]] && grep -qx 'held=true' "$tmp/gho" && grep -q 'no hub roll is queued or running' "$tmp/out" \
+  && pass "CONTROL SPL-10378: behind, hold over, no hub roll running -> skip, green, held=true" \
+  || fail "CONTROL SPL-10378: the gap after the hold failed the run: $(cat "$tmp/out") [$(cat "$tmp/gho")]"
+[[ $(runhold HUB_ROLLING=1 "$c1") == 1 ]] && nogho && pass "behind, hold over, a hub roll running -> wait and refuse as before" || fail "a running roll was skipped: $(cat "$tmp/out")"
+[[ $(runhold HUB_ROLLING=0 HUB_HOLD=0 "$c1") == 1 ]] && nogho && pass "a dispatch naming one env (HUB_HOLD=0), no roll -> refused as before" || fail "HUB_HOLD=0 gap skipped: $(cat "$tmp/out")"
+hub_built "$tmp" "$(printf 'f%.0s' {1..40})" "$old"
+[[ $(runhold HUB_ROLLING=0 "$c1") == 1 ]] && nogho && pass "no roll, but a hub not provably behind (unknown commit) -> refused" || fail "unknown commit skipped in the gap: $(cat "$tmp/out")"
+rm -f "$tmp/version"
+[[ $(runhold HUB_ROLLING=0 "$c1") == 1 ]] && nogho && pass "no roll, unreachable hub -> refused" || fail "unreachable hub skipped in the gap: $(cat "$tmp/out")"
+
 # the workflow runs the guard, with the repo .version, BEFORE firebase deploy
 g=$(grep -n 'wait-for-hub-version.sh' "$WF" | sed -n 1p | cut -d: -f1)
 d=$(grep -n 'firebase-tools@13 deploy' "$WF" | sed -n 1p | cut -d: -f1)
@@ -178,6 +194,8 @@ PY2
 w=$(step hubwait)
 grep -q 'HUB_HOLD=1' <<<"$w" && grep -q 'HUB_DEPLOY_COALESCE_MIN: ${{ vars.HUB_DEPLOY_COALESCE_MIN' <<<"$w" && grep -q 'DEV_HUB_URL=' <<<"$w" \
   && pass "workflow 30's hub wait (id hubwait) reads the hold as 20 does" || fail "workflow 30's hub wait does not read 20's hold"
+grep -q 'gh run list --workflow=20_hub-build-deploy.yml' <<<"$w" && grep -q 'export HUB_HOLD HUB_ROLLING' <<<"$w" && grep -q 'GH_TOKEN' <<<"$w" \
+  && pass "SPL-10378: workflow 30's hub wait tells the script whether a 20 run is queued or running" || fail "workflow 30 does not feed HUB_ROLLING"
 grep -q "steps.hubwait.outputs.held != 'true'" <<<"$(step fwd | sed -n 1p)" && pass "a held hub skips the forward guard, so firebase deploy and the probes skip" || fail "workflow 30 deploys though the hub is held"
 [[ $(grep -c "steps.fwd.outputs.ok == 'true'" "$WF") -ge 1 ]] && grep -q "if: steps.ver.outputs.stale != 'true' && steps.fwd.outputs.ok == 'true'" "$WF" && pass "firebase deploy needs the forward guard's ok" || fail "firebase deploy is not gated on the forward guard"
 

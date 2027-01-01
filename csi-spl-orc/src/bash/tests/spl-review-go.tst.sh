@@ -457,6 +457,12 @@
 #        key or sha -> GO
 #    70e. (W5) two PASSes on one held sha: one hold note, a second run none,
 #        a valid sign-off exactly one GO
+#    73. a sibling seat that died on another box (SPL-10352): its lane row
+#        done, the died note of role seat 1 of its box here, no review line
+#        -> rc 0, one GO (was rc 10 for ever); controls (rc 10): no note (one
+#        line names the brief to rename), a note of another box, sender, id or
+#        slug, its PASS or FAIL here, a live row, a second live row, a row
+#        done under 5 min ago, no row, the hub silent
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #    last. SPL-10288: the file starts python3 at most 40 times (py_serve)
@@ -3573,6 +3579,38 @@ run "$HI"; n=$(n19); run "$HI"
   fail "70e. two in one run: gos=$(gos) notes=$n then $(n19) log=$(cat "$LOG")"
 owner70 $TASK go; run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; run "$HI"
 [[ $(gos) == 1 ]] && pass "70e. and one GO on the sign-off" || fail "70e. one GO: gos=$(gos)"
+
+# --- 73. a sibling seat that died on another box (SPL-10352) -----------------------------------------------
+# a-395@<box B> ended with its box, no verdict; re-placed, its PASS waited 17 min: the seat's records are on B.
+# The hub's done row is the same for a dead seat and one that left after its verdict; B's reaper note tells them apart.
+SIB=c002-x-sib-reviewer
+# died <from> <id@box> <slug>: the reaper's note (vanished_body of agent-id-reap.sh) in the holder's archive
+died() { msg 20261028T113000Z "$1" "Seat $2 died together with its window: its registry row (started 20261028T090000Z) is open, it wrote no done mark and nothing holds it. Slug $3, issue SPL-1, work dir /x: no commit of it is missing on the remotes." 73000000-0000-4000-8000-0000000000d1 note archive >/dev/null; }
+reset73() { reset51 "done:agy:$SIB"; rm -f "$S/dispatch/briefs/c002-x-mistral-reviewer.md"; pbrief $SIB "Author c-222@boxa (claude). Branch \`review/c002-x\` at \`${SHA:0:12}\`."; lanes "a-395@boxb|a-395-$SIB" "a-395@boxc|a-395-c002-other-reviewer"; }
+try73() { f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 73000000-0000-4000-8000-000000000001); run18 ASKS_HUB_CMD="$T/asks.sh" ASKS_JSON="$T/s/asks.json" ASKS_LOG="$T/s/asks.log" REVIEW_GO_MSG="$f"; rc=$?; }
+for br in $SIB hand-boxb-$SIB; do
+  reset73; lanes "a-395@boxb|a-395-$br" "a-395@boxc|a-395-c002-other-reviewer"; died c-001@boxb a-395@boxb "$br"; try73
+  (( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && grep -q "review seat $SIB (a-395@boxb) retired with no review line" "$T/out" &&
+    pass "73. RED CONTROL: a sibling dead on boxb (branch $br, done row, boxb's died note, no line) -> one GO" || fail "73. dead $br rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+done
+D73="died c-001@boxb a-395@boxb $SIB"
+for held in "a done row, no died note|:" \
+            "the note of another box's role seat|died c-001@boxc a-395@boxb $SIB" \
+            "the note of an agent that is no role seat 1|died c-395@boxb a-395@boxb $SIB" \
+            "the note of the same id on another box|died c-001@boxc a-395@boxc $SIB" \
+            "the note of an earlier job of the id|died c-001@boxb a-395@boxb c002-old-reviewer" \
+            "its PASS here|$D73; msg 20261028T115800Z a-395@boxb \"\$(line a-395 agy PASS)\" 73000000-0000-4000-8000-000000000010 result archive" \
+            "its FAIL here|$D73; msg 20261028T115800Z a-395@boxb \"\$(line a-395 agy FAIL)\" 73000000-0000-4000-8000-000000000011 result archive" \
+            "a live row (restored)|$D73; sed -i 's/\"done\"/\"live\"/' $T/s/lanes.json" \
+            "a second row of the slug, live|$D73; lanes 'a-395@boxb|a-395-$SIB' 'a-396@boxc|a-396-$SIB'; sed -i 's/\"done\"/\"live\"/2' $T/s/lanes.json" \
+            "a row done under 5 min ago (its verdict may be on the way)|$D73; sed -i 's/T11:00:00Z/T11:58:00Z/' $T/s/lanes.json" \
+            "no row of the slug|$D73; lanes 'a-395@boxb|a-395-c002-other-reviewer'" \
+            "the hub silent|$D73; rm -f $T/s/lanes.json"; do
+  reset73; eval "${held#*|}" >/dev/null; try73
+  (( rc == 10 && $(gos) == 0 && $(waits) == 1 )) && grep -q "$SIB" "$T/s/sent.log" &&
+    pass "73. control: ${held%%|*} still holds the GO (rc 10)" || fail "73. ${held%%|*} rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
+  [[ "${held#*|}" != : ]] || { grep -q "a-395@boxb ended.*rename $S/dispatch/briefs/$SIB.md" "$T/out" && pass "73. ...and prints the one line the holder can act on" || fail "73. no line for the holder: $(tail -3 "$T/out")"; }
+done
 
 # --- 72. SPL-8960: claude, the last step of the review precedence -------------------
 # The owner's precedence agy -> grok -> claude lets claude review a claude

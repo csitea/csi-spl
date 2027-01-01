@@ -226,7 +226,7 @@ fleet-lease-nolocal-hold.tst.sh 13
 fleet-lease-seat-hold-slow-tick.tst.sh 4
 fleet-lease-slow-tick.tst.sh 87
 fleet-lease.tst.sh 117
-fleet-lease-vendor-failover.tst.sh 167
+fleet-lease-vendor-failover.tst.sh 100
 fleet-relay-desk-moved.tst.sh 1
 fleet-stopped-alarm.tst.sh 86
 fleet-ws-host.tst.sh 18

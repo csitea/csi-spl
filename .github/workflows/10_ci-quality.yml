@@ -1436,7 +1436,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.classify.outputs.orc_plan || '{"shards":[1,2,3,4,5]}').shards }}
-    timeout-minutes: 30
+    timeout-minutes: 180
     # actions: read for gate-fail-fast.sh (see wui-e2e): a red job elsewhere
     # in the run ends this one, so a red gate frees its slot.
     permissions:

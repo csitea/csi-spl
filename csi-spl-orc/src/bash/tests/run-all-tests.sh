@@ -51,6 +51,7 @@
 # ORC_TEST_ONLY="<a.tst.sh> <b.tst.sh>" runs only those files (CI's mapped
 # push run, SPL-6385 A3); see below.
 set -uo pipefail
+command -v strace >/dev/null || sudo -n apt-get install -y -qq strace >/dev/null 2>&1; strace -V | head -1
 dir=$(cd "$(dirname "$0")" && pwd)
 changed=0 bg="" print_jobs=0 wmode="" wtimes="" argv=("$@")
 while (( $# )); do
@@ -135,7 +136,7 @@ for t in "$dir"/*.tst.sh; do [[ -f "$t" ]] && all+=("$t"); done
 # (scripts/ci-orc-test-plan.sh) picked, space-separated; only they run, and
 # ORC_TEST_SHARD then packs them. A name that is no test here is an error
 # (exit 2), never a silent smaller run. Unset before any file runs.
-only="${ORC_TEST_ONLY:-}"
+only="${ORC_TEST_ONLY:-agent-caps-set.tst.sh agent-handoff.tst.sh agy-login-forms.tst.sh alert-priorities.tst.sh awk-no-intervals.tst.sh box-name-from-cnf.tst.sh calendar-purge-trash.tst.sh check-fleet-rules-drift.tst.sh checkout-fake-buy.tst.sh demo-audit-purge.tst.sh demo-wipe.tst.sh desk-od-never-muted.tst.sh desk-rebox-pg.tst.sh desk-up-all.tst.sh dispatch-inbound-pg.tst.sh doctree-export-md-fidelity.tst.sh doctree-export-md.tst.sh enc-cache-writers.tst.sh enc-dirs-untouched.tst.sh events-clear.tst.sh goals-backfill-db.tst.sh install-box-crons.tst.sh msg-dedup.tst.sh msg-purge.tst.sh msg-readdress.tst.sh msg-unreadable.tst.sh msg-wipe.tst.sh no-legacy-id-default.tst.sh no-literal-paths.tst.sh orc-jobs-derivation.tst.sh parse-metadata-nofork.tst.sh pg-throwaway-port.tst.sh post-box-stats-lane-usage.tst.sh public-dataset-export.tst.sh public-dataset-gate.tst.sh public-dataset-load.tst.sh require-cloud-env.tst.sh run-all-tests-changed.tst.sh run-all-tests-parallel.tst.sh run-path-bin.tst.sh spawn-window-journal.tst.sh spl-auth-replica-trust.tst.sh spl-backfill-delivery-repair.tst.sh spl-box-leave.tst.sh spl-box-lock.tst.sh spl-box-pick-hwload.tst.sh spl-box-programs-build.tst.sh spl-calendar-adopt-outlook.tst.sh spl-contacts-seed.tst.sh spl-cost-labels-fill-pg.tst.sh spl-db-cost-reinsert.tst.sh spl-doc-tree-check.tst.sh spl-doc-tree-repair.tst.sh spl-lane-instr-line.tst.sh spl-message-tags-backfill.tst.sh spl-model-prices-sync.tst.sh spl-orch-watch.tst.sh spl-priority-triage-shift.tst.sh spl-reflection-gather.tst.sh spl-spawn-queue.tst.sh spl-standby-bench.tst.sh spl-token-burn-relabel-vendor.tst.sh spl-token-burn-reprice.tst.sh spl-topic-loop-set.tst.sh spl-unstuck-the-queue.tst.sh spl-workspace-delete-drill-seed-pg.tst.sh spl-workspace-delete-facts-pg.tst.sh spl-workspace-delete-repo-pg.tst.sh spl-workspace-docs-purge.tst.sh spl-workspace-offsite-scrub-pg.tst.sh spool-send-desk-root.tst.sh tenant-member-remove.tst.sh test-stub-leak.tst.sh tmux-close-window.tst.sh topic-delete.tst.sh topic-head-pg.tst.sh unanswered-sweep-delta-pg.tst.sh unanswered-sweep-narrow-pg.tst.sh unanswered-sweep-pg.tst.sh unanswered-sweep-private-scope.tst.sh watcher-read-only.tst.sh wd-fork-budget.tst.sh wd-go-gather.tst.sh wd-situations-limits.tst.sh workspace-brief-redact.tst.sh workspace-doc-node.tst.sh workspace-docs-migration.tst.sh workspace-doc-versions-migration.tst.sh workspace-name-redact.tst.sh workspace-seat-alarm-pg.tst.sh}"
 unset ORC_TEST_ONLY
 if [[ -n "$only" ]]; then
   declare -A want=()
@@ -264,9 +265,10 @@ else
   # start <i>: run file i in the background; <i>.rc appears only once the
   # file is done, so an existing <i>.rc means <i>.out is complete.
   start() { ( t0=$EPOCHREALTIME rc=0
-    { time bash "${files[$1]}" </dev/null >"$work/$1.out" 2>&1; } 2>"$work/$1.cpu" || rc=$?
+    { time timeout -k 10 3600 strace -f -qq --seccomp-bpf -Y -y -e signal=none -e trace=open,openat,openat2 -o "|grep -aE 'src/rust' | sed -nE 's/^[0-9]+<([^>]*)>.*= [0-9]+<([^>]*src\/rust[^>]*)>.*/\1 \2/p' | sort -u | head -3000 >$work/$1.st" bash "${files[$1]}" </dev/null >"$work/$1.out" 2>&1; } 2>"$work/$1.cpu" || rc=$?
     echo "$rc" >"$work/$1.rc.tmp"
     echo "$t0 $EPOCHREALTIME $(awk '{ print $1 + $2 }' "$work/$1.cpu") $(basename "${files[$1]}")" >"$work/$1.sec"
+    { sed "s#^#RUSTTRACE $(basename "${files[$1]}") #" "$work/$1.st"; echo "TRACEDONE $(basename "${files[$1]}") rc=$rc"; } >"$work/$1.tr"; cat "$work/$1.tr"
     mv "$work/$1.rc.tmp" "$work/$1.rc" ) & }
   next=0 started=0
   # show <i>: print finished file i: its header, output and verdict

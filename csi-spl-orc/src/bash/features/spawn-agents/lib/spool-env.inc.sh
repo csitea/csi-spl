@@ -296,6 +296,17 @@ spl_is_role_seat() {  # ID
   [[ "$id" =~ ^(CLE|GRK|AGY|QWN)-00[1-3](@[A-Za-z0-9._-]+)?$ ]]
 }
 
+# The record of the work window that closed lane ID (spec 166 B10, written by
+# do_spl_work_window_lanes), under <ID> or <ID>@<box>; rc 1 = none. Its pane
+# stays open and runs a sleep, so a pane with this record proves no agent.
+spool_window_held() {  # ID -> the record's path
+  local f
+  for f in "$SPOOL_ROOT/$1/lifetime/work-window-held" "$SPOOL_ROOT/$1"@*/lifetime/work-window-held; do
+    [ ! -f "$f" ] || { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+
 # The seat number of a role seat id (c-001@box-a -> 001); rc 1 for any other id.
 spl_role_seat_num() {  # ID -> NNN
   spl_is_role_seat "${1:-}" || return 1

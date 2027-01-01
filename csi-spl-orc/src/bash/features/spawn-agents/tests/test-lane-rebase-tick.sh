@@ -325,6 +325,7 @@ if [ -n "\$act" ] && [ ! -e "\$2/.git/race-done" ]; then
     append) echo agent-edit >>"\$2/\$arg" ;;
     commit) echo agent-commit >"\$2/\$arg" && \$G -C "\$2" add "\$arg" &&
       \$G -C "\$2" -c user.name=FirstName\ LastName -c user.email=dev@example.com commit -qm agent ;;
+    unhold) rm -f "\$arg" ;;
     restore) printf '%s\tclaude\t%s\t%s\t20261217T100000Z\n' "\$arg" %058 "\$2" >>"$SPOOL_ROOT/registry.tsv" ;;
   esac
 fi
@@ -559,6 +560,42 @@ out="$(LANE_REBASE_PANES="%066 %067" LANE_REBASE_LIVE_IDS="c-066 c-067 c-068:SPL
 has "the first live lane is told" "c-066 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
 has "and the second" "c-067 OVERLAP review/c-068-k c-068@box1 k.txt" "$out"
 eq "one hub read of the key in the tick (R7 W2)" 1 "$(grep -c '^SPL-68$' "$T_TMP/reads")"
+# SPL-10339: a lane its work window closed keeps its pane (a sleep) and has no
+# agent: rebased like any lane whose agent is gone. All panes below are alive.
+# c-101 the mark; c-102 the mark under <id>@<box>; c-103 no mark (the control);
+# c-104 the mark and its agent's process (just restored); c-105 the mark over
+# uncommitted work; c-106's mark goes while the tick replays it (the restore);
+# c-107 the mark, its folder shared with c-108, live and with no mark.
+: >"$SPOOL_ROOT/registry.tsv"; L4="c-101 c-102 c-103 c-104 c-105 c-106 c-107"
+for id in $L4; do
+  g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
+  printf '%s.fx\tclaude\t%%%s\t%s\t20261218T100000Z\n' "$id" "${id#c-}" "$W/$id" >>"$SPOOL_ROOT/registry.tsv"
+  x="$id.fx"; [ "$id" != c-102 ] || x+=@box1
+  [ "$id" = c-103 ] || { mkdir -p "$SPOOL_ROOT/$x/lifetime" && echo class=refactor >"$SPOOL_ROOT/$x/lifetime/work-window-held"; }
+done
+printf 'c-108.fx\tclaude\t%%108\t%s\t20261218T100000Z\n' "$W/c-107" >>"$SPOOL_ROOT/registry.tsv"
+commit "$T_TMP/seed" f.txt held && g -C "$T_TMP/seed" push -q origin master
+echo dirty >>"$W/c-105/c-105.txt"
+for id in $L4; do git -C "$W/$id" fetch -q --all; h0[$id]="$(git -C "$W/$id" rev-parse HEAD)"; done
+printf '%s add unhold %s\n' "$W/c-106" "$SPOOL_ROOT/c-106.fx/lifetime/work-window-held" >"$RACE"
+SPOOL_AGENT_ID=c-104.fx SPOOL_ROOT="$SPOOL_ROOT" sleep 300 & P5=$!
+export LANE_REBASE_PANES="%101 %102 %103 %104 %105 %106 %107 %108"
+out="$(SPOOL_AGENT_USER=no-sudo-user PATH="$B:$PATH" LANE_REBASE_NOW=$((t0 + 4800)) bash "$R" 2>&1)"
+has "a window-closed lane whose processes cannot be read reads PERM" "PERM c-101 its processes could not be read as no-sudo-user" "$out"
+eq "... and is not moved" "${h0[c-101]}" "$(git -C "$W/c-101" rev-parse HEAD)"
+out="$(PATH="$RB:$PATH" LANE_REBASE_NOW=$((t0 + 5100)) bash "$R" 2>&1)"
+kill "$P5"; wait "$P5" 2>/dev/null
+for id in c-101 c-102; do
+  has "$id, closed by its work window, is rebased although its pane is there" "REBASED $id ${h0[$id]:0:10}.." "$out"
+  check "$id holds origin/master" git -C "$W/$id" merge-base --is-ancestor origin/master HEAD
+done
+has "the same pane with no mark is alive" "SKIP c-103 its agent is alive" "$out"
+has "the mark over a running agent process is alive" "SKIP c-104 its agent is alive" "$out"
+has "a window-closed lane with uncommitted work is skipped" "SKIP c-105 uncommitted changes" "$out"
+has "a lane restored while the tick replays it is not moved" "SKIP c-106 its agent is alive again (not moved, nothing written)" "$out"
+has "another live id on the folder still counts" "SKIP c-107 its agent is alive" "$out"
+for id in c-103 c-104 c-105 c-106 c-107; do eq "$id is where it was" "${h0[$id]}" "$(git -C "$W/$id" rev-parse HEAD)"; done
+has "c-105 keeps its edit" dirty "$(cat "$W/c-105/c-105.txt")"
 eq "a bad cadence is refused" 64 "$(LANE_REBASE_EVERY_MIN=x bash "$R" >/dev/null 2>&1; echo $?)"
 eq "a bad argument is refused" 64 "$(bash "$R" --now >/dev/null 2>&1; echo $?)"
 t_done

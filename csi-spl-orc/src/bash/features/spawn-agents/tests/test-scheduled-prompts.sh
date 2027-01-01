@@ -9,7 +9,8 @@
 #   3. a second prompt, added as one line, comes on its own interval, to every
 #      agent; role seats only with +seats; roles pick the box
 #   4. no prompt: a review seat, a role seat, landed work, a rebase in
-#      progress, a starting, an exited and a leaving agent
+#      progress, a starting, an exited and a leaving agent, a lane its work
+#      window closed (SPL-10339: its pane runs a sleep, nobody reads it)
 #   5. an agent whose last test or push runs is asked by the next run after it
 #   6. a broken line or an interval under 5 is skipped and reported once, the
 #      others run; every send failing exits 1 and tells the orchestrator once
@@ -85,12 +86,18 @@ agent c-063 claude; git -C "$W/c-063" checkout -q --detach
 agent c-064 claude 'sleep 600' $((t0 + 800))
 agent c-065 claude 'bash --norc'
 agent c-066 claude; tmux -S "$SPOOL_TMUX_SOCKET" rename-window -t t:c-066 c-066-1200Z-retiring
+held() { mkdir -p "$SPOOL_ROOT/$1/lifetime"; echo class=refactor >"$SPOOL_ROOT/$1/lifetime/work-window-held"; }
+agent c-067 claude; held c-067; agent c-068 claude; held c-068@tbox
 t1=$((t0 + 900)); run "$t1" >/dev/null
 eq "4. a landing lane whose title names an R7 is asked" 1 "$(box c-061 rebase)"
 for c in "c-060 a review seat (its brief)" "a-059 a review seat (its slug)" "c-062 work that landed under another sha" "c-063 a rebase in progress (no branch)" \
-         "c-064 an agent started under 5 minutes ago" "c-065 an agent back at its shell" "c-066 a leaving agent"; do
+         "c-064 an agent started under 5 minutes ago" "c-065 an agent back at its shell" "c-066 a leaving agent" \
+         "c-067 a lane its work window closed" "c-068 the same, the mark under <id>@<box>"; do
   eq "4. no prompt: ${c#* }" 0 "$(box "${c%% *}" rebase)"
 done
+printf 'hello | 10 | all+seats | all | hi\n' >"$L"; PROMPTS_LIST="$L" run "$t1" >/dev/null
+eq "4. ...nor any other prompt; the same pane with no mark gets it" "0 0 1" "$(box c-067 hello) $(box c-068 hello) $(box c-062 hello)"
+read_all c-050 g-051 c-001 c-060 a-059 c-061 c-062 c-063
 run $((t0 + 1110)) >/dev/null; eq "4. ...the started one is asked 5 minutes after its start" 1 "$(box c-064 rebase)"
 
 # 5: the last test, the push

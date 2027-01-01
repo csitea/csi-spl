@@ -10,8 +10,9 @@
 #   not due   less than `every` minutes (30 s slack for a late cron) since the
 #             last ask, or since the agent was registered: a starting agent is
 #             first asked one interval after its start
-#   not running: no folder, no live pane, a pane back at its shell, or a
-#             window renamed ...-retiring (the agent is leaving)
+#   not running: no folder, no live pane, a pane back at its shell, a window
+#             renamed ...-retiring (the agent is leaving), or a lane its work
+#             window closed (lifetime/work-window-held: the pane runs a sleep)
 #   not in the audience (role seat; unlanded: a review seat, no branch, a
 #             rebase in progress, no commit missing on origin/master; a
 #             commit that landed under another sha is not missing)

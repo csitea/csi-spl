@@ -12,10 +12,11 @@ is_seat() {  # ID
   spl_is_role_seat "$1" || grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$R/dispatch/lease.conf" 2>/dev/null
 }
 
-# running ID RUNDIR -> rc 0: a live pane that is not leaving nor at its shell.
+# running ID RUNDIR -> rc 0: a live pane that is not leaving nor at its shell,
+# of a lane its work window did not close (that pane runs a sleep, SPL-10339).
 running() {
   local pane w
-  [ -d "$2" ] || return 1
+  [ -d "$2" ] && ! spool_window_held "$1" >/dev/null || return 1
   spool_pane_of_var pane "$1"
   [ -n "$pane" ] && ! spool_tty_at_shell "$SPOOL_PANE_TTY" || return 1
   w="$("${SPOOL_TM[@]}" display-message -p -t "$pane" '#{window_name}' 2>/dev/null)"

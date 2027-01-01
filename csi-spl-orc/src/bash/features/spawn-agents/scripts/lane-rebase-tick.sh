@@ -21,7 +21,9 @@
 #        owner and the box's agent user (box.env SPOOL_AGENT_USER; each
 #        sees only its own processes, R7 r9 N1: a tick run as the owner
 #        sees no agent's; one unreadable: one PERM line). A pane lost in a tmux restart leaves
-#        its agent running (R7 r8 W2). SPL-8296: seven review rounds found a
+#        its agent running (R7 r8 W2). The pane of a lane its work window
+#        closed (lifetime/work-window-held) runs a sleep and does not count;
+#        a process of that lane does (SPL-10339). SPL-8296: seven review rounds found a
 #        change of the agent's lost while the tick rebased, aborted or reset
 #        in a live agent's tree (holder ruling, send-back r8), so it writes
 #        there no more.
@@ -231,15 +233,16 @@ procs_of() {
 # alive ID RUNDIR -> rc 0 its agent may be alive (read now: the registry, the
 # tmux panes, the processes of the tick's user, the folder's owner and the
 # box's agent user), 1 gone, 2 some user's processes could not be read (why,
-# on stdout).
+# on stdout). The pane of an id its work window closed says nothing: only its
+# processes do (SPL-10339).
 alive() {
-  local id="$1" d="$2" panes pane o u out
+  local id="$1" d="$2" panes pane pid o u out
   panes="$(panes_now)"
   [ -n "$panes" ] || return 0
-  while IFS= read -r pane; do
-    [ -z "$pane" ] || ! grep -qxF -- "$pane" <<<"$panes" || return 0
+  while IFS=$'\t' read -r pid pane; do
+    [ -z "$pane" ] || ! grep -qxF -- "$pane" <<<"$panes" || spool_window_held "$pid" >/dev/null || return 0
   done < <(awk -F'\t' -v id="$id" -v d="$d" 'NF >= 5 { pane[$1] = $3; dir[$1] = $4 }
-             END { for (i in pane) if (i == id || dir[i] == d) print pane[i] }' "$R/registry.tsv")
+             END { for (i in pane) if (i == id || dir[i] == d) print i "\t" pane[i] }' "$R/registry.tsv")
   [ -z "$(procs_of "$d" "$id" "$R" "$$")" ] || return 0
   o="$(stat -c %U "$d")" || { echo "its folder's owner is unknown"; return 2; }
   for u in $(printf '%s\n' "$o" "${SPOOL_AGENT_USER:-}" | awk -v me="$me" 'NF && $0 != me && !s[$0]++'); do

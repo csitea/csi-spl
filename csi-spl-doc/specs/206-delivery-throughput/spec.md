@@ -694,8 +694,9 @@ the other boxes' in-flight branches.
   another id on the same folder, is in tmux (every lane when tmux lists no
   pane); or a process other than the tick's has the folder, or a folder
   under it, as its cwd, or the lane's id as its `SPOOL_AGENT_ID` under this
-  `SPOOL_ROOT`. A pane lost in a tmux restart leaves its agent running, so
-  the pane alone does not say gone. Processes are read as the tick's user,
+  `SPOOL_ROOT`. The pane of a lane its work window closed (spec 166 B10) runs
+  a sleep and does not count, its processes do (SPL-10339). A pane lost in a
+  tmux restart leaves its agent running, so the pane alone does not say gone. Processes are read as the tick's user,
   the folder's owner and the box's agent user (box.env `SPOOL_AGENT_USER`;
   each sees only its own, so a tick run as the owner still sees the agents,
   R7 r9 N1); when one user's cannot be read, one `PERM <lane> its processes
@@ -813,7 +814,7 @@ the tick skips a rebase in progress.
    `rebase`, asks every agent with commits not on origin/master every 5 min.
    - Not asked: a role seat (unless the line says `+seats`), for `unlanded` a
      review seat or a rebase in progress, an agent whose pane is gone, at its
-     shell or retiring, and a new agent in its first interval.
+     shell or retiring, a lane its work window closed, and a new agent in its first interval.
    - An agent whose pre-push gate, `do_spl_review_ready` or push worker runs
      is asked by the first run after it ends (a minute later at most).
    - An agent that has not read the last copy gets no second one; the log

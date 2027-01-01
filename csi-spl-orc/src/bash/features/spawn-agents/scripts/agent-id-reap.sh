@@ -214,9 +214,7 @@ fi
 # the id), under the plain dir or <ID>@<box>; a human hold whose epoch is still ahead (an expired or garbage one is none).
 reap_hold_why() {
   local f h
-  for f in "$R/$1/lifetime/work-window-held" "$R/$1"@*/lifetime/work-window-held; do
-    [ -f "$f" ] && { printf 'its work window holds it (%s): restored at the open edge' "$f"; return 0; }
-  done
+  f="$(spool_window_held "$1")" && { printf 'its work window holds it (%s): restored at the open edge' "$f"; return 0; }
   for f in "$R/$1/lifetime/paused.json" "$R/$1"@*/lifetime/paused.json; do
     [ -f "$f" ] && { printf 'a priority 1 ask paused it (%s): its resume restores it' "$f"; return 0; }
   done

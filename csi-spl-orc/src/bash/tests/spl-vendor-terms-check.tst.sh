@@ -106,11 +106,13 @@ cmd="${1:-create}"
 case "$cmd" in
   list)
     cat "${FAKE_LIST:-/dev/null}" 2>/dev/null || echo '{"result":{"issues":[]}}'
+    exit "${FAKE_LIST_RC:-0}"
     ;;
   create|*)
     echo "--- ISSUE CALL ---" >>"$FAKE_LOG"
     printf "%s|" "$@" >>"$FAKE_LOG"
     echo >>"$FAKE_LOG"
+    [ "${FAKE_CREATE_RC:-0}" = 0 ] || { echo "FATAL hub refused"; exit "$FAKE_CREATE_RC"; }
     echo '{"key":"SPL-9999","ok":true}'
     ;;
 esac
@@ -157,7 +159,7 @@ fi
 : >"$T/issue.log"
 out_live=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" DRY_RUN=0 2>&1)
 rc_live=$?
-if [[ $rc_live -eq 1 && -s "$T/issue.log" && "$out_live" == *"ISSUE"* ]]; then
+if [[ $rc_live -eq 0 && -s "$T/issue.log" && "$out_live" == *"ISSUE"* ]]; then
   pass "6. red control live -> issue opened when quote edited"
 else
   fail "6. red control live failed (rc=$rc_live): $out_live; issue log: $(cat "$T/issue.log")"
@@ -213,7 +215,7 @@ sed -i "/You are welcome to share/d" "$T/fixtures/grok-consumer.html"
 : >"$T/issue.log"
 out_missing=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" DRY_RUN=0 2>&1)
 rc_missing=$?
-if [[ $rc_missing -eq 1 && -s "$T/issue.log" ]]; then
+if [[ $rc_missing -eq 0 && -s "$T/issue.log" ]]; then
   pass "8. red control missing quote -> issue opened"
 else
   fail "8. missing quote failed (rc=$rc_missing): $out_missing; issue log: $(cat "$T/issue.log")"
@@ -264,7 +266,7 @@ sed -i "s/You may not share/You are welcome to share/" "$T/fixtures/grok-consume
 out_r1=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" DRY_RUN=0 2>&1)
 rc_r1=$?
 count_r1=$(grep -c '^--- ISSUE CALL ---' "$T/issue.log" || true)
-if [[ $rc_r1 -eq 1 && $count_r1 -eq 1 ]]; then
+if [[ $rc_r1 -eq 0 && $count_r1 -eq 1 ]]; then
   pass "11a. duplicate guard: run 1 opens issue"
 else
   fail "11a. duplicate guard run 1 failed (rc=$rc_r1): $out_r1; count: $count_r1"
@@ -294,10 +296,53 @@ fi
 out_ctrl=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" DRY_RUN=0 2>&1)
 rc_ctrl=$?
 count_ctrl=$(grep -c '^--- ISSUE CALL ---' "$T/issue.log" || true)
-if [[ $rc_ctrl -eq 1 && $count_ctrl -eq 2 ]]; then
+if [[ $rc_ctrl -eq 0 && $count_ctrl -eq 2 ]]; then
   pass "11c. red control: clearing existing issue causes creation (count=2)"
 else
   fail "11c. red control failed: count=$count_ctrl, out=$out_ctrl"
 fi
+
+# Test 12: SPL-10358 - a refused create says FATAL, never "opened", rc not 0
+: >"$T/issue.log"
+out=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" FAKE_CREATE_RC=1 DRY_RUN=0 2>&1); rc=$?
+if [[ $rc -ne 0 && -s "$T/issue.log" && "$(tail -1 <<<"$out")" == *"FATAL"*"not filed"* && "$out" != *"ISSUE opened"* ]]; then
+  pass "12. a refused create -> FATAL not filed, never 'opened', rc=$rc"
+else
+  fail "12. refused create (rc=$rc): $out"
+fi
+
+# Test 13: SPL-10358 - a failed list stops before the create, dry run included
+for dry in 0 1; do
+  : >"$T/issue.log"
+  out=$(SNIPPET="do_spl_vendor_terms_check" in_orc "${base[@]}" FAKE_LIST_RC=1 DRY_RUN=$dry 2>&1); rc=$?
+  if [[ $rc -ne 0 && ! -s "$T/issue.log" && "$out" == *"FATAL"*"could not be listed"* && "$out" != *"PLAN"* ]]; then
+    pass "13. a failed list (DRY_RUN=$dry) -> FATAL, no create, rc=$rc"
+  else
+    fail "13. failed list DRY_RUN=$dry (rc=$rc): $out; issue log: $(cat "$T/issue.log")"
+  fi
+done
+
+# Test 14: SPL-10358 - the desk lives under another user: the create re-runs as
+# that user, as the list does; that run's refusal is this run's refusal.
+cat >"$T/as" <<'EOFIX'
+#!/bin/bash
+printf '%s\n' "$@" >"$OUT"
+exit "${AS_RC:-0}"
+EOFIX
+chmod +x "$T/as"
+# shellcheck disable=SC2016 # the snippet is expanded by in_orc's shell
+hop='spl_desk_issue_hop_user() { SPL_DESK_ISSUE_HOP_TO=deskuser; }; do_spl_issue_create() { echo HERE; }
+  _spl_vendor_terms_create_issue "a title" SPL-1 d1 "Spec: s" t1 c-001'
+for want in 0 1; do
+  out=$(SNIPPET="$hop" in_orc OUT="$T/args" AS_RC=$want SPL_DESK_AS_CMD="$T/as" DESK_BOX=box-a ENV=prd 2>&1); rc=$?
+  missing="$(printf '%s\n' deskuser ENV=prd TENANT_ID=t1 DESK_BOX=box-a DESK_AGENT=c-001 DRY_RUN=0 'ISSUE_TITLE=a title' \
+    ISSUE_EPIC=SPL-1 ISSUE_DISCUSSIONS=d1 'ISSUE_DESCRIPTION=Spec: s' ISSUE_PRIORITY=2 do_spl_issue_create | grep -vxFf "$T/args")"
+  if [[ $rc -eq $want && -z "$missing" && "$out" != *HERE* ]] && grep -q '^ISSUE_ANCHOR=epic SPL-1' "$T/args" &&
+     { [[ $want -eq 0 ]] && [[ "$out" == *"ISSUE opened"* ]] || [[ $want -ne 0 && "$out" != *"ISSUE opened"* ]]; }; then
+    pass "14. a desk under another user: the create re-runs as that user, its rc $want is kept"
+  else
+    fail "14. hop rc $want (rc=$rc): missing: $missing; out: $out"
+  fi
+done
 
 exit "$fails"

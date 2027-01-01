@@ -675,6 +675,12 @@ Orc action, test, and box-crons manifest row:
   cron only while that primary is off, the tax-sync rule
   (`spl_box_standby_gate`, `csi-spl-orc/lib/bash/funcs/spl-box-standby.func.sh`;
   test `vendor-terms-check-cron.tst.sh`); else it logs `SKIP standby: ...`.
+- **Filed in prd, and the log says so (SPL-10358):** the cron names its
+  environment, `prd` (`VENDOR_TERMS_ENV`), and the create re-runs as the user
+  the desk lives under, as the list does. `ISSUE opened` is logged only for a
+  filed issue (exit 0). A refused create, or open issues that cannot be listed
+  (nothing is filed then), logs `FATAL` and exits 1. There is no retry: the next
+  run is a month later.
 
 ## 12. What needs the owner
 

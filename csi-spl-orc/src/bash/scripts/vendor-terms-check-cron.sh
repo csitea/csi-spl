@@ -9,9 +9,12 @@
 # Never on two boxes (SPL-9636): two boxes that list the open issues before
 # either files would open one twice. A standby box runs it only while its
 # primary is off, the rule of tax-sync-cron.sh (spl_box_standby_gate,
-# lib/bash/funcs/spl-box-standby.func.sh). Env: VENDOR_TERMS_NOW (tests).
+# lib/bash/funcs/spl-box-standby.func.sh).
 #
-# Exit: 0 checked and clean or SKIP, 1 issue opened or check failed, 2 refusal
+# Env: VENDOR_TERMS_ENV (default prd: the issues live there, and the action's
+# own default, dev, refused every issue, SPL-10358), VENDOR_TERMS_NOW (tests).
+#
+# Exit: 0 checked and clean, issue filed or SKIP, 1 check or filing failed, 2 refusal
 # (worktree, no ./run, a standby box with no box tag or no other primary).
 set -uo pipefail
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
@@ -41,7 +44,7 @@ case "$gate" in
   *) say "$SPL_STANDBY_LINE"; exit 2 ;;
 esac
 
-out="$(env DRY_RUN=0 timeout 300 nice -n 10 ./run -a do_spl_vendor_terms_check 2>&1)"
+out="$(env ENV="${VENDOR_TERMS_ENV:-prd}" DRY_RUN=0 timeout 300 nice -n 10 ./run -a do_spl_vendor_terms_check 2>&1)"
 rc=$?
 while IFS= read -r line; do
   case "$line" in *'vendor terms'*|*OK*|*WARN*|*FATAL*|*PLAN*|*ISSUE*|*ALERT*) say "$line" ;; esac

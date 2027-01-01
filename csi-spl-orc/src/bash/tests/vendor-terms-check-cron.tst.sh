@@ -16,11 +16,11 @@ mkdir -p "$ORC/src/bash/scripts" "$ORC/lib/bash/funcs" "$D"
 cp "$PROJ_ROOT"/lib/bash/funcs/spl-{cloud-cnf,box-bench,box-standby}.func.sh "$ORC/lib/bash/funcs/"
 cp "$PROJ_ROOT/src/bash/scripts/vendor-terms-check-cron.sh" "$ORC/src/bash/scripts/"
 unset BOX_CRONS_ROLES FINANCE_PRIMARY_BOX SPOOL_BOX_TAG SPOOL_BOX_ENV
-printf '#!/usr/bin/env bash\necho "$DRY_RUN $*" >>"$CALLS"\necho "OK vendor terms: 9 of 9 unchanged"\n' >"$ORC/run"
+printf '#!/usr/bin/env bash\necho "${ENV:-unset} $DRY_RUN $*" >>"$CALLS"\necho "OK vendor terms: 9 of 9 unchanged"\n' >"$ORC/run"
 chmod +x "$ORC/run"
 NOW="$(date -u -d '2027-01-01T02:17:00Z' +%s)"
 
-cron() { : >"$T/calls"; env CALLS="$T/calls" SPOOL_ROOT="$T/spool" VENDOR_TERMS_NOW="$NOW" bash "$ORC/src/bash/scripts/vendor-terms-check-cron.sh" >"$T/o" 2>&1; }
+cron() { : >"$T/calls"; env -u ENV CALLS="$T/calls" SPOOL_ROOT="$T/spool" VENDOR_TERMS_NOW="$NOW" bash "$ORC/src/bash/scripts/vendor-terms-check-cron.sh" >"$T/o" 2>&1; }
 # shellcheck disable=SC2059 # the lines are the format
 boxenv() { printf "$1" >"$T/spool/box.env"; }
 B='"box-b":{"state":"healthy","age":1}'
@@ -33,10 +33,10 @@ calls() { [[ -s "$T/calls" ]] && wc -l <"$T/calls" || echo 0; }
 
 # --- 1. no standby: today's behaviour ------------------------------------------------
 bad=""
-cron; rc=$?; [[ $rc -eq 0 && "$(cat "$T/calls")" == "0 -a do_spl_vendor_terms_check" ]] || bad+=" [no box.env rc=$rc $(cat "$T/o")]"
+cron; rc=$?; [[ $rc -eq 0 && "$(cat "$T/calls")" == "prd 0 -a do_spl_vendor_terms_check" ]] || bad+=" [no box.env rc=$rc $(cat "$T/calls" "$T/o")]"
 boxenv 'SPOOL_BOX_TAG=box-a\nBOX_CRONS_ROLES=finance\n'
 cron; rc=$?; [[ $rc -eq 0 && "$(calls)" == 1 ]] && ! grep -q standby "$T/o" || bad+=" [primary rc=$rc $(cat "$T/o")]"
-[[ -z "$bad" ]] && pass "1. a box that is no standby runs the check once, as before" || fail "1. no standby:$bad"
+[[ -z "$bad" ]] && pass "1. a box that is no standby runs the check once, in prd, where the issues live (SPL-10358)" || fail "1. no standby:$bad"
 
 # --- 2. RED: standby, the primary on ----------------------------------------------
 boxenv 'SPOOL_BOX_TAG=box-b\nBOX_CRONS_ROLES=tunnel, finance-standby\nFINANCE_PRIMARY_BOX=box-a\n'

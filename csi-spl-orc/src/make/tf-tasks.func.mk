@@ -22,7 +22,12 @@ tf-runner-dns:
 # with FATAL instead of cutting the apply. A target waits on its shared lock
 # only while a restart holds it (at most TF_RUNNER_LOCK_WAIT_S, then exit 75);
 # with no readable lock file it runs unlocked, as before.
-TF_RUNNER_RESTART_LOCK ?= $(shell bash -c 'source lib/bash/funcs/spl-run-paths.func.sh && spl_var_app_subdir f infra/tf-runner-restart.lock && printf %s "$$f"' 2>/dev/null)
+# Set once (:=), not with ?=: make exports every variable, so a ?= $(shell) runs
+# again for every shell make starts (SPL-10288: 92 lookups in one dry run). A
+# value from the environment or the command line wins, an empty one too.
+ifeq ($(origin TF_RUNNER_RESTART_LOCK),undefined)
+TF_RUNNER_RESTART_LOCK := $(shell bash -c 'source lib/bash/funcs/spl-run-paths.func.sh && spl_var_app_subdir f infra/tf-runner-restart.lock && printf %s "$$f"' 2>/dev/null)
+endif
 TF_RUNNER_LOCK_WAIT_S ?= 300
 TF_RUNNER_LOCKED = $$([ -r "$(TF_RUNNER_RESTART_LOCK)" ] && echo flock -s -w $(TF_RUNNER_LOCK_WAIT_S) -E 75 "$(TF_RUNNER_RESTART_LOCK)")
 

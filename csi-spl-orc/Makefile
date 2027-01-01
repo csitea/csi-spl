@@ -41,7 +41,10 @@ DOCKER_NETWORK_NAME := all_lcl_docker
 
 # Docker compose command - use "docker compose" on Mac, "docker-compose" on Linux
 # (csi-rel defines it in src/make/setup-app.func.mk, which csi-spl does not port)
-DOCKER_COMPOSE_CMD ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
+# Set once, as TF_RUNNER_RESTART_LOCK in src/make/tf-tasks.func.mk (SPL-10288)
+ifeq ($(origin DOCKER_COMPOSE_CMD),undefined)
+DOCKER_COMPOSE_CMD := $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
+endif
 
 # csi-rel: usage (./run -a do_help_to_history, which csi-spl-orc does not have)
 .DEFAULT_GOAL := print-help

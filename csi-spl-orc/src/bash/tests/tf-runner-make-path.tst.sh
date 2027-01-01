@@ -14,6 +14,7 @@
 #          4. tpl-gen, conf-validator and delivery-graph (spec 211, SPL-8628)
 #             keep their poetry venvs in named volumes, not in the host trees
 #             they mount.
+#          5. to 7. below: what the plans forward, and what one make call costs.
 #          CONTROLS: a compose config with the csi-rel image name planted, and
 #          one without the venv volume, are refused by the same check.
 #          Needs make + docker compose v2 (config only); FAILS without them.
@@ -168,6 +169,39 @@ for tgt in do-provision do-deprovision do-tf-plan-destroy do-tf-plan-pending; do
   grep -qF -- '-e TF_VAR_billing_account_ids="${GCP_BILLING_ACCOUNT_IDS:-}"' <<<"$rec" \
     && pass "make $tgt forwards GCP_BILLING_ACCOUNT_IDS" || fail "make $tgt does not forward GCP_BILLING_ACCOUNT_IDS"
 done
+
+# 7. the cost of one make call (SPL-10288): make exports every variable, so one
+#    set with `?= $(shell ...)` runs its shell again for every shell make
+#    starts (92 lock lookups and 10 `docker compose version` in one dry run).
+#    Each is read once; a value from outside wins, an empty one too, and then
+#    nothing is looked up. Counted with PATH stubs, never timed.
+CNT="$T/starts"; export CNT
+mkdir -p "$T/count"
+printf '#!/bin/sh\n[ "$*" = "compose version" ] && echo docker >>"$CNT"\nexit 0\n' >"$T/count/docker"
+printf '#!/bin/bash\n[[ "$2" == *spl_var_app_subdir* && "$2" != *"bash -c"* ]] && echo lock >>"$CNT"\nexec /bin/bash "$@"\n' >"$T/count/bash"
+chmod +x "$T/count/docker" "$T/count/bash"
+cost() { # [VAR=value of the environment...] -- [make args...] -> "<lock lookups> <compose lookups> <lock>|<compose>"
+  local e=() out
+  while [[ "$1" != -- ]]; do e+=("$1"); shift; done; shift
+  : >"$CNT"
+  out=$(env -u TF_RUNNER_RESTART_LOCK -u DOCKER_COMPOSE_CMD PATH="$T/count:$PATH" "${e[@]}" make --no-print-directory "$@" \
+    --eval $'zz-cost:\n\t@true;\n\t@true;\n\t@echo "$(TF_RUNNER_RESTART_LOCK)|$(DOCKER_COMPOSE_CMD)"' zz-cost 2>/dev/null)
+  echo "$(grep -c lock "$CNT") $(grep -c docker "$CNT") $out"
+}
+lock=$(env -u TF_RUNNER_RESTART_LOCK APP_PATH="$(cd "$ORC/.." && pwd)" bash -c \
+  'source lib/bash/funcs/spl-run-paths.func.sh && spl_var_app_subdir f infra/tf-runner-restart.lock && printf %s "$f"' 2>/dev/null)
+out=$(cost --)
+[[ -n "$lock" && "$out" == "1 1 $lock|docker compose" ]] && pass "one make call looks the restart lock and the compose command up once each" \
+  || fail "one make call: '$out', want '1 1 $lock|docker compose' (lock lookups, compose lookups, values)"
+out=$(cost TF_RUNNER_RESTART_LOCK=/x/lock DOCKER_COMPOSE_CMD='my compose' --)
+[[ "$out" == "0 0 /x/lock|my compose" ]] && pass "both values from the environment win, nothing is looked up" || fail "values from the environment: '$out'"
+out=$(cost TF_RUNNER_RESTART_LOCK= DOCKER_COMPOSE_CMD= --)
+[[ "$out" == "0 0 |" ]] && pass "both values set empty in the environment stay empty" || fail "empty values from the environment: '$out'"
+out=$(cost -- TF_RUNNER_RESTART_LOCK=/x/lock DOCKER_COMPOSE_CMD='my compose')
+[[ "$out" == "0 0 /x/lock|my compose" ]] && pass "both values from the command line win, nothing is looked up" || fail "values from the command line: '$out'"
+read -r nl _ < <(cost DOCKER_COMPOSE_CMD=x -- --eval 'TF_RUNNER_RESTART_LOCK = $(shell bash -c ": spl_var_app_subdir")')
+read -r _ nd _ < <(cost TF_RUNNER_RESTART_LOCK=x -- --eval 'DOCKER_COMPOSE_CMD = $(shell docker compose version)')
+[[ "$nl" -gt 1 && "$nd" -gt 1 ]] && pass "control: a value read on every use is counted each time ($nl and $nd lookups)" || fail "control: the counter missed repeated lookups: $nl and $nd"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

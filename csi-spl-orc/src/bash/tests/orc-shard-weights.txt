@@ -856,7 +856,7 @@ tf-destroy-make-dry-run.tst.sh 23
 tf-import-existing.tst.sh 2
 tf-plan-ref.tst.sh 62
 tf-runner-firebase-pinned.tst.sh 0
-tf-runner-make-path.tst.sh 160
+tf-runner-make-path.tst.sh 15
 tmp-scratch-sweep.tst.sh 58
 tmux-close-window.tst.sh 38
 topic-delete.tst.sh 20

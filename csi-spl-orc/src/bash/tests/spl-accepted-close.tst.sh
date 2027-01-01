@@ -72,6 +72,9 @@
 #        reused id), a stale lease; the dry run only plans
 #    17. an author that left before the accept step: nothing sent, no refusal
 #    18. the cron script: off by default, on by box.env, a bad switch is named
+#    20. the cost, counted in processes (SPL-10288): one push and one action run
+#        load only the run files in IN_ORC_RUN, and none they need is missing.
+#        CONTROL: every run file loaded (RED)
 #   ACCEPT_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #------------------------------------------------------------------------------
@@ -82,6 +85,20 @@ source "$TEST_DIR/test-lib.inc.sh"
 fails=0
 unset AGENT_ID
 FUNC="${ACCEPT_FUNC:-$PROJ_ROOT/src/bash/run/spl-accepted-close.func.sh}"
+# Only the run files the action and do_spl_push_master reach: all 969 files cost
+# about 0.45 s in each of 112 shells (SPL-10288). IN_ORC_RUN="" = every run file.
+# A function none of them has is written to $MISSING (case 20).
+export IN_ORC_RUN="spl-accepted-close spl-accepted-close-install-cron spl-push-master spl-review-line-check spl-review-go
+  spl-dispatch-lease spl-done-claim-check spl-lane-end-post spl-desk-install-service" MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(_spl|spl|spool|do)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+export -f command_not_found_handle
+# $LOAD, sourced by the shells below: the libs, then $IN_ORC_RUN (all when empty)
+export LOAD="$T/load.sh"
+cat >"$LOAD" <<'EOF'
+for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+if [ -z "$IN_ORC_RUN" ]; then for f in "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+else for f in $IN_ORC_RUN; do source "$PROJ_PATH/src/bash/run/$f.func.sh" || exit 3; done; fi
+EOF
 
 B="$T/origin.git" L="$T/wt/c-901" O="$T/other" SP="$T/spool"
 EM=lane@example.com TASK=dispatch-b5test
@@ -154,7 +171,7 @@ acc() {
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$LOAD"
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     do_check_lane_served() { echo "SERVED $BASE..$SHA" >>"$SEND_LOG.served"; echo "PASS dev=n/a prd=n/a"; return "${SERVED_RC:-0}"; }
     _spl_review_go_row() { local a; a="$(grep -F "${2:0:12}" "$1" | grep -oE "[acgmq]-[0-9]{3}" | sed -n 1p)"; [[ -n "$a" ]] && printf "%s\tboxa\tb\t%s\n" "$a" "$3"; }
@@ -302,7 +319,7 @@ cron() {
     ACCEPT_CRON_LOG_DIR="$T/log" "$@" bash -c '
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$LOAD"
     do_spl_accepted_close_install_cron' >"$T/o" 2>&1
 }
 before="$(md5sum <"$T/crontab")"
@@ -614,6 +631,19 @@ nm 20261201T113000Z--c-003-late 2026-12-01T09:00:00Z late "ACCEPTED: before the 
 nm no-time 2026-12-01T12:00:00Z plain "ACCEPTED: again"; ml "a name with no time is parsed" 4 "2026-12-01T12:00:00Z plain 0"
 rm -f "$T"/nm/archive/{no-time,20261201T*}.json; nm 20261130T230000Z--c-003-offset 2026-12-01T13:00:00+14:00 offset "ACCEPTED: done"
 ml "an ACCEPTED whose name is inside the margin is found" 1 "2026-12-01T13:00:00+14:00 offset 0"
+
+# --- 20. the cost, counted in processes, never seconds (SPL-10288) ---------------------------------
+[[ ! -s "$MISSING" ]] && pass "20. no function is missing from IN_ORC_RUN" || fail "20. add the run file of: $(sort -u "$MISSING" | xargs)"
+# a run file forks dirname at load: a shim counts the starts of one push and one action run
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>"%s/starts"\nexec "%s" "$@"\n' "$T" "$(command -v dirname)" >"$T/shim/dirname"; chmod +x "$T/shim/dirname"
+cost() { fresh; lc 3 alpha "feat(orc, SPL-1): alpha"; review "$M1"; : >"$T/starts"; PATH="$T/shim:$PATH" push || fail "20. push"
+  np=$(grep -c . "$T/starts"); : >"$T/starts"; acc PATH="$T/shim:$PATH"; rc=$?; na=$(grep -c . "$T/starts"); }
+cost
+((rc == 0 && np <= 20 && na <= 10)) && pass "20. one push starts $np dirname (at most 20), one action run $na (at most 10)" ||
+  fail "20. push $np dirname (max 20), action rc=$rc $na dirname (max 10): are all run files loaded again?"
+IN_ORC_RUN="" cost
+((rc == 0 && np > 20 && na > 10)) && pass "20. CONTROL: every run file loaded -> push $np, action $na dirname (red)" || fail "20. CONTROL: rc=$rc push $np action $na"
 
 echo "spl-accepted-close: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

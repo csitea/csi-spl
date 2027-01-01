@@ -170,18 +170,25 @@ _wfs_missed() {  # <report-dir> <date>
 }
 
 # csi-spl: a detached worktree of origin/master, so nothing another agent or
-# the desk-cron checkout does mid-scan changes what is scanned. Sets the
-# caller's wt (empty = scan <root> as it is) and sha.
+# the desk-cron checkout does mid-scan changes what is scanned. Every branch of
+# origin is fetched: spl-gitleaks reads them all. Sets the caller's wt (empty =
+# scan <root> as it is), sha and note (what the report must say about the fetch).
 _wfs_spl_tree() {  # <root>
   local root="$1" id act rest any_spl=0
-  wt=""; sha="?"
+  wt=""; sha="?"; note=""
   while read -r id act rest; do [[ -n "$id" ]] && _wfs_want "$id" && any_spl=1; done <<<"$_WFS_SPL_ROWS"
   if [[ "$any_spl" == 0 ]]; then
     sha="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo '?')"
-  elif git -C "$root" fetch -q origin master 2>/dev/null && wt="$(mktemp -d)" \
-     && git -C "$root" worktree add -q --detach "$wt" origin/master >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! git -C "$root" fetch -q origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null; then
+    note="The fetch of origin FAILED: the csi-spl rows read what an earlier fetch left, newer commits were not checked."
+    do_log "WARN $note"
+  fi
+  if wt="$(mktemp -d)" && git -C "$root" worktree add -q --detach "$wt" origin/master >/dev/null 2>&1; then
     sha="$(git -C "$wt" rev-parse --short HEAD)"
   else
+    note+="${note:+ }No origin/master worktree could be made: the csi-spl rows read the checkout as it was."
     do_log "WARN could not make an origin/master worktree -- scanning $root as it is"
     [[ -n "$wt" ]] && rmdir "$wt" 2>/dev/null; wt=""
     sha="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo '?')"
@@ -253,7 +260,8 @@ _wfs_web_rows() {  # <web-root> <spl-tree> <logs-dir>
   done
 }
 
-# The report <date>.md and the short <date>.summary.txt the cron posts.
+# The report <date>.md and the short <date>.summary.txt the cron posts. Both
+# carry the caller's note, when there is one.
 _wfs_report() {  # <report-dir> <date> <tsv> <logs-dir> <spl-sha> <web-root>
   local dir="$1" date="$2" tsv="$3" logs="$4" sha="$5" web="$6"
   local md="$dir/$date.md" bad=0 total=0 r_id r_v r_n r_d r_s r_repo
@@ -262,6 +270,7 @@ _wfs_report() {  # <report-dir> <date> <tsv> <logs-dir> <spl-sha> <web-root>
     echo
     echo "csi-spl at origin/master \`$sha\`, csi-web at \`$(git -C "$web" rev-parse --short HEAD 2>/dev/null || echo '?')\`. FAIL on a csi-spl row = a finding NEW against that scanner's baseline (its log names it). DID NOT RUN = a missing tool or a failed control: nothing was checked, the log says why. csi-web has no baselines: FINDINGS rows count everything, with the change vs last week."
     echo
+    [[ -z "${note:-}" ]] || printf '%s\n\n' "$note"
     echo "| repo | scanner | verdict | findings | vs last week | secs | log |"
     echo "|---|---|---|---|---|---|---|"
     while IFS=$'\t' read -r r_id r_v r_n r_d r_s r_repo; do
@@ -273,6 +282,7 @@ _wfs_report() {  # <report-dir> <date> <tsv> <logs-dir> <spl-sha> <web-root>
   done <"$tsv"
   {
     echo "**Weekly full scan $date** (csi-spl \`$sha\` + csi-web): $((total - bad))/$total scanners clean."
+    [[ -z "${note:-}" ]] || printf '\n%s\n' "$note"
     if [[ "$bad" -gt 0 ]]; then
       echo
       echo "| scanner | verdict | findings | vs last week |"
@@ -309,7 +319,7 @@ do_check_weekly_full_scan() {
   local logs="$dir/$date.logs"; rm -rf "$logs"; mkdir -p "$logs"
   local tsv="$dir/$date.tsv"; : >"$tsv"
 
-  local wt sha
+  local wt sha note
   _wfs_spl_tree "$root"
   local tree="${wt:-$root}"
   _wfs_spl_rows "$tree" "$logs" "$to"

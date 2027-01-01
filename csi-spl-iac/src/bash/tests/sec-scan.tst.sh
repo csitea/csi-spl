@@ -229,6 +229,36 @@ set -e
   && pass "the control's planted commit stays out of a caller whose GIT_DIR is inherited" \
   || fail "the control committed into the caller's repo"
 
+# --- secrets: options that select no commit are no PASS (SPL-10377) ----------
+stub gitleaks 'if [[ "${SEC_SCAN_PHASE:-}" == control ]]; then echo "WRN leaks found: 1"; exit 1; fi; exit 0'
+opts_rc() { out=$(PATH="$T/bin:$PATH" SEC_SCAN=secrets SEC_SCAN_ROOT="$1" SEC_SCAN_GITLEAKS_LOG_OPTS="$2" do_sec_scan 2>&1); rc=$?; }
+nothing_read() { [[ "$rc" -ne 0 ]] && grep -q 'FATAL .*selects no commit .*proved nothing' <<<"$out" && ! grep -q 'no leaks' <<<"$out" && pass "nothing read is no PASS: $1" || fail "nothing read, $1 (rc=$rc): $out"; }
+set +e
+opts_rc "$ROOT" --remotes=origin; nothing_read "--remotes=origin in a repo with no origin"
+git init -q --bare "$T/o.git"; g remote add origin "$T/o.git"; g fetch -q origin
+opts_rc "$ROOT" --remotes=origin; nothing_read "an origin with no branch"
+opts_rc "$ROOT" HEAD..HEAD; nothing_read "an empty range"
+opts_rc "$ROOT" nosuch..HEAD; nothing_read "a range git refuses"
+g push -q origin HEAD:refs/heads/b; g fetch -q origin; git clone -q --depth 1 -b b "file://$T/o.git" "$T/shallow"
+for c in "$ROOT|--remotes=origin" "$ROOT|HEAD~1..HEAD" "$ROOT|--all --since=2000-01-01" "$T/shallow|--remotes=origin"; do
+  opts_rc "${c%%|*}" "${c#*|}"; [[ "$rc" -eq 0 ]] && grep -q 'no leaks' <<<"$out" && pass "commits read still pass: ${c##*/}" || fail "${c##*/} (rc=$rc): $out"
+done
+
+# --- secrets: an interrupted scan leaves no file, the caller keeps its traps --
+# The stub signals the shell that waits for it, then itself, as Ctrl-C would.
+# env resets the signals: a suite run as a background job (CI) ignores INT.
+for s in INT TERM; do
+  stub gitleaks 'if [[ "${SEC_SCAN_PHASE:-}" == control ]]; then echo "WRN leaks found: 1"; exit 1; fi; ls -A "$TMPDIR" >"'"$T"'/during"; kill -'$s' $PPID; kill -'$s' $$'
+  rm -rf "$T/tmp"; mkdir "$T/tmp"
+  TMPDIR="$T/tmp" PATH="$T/bin:$PATH" SEC_SCAN=secrets SEC_SCAN_ROOT="$ROOT" env --default-signal=INT,TERM \
+    bash -c 'do_log() { :; }; source "$1"; do_sec_scan' _ "$FUNC" >/dev/null 2>&1; rc=$?
+  [[ "$rc" -ne 0 && -s "$T/during" && -z "$(ls -A "$T/tmp")" ]] && pass "a scan ended by $s leaves no temp file" || fail "$s: rc=$rc left: $(ls -A "$T/tmp")"
+done
+stub gitleaks 'if [[ "${SEC_SCAN_PHASE:-}" == control ]]; then echo "WRN leaks found: 1"; exit 1; fi; exit 0'
+out=$(trap 'echo mine' EXIT INT TERM; was=$(trap -p); PATH="$T/bin:$PATH" SEC_SCAN=secrets SEC_SCAN_ROOT="$ROOT" do_sec_scan >/dev/null 2>&1; [[ "$(trap -p)" == "$was" ]] && echo kept)
+[[ "$out" == $'kept\nmine' ]] && pass "the caller's traps are kept" || fail "the caller's traps: $out"
+set -e
+
 # --- secrets: missing config fails (not the default rules alone) ------------
 rm -f "$ROOT/.gitleaks.toml"
 stub gitleaks 'if [[ "${SEC_SCAN_PHASE:-}" == control ]]; then echo "WRN leaks found: 1"; exit 1; fi; exit 0'

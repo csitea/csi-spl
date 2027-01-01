@@ -100,13 +100,14 @@ spl_lane_save_wip_commit() {
 }
 
 # spl_lane_save_wip_scan WT SRC LS: 0 only when the pre-push lint's gitleaks scan
-# (its control included) ran and found nothing in SRC not reachable from LS.
+# (its control included) ran and found nothing in SRC not reachable from LS, or
+# LS reaches all of SRC: the remote has every commit, there is none to scan.
 spl_lane_save_wip_scan() {
   local g=(git -c safe.directory='*' -C "$1") shas rev bounds range="$2"
   shas="$(awk 'length($1) == 40 && $1 ~ /^[0-9a-f]+$/ && !seen[$1]++ { print $1 }' <<<"$3" | "${g[@]}" cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null | sed -n 's/^commit /^/p')"
   if [[ -n "$shas" ]] && rev="$({ printf '%s\n' "$2"; printf '%s\n' "$shas"; } | "${g[@]}" rev-list --boundary --stdin 2>/dev/null)"; then
     bounds="$(sed -n 's/^-//p' <<<"$rev" | paste -sd' ')"
-    if [[ -n "$bounds" ]]; then range="$2 --not $bounds"; elif [[ -z "$rev" ]]; then range="$2 --not $2"; fi
+    if [[ -n "$bounds" ]]; then range="$2 --not $bounds"; elif [[ -z "$rev" ]]; then return 0; fi
   fi
   ( cd "$PROJ_PATH/../csi-spl-iac" && SEC_SCAN=secrets SEC_SCAN_ROOT="$1" SEC_SCAN_GITLEAKS_LOG_OPTS="$range" \
       timeout 300 ./run -a do_sec_scan </dev/null )

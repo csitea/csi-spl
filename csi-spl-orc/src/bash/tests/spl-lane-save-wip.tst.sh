@@ -86,6 +86,9 @@ REF=refs/heads/wip/c-770-SPL-9005; echo PLANTED-SECRET >"$W/s.txt"; gr add s.txt
 gr push -q origin HEAD:refs/heads/feature && git --git-dir="$O" update-ref -d refs/heads/feature
 out="$(save SAVE_NAME=SPL-9005)"; rc=$?
 [[ $rc -ne 0 && "$out" != *"OK SAVE-WIP"* && -z "$(tip)" && -n "$(git -C "$W" rev-parse -q --verify refs/remotes/origin/feature)" ]] && pass "11 deleted remote branch is scanned, local refs kept" || fail "11 rc $rc: $out"
+gr checkout -q --detach origin/master && gr clean -qfd; REF=refs/heads/wip/c-770-SPL-9006
+out="$(save SAVE_NAME=SPL-9006)"; rc=$?
+[[ $rc -eq 0 && "$(tip)" == "$(git -C "$W" rev-parse origin/master)" ]] && pass "12 a lane whose commits are all on the remote: nothing to scan, saved" || fail "12 rc $rc: $out"
 
 echo "spl-lane-save-wip: $fails failure(s)"
 [[ $fails -eq 0 ]]

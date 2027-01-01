@@ -34,6 +34,8 @@
 #      box's own desk; --agent / --box win; it always names the hub's ENV
 #  13. a csi-spl row: go and the eslint dir reach the action; a tool that did not
 #      run reads DID NOT RUN, a part that only timed out TIMEOUT, a finding FAIL
+#  14. every branch of origin is fetched; a failed fetch is in report and summary;
+#      a gitleaks row that read no commit reads DID NOT RUN
 #------------------------------------------------------------------------------
 set -uo pipefail
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_COMMON_DIR GIT_PREFIX 2>/dev/null || true
@@ -289,6 +291,21 @@ got="$(EXTRA="$(printf '  FAIL     1s  lint-py (x)\n.')" rows13)"
 [[ "$got" == *"spl-lint-rest=FAIL;" ]] && pass "13b. a part that failed beside a timed-out one is a FAIL" || fail "13b. mixed row" "$got"
 grep -q "^log=compact dir=$X/h/.cache/csi-spl/eslint path=.*:/usr/local/go/bin$" "$X/logs/spl-eslint.log" && grep -qx 'opts=--remotes=origin' "$X/logs/spl-gitleaks.log" \
   && pass "13c. the rows get the plain log form, the eslint dir, go on PATH and the refs of origin" || fail "13c. row env" "$(cat "$X"/logs/*.log)"
+
+# 14. an origin with two branches, a clone that fetched master only
+O="$T/o14"; git init -q -b master "$O"; git -C "$O" commit -q --allow-empty -m a; git clone -q --single-branch "$O" "$T/c14"
+git -C "$O" branch side
+# the rows get a stub: only the fetch, the report and the verdict are looked at
+scan14() { ( _wfs_root() { echo "$T/c14"; }; _wfs_spl_rows() { _wfs_row csi-spl spl-gitleaks "$(_wfs_verdict 1 "$T/l14")" - 1; }
+  DRY_RUN=0 WEEKLY_SCAN_ROWS=spl-gitleaks WEEKLY_SCAN_DIR="$T/scan14" WEEKLY_SCAN_DATE=2026-10-02 do_check_weekly_full_scan 2>&1 ); }
+echo "FATAL gitleaks: --log-opts=--remotes=origin selects no commit in /x -- the scan proved nothing" >"$T/l14"
+out="$(scan14)"; R14="$T/scan14/2026-10-02"
+git -C "$T/c14" rev-parse -q --verify refs/remotes/origin/side >/dev/null && ! grep -q 'FAILED' "$R14.md" "$R14.summary.txt" \
+  && pass "14a. every branch of origin is fetched before the rows run" || fail "14a. fetch" "$out"
+grep -q '^| spl-gitleaks | DID NOT RUN |' "$R14.summary.txt" && pass "14b. a gitleaks row that read no commit reads DID NOT RUN" || fail "14b. verdict" "$(cat "$R14.summary.txt")"
+mv "$O" "$O.gone"; out="$(scan14)"
+grep -q 'fetch of origin FAILED' "$R14.md" && grep -q 'fetch of origin FAILED' "$R14.summary.txt" \
+  && pass "14c. a failed fetch is said in the report and the summary" || fail "14c. failed fetch" "$out"
 
 echo "-- check-weekly-full-scan.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

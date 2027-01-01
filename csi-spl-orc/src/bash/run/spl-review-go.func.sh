@@ -126,7 +126,13 @@
 # @description       the hub (placement <vendor>:[hand-<box>-]<slug>, every
 # @description       state) were all declined or dead was never placed and
 # @description       waits for nothing (SPL-8024); the hub unread, or no
-# @description       such ask (a hand placement), it still waits; a brief
+# @description       such ask (a hand placement), it still waits; a seat of
+# @description       another box is gone when every lane map row of its slug
+# @description       is done for 5 min, no dispatch seat here has its review
+# @description       line for the sha, and role seat 1 of its box sent the
+# @description       reaper's `Seat <id>@<box> died together with its window`
+# @description       note here (SPL-10352); done with no such note it still
+# @description       waits, and one line names the brief to rename; a brief
 # @description       whose line-start `Head:` line names another full sha is a
 # @description       review of that change, no seat of this one (SPL-10260);
 # @description       and in a
@@ -1291,7 +1297,8 @@ _spl_review_go_pin_lib() {
 # for <sha>. A seat not yet
 # spawned (no record), live, or whose PASS or FAIL is in the spool: rc 1;
 # a seat with no record and no lane branch is gone only when it was never
-# placed (_spl_review_go_never_placed, `unplaced: ...` on stdout, SPL-8024).
+# placed (_spl_review_go_never_placed, `unplaced: ...` on stdout, SPL-8024)
+# or died on another box (_spl_review_go_gone_elsewhere, SPL-10352).
 # A claude or agy record's title is "" (SPL-6810), so a seat is also the id
 # of a lane branch <id>-<slug> (`[hand-<box>-]`, `-<n>` allowed; a known box
 # is cut whole, longest first, SPL-8603), which the spawn makes for every
@@ -1371,7 +1378,69 @@ print(" ".join(sorted(gone)))
 EOF_PY
   rc=$?
   (( rc == 2 )) || return "$rc"
-  _spl_review_go_never_placed "$1"
+  _spl_review_go_never_placed "$1" || _spl_review_go_gone_elsewhere "$1" "$2" "$3"
+}
+
+# _spl_review_go_gone_elsewhere <slug> <sha> <holder>: 0, `<id>@<box>`... on
+# stdout, when the seat placed under <slug> died on another box (SPL-10352:
+# a-395@<box> ended with its box; its records are all there). The lane map
+# (_spl_review_go_lanes) has rows of the slug (branch <id>-[hand-<box>-]<slug>,
+# the box beside the id: one id is two seats on two boxes), every one is done
+# for 5 minutes or more, no dispatch seat here holds a review line of one for
+# <sha>, and each has the died note of its box here. The done row alone is no
+# sign: /exit-clean writes the same one after a verdict. The note is the
+# reaper's (vanished_body, agent-id-reap.sh): sent by role seat 1 of that box
+# for a seat with no window, no process and no done mark. The 5 minutes: a
+# seat started again after its note may have left a verdict still on its way.
+# Done with no note: rc 1 and one line that says what the holder can do. The
+# hub silent or its list cut, no row, a live row, a line here: rc 1.
+_spl_review_go_gone_elsewhere() {
+  local f out rc=0
+  f="$(mktemp)" || return 1
+  _spl_review_go_lanes >"$f" 2>/dev/null || { rm -f "$f"; return 1; }
+  out="$(python3 - "$SPOOL_ROOT" "$1" "$2" "$(_spl_review_go_vseats "$3")" "$f" "${SPL_SPAWN_PLACE_BOXES[*]}" "${REVIEW_GO_NOW:-}" <<'EOF_PY'
+import datetime as dt, glob, json, os, re, sys
+root, slug, sha, seats, src, boxes, now = sys.argv[1:8]
+FMT = "%Y-%m-%dT%H:%M:%S"
+now = dt.datetime.strptime(now[:19], FMT) if now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+def bare(s):
+    b = next((b for b in boxes.split() if s.startswith("hand-" + b + "-")), None)
+    return s[len(b) + 6:] if b else re.sub(r"^hand-[A-Za-z0-9._]+-", "", s)
+want = {}
+try:
+    for r in json.load(open(src))["lanes"]:
+        i, br = str(r.get("agent_id")), str(r.get("branch") or "")
+        if not br.startswith(i + "-") or bare(br[len(i) + 1:]) != slug:
+            continue
+        if r.get("state") != "done" or now - dt.datetime.strptime(str(r.get("updated_at"))[:19], FMT) < dt.timedelta(minutes=5):
+            sys.exit(1)
+        want[i + "@" + str(r.get("agent_box"))] = br[len(i) + 1:]
+except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    sys.exit(1)
+if not want:
+    sys.exit(1)
+LINE = re.compile(r"review: ([acgmq]-[0-9]{3,})(@\S+) [a-z]+ [A-Z]+ " + re.escape(sha))
+DIED = re.compile(r"^Seat (\S+) died together with its window: .*? Slug ([A-Za-z0-9._-]+), ", re.M)
+dead = set()
+for f in (f for s in seats.split() for sub in ("inbox", "archive") for f in glob.glob(os.path.join(root, s, sub, "*.json"))):
+    try:
+        with open(f) as fh:
+            m = json.load(fh)
+        frm, body = str(m.get("from", "")), str(m.get("body", ""))
+    except (OSError, ValueError, AttributeError):
+        continue
+    if any(r[1] + r[2] in want or (frm in want and frm.startswith(r[1] + "@")) for r in LINE.finditer(body)):
+        sys.exit(1)
+    d = DIED.search(body)
+    if d and want.get(d[1]) == d[2] and re.fullmatch(r"[acgmq]-001@" + re.escape(d[1].split("@", 1)[1]), frm):
+        dead.add(d[1])
+print(" ".join(sorted(want if dead == set(want) else set(want) - dead)))
+sys.exit(0 if dead == set(want) else 3)
+EOF_PY
+)" || rc=$?
+  rm -f "$f"
+  (( rc != 3 )) || do_log "INFO review seat $1: $out ended (its lane row is done) with no verdict and no died note from role seat 1 of its box here: still waited for (SPL-10352). If it gave no verdict, rename $(_spl_review_go_slug_brief "$1") to <the same name>.superseded; the next run then sends the GO" >&2
+  (( rc == 0 )) && echo "$out"
 }
 
 # _spl_review_go_never_placed <slug>: 0, `unplaced: ask <id8> <state>` on

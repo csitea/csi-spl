@@ -46,12 +46,19 @@
 #      local server. CONTROL: a copy that skips the ask without the query
 #      greens all four (red). A 404 index seen only on a retry is red.
 #      CONTROL: a copy that takes it as "no blog" is green (red)
+#  15. SPL-10288: the cost of this file, counted in processes, never timed: one
+#      run loads only the run file under test, and no function was missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# Only the run file under test: loading all of them cost 1.3 s in each of about
+# 120 runs of the action (SPL-10288). A function left out is recorded (15).
+export IN_ORC_RUN=check-blog-media-served MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(spl|do)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+export -f command_not_found_handle
 ACTION="$PROJ_ROOT/src/bash/run/check-blog-media-served.func.sh"
 W30="$APP_ROOT/.github/workflows/30_wui-build-deploy.yml"
 SITE="https://site.example.com"
@@ -503,6 +510,22 @@ index_site "503 text/html"; echo "$IDX 404 text/html" >"$MAP.then"; cs
   pass "an index answering 503 first and 404 on every retry: rc 1, not 'no blog'" || fail "late 404: rc=$rc asks $(asks "$IDX") $(cat "$T/o")"
 : >"$T/calls.log"; cs "$T/m-late404.sh"
 ((rc == 0)) && pass "CONTROL: a copy that takes a late 404 as 'no blog' is green (red)" || fail "CONTROL late 404: still rc=$rc"
+
+# --- 15. the cost: processes, never seconds (SPL-10288) -----------------------
+# cost: the dirname calls one run on a good site starts, in $n (a run file calls
+# dirname at load)
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>"%s/starts"\nexec "%s" "$@"\n' "$T" "$(command -v dirname)" >"$T/shim/dirname"
+chmod +x "$T/shim/dirname"
+cost() {
+  site "$OG" 200 image/webp 200 image/webp; : >"$T/starts"
+  PATH="$T/shim:$PATH" cs; n=$(grep -c . "$T/starts")
+}
+[[ ! -s "$MISSING" ]] && pass "no run file is missing from IN_ORC_RUN" || fail "add the run file of: $(sort -u "$MISSING" | xargs)"
+cost
+((rc == 0 && n <= 8)) && pass "one run does not load every run file (at most 8 dirname)" || fail "one run: rc=$rc, $n dirname, over 8: are all run files loaded again?"
+IN_ORC_RUN="" cost
+((rc == 0 && n > 8)) && pass "CONTROL: all run files loaded start over 8 dirname (red)" || fail "CONTROL cost: rc=$rc, $n dirname"
 
 # --- 5. wf 30 wiring ----------------------------------------------------------
 if command -v yq >/dev/null; then

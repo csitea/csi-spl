@@ -38,6 +38,9 @@
 #      stays, HANDOFF-NONE once; a box that beats while its seat is on a limit
 #      too still gets the row (one hop, then the stale path); the take-over
 #      notice names the box that handed over, not the box that was off
+#  10. SPL-10288: the cost of this file: the small tools its ticks start are
+#      counted, never timed; CONTROL: ticks with the real tools start many more
+#      and leave the same rows and the same lease.log
 #  Fixtures only in a mktemp root: the test refuses to run where its roots
 #  could reach the live /var/spool-hub.
 #------------------------------------------------------------------------------
@@ -87,6 +90,53 @@ exit 0
 STUB
 chmod +x "$T/bin/"*
 
+# one tick (SPL-10288): the plain forms of six tiny tools are answered by the
+# tick's own shell with the same output and no process; any other form runs the
+# real tool. The hub stub runs in a subshell, not in a new sh.
+cat >"$T/tick.sh" <<'TICK'
+set -uo pipefail
+do_log() { echo "$*"; }
+date() {
+  case "$#:$*" in
+    1:+%s%N) local t="${EPOCHREALTIME/[.,]/}"; echo "${t}000" ;;
+    *%N*) command date "$@" ;;
+    1:+*) printf "%(${1:1})T\n" -1 ;;
+    "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    "4:-u -d @"*) if [[ "$3" =~ ^@[0-9]+$ && "$4" == +* ]]; then TZ=UTC0 printf "%(${4:1})T\n" "${3:1}"; else command date "$@"; fi ;;
+    *) command date "$@" ;;
+  esac
+}
+dirname() { if [[ $# == 1 && "$1" == /*/*[^/] && "$1" != *//* ]]; then echo "${1%/*}"; else command dirname "$@"; fi; }
+basename() { if [[ $# == 1 && "$1" == /*[^/] ]]; then echo "${1##*/}"; else command basename "$@"; fi; }
+# rm -f of files that are not there: nothing to start a process for
+rm() {
+  local f
+  [[ "${1:-}" == -f ]] || { command rm "$@"; return; }
+  for f in "${@:2}"; do [[ "$f" == -* || -e "$f" || -L "$f" ]] && { command rm "$@"; return; }; done
+  return 0
+}
+# sort -n of no line or one line, sed -n 1p
+sort() {
+  [[ "$*" == -n ]] || { command sort "$@"; return; }
+  local -a l; mapfile -t l
+  if (( ${#l[@]} > 1 )); then printf '%s\n' "${l[@]}" | command sort -n; elif (( ${#l[@]} )); then echo "${l[0]}"; fi
+}
+sed() {
+  [[ "$*" == "-n 1p" ]] || { command sed "$@"; return; }
+  local -a l; mapfile -t l
+  (( ${#l[@]} == 0 )) || printf '%s\n' "${l[0]}"
+}
+eval "function $LEASE_HUB_CMD() ( source '$LEASE_HUB_CMD' )"
+[[ -z "${TICK_PLAIN:-}" ]] || unset -f date dirname basename rm sort sed
+source "$SRC"
+spl_lease_init && spl_lease_ids master failover orch && spl_fleet_ids && spl_fleet_hub_init && spl_lease_fleet_tick
+TICK
+# the box health limits, read from the cnf once: each tick read the 186 KB file 12 times
+source "$PROJ_ROOT/lib/bash/funcs/spl-box-health.func.sh"
+PROJ_PATH="$PROJ_ROOT" spl_box_health_cnf
+export BOX_HEALTH_WINDOW_MIN=$((BH_WINDOW_S / 60)) BOX_HEALTH_MIN_BEAT_PCT="$BH_MIN_PCT" BOX_HEALTH_BEAT_S="$BH_BEAT_S" \
+  BOX_HEALTH_MAX_GAP_S="$BH_MAX_GAP_S" BOX_HEALTH_HOLD_MIN=$((BH_HOLD_S / 60)) BOX_HEALTH_GOOD_BEATS="$BH_GOOD_BEATS"
+
 # agent <machine> <pid> <id>
 agent() { mkdir -p "$T/$1/proc/$2" "$T/$1/pane" "$T/$1/tr"; echo claude >"$T/$1/proc/$2/comm"; printf 'SPOOL_AGENT_ID=%s\0' "$3" >"$T/$1/proc/$2/environ"; cp "$FX/good-turn.jsonl" "$T/$1/tr/$2"; }
 # on_limit <machine> <now> <reset> <id>...: the watchdog's S2 kind=limit verdict and its reset
@@ -110,11 +160,7 @@ tick() {
     LEASE_PANE_CMD="$T/bin/pane" PANE_DIR="$T/$m/pane" LEASE_TRANSCRIPT_CMD="$T/bin/tr" TR_DIR="$T/$m/tr" \
     LEASE_OWNER_CMD="$T/bin/dm" SENT="$T/$m/sent" LEASE_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" HUB_NOW="$now" LEASE_NOW="$now" \
     LEASE_FLEET=main LEASE_MACHINE="$m" LEASE_PRIORITY="$PRIO" LEASE_LIMIT_TZ=Etc/GMT-3 LEASE_HOLDDOWN=0 \
-    LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 LEASE_SWITCH_RUN="$T/bin/switch" LEASE_SWITCH_SYNC=1 "$@" bash -c '
-    set -uo pipefail
-    do_log() { echo "$*"; }
-    source "$SRC"
-    spl_lease_init && spl_lease_ids master failover orch && spl_fleet_ids && spl_fleet_hub_init && spl_lease_fleet_tick' >>"$T/out" 2>&1
+    LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 LEASE_SWITCH_RUN="$T/bin/switch" LEASE_SWITCH_SYNC=1 "$@" bash "$T/tick.sh" >>"$T/out" 2>&1
 }
 # both <hub-now> [env...]: sat ticks, then pc
 both() { local n="$1"; shift; tick sat "$n" "$@"; tick pc "$n" "$@"; }
@@ -292,6 +338,26 @@ dead; beat_to 496000 503000 sat ox; echo "c-001@pc 8 500000 sat" >"$T/hub/main.o
 dm="$(cat "$T/owner-dm" 2>/dev/null)"
 [[ "$(hubh orch)" == c-001@ox && "$dm" == *"c-001@ox took over, nobody renewed the role for 240s: sat handed it over because no orch seat on sat could act"* && "$dm" != *"@pc"* && "$dm" != *"box pc"* ]] &&
   pass "9. the take-over notice names sat, which handed the role over, and why; not pc, which was off" || fail "9. notice: hub $(hubh orch) '$dm'"
+
+# 10. the cost: the first two rounds of case 6 (the hop out), its small tools counted
+mkdir -p "$T/count"
+for b in yq date dirname basename rm sort sed; do
+  p="$(command -v "$b")" && printf '#!/bin/sh\necho %s >>"%s"\nexec %s "$@"\n' "$b" "$T/started" "$p" >"$T/count/$b"
+done
+chmod +x "$T/count/"*
+PRIO=sat,pc; beat_to 496000 503000 sat pc
+# cost [env...]: 4 ticks on a fresh world; N = tools started, R = the rows and both lease logs, the real-clock stamps out
+cost() {
+  local n m
+  dead sat pc; echo '{"sat":["c-001","c-002"],"pc":["c-001","c-002"]}' >"$T/roster.json"; : >"$T/started"
+  for n in 500000 500060; do for m in sat pc; do t3 "$m" "$n" PATH="$T/count:$PATH" "$@"; done; done
+  N="$(wc -l <"$T/started")" R="$(cat "$T/hub/"* "$T"/{sat,pc}/spool/dispatch/lease.log 2>&1 | sed -E 's/^[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}Z /<ts> /')"
+}
+cost; n1="$N" r1="$R" c1="$(sort "$T/started" | uniq -c | xargs)"
+(( n1 <= 20 )) && pass "10. 4 ticks start at most 20 small tools" || fail "10. 4 ticks started $n1 small tools, more than 20: $c1"
+cost TICK_PLAIN=1 BOX_HEALTH_{WINDOW_MIN,MIN_BEAT_PCT,BEAT_S,MAX_GAP_S,HOLD_MIN,GOOD_BEATS}=
+(( N > 120 )) && [[ "$R" == "$r1" && "$R" == *HANDOFF-DEAD* ]] && pass "10. CONTROL: with the real tools the same ticks start more than 120 and leave the same rows and logs" ||
+  fail "10. control: $N started; $(diff <(echo "$r1") <(echo "$R"))"
 
 echo "---"
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }

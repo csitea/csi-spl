@@ -403,8 +403,9 @@ spl_ai_comment() {
 }
 
 # An open issue whose alert came back worse and whose priority no person set
-# is raised to the alert's (SPL-10195 part 6). A refused write is one line;
-# the tick goes on and the next tick tries again.
+# is raised to the alert's (SPL-10195 part 6). A refused write is one line and
+# the tick goes on; its alerts count as seen, so no later tick tries again by
+# itself: the next new alert of this fingerprint raises the issue.
 spl_ai_raise() {
   local a="$1" key from to
   [[ "$(jq -r '.raise != null' <<<"$a")" == true ]] || return 0

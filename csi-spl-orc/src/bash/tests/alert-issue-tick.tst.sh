@@ -77,8 +77,10 @@
 #       (priority_by_member false): raised to 2, one line; the next tick
 #       writes nothing. A person's 4 stays 4; an old hub (no field), a milder
 #       alert, a dismissed issue and a cut list raise nothing; a refused write
-#       is one line and the tick goes on; DRY_RUN=1 prints the raise.
-#       RED CONTROL: the parent code never raises.
+#       is one line, the tick goes on, no later tick tries it again and the
+#       next new alert raises; DRY_RUN=1 prints the raise. Priorities 0
+#       (unknown) and 2 in one group give 2.
+#       RED CONTROL: the parent code never raises; a plain min gives 0.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -800,8 +802,29 @@ new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":true}'; tick DRY_
 new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":false}'; : >"$T/update.fail"; out="$(tick DRY_RUN=0)"; rc=$?; rm -f "$T/update.fail"
 [[ "$rc" == 0 && "$(grep -c 'WARN SPL-77 was not raised from priority 4 to 2' <<<"$out")" == 1 ]] &&
   pass "17. a refused raise is one line and the tick goes on (rc 0)" || fail "17. refused: rc $rc $out"
+: >"$T/calls.log"; AT=$((NOW + 600)) tick DRY_RUN=0 >/dev/null; n="$(raised17)"
+gcp17 2026-11-02T12:15Z; AT=$((NOW + 1200)) tick DRY_RUN=0 >/dev/null
+[[ "$n" == 0 && "$(raised17)" == 1 ]] &&
+  pass "17. a refused raise is not tried again by itself, the next new alert raises" || fail "17. after a refusal: $n then $(cat "$T/calls.log")"
 new16; gcp17 2026-11-02T11:00Z; hub17 4 '{"priority_by_member":false}'; out="$(tick)"
 grep -q "^PLAN comment fp:$fp17 SPL-77 .* raise 4 -> 2" <<<"$out" && [[ "$(raised17)" == 0 ]] &&
   pass "17. DRY_RUN=1 prints the raise and writes nothing" || fail "17. dry run: $out"
+# an unknown priority (0) never wins over a known one: the plan and the keys
+echo '{"v":1,"seen":{},"fps":{"h":{"fp":"x","key":"SPL-77","count":1}},"lanes":[]}' >"$T/st17.json"
+out="$(python3 - "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" "$T/st17.json" 2>&1 <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fold", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+g = [{"prio": p, "fp": "x", "src": "gcp", "at": 1, "text": "t", "topic": "", "ref": str(p)} for p in (0, 2)]
+issues = {"SPL-77": {"status": "todo"}, "prio": {"SPL-77": {"p": 4, "m": False}}}
+act = m.decide("h", g, m.load_state(sys.argv[2]), issues, 1)
+print(act["prio"], act["raise"])
+m.collect, m.since, m.fresh = (lambda *a: None), (lambda *a: 0), (lambda *a: {"h": g})
+m.keys("", sys.argv[2])
+PY
+)"
+[[ "$out" == "2 {'from': 4, 'to': 2}"$'\n'"key SPL-77"$'\n'"hub 1" ]] &&
+  pass "17. priorities 0 and 2 in one group give 2, in the plan and the keys" || fail "17. 0 and 2: $out"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "FAILURES: $fails"; exit 1; }

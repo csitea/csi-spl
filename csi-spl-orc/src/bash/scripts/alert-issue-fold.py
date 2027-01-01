@@ -371,6 +371,12 @@ def closed_op(act, rec, group, info, st, now):
     act["lane"] = lane_ok(st, rec, now, act["why"])
 
 
+def group_prio(group):
+    """The highest known priority of a fingerprint's alerts (the smallest
+    number); 0, unknown, never wins over a known one."""
+    return min((a["prio"] for a in group if a["prio"] > 0), default=0)
+
+
 def raise_of(act, status, issues):
     """{from, to} when an open issue of no person's priority is milder than
     its alert's known priority (SPL-10195 part 6), else None."""
@@ -411,7 +417,7 @@ def decide(h, group, st, issues, now):
         "text": group[-1]["text"],
         "topic": first["topic"],
         "topics": list(dict.fromkeys(a["topic"] for a in group if a["topic"])),
-        "prio": min(a["prio"] for a in group),
+        "prio": group_prio(group),
         "refs": [a["ref"] for a in group],
         "lane": False,
         "why": [],
@@ -508,7 +514,7 @@ def keys(src_dir, state_path):
         if k:
             out.add(k)
         # no issue, or a known priority that may raise one: the hub's list
-        if not k or min(a["prio"] for a in group) > 0:
+        if not k or group_prio(group) > 0:
             hub = True
     for k in sorted(out):
         print("key " + k)

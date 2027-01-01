@@ -29,6 +29,7 @@ var (
 	_ TopicLockReader = (*Postgres)(nil)
 )
 
+// TopicsBoxes implements TopicLockReader on the Memory store.
 func (s *Memory) TopicsBoxes(_ context.Context, tenant string, tasks []string, now time.Time) (map[string][]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -48,6 +49,7 @@ func (s *Memory) TopicsBoxes(_ context.Context, tenant string, tasks []string, n
 	return out, nil
 }
 
+// FirstOpenLine implements TopicLockReader on the Memory store.
 func (s *Memory) FirstOpenLine(_ context.Context, tenant, task string, hidden []string, now time.Time) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -59,6 +61,7 @@ func (s *Memory) FirstOpenLine(_ context.Context, tenant, task string, hidden []
 	return nil, nil
 }
 
+// TopicsBoxes implements TopicLockReader on the Postgres store.
 func (s *Postgres) TopicsBoxes(ctx context.Context, tenant string, tasks []string, now time.Time) (map[string][]string, error) {
 	out := map[string][]string{}
 	ids := slices.DeleteFunc(slices.Clone(tasks), func(t string) bool { return !canonUUIDRe.MatchString(t) })
@@ -82,6 +85,7 @@ func (s *Postgres) TopicsBoxes(ctx context.Context, tenant string, tasks []strin
 	return out, err
 }
 
+// FirstOpenLine implements TopicLockReader on the Postgres store.
 func (s *Postgres) FirstOpenLine(ctx context.Context, tenant, task string, hidden []string, now time.Time) ([]byte, error) {
 	var out []byte
 	if !canonUUIDRe.MatchString(task) {

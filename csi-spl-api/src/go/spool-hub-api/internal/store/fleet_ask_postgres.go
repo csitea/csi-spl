@@ -70,8 +70,7 @@ func (s *Postgres) PutFleetAsk(ctx context.Context, tenant string, a FleetAsk, b
 		}
 		created = tag.RowsAffected() == 1
 		if !created && a.Discussion != "" { // spec 150 B10b: the ask predates its discussion; only this column, never overwritten
-			if _, err := tx.Exec(ctx, `UPDATE fleet_asks SET discussion = $4::uuid
-				WHERE tenant_id = $1 AND fleet = $2 AND ask_id = $3 AND discussion IS NULL`, tenant, a.Fleet, a.AskID, a.Discussion); err != nil {
+			if err := pgAskBind(ctx, tx, tenant, a, now); err != nil {
 				return err
 			}
 		}

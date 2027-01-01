@@ -585,6 +585,7 @@ func applyAskOp(a *FleetAsk, u AskUpdate, box string, now time.Time) {
 
 func (s *Memory) PutFleetAsk(_ context.Context, tenant string, a FleetAsk, box string, now time.Time) (FleetAsk, bool, error) {
 	a.From = AskAtBox(a.From, box)
+	a.Discussion = strings.ToLower(a.Discussion) // as Postgres stores a uuid
 	a.SourceMsgIDs = cleanSourceMsgIDs(a.SourceMsgIDs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -600,7 +601,7 @@ func (s *Memory) PutFleetAsk(_ context.Context, tenant string, a FleetAsk, box s
 	if cur, ok := s.asks[k]; ok {
 		changed := false
 		if cur.Discussion == "" && a.Discussion != "" {
-			cur.Discussion, changed = a.Discussion, true
+			cur, changed = askBindRank(cur, a.Discussion, s.topicPrio[[2]string{tenant, a.Discussion}]), true
 		}
 		if len(cur.SourceMsgIDs) == 0 && len(a.SourceMsgIDs) > 0 {
 			cur.SourceMsgIDs, changed = cleanSourceMsgIDs(a.SourceMsgIDs), true

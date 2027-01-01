@@ -320,6 +320,8 @@
 # topic-close-x-bar (spec 150, SPL-9804) is new: 38 s, its one runner line on a generated mock bundle (n=1, 2026-12-28, on a box),
 # until a refresh measures CI.
 # qto-doc-lock (SPL-9823) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-28, local), until a refresh measures CI.
+# issue-comment-newest (SPL-9244 part 2a) is new: 12 s, issue-comment-order (part 2b)
+# 45 s: their runner lines on a generated mock bundle (n=1, 2027-01-01, local), until a refresh measures CI.
 tests/e2e/about-page.test.mjs 7
 tests/e2e/act-as.test.mjs 13
 tests/e2e/add-to-note.test.mjs 138

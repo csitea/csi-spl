@@ -282,13 +282,29 @@ too; (4) the hub's own token notice; (5) `do_spl_alert_issue_tick`.
 kind's priority, and so does `spl-orch-watch` once a box has built it anew. Not
 yet: the token notice (4), and `workspace-not-told`: the probe posts as a person
 through the browser socket, where the hub takes no `prio:N` claim, so that alert
-still starts at the channel's priority. On (5): the issue should start at its alert's
-priority. Today it files every one at 1, so a self-healing lane map alert (4)
-competes with a stopped fleet, and it also finds its own issues by "priority 1",
-which has to change with it.
+still starts at the channel's priority.
+
+**Part 5 is live:** the issue `do_spl_alert_issue_tick` files starts at its
+alert's priority, and so does the investigator's queue row (the `Priority:` line
+of its brief; the hub never ranks a row above its discussion).
+
+- An `#alerts` alert: the issue links every discussion of its fingerprint that
+  the tick read (at most 20) and takes the highest priority set on them; the hub
+  applies it at the create. None set: 3. The hub answers 5 both for "none set"
+  and for "set to 5", and the tick reads 5 as none set: the kinds at 5 are
+  recovery notices, which file no issue.
+- A Cloud Monitoring policy: its value below. A disk note, and a policy not
+  named below: 1, until this section names it.
+- An earlier issue is found by the `[fp:<hash>]` of its title at every priority
+  and status, and keeps its priority. When the hub's list is cut or not read,
+  the tick files no new issue, says so in one line and reads the alert again on
+  the next tick.
+- Not built: an alert that comes back worse does not raise its open issue. An
+  agent cannot read whether a person set the priority (`issues.priority_set_at`
+  is in no agent answer), so that needs a hub change first.
 
 Not in `#alerts`, so not in the table: the 10 Cloud Monitoring policies (step
-`070`) mail; disk, clock and runner checks send a spool note. Proposed for (5):
+`070`) mail; disk, clock and runner checks send a spool note. The issue of a policy (5):
 1 for health check failing, Cloud SQL down, sign-in 5xx and every box silent; 2
 for the 5xx rate, max instances and views slow; 3 for the 429 streak, the error
 log rate and memory high.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""alert-issue-fold.py: fold the fleet's alerts into prio 1 issues, in code
+"""alert-issue-fold.py: fold the fleet's alerts into issues, in code
 with no model (SPL-4828, spec 146 "An alert files its issue"; owner HUM-10, t1 6c9aa54b msg
 84726fdc "BUILD", on the c-002 proposal f520f8bb). Pure: it reads files and
 prints JSON, it calls nothing. do_spl_alert_issue_tick does the I/O.
@@ -31,7 +31,8 @@ STATE    the fold state (JSON; missing or empty = a first tick)
 NOW      epoch seconds
 ISSUES   {"<key>": {"status": "<hub status>", "fixed_at": <epoch|null>},
           "hub": {"<fp hash>": "<key>"},
-          "hub_lanes": {"<fp hash>": <epoch of its last lane>}}: what the
+          "hub_lanes": {"<fp hash>": <epoch of its last lane>},
+          "cut": true when the hub's list was cut or not read}: what the
          tick read for the lines `keys` printed
 
 topics prints the task id of each #alerts topic this state has not seen, in
@@ -39,7 +40,7 @@ the window, one per line: the topics whose opener the tick reads.
 
 keys prints one "key <SPL-n>" line per issue whose status the plan needs,
 and "hub 1" when an alert has no issue in the state: the tick then reads the
-hub's prio 1 issues of EVERY status for a "fp:<hash>" title (the tick also
+hub's issues of EVERY priority and status for a "fp:<hash>" title (the tick also
 reads them whenever its state is missing or stale, a holder that moved to
 this box). A done one goes the done path and a lane recorded in an issue's
 description ("alert-lane-at: <epoch>") counts toward both caps, so the
@@ -48,10 +49,15 @@ fleet files once and keeps one lane budget over a lease move.
 plan prints {"actions": [...], "skipped": [...], "state": {...}}, one action
 per fingerprint. "skipped" ({"topic", "why"}) names each fresh #alerts topic
 that is no alert: its opener is a member's (HUM-*; then seen, never read
-again) or was not read (read again next tick). Per fingerprint:
+again) or was not read (read again next tick). "cut" names the fingerprints
+with no known issue while the hub's list is "cut": not filed (a second issue
+could be), left unseen for the next tick. An action's "prio" is the issue's
+priority (SPL-10195): a GCP or disk alert's own, the highest of its alerts; 0 for
+an #alerts alert, which takes the priority of its "topics" on the hub. Per
+fingerprint:
   comment  its issue is open: one comment with the count, no lane; its
            issue is dismissed (diss): the same, it stays muted (SPL-8128)
-  file     no issue: file it prio 1; "lane" says whether one lane is enqueued
+  file     no issue: file it; "lane" says whether one lane is enqueued
   reopen   its issue is done and an alert came after the fix landed
   hold     its issue is done and every alert came before the fix landed
 Caps (env): ALERT_ISSUE_LANES_PER_DAY (default 3, rolling 24 h, fleet-wide)
@@ -101,6 +107,26 @@ GCP_ENV = re.compile(r"^== (\S+) \((\S+)\)$")
 GCP_ROW = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) \.\. \S+\s+(.+?)\s+peak=\S+\s*(.*)$"
 )
+# an issue's priority by its source (spec 175 section 3.5, SPL-10195): the
+# Cloud Monitoring policies of step 070 by name; one not named, and a disk
+# note, stay at 1
+UNNAMED_PRIO = 1
+GCP_PRIO = (
+    ("health check failing", 1),
+    ("cloud sql down", 1),
+    ("sign-in 5xx", 1),
+    ("every box of a fleet silent", 1),
+    ("5xx rate", 2),
+    ("at max instances", 2),
+    ("views slow", 2),
+    ("429 streak", 3),
+    ("error log rate", 3),
+    ("memory high", 3),
+)
+
+
+def gcp_prio(policy):
+    return next((p for n, p in GCP_PRIO if n in policy.lower()), UNNAMED_PRIO)
 
 
 def norm(text):
@@ -195,6 +221,7 @@ def alerts_topics(raw, src_dir=None):
             "text": subj,
             "fp": "alerts|" + norm(subj),
             "topic": t["task_id"],
+            "prio": 0,
             "no": "",
         }
         if src_dir is not None:
@@ -231,6 +258,7 @@ def disk_notes(raw):
                 "text": body.split("; top growers")[0],
                 "fp": fp,
                 "topic": "",
+                "prio": UNNAMED_PRIO,
             }
         )
     return out
@@ -254,6 +282,7 @@ def gcp_incidents(raw):
                     "text": ("GCP alert %s in %s %s" % (policy, env, res)).rstrip(),
                     "fp": "gcp|%s|%s" % (env, policy),
                     "topic": "",
+                    "prio": gcp_prio(policy),
                 }
             )
     return out
@@ -362,6 +391,8 @@ def decide(h, group, st, issues, now):
         "src": first["src"],
         "text": group[-1]["text"],
         "topic": first["topic"],
+        "topics": list(dict.fromkeys(a["topic"] for a in group if a["topic"])),
+        "prio": min(a["prio"] for a in group),
         "refs": [a["ref"] for a in group],
         "lane": False,
         "why": [],
@@ -414,8 +445,12 @@ def plan(src_dir, state_path, now, issues_path):
     issues = json.loads(read(issues_path) or "{}")
     st["lanes"] = [t for t in st["lanes"] if now - t < DAY_S]
     seed_lanes(st, issues, now)
-    actions, no = [], []
+    actions, no, cut = [], [], []
     for h, group in fresh(collect(src_dir), st, since(src_dir), no).items():
+        known = (st["fps"].get(h) or {}).get("key") or (issues.get("hub") or {}).get(h)
+        if issues.get("cut") and not known:
+            cut.append(h)
+            continue
         actions.append(decide(h, group, st, issues, now))
         for a in group:
             st["seen"][a["ref"]] = a["at"]
@@ -432,7 +467,7 @@ def plan(src_dir, state_path, now, issues_path):
     st["last_tick"] = now
     # the next window starts here; the tick moves it back when an action failed
     st["window_from"] = now
-    return {"actions": actions, "skipped": skipped, "state": st}
+    return {"actions": actions, "skipped": skipped, "cut": cut, "state": st}
 
 
 def topics(src_dir, state_path):

@@ -1,6 +1,6 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
-# @description A new alert gets its prio 1 issue and ONE read-only investigator
+# @description A new alert gets its issue and ONE read-only investigator
 # @description lane; its repeats fold into the open issue (SPL-4828, spec 146
 # @description "An alert files its issue"; owner HUM-10, t1 6c9aa54b msg 84726fdc "BUILD" on
 # @description the c-002 proposal f520f8bb). Code, no model. Each tick reads
@@ -20,10 +20,17 @@
 # @description   - its issue is open: ONE comment with the count, no lane
 # @description   - its issue is dismissed (diss): muted, the same ONE comment,
 # @description     never a new issue or a lane (SPL-8128)
-# @description   - no issue: file it prio 1 (do_spl_issue_create, the epic and
-# @description     spec below) and enqueue ONE lane (do_spl_ask_put, then
+# @description   - no issue: file it at the alert's own priority (SPL-10195, spec
+# @description     175 section 3.5: an #alerts alert's is the highest set on its
+# @description     discussions, which the hub applies at create, else 3; a GCP
+# @description     policy's is in the fold; any other source 1) with
+# @description     do_spl_issue_create, the epic and spec below, and enqueue ONE
+# @description     lane (do_spl_ask_put, then
 # @description     do_spl_spawn_enqueue SPAWN_CLASS=bug SPAWN_PLACE=claude:<slug>)
 # @description     with a generated read-only brief in <spool root>/dispatch/briefs/
+# @description     whose Priority: line is the issue's
+# @description   - no issue known and the hub's issue list cut or not read: not
+# @description     filed (it may have one), read again on the next tick, rc 1
 # @description   - its issue is done: reopened (todo + a comment + a lane) only
 # @description     for an alert newer than the fix (the committer time of the
 # @description     newest origin/master commit that closes the key, by the
@@ -106,6 +113,7 @@ do_spl_alert_issue_tick() {
     rm -rf "$src"; exec 6>&-; return 0
   fi
   spl_ai_apply "$src" "$plan" || rc=1
+  spl_ai_cut "$plan" || rc=1
   # a failed action's alerts must be read again: the window does not move
   if (( rc != 0 )); then
     jq -c --argjson w "$(( $(cat "$src/since") + 900 ))" '.window_from = $w' "$src/state.json" >"$src/state.json.new" &&
@@ -262,8 +270,8 @@ spl_ai_read_gcp() {
       ENV='' GCP_LIST_ENVS="${ALERT_ISSUE_GCP_ENVS:-dev prd}" timeout 180 ./run -a do_gcp_list_alert_incidents )
 }
 
-# {"<key>": {status, fixed_at}, "hub": {hash: key}, "hub_lanes": {hash: epoch}}
-# for what the plan needs. The hub's [fp:] issues are read when an alert has
+# {"<key>": {status, fixed_at}, "hub": {hash: key}, "hub_lanes": {hash: epoch},
+# "cut": bool} for what the plan needs. The hub's [fp:] issues are read when an alert has
 # no key here, and on every tick of a missing or stale state (a lease move).
 spl_ai_issues() {
   local src="$1" st="$2" out='{}' k s f hub=0 fps
@@ -278,7 +286,7 @@ spl_ai_issues() {
   done < <(python3 "$PROJ_PATH/src/bash/scripts/alert-issue-fold.py" keys "$src" "$st" 2>/dev/null)
   if [[ "$hub" == 1 ]]; then
     fps="$(spl_ai_hub_fps)"
-    out="$(jq -c --argjson f "$fps" '.hub = $f.hub | .hub_lanes = $f.lanes' <<<"$out")"
+    out="$(jq -c --argjson f "$fps" '.hub = $f.hub | .hub_lanes = $f.lanes | .cut = ($f.cut // false)' <<<"$out")"
     while read -r k s; do
       [[ -n "$k" ]] && out="$(spl_ai_issue_put "$out" "$k" "$s")"
     done < <(jq -r '.status | to_entries[] | "\(.key) \(.value)"' <<<"$fps")
@@ -302,24 +310,27 @@ spl_ai_fixed_at() {
   done < <(git -C "$g" log origin/master -E --grep="\\b$1\\b" --format='%H %ct' -n 20 2>/dev/null)
 }
 
-# The hub's prio 1 issues titled "... [fp:<hash>]", of EVERY status (a done
-# or dismissed one too): {hub: {hash: key}, status: {key: status},
+# The hub's issues titled "... [fp:<hash>]", of EVERY priority and status (a
+# done or dismissed one too, SPL-10195): {hub: {hash: key}, status: {key: status},
 # lanes: {hash: epoch}}. Per hash an open issue wins over a done one, a done
 # one over a dismissed one, then the newest; lanes is the newest
-# "alert-lane-at: <epoch>" line of its descriptions.
+# "alert-lane-at: <epoch>" line of its descriptions. cut: the answer is no
+# list, has a next page, or holds fewer issues than its total.
 spl_ai_hub_fps() {
-  local none='{"hub":{},"status":{},"lanes":{}}'
+  local none='{"hub":{},"status":{},"lanes":{}}' raw
   [[ "$AI_DESK" == 1 ]] || { echo "$none"; return 0; }
-  spl_ai_run ISSUE_ASSIGNEE= ISSUE_STATUS= ISSUE_PRIORITY=1 ISSUE_LIMIT=500 ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" \
-    -- do_spl_issue_list 2>/dev/null |
-    jq -c -s '[.[] | (.result.issues // .issues // [])[] | select(.title | test("\\[fp:[0-9a-f]{8}\\]"))
+  raw="$(spl_ai_run ISSUE_ASSIGNEE= ISSUE_STATUS= ISSUE_PRIORITY= ISSUE_LIMIT=500 ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" \
+    -- do_spl_issue_list)" || raw=""
+  jq -c -R 'fromjson? | objects | .result // . | select(.issues | type == "array")' <<<"$raw" |
+    jq -c -s '(length == 0 or any(.[]; (.next_cursor // "") != "" or (.total // 0) > (.issues | length))) as $cut
+      | [.[].issues[] | select(.title | test("\\[fp:[0-9a-f]{8}\\]"))
       | {h: (.title | capture("\\[fp:(?<h>[0-9a-f]{8})\\]").h), key, status: (.status // ""), created_at: (.created_at // ""),
          lane: ([(.description // "") | scan("alert-lane-at: ([0-9]+)") | .[0] | tonumber] | max // 0),
          rank: (if (.status // "") == "done" then 1 elif (.status // "") == "diss" then 0 else 2 end)}]
       | {hub: (group_by(.h) | map({key: .[0].h, value: (sort_by([.rank, .created_at]) | last | .key)}) | from_entries),
          status: (map({key, value: .status}) | from_entries),
-         lanes: (group_by(.h) | map({key: .[0].h, value: (map(.lane) | max)}) | map(select(.value > 0)) | from_entries)}' 2>/dev/null |
-    grep . || echo "$none"
+         lanes: (group_by(.h) | map({key: .[0].h, value: (map(.lane) | max)}) | map(select(.value > 0)) | from_entries), cut: $cut}' 2>/dev/null |
+    grep . || jq -c '.cut = true' <<<"$none"
 }
 
 # VAR=value... -- ACTION: one orc action with the lease's desk, its output on
@@ -340,6 +351,7 @@ spl_ai_apply() {
     op="$(jq -r '.op' <<<"$a")"
     if [[ "$AI_DRY" != 0 ]]; then
       jq -r '"PLAN \(.op) fp:\(.hash) \(.key // "" | if . == "" then "(new)" else . end) n=\(.n) count=\(.count)"
+        + (if .op != "file" then "" elif .prio > 0 then " prio \(.prio)" else " prio of its discussion" end)
         + (if .lane then " +lane" else "" end) + (if (.why | length) > 0 then " (\(.why | join("; ")))" else "" end)
         + ": \(.text[0:160])"' <<<"$a"
       continue
@@ -354,6 +366,15 @@ spl_ai_apply() {
     esac || { rc=1; spl_ai_rollback "$src/state.json" "$a"; }
   done < <(jq -c '.actions[]' <<<"$plan")
   return "$rc"
+}
+
+# 1, with one line, when the plan left alerts unfiled for a cut issue list.
+spl_ai_cut() {
+  local cut
+  cut="$(jq -r '(.cut // []) | map("fp:" + .) | join(" ")' <<<"$1")"
+  [[ -n "$cut" ]] || return 0
+  do_log "WARN the hub's issue list was cut or not read: not filed, read again on the next tick: $cut"
+  return 1
 }
 
 # ENV, TENANT_ID and DESK_AGENT of the lease's desk (do_spl_lane_issue's).
@@ -372,10 +393,15 @@ spl_ai_comment() {
 }
 
 spl_ai_file() {
-  local src="$1" a="$2" h title out key disc ctx scope accept anchor epic="${ALERT_ISSUE_EPIC:-SPL-2364}"
+  local src="$1" a="$2" h title out key disc discs prio ctx scope accept anchor epic="${ALERT_ISSUE_EPIC:-SPL-2364}"
   h="$(jq -r '.hash' <<<"$a")"
   title="$(jq -r '"Alert: \(.text | gsub("[*`\n]"; " ") | .[0:100]) [fp:\(.hash)]"' <<<"$a")"
   disc="$(jq -r '.topic' <<<"$a")"; [[ "$disc" =~ ^[0-9a-f-]{36}$ ]] || disc="$ALERT_ISSUE_DISCUSSION"
+  # every discussion of the alert is linked (the hub takes 20): a create that
+  # names no priority gets the highest one set on them (SPL-10195)
+  discs="$(jq -r '.topics[:20] | join(",")' <<<"$a")"
+  prio="$(jq -r '.prio | select(. > 0)' <<<"$a")"
+  local -a pv=(-u ISSUE_PRIORITY); [[ -z "$prio" ]] || pv=(ISSUE_PRIORITY="$prio")
   spl_ai_description "$a" "$disc" >"$src/desc.$h.md"
   [[ "$(jq -r '.lane' <<<"$a")" == true ]] && printf '\nalert-lane-at: %s\n' "$now" >>"$src/desc.$h.md"
   # SPL-8203..8207: the required Context / Why, Scope & Non-Goals,
@@ -386,18 +412,34 @@ spl_ai_file() {
   scope="$(jq -r '"a bug: reproduction: \(.src) raises alert fp:\(.hash); expected: no alert, actual: it fired \(.count) time(s); in scope: that fault only, other alerts are their own issues"' <<<"$a")"
   accept="$(jq -r '"alert fp:\(.hash) no longer fires from \(.src) after the fix, and a test that reproduces the fault is green"' <<<"$a")"
   anchor="epic $epic, spec ${ALERT_ISSUE_SPEC:-csi-spl-doc/specs/146-reliability-round}, discussion /t/$disc"
-  out="$(spl_ai_run ISSUE_TITLE="$title" ISSUE_DESCRIPTION_FILE="$src/desc.$h.md" ISSUE_CONTEXT="$ctx" ISSUE_SCOPE="$scope" ISSUE_ACCEPTANCE="$accept" ISSUE_ANCHOR="$anchor" ISSUE_TYPE_PRIO="Bug, prio 1" ISSUE_DISCUSSIONS="$disc" ISSUE_PRIORITY=1 \
+  out="$(spl_ai_run "${pv[@]}" ISSUE_TITLE="$title" ISSUE_DESCRIPTION_FILE="$src/desc.$h.md" ISSUE_CONTEXT="$ctx" ISSUE_SCOPE="$scope" ISSUE_ACCEPTANCE="$accept" ISSUE_ANCHOR="$anchor" ISSUE_TYPE_PRIO="Bug${prio:+, prio $prio}" ISSUE_DISCUSSIONS="${discs:-$disc}" \
     ISSUE_STATUS=todo ISSUE_EPIC="$epic" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_create)"
   key="$(printf '%s\n' "$out" | jq -R -r 'fromjson? | (.result.issue.key // .result.key // empty)' 2>/dev/null | tail -1)"
   [[ "$key" =~ ^[A-Z]+-[0-9]+$ ]] || { do_log "WARN the issue of fp:$h was not filed: $(tail -3 <<<"$out" | tr '\n' ' ' | cut -c1-300)"; return 1; }
   jq -c --arg h "$h" --arg k "$key" '.fps[$h].key = $k' "$src/state.json" >"$src/state.json.new" && mv "$src/state.json.new" "$src/state.json"
-  do_log "OK filed $key prio 1 for fp:$h"
+  AI_PRIO="${prio:-$(spl_ai_answer_prio "$out")}"
+  [[ -n "$prio" || "$AI_PRIO" =~ ^[1-4]$ ]] || spl_ai_default_prio "$key"
+  do_log "OK filed $key prio ${AI_PRIO:-unknown} for fp:$h"
   [[ "$(jq -r '.lane' <<<"$a")" == true ]] && spl_ai_lane "$a" "$key"
   return 0
 }
 
+# The priority in the hub's answer to an issue create or update, or nothing.
+spl_ai_answer_prio() {
+  jq -R -r 'fromjson? | objects | .result.issue.priority // empty' 2>/dev/null <<<"$1" | tail -1
+}
+
+# An issue the hub filed at 5: none of its discussions has a priority (the
+# hub's own default; the alerts set to 5 are recovery notices, which the fold
+# skips), so it gets 3.
+spl_ai_default_prio() {  # KEY
+  spl_ai_run ISSUE_REF="$1" ISSUE_PRIORITY=3 ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_update >/dev/null ||
+    { do_log "WARN $1 was not set to priority 3, it keeps the hub's default"; return 0; }
+  AI_PRIO=3
+}
+
 spl_ai_reopen() {
-  local src="$1" a="$2" key h disc
+  local src="$1" a="$2" key h disc out
   key="$(jq -r '.key' <<<"$a")"; h="$(jq -r '.hash' <<<"$a")"
   local -a desc=()
   # a reopen with a lane re-writes the description with its alert-lane-at
@@ -408,8 +450,9 @@ spl_ai_reopen() {
     { spl_ai_description "$a" "$disc"; printf '\nalert-lane-at: %s\n' "$now"; } >"$src/desc.$h.md"
     desc=(ISSUE_DESCRIPTION_FILE="$src/desc.$h.md")
   fi
-  spl_ai_run ISSUE_REF="$key" ISSUE_STATUS=todo "${desc[@]}" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_update >/dev/null ||
+  out="$(spl_ai_run ISSUE_REF="$key" ISSUE_STATUS=todo "${desc[@]}" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" -- do_spl_issue_update)" ||
     { do_log "WARN $key was not reopened"; return 1; }
+  AI_PRIO="$(spl_ai_answer_prio "$out")"   # kept as it was; its lane takes it
   spl_ai_run ISSUE_REF="$key" ENV="$ENV" TENANT_ID="$TENANT_ID" DESK_AGENT="$DESK_AGENT" \
     ISSUE_BODY="$(jq -r '"Reopened: the alert fired again after the fix landed (\(.n) time(s), fingerprint `fp:\(.hash)`). Latest: \(.text[0:300])"' <<<"$a")" \
     -- do_spl_issue_comment >/dev/null || do_log "WARN $key was reopened, its comment did not land"
@@ -521,8 +564,9 @@ spl_ai_archived_end() {  # RC
   AI_END_RC=3; (( $1 == 0 )) || AI_END_RC="$1"
 }
 
+# AI_PRIO is the issue's priority, and so its lane's (SPL-10195).
 spl_ai_brief() {
-  jq -r --arg key "$2" --arg slug "$3" --arg topic "$4" --arg epic "${ALERT_ISSUE_EPIC:-SPL-2364}" \
+  jq -r --arg prio "${AI_PRIO:-}" --arg key "$2" --arg slug "$3" --arg topic "$4" --arg epic "${ALERT_ISSUE_EPIC:-SPL-2364}" \
     --arg spec "${ALERT_ISSUE_SPEC:-csi-spl-doc/specs/146-reliability-round}" '
 "# Lane brief: investigate alert \($key), read-only (one small task, claude)
 
@@ -531,7 +575,7 @@ Discussion: topic \($topic)
 Epic: \($epic)
 Spec: \($spec)
 Class: bug
-Kind: complex_coding
+Kind: complex_coding\(if $prio == "" then "" else "\nPriority: \($prio)" end)
 
 Placement slug `\($slug)`, filed by do_spl_alert_issue_tick (SPL-4828). The alert issue \($key) is the origin: the placer files this lane its own issue, and \($key) stays open for the fix lane. Report to the CURRENT dispatch lease holder (`cd csi-spl-orc && SPOOL_ROOT=/var/spool-hub LEASE_CMD=show ./run -a do_spl_dispatch_lease`), kind result, and comment your findings on \($key).
 

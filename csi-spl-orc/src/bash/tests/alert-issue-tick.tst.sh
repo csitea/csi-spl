@@ -9,7 +9,7 @@
 #      recovery notice ("back after", "recovered") files nothing
 #   2. the dry run (default) prints 4 PLAN lines and files, comments and
 #      enqueues nothing; the live state file is not written
-#   3. live, the cap of 3 lanes a day: 4 issues prio 1, and 3 asks + 3
+#   3. live, the cap of 3 lanes a day: 4 issues, and 3 asks + 3
 #      enqueues with a read-only brief each; the 4th fingerprint issue only
 #   5. a repeat of an open issue's alert: 1 comment, 0 issues, 0 enqueues;
 #      the same alert read again (its ref seen): nothing
@@ -65,6 +65,13 @@
 #       an offset ts (+02:00) is parsed, and an undated copy never masks
 #       the dated opener (R7 W1, N1, N2).
 #       Control: a new alert opened in the window still files.
+#   16. the issue starts at its alert's priority (SPL-10195, spec 175 3.5): an
+#       #alerts alert at its discussion's (4 -> 4, 1 -> 1; two under one
+#       fingerprint -> the higher; none set -> 3), a GCP policy at its own, a
+#       disk note at 1; the lane's brief carries the same. An earlier issue of
+#       any priority is found again, and a list cut or not read files nothing
+#       until it is whole. RED CONTROL: the parent code files all at 1 and
+#       does not find an issue at 4.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -110,7 +117,9 @@ case "\$a" in
   do_spl_issue_list)
     # ISSUE_STATUS unset = the open statuses only, as do_spl_issue_list does
     f="\${ISSUE_STATUS-unset}"
+    [ -f "$T/list.fail" ] && { echo "FATAL hub down"; exit 1; }
     { cat "$T/hub-open.json" 2>/dev/null || echo '{"result":{"issues":[]}}'; } |
+      jq -c --arg p "\${ISSUE_PRIORITY:-}" '.result.issues |= map(select(\$p == "" or ((.priority // 1) | tostring) == \$p))' |
       if [ "\$f" = unset ]; then jq -c '.result.issues |= map(select(.status != "done" and .status != "diss"))'; else cat; fi ;;
   do_spl_issue_create)
     [ -f "$T/create.fail" ] && { echo "FATAL hub down"; exit 1; }
@@ -126,7 +135,11 @@ case "\$a" in
         printf '%s|' "\$@" >>"$T/sent.log"; echo >>"$T/sent.log"; }
       do_spl_issue_create )
     n=\$(cat "$T/n" 2>/dev/null || echo 100); n=\$((n + 1)); echo \$n >"$T/n"
-    echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\"}}}"
+    # the hub's rule: the named priority, else the highest set on a linked discussion, else 5
+    p="\${ISSUE_PRIORITY:-}"
+    [ -n "\$p" ] || p="\$(for d in \${ISSUE_DISCUSSIONS//,/ }; do cat "$T/tprio.\$d" 2>/dev/null; done | sort -n | sed -n 1p)"
+    echo "SPL-\$n \${p:-5}" >>"$T/filed.log"
+    echo "{\"result\":{\"issue\":{\"key\":\"SPL-\$n\",\"priority\":\${p:-5}}}}"
     [ -f "$T/move.after.create" ] && echo "c-001@box-b 1" >"$SP/dispatch/lease.orch"
     true ;;
   do_spl_issue_update) [ -f "$T/update.fail" ] && { echo "FATAL hub down"; exit 1; }; echo ok ;;
@@ -171,7 +184,7 @@ tick() {
     ALERT_ISSUE_ALERTS_CMD="cat $S/alerts.json" ALERT_ISSUE_DISK_CMD="cat $S/disk.ndjson" \
     ALERT_ISSUE_GCP_CMD="cat $S/gcp.txt" ALERT_ISSUE_OPENER_CMD="$T/opener" ALERT_ISSUE_DISCUSSION="$DISC" "$@" 2>&1
 }
-reset() { rm -rf "$SP/dispatch/alert-issue" "$T/calls.log" "$T/desc.log" "$T/ctx.log" "$T/n" "$T/create.fail" "$T"/status.* "$SP/dispatch/briefs"/*; }
+reset() { rm -rf "$SP/dispatch/alert-issue" "$T/calls.log" "$T/desc.log" "$T/ctx.log" "$T/n" "$T/create.fail" "$T/filed.log" "$T"/status.* "$SP/dispatch/briefs"/*; }
 count() { grep -c "^$1 " "$T/calls.log" 2>/dev/null; }
 ST="$SP/dispatch/alert-issue/state.json"
 
@@ -209,9 +222,9 @@ c="$(count do_spl_issue_create)" q="$(count do_spl_spawn_enqueue)" k="$(count do
 [[ "$c" == 4 && "$q" == 3 && "$k" == 3 ]] && grep -q 'INFO alert issue tick: 4 fingerprint(s): 4 new, .* 3 lane(s)' <<<"$out" &&
   pass "3. live: 4 issues, 3 asks, 3 enqueues: the 4th fingerprint on a 3-lane day is issue only" ||
   fail "3. want 4 issues 3 asks 3 enqueues, got create $c ask $k enqueue $q: $out"
-grep -q "^do_spl_issue_create .* prio=1 epic=SPL-2364 disc=0b9e4c1a-1111-4aaa-8bbb-000000000001 " "$T/calls.log" &&
-  grep -q "^do_spl_issue_create .* prio=1 .* disc=$DISC " "$T/calls.log" &&
-  pass "3. prio 1, the epic, an #alerts issue links its topic, a disk/GCP one the discussion" || fail "3. issue fields: $(grep create "$T/calls.log")"
+grep -q "^do_spl_issue_create .* prio= epic=SPL-2364 disc=0b9e4c1a-1111-4aaa-8bbb-000000000001,[^ ]*2,[^ ]*3 " "$T/calls.log" &&
+  grep -q "^do_spl_issue_create .* prio=1 .* disc=$DISC " "$T/calls.log" && grep -q "^do_spl_issue_create .* prio=2 .* disc=$DISC " "$T/calls.log" &&
+  pass "3. the epic, an #alerts issue links its topics and names no priority, the disk one is at 1, the 5xx one at 2" || fail "3. issue fields: $(grep create "$T/calls.log")"
 grep -q '^do_spl_spawn_enqueue .* class=bug place=claude:alert-[0-9a-f]\{8\}-202611021200 topic= by=c-001@sat' "$T/calls.log" &&
   pass "3. enqueue: SPAWN_CLASS=bug, SPAWN_PLACE=claude:<slug>, ASK_BY the holder" || fail "3. enqueue: $(grep enqueue "$T/calls.log")"
 b="$(find "$SP/dispatch/briefs" -name "*.md" -printf "%f\n" | sort | sed -n 1p)"
@@ -243,7 +256,7 @@ u='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
   ! grep -qx 'anchor=' "$T/anchor.log" && pass "3. SPL-8206: every filed alert issue passes ISSUE_ANCHOR" || fail "3. anchor: $(cat "$T/anchor.log" 2>&1)"
 # SPL-8207: and its Type & Priority value, the priority it is filed with
 # (ISSUE_TYPE_PRIO). RED without it in spl_ai_file.
-[[ "$(sort -u "$T/type.log")" == 'type=Bug, prio 1 prio=1' ]] &&
+[[ "$(sort -u "$T/type.log")" == $'type=Bug prio=\ntype=Bug, prio 1 prio=1\ntype=Bug, prio 2 prio=2' ]] &&
   pass "3. SPL-8207: every filed alert issue passes ISSUE_TYPE_PRIO, its own priority" || fail "3. type: $(cat "$T/type.log" 2>&1)"
 # SPL-9355: through the real do_spl_issue_create the five are flags and the
 # description has no line of them. RED on the code before it: it has.
@@ -373,8 +386,8 @@ EOF
 gcp_at 2026-11-02T14:10Z; : >"$T/calls.log"; echo "c-001@sat 1" >"$SP/dispatch/lease.orch"; touch "$T/move.after.create"
 out="$(AT=$((NOW + 8400)) GITD="$GITD" tick DRY_RUN=0 ALERT_ISSUE_LANE_GAP_S=600 ALERT_ISSUE_LANES_PER_DAY=9)"
 rm -f "$SP/dispatch/lease.orch" "$T/move.after.create"; : >"$S/alerts.json"
-[[ "$(count do_spl_issue_create)" == 1 && "$(count do_spl_issue_update)" == 0 ]] && grep -q 'held on box-b' <<<"$out" &&
-  pass "10c. the role moves after a create: the reopen that follows re-reads lease.orch and is held (no update)" ||
+[[ "$(count do_spl_issue_create)" == 1 ]] && ! grep -q '^do_spl_issue_update .* st=todo ' "$T/calls.log" && grep -q 'held on box-b' <<<"$out" &&
+  pass "10c. the role moves after a create: the reopen that follows re-reads lease.orch and is held (no status update)" ||
   fail "10c. move before reopen: create $(count do_spl_issue_create) update $(count do_spl_issue_update) $out"
 
 # 10d (round-4 N2): the role moves after a comment: the next repeat's
@@ -609,7 +622,7 @@ out="$(tick DRY_RUN=0 ALERT_ISSUE_OPENER_CMD="$T/opener-log" ALERT_ISSUE_OPENER_
 # RED CONTROL: the very same subject, opened by an agent, IS an alert
 reset; rm -f "$T"/hum.* "$T"/reply.*
 out="$(tick DRY_RUN=0)"
-[[ "$(count do_spl_issue_create)" == 2 ]] && grep -q "^do_spl_issue_create .* disc=$HUMT " "$T/calls.log" &&
+[[ "$(count do_spl_issue_create)" == 2 ]] && grep -q "^do_spl_issue_create .* disc=${HUMT}[ ,]" "$T/calls.log" &&
   pass "14. RED CONTROL: the same subject with an agent's opener files (the skip is the sender, not the text)" ||
   fail "14. RED CONTROL: $(cat "$T/calls.log" 2>/dev/null) $out"
 F="$T/fold14"; mkdir -p "$F"; echo '{}' >"$F/issues.json"; jq '.topics = [.topics[1]]' "$S/alerts.json" >"$F/alerts.json"
@@ -684,5 +697,66 @@ jq -n --arg o "alerts:$OLDT" --argjson t $((NOW - 10 * 86400)) '{v: 1, seen: {($
 p15="$(python3 "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py" plan "$F" "$F/state.json" "$NOW" "$F/issues.json")"
 [[ "$(jq --arg o "alerts:$OLDT" '.state.seen | has($o)' <<<"$p15")" == true ]] &&
   pass "15. a topic seen 10 days ago is still seen (kept 14 d, past the hub's 168 h)" || fail "15. seen: $(jq -c .state.seen <<<"$p15")"
+
+# 16 (SPL-10195): the issue starts at its alert's priority
+t16() { echo "0b9e4c1a-1616-4aaa-8bbb-00000000000$1"; }
+a16() {  # N SUBJECT [PRIO]: one #alerts topic, PRIO set on it
+  jq -c --arg id "$(t16 "$1")" --arg s "$2" '.topics += [{task_id: $id, subject: $s, last_ts: "2026-11-02T11:00:00Z"}]' "$S/alerts.json" >"$T/a16" && mv "$T/a16" "$S/alerts.json"
+  [[ -z "${3:-}" ]] || echo "$3" >"$T/tprio.$(t16 "$1")"
+}
+new16() { reset; rm -f "$T"/tprio.* "$T/hub-open.json" "$T/list.fail"; echo '{"topics":[]}' >"$S/alerts.json"; : >"$S/disk.ndjson"; : >"$S/gcp.txt"; }
+lane16() { cat "$SP/dispatch/briefs"/*.md 2>/dev/null | grep -E '^(Origin-Issue|Priority): ' | paste -sd' '; }
+for p in 4 1; do
+  new16; a16 1 "**ALERT** a thing stands still" "$p"; out="$(tick DRY_RUN=0)"
+  [[ "$(cat "$T/filed.log")" == "SPL-101 $p" && "$(lane16)" == "Origin-Issue: SPL-101 Priority: $p" ]] && grep -q "OK filed SPL-101 prio $p " <<<"$out" &&
+    pass "16. an alert of priority $p files its issue and its lane at $p" || fail "16. priority $p: $(cat "$T/filed.log") lane: $(lane16) $out"
+done
+new16; a16 1 "**ALERT** seat 1 is late" 4; a16 2 "**ALERT** seat 2 is late" 2; out="$(tick DRY_RUN=0)"
+[[ "$(cat "$T/filed.log")" == "SPL-101 2" ]] && pass "16. two alerts of one fingerprint at 4 and 2: one issue at 2" || fail "16. mixed: $(cat "$T/filed.log") $out"
+new16; a16 1 "**ALERT** nobody set a priority"; out="$(tick DRY_RUN=0)"
+grep -q '^do_spl_issue_update ref=SPL-101 st= prio=3 ' "$T/calls.log" && [[ "$(lane16)" == *"Priority: 3" ]] &&
+  pass "16. a discussion with no priority: the issue and its lane are at 3" || fail "16. none set: $(cat "$T/calls.log") $(lane16)"
+new16; a16 1 "**ALERT** a dry one" 4; out="$(tick)"
+grep -q '^PLAN file .* prio of its discussion' <<<"$out" && ! grep -qE '^do_spl_(issue_(create|update)|ask_put) ' "$T/calls.log" 2>/dev/null &&
+  pass "16. DRY_RUN=1 says where the priority comes from and writes nothing" || fail "16. dry run: $out"
+
+# every Cloud Monitoring policy of step 070 has its own row in the fold
+pol="$(sed -nE 's/^  display_name +=.*local\.name\} (.*)"$/\1/p' "$PROJ_ROOT/../csi-spl-iac/src/terraform/070-gcp-monitoring/05-policies.tf" |
+  python3 -c 'import importlib.util as u, sys
+s = u.spec_from_file_location("f", sys.argv[1]); f = u.module_from_spec(s); s.loader.exec_module(f)
+for l in sys.stdin: print(f.gcp_prio(l) if any(n in l.lower() for n, _ in f.GCP_PRIO) else "none", l.strip())
+print(f.gcp_prio("a new policy"), "unnamed")' "$PROJ_ROOT/src/bash/scripts/alert-issue-fold.py")"
+want='1 hub health check failing
+3 hub 429 streak
+2 hub 5xx rate
+3 hub error log rate
+1 Cloud SQL down
+2 hub at max instances
+3 hub memory high
+1 hub sign-in 5xx
+2 hub views slow
+1 every box of a fleet silent
+1 unnamed'
+[[ "$pol" == "$want" ]] && pass "16. the 10 policies of step 070 have the priorities of spec 175 3.5, an unnamed one 1" || fail "16. policies: $pol"
+
+# the read of earlier issues: an empty state, the fingerprint's issue on the hub
+fp16="$(python3 -c 'import hashlib; print(hashlib.sha1(b"alerts|late again").hexdigest()[:8])')"
+hub16() { jq -n -c --arg h "$fp16" --argjson p "$1" --argjson x "${2:-{\}}" '{result: ({issues: [{key: "SPL-77", title: "Alert: late [fp:\($h)]", status: "todo", priority: $p}]} + $x)}' >"$T/hub-open.json"; }
+for p in 4 1; do
+  new16; a16 1 "**ALERT** late again" 2; hub16 "$p"; out="$(tick DRY_RUN=0)"
+  [[ "$(count do_spl_issue_create)" == 0 && "$(count do_spl_issue_update)" == 0 ]] && grep -q '^do_spl_issue_comment ref=SPL-77 ' "$T/calls.log" &&
+    pass "16. an earlier issue at $p is found: a comment, no second issue, its priority untouched" || fail "16. earlier at $p: $(cat "$T/calls.log") $out"
+done
+cut16() {  # WHAT: the list of this moment is cut; then it is whole
+  out="$(tick DRY_RUN=0)"; rc=$?
+  [[ "$(count do_spl_issue_create)" == 0 && "$(grep -c 'issue list was cut or not read' <<<"$out")" == 1 && "$rc" == 1 ]] &&
+    pass "16. $1: nothing filed, one line, rc 1" || fail "16. $1: rc $rc $(cat "$T/calls.log") $out"
+  rm -f "$T/list.fail" "$T/hub-open.json"; out="$(AT=$((NOW + 600)) tick DRY_RUN=0)"
+  [[ "$(cat "$T/filed.log" 2>/dev/null)" == "SPL-101 4" ]] && pass "16. $1: the next whole list files it" || fail "16. $1, next tick: $out"
+}
+for x in '{"next_cursor":"c"}' '{"total":2}'; do
+  new16; a16 1 "**ALERT** another one" 4; hub16 4 "$x"; cut16 "a cut list ($x)"
+done
+new16; a16 1 "**ALERT** another one" 4; : >"$T/list.fail"; cut16 "a list that was not read"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "FAILURES: $fails"; exit 1; }

@@ -74,21 +74,23 @@ type laneScope struct {
 }
 
 // elsewhere is the live workspaces besides the tenant, none unless the
-// tenant is the operator workspace.
+// tenant is the operator workspace. A list that failed on a broken connection
+// is not kept, so the second try of retryPureReadOnBrokenConn reads it again;
+// any other error is kept for the frame.
 func (sc *laneScope) elsewhere(ctx context.Context) ([]string, error) {
 	if sc.read {
 		return sc.others, sc.err
 	}
-	sc.read = true
+	sc.read, sc.err = true, nil
 	op, err := sc.s.operatorTenant(ctx)
 	ws, listed := sc.s.o.Store.(store.OperatorWorkspaces)
 	if err != nil || op == "" || op != sc.tenant || !listed {
-		sc.err = err
+		sc.read, sc.err = !connBroke(err), err
 		return nil, err
 	}
 	all, err := ws.ListWorkspaces(ctx)
 	if err != nil {
-		sc.err = err
+		sc.read, sc.err = !connBroke(err), err
 		return nil, err
 	}
 	for _, w := range all {
@@ -166,7 +168,7 @@ func (s *Server) laneArchived(ctx context.Context, x *session, f wire.Frame, now
 		}
 		at, seen := stamp[l.Topic]
 		if !seen {
-			if at, err = s.laneTopicArchivedAt(ctx, sc, l.Topic); err != nil {
+			if at, err = s.laneTopicArchivedRead(ctx, sc, l.Topic); err != nil {
 				s.o.Log.Error().Err(err).Str("fleet", f.Fleet).Msg("fleet lane topic archive read")
 				return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
 			}
@@ -189,7 +191,7 @@ func (s *Server) laneOneTopicArchived(ctx context.Context, sc *laneScope, topic 
 	if ae != nil {
 		return laneAnswer{}, ae
 	}
-	ws, err := s.laneTopicWorkspaces(ctx, sc, st.Full)
+	ws, err := retryPureReadOnBrokenConn(ctx, func() ([]string, error) { return s.laneTopicWorkspaces(ctx, sc, st.Full) })
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", sc.fleet).Msg("fleet topic workspaces read")
 		return laneAnswer{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
@@ -247,7 +249,7 @@ func (s *Server) laneTopicArchivedState(ctx context.Context, sc *laneScope, topi
 	if !uuidRe.MatchString(full) {
 		return laneTopicState{Topic: topic}, nil
 	}
-	at, err := s.laneTopicArchivedAt(ctx, sc, full)
+	at, err := s.laneTopicArchivedRead(ctx, sc, full)
 	if err != nil {
 		s.o.Log.Error().Err(err).Str("fleet", sc.fleet).Msg("fleet topic archive read")
 		return laneTopicState{}, &issueErr{http.StatusInternalServerError, "internal", "lane map unavailable"}
@@ -257,6 +259,12 @@ func (s *Server) laneTopicArchivedState(ctx context.Context, sc *laneScope, topi
 		st.TopicArchivedAt = at.UTC().Format(time.RFC3339)
 	}
 	return st, nil
+}
+
+// laneTopicArchivedRead is laneTopicArchivedAt, read once more when the
+// database connection broke while it ran (SPL-10386, as laneTopicPauseRead).
+func (s *Server) laneTopicArchivedRead(ctx context.Context, sc *laneScope, topic string) (time.Time, error) {
+	return retryPureReadOnBrokenConn(ctx, func() (time.Time, error) { return s.laneTopicArchivedAt(ctx, sc, topic) })
 }
 
 // laneTopicArchivedAt is topic's archive stamp, zero for a live or unknown

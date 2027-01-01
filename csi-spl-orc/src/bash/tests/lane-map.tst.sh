@@ -727,11 +727,13 @@ n=\$(wc -l <"\$HUB_DIR/cuts")
 exec "$T/bin/hub" "\$@"
 STUB
 chmod +x "$T/bin/hub-needs"
-# needs <seconds per try> <env...>: "<hub state> <hub_tries> <cuts>" of one map
+# needs <seconds per try> <env...>: "<hub state> <hub_tries> <cuts>" of one map.
+# The read's clock is the test's: an unset SECONDS is a plain variable, moved
+# only by the read's own waits, so a slow runner spends none of the budget.
 needs() {
-  local s="$1"; shift
+  local s="$1" clock='unset SECONDS; SECONDS=0; sleep() { SECONDS=$(( SECONDS + $1 )); }; '; shift
   rm -f "$T/hub/cuts"
-  on pc do_spl_lane_map "${F[@]}" LANE_HUB_CMD="$T/bin/hub-needs" LANE_ALERT_CMD=true LANE_ALERT_DIR="$T/alert-dir-needs" \
+  on pc "${clock}do_spl_lane_map" "${F[@]}" LANE_HUB_CMD="$T/bin/hub-needs" LANE_ALERT_CMD=true LANE_ALERT_DIR="$T/alert-dir-needs" \
     LANE_HUB_BACKOFF="1 2" LANE_FORMAT=json HUB_NEEDS="$s" "$@" | tail -1 | jq -r '"\(.hub) \(.hub_tries)"' | tr '\n' ' '
   cuts
 }

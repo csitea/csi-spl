@@ -35,6 +35,9 @@
 # @description then is an INFO line and counts as seated (its announce landed after
 # @description its own wait on a fresh sidecar); still absent is a FAIL, rc 1.
 # @description The closing line counts the workspaces it skipped, by reason.
+# @description A run cut short (a reboot, a timeout) after the pin is finished by
+# @description the next one: <desk dir>/.seating names the role seats of an
+# @description unfinished run, is written before the pin and goes at the run's end.
 # @param ENV (required) - dev or prd
 # @param TENANT_ID (required) - the operator workspace, whose pinned desk on
 # @param   this box signs the list and the enrolments
@@ -95,7 +98,8 @@ spl_desk_fleet_never() {
 # spl_desk_fleet_seat_one <op> <ws> <flag> <box> <hub> <dry> [seat]...: one
 # listed workspace. 0 nothing to do, 2 seated (or would be, dry), 1 failed.
 spl_desk_fleet_seat_one() {
-  local op="$1" ws="$2" flag="$3" box="$4" hub="$5" dry="$6" d drc=0 mv s rc=2 why nrc=0
+  local op="$1" ws="$2" flag="$3" box="$4" hub="$5" dry="$6" d drc=0 mv s rc=2 why nrc=0 resume=0
+  local -a cut=()
   shift 6
   [[ "$ws" == "$op" ]] && return 0
   [[ "$ws" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "WARN the fleet list holds '$ws', not a workspace id: skipped"; return 0; }
@@ -107,9 +111,14 @@ spl_desk_fleet_seat_one() {
   # a desk dir is done only with its pin: a failed enrol or pin leaves the dir
   # and no pinned file, and the next tick resumes it (spec 158 10.7: every
   # listed box holds a desk dir and a live pin; R7 W1 on eb9a971dd)
-  (( drc == 0 )) && [[ -s "$d/pinned" ]] && return 0
+  # ...and a pinned one with a .seating file was cut before its last seat: its
+  # seats are finished, unless the hub no longer lists this box's pin there
+  if (( drc == 0 )) && [[ -s "$d/pinned" ]]; then
+    [[ -s "$d/.seating" && "$flag" == pinned ]] || return 0
+    resume=1
+  fi
   (( drc == 0 || drc == 1 )) || return 1
-  if [[ "$flag" == pinned ]]; then
+  if [[ "$flag" == pinned ]] && (( ! resume )); then
     skip_elsewhere=$((${skip_elsewhere:-0} + 1))
     do_log "WARN $box is pinned in $ws ($ENV) but has no pinned desk dir here as $(id -un): skipped, a new key would replace the pin of whoever serves it"
     return 0
@@ -120,17 +129,24 @@ spl_desk_fleet_seat_one() {
     0) skip_barred=$((${skip_barred:-0} + 1)); do_log "INFO $why: not enrolled, nothing seated"; return 0 ;;
     *) do_log "FAIL $why: not enrolled, nothing seated"; return 1 ;;
   esac
-  (( drc == 0 )) && do_log "INFO desk $box of $ws has a dir and no pin here (an earlier enrol failed): resuming it"
+  if (( resume )); then
+    # the cut run's own list: after a reboot not every role window is back yet
+    mapfile -t cut <"$d/.seating"; set -- "${cut[@]}"
+    do_log "INFO the last run was cut before it had seated $* in $ws on $box: finishing it"
+  elif (( drc == 0 )); then do_log "INFO desk $box of $ws has a dir and no pin here (an earlier enrol failed): resuming it"; fi
   if (( dry )); then
+    (( resume )) && { do_log "INFO DRY_RUN would: seat $* in $ws on $box"; return 2; }
     do_log "INFO DRY_RUN would: make desk $box of $ws, enrol its key with spool fleet-enrol (no root key) and seat: ${*:-none (enrol only)}"
     return 2
   fi
+  mkdir -p "$d" && chmod go-rwx "$d" || return 1
   if (( $# == 0 )); then
-    mkdir -p "$d" && chmod go-rwx "$d" || return 1
+    rm -f "$d/.seating"
     DESK_FLEET_OP_TENANT="$op" spl_desk_fleet_enrol "$d" "$box" "$ws" "$hub" "" >/dev/null || return 1
     do_log "INFO desk $box of $ws enrolled, no role seat is live on this box"
     return 2
   fi
+  (( resume )) || printf '%s\n' "$@" >"$d/.seating" || { do_log "FAIL cannot write $d/.seating"; return 1; }
   for s in "$@"; do
     ( unset ROOT_KEY_JSON SPOOL_JOIN_TOKEN
       TENANT_ID="$ws" DESK_BOX="$box" DESK_AGENT="$s" DESK_PIN_MODE=fleet DESK_FLEET_OP_TENANT="$op" DRY_RUN=0 do_spl_desk_up ) &&
@@ -146,6 +162,7 @@ spl_desk_fleet_seat_one() {
       rc=1; do_log "FAIL could not seat $s in $ws on $box"
     fi
   done
+  rm -f "$d/.seating"
   return "$rc"
 }
 

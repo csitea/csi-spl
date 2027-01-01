@@ -34,6 +34,9 @@
 #  15. ...a service that does not connect: rc 1, the desk stays pinned
 #  16. the closing line counts the skipped workspaces by reason, names none
 #  17. desk-fleet-seat-cron.sh: that action only, a lock, rc 1, the refusals
+#  18. SPL-5030: a run killed before its last role seat has its dir is finished
+#      by the next tick, with the seats that run named; never in a workspace
+#      barred or unpinned since, and a seat removed after a whole run stays out
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -57,6 +60,7 @@ case "$1" in
     python3 -c 'import os,base64,sys; k=os.urandom(64); open(sys.argv[1],"w").write(base64.b64encode(k).decode()+"\n"); print(base64.b64encode(k[32:]).decode())' \
       "$SPOOL_KEYS_DIR/box-$SPOOL_BOX_ID.key" ;;
   fleet-workspaces)
+    [[ -n "${FAKE_DOWN:-}" ]] && { echo 'spool: GET /v1/fleet/workspaces: 503 unavailable' >&2; exit 1; }
     [[ -n "${FAKE_UNLISTED:-}" ]] && { echo 'spool: GET /v1/fleet/workspaces: 403 fleet_box_not_listed: box box-desk is not a fleet desk box' >&2; exit 1; }
     printf '%b' "${FAKE_LIST:-}" ;;
   fleet-enrol)
@@ -95,10 +99,13 @@ seat() {
     do_spl_desk_cnf() { SPL_HUB_URL=https://hub.example.com SPL_WUI_URL=https://example.com; return 0; }
     spl_host_spool() { SPL_SPOOL="$FAKE"; return 0; }
     spl_desk_up_caller_ok() { return 0; }
-    spl_desk_cap_check() { return 0; }
+    # CUT=<step>:<agent>: kill -9 the run there: cap (no dir, no pin yet) or
+    # connect (the seat has its dir, the desk its pin)
+    cut() { [[ "${CUT:-}" != "$1" ]] || kill -9 $$ "$BASHPID"; }
+    spl_desk_cap_check() { cut "cap:$5"; return 0; }
     spl_desk_mute() { :; }
     spl_desk_purge_pokes() { :; }
-    [[ -n "${REAL_SIDECAR:-}" ]] || spl_desk_sidecar() { SPL_DESK_PID=4242; return 0; }
+    [[ -n "${REAL_SIDECAR:-}" ]] || spl_desk_sidecar() { cut "connect:$agent"; SPL_DESK_PID=4242; return 0; }
     spl_desk_signin_relay_cmd() { echo relay-cmd; }
     # <agent> <secs> per read; ROSTER_LATE answers only the second read (any
     # wait but do_spl_desk_up'"'"'s DESK_WAIT_SECS), ROSTER_NEVER answers none
@@ -340,6 +347,34 @@ out=$(cron17 SPOOL_BOX_ENV=/dev/null bash "$S17"); rc=$?
 [[ $rc -eq 2 && ! -s "$T/runs" ]] && pass "17. a box config with no fleet workspace is refused" || fail "17. no tenant (rc=$rc): $out"
 mkdir -p "$T/x-wt"; cp -r "$CO" "$T/x-wt/orc"; out=$(cron17 bash "$T/x-wt/orc/src/bash/scripts/desk-fleet-seat-cron.sh"); rc=$?
 [[ $rc -eq 2 && ! -s "$T/runs" && "$out" == *"agent worktree"* ]] && pass "17. an agent worktree is refused" || fail "17. worktree (rc=$rc): $out"
+
+# --- 18. SPL-5030: a run that is cut short --------------------------------------
+L3=(LIVE="c-001 c-002 c-003") NEWP='ws-new pinned\n'
+dirs() { local a; for a in c-001 c-002 c-003; do [[ -d "$ND/spool/$a/inbox" ]] && printf '%s ' "$a"; done; }
+cutrun() { reset; seat FAKE_LIST='ws-new\n' "${L3[@]}" CUT="$1" >/dev/null 2>&1; : >"$CALLS"; }
+for c in connect:c-001 connect:c-002 connect:c-003; do
+  cutrun "$c"; was="$(dirs)"
+  out=$(seat FAKE_LIST="$NEWP" LIVE=c-001); rc=$? # after a reboot not every role window is back
+  [[ -s "$ND/pinned" && "$was" == *"${c#*:} " && $rc -eq 0 && "$(dirs)" == "c-001 c-002 c-003 " && "$(calls)" != *fleet-enrol* && "$out" == *": 1 new workspace desk(s)"* ]] &&
+    pass "18. cut at $c (dirs: $was): the next tick seats the rest, enrols nothing and counts the desk" || fail "18. cut at $c (rc=$rc, was: $was, now: $(dirs)): $out"
+done
+rm -rf "$ND/spool/c-002"; out=$(seat FAKE_LIST="$NEWP" "${L3[@]}"); rc=$?
+[[ $rc -eq 0 && "$(dirs)" == "c-001 c-003 " && "$out" == *": 0 new workspace desk(s)"* ]] &&
+  pass "18. CONTROL a seat removed after a whole run is not added again" || fail "18. removed seat (rc=$rc, $(dirs)): $out"
+cutrun cap:c-001; [[ ! -e "$ND/pinned" ]] || fail "18. cut before the pin left a pin"
+out=$(seat FAKE_LIST='ws-new\n' "${L3[@]}"); rc=$?
+[[ $rc -eq 0 && -s "$ND/pinned" && "$(dirs)" == "c-001 c-002 c-003 " ]] && pass "18. cut before the pin: the next tick enrols and seats all" || fail "18. before the pin (rc=$rc): $out"
+nothing() { # nothing <name> <rc> <text> <env...>: a tick after a cut that adds no seat
+  local name="$1" want="$2" text="$3"; shift 3; cutrun connect:c-001
+  out=$(seat "${L3[@]}" "$@"); rc=$?
+  [[ $rc -eq $want && "$(dirs)" == "c-001 " && "$(calls)" != *fleet-enrol* && "$out" == *"$text"* ]] &&
+    pass "18. after a cut, $name: no seat is added, rc $want" || fail "18. $name (rc=$rc, $(dirs)): $out"
+}
+limits '{box-desk: {never_workspaces: [ws-new]}}'
+nothing "the workspace is barred" 0 "1 barred by never_workspaces" FAKE_LIST="$NEWP" BOX_PICK_CNF="$T/limits.yaml"
+nothing "a person took the pin off at the hub" 0 ": 0 new workspace desk(s)" FAKE_LIST='ws-new\n'
+nothing "the hub does not answer" 1 "FAIL spool fleet-workspaces" FAKE_DOWN=1
+nothing "a dry run" 0 "DRY_RUN would: seat c-001 c-002 c-003" FAKE_LIST="$NEWP" DRY_RUN=1
 
 # --- 11. the cron step ------------------------------------------------------------
 CRON="$PROJ_ROOT/src/bash/scripts/desk-reconcile-cron.sh"

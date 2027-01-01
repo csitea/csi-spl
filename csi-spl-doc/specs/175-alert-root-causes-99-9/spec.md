@@ -223,7 +223,14 @@ if other work must pause; 5 comes last). For an alert it reads:
 (`csi-spl-cnf/csi-spl/all.env.yaml`) and starts the new discussion with it
 (`csi-spl-orc/lib/bash/funcs/spl-alert-prio.func.sh`, `spool send --origin
 prio:N`, spec 150 3.3.3). The text is unchanged. A kind with no row is posted
-all the same and ends with "(no priority set for the alert kind ...)". A repeat
+all the same and ends with "(no priority set for the alert kind ...)". **Live
+after part 3:** a new post into the channel that names no kind, and no origin
+of its own, is posted all the same and ends, after a blank line, with "(no kind
+named, so no priority: set DESK_ALERT_KIND)". A reply or an edit to Cleared
+gets no mark, a mark that would pass the hub's 64 KiB body limit is left off,
+and in brackets neither mark changes the alert tick's fingerprint. The STUCK
+LOOP step of the agent rules is to name `stuck-loop`; its two Qto docs (20-spawn-an-agent.md,
+agy 30-exit-after-accepted.md) still wait for that edit. A repeat
 of an open alert keeps its discussion and its priority; one that gets worse is
 an alert of the worse kind (`weekly-limit`, then `weekly-limit-full`).
 

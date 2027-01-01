@@ -12,8 +12,11 @@
 #     6. the kind arrives at the post: direct, through do_spl_alerts_note,
 #        through an `env -i` hop (as sudo) and through ./run; a stray
 #        DESK_ALERT_KIND of an outer call never does
+#     7. part 3: the marks (no kind, a kind with no row) leave the alert tick's
+#        fingerprint (alert-issue-fold.py norm) as it was, and only the new
+#        post (do_spl_desk_post) adds one: no reply, no edit
 #   RED CONTROLS: a planted poster with no row, a planted kind with no row, a
-#   planted caller with no kind.
+#   planted caller with no kind, a mark out of brackets, a planted marker.
 # What the post does with a kind: desk-actions.tst.sh.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -157,6 +160,31 @@ ASKS_ALERT_CMD="$T/alert" spl_asks_alert_post c-001 x asks-unanswered >/dev/null
 LANE_MODE=journal spl_asks_alert_post c-001 x asks-unanswered >"$T/un"
 [[ ! -e "$SEEN" && "$(cat "$T/un")" == unposted ]] && pass "6. a machine with no hub posts nothing" || fail "6. no hub" "$(cat "$T/un")"
 spl_asks_alert_post c-001 x >/dev/null; seen "a post with no kind names none, not the stray one" "none x"
+
+# 7. the marks and the fingerprint
+FOLD="$REPO/csi-spl-orc/src/bash/scripts/alert-issue-fold.py"
+fp() {  # TEXT... -> the fingerprint of each, one per line
+  python3 - "$FOLD" "$@" <<'EOF_PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fold", sys.argv[1])
+fold = importlib.util.module_from_spec(spec); spec.loader.exec_module(fold)
+for t in sys.argv[2:]:
+    print(fold.norm(t))
+EOF_PY
+}
+A='**ALERT** box-x lost its seat c-902 at 10:04Z (3 tries)'
+for m in "(no kind named, so no priority: set DESK_ALERT_KIND)" "(no priority set for the alert kind box-x)"; do
+  f="$(fp "$A" "$A"$'\n\n'"$m")"
+  [[ -n "${f%%$'\n'*}" && "${f%%$'\n'*}" == "${f#*$'\n'}" ]] && pass "7. the fingerprint with and without \"${m:1:24}...\" is the same" || fail "7. the mark changes the fingerprint" "$f"
+done
+f="$(fp "$A" "$A no kind named set DESK_ALERT_KIND")"
+[[ "${f%%$'\n'*}" != "${f#*$'\n'}" ]] && pass "7. RED CONTROL: the same words out of brackets change it" || fail "7. red control" "$f"
+markers() { ( cd "$1" && grep -rlE --include='*.sh' --exclude-dir=tests '(^|[^_])spl_alert_prio ' csi-spl-orc/src csi-spl-orc/lib 2>/dev/null | grep -v 'spl-alert-prio.func.sh$' ); }
+[[ "$(markers "$REPO")" == csi-spl-orc/src/bash/run/spl-desk-post.func.sh ]] &&
+  pass "7. only do_spl_desk_post marks an alert: a reply or an edit never does" || fail "7. another caller of spl_alert_prio" "$(markers "$REPO")"
+mkdir -p "$T/r/csi-spl-orc/src/bash/run"; cp "$REPO/csi-spl-orc/src/bash/run/spl-desk-post.func.sh" "$T/r/csi-spl-orc/src/bash/run/"
+echo '  spl_alert_prio "$channel" body origin' >"$T/r/csi-spl-orc/src/bash/run/spl-desk-reply.func.sh"
+[[ "$(markers "$T/r" | wc -l)" == 2 ]] && pass "7. RED CONTROL: a planted marker in the reply is found" || fail "7. red control" "$(markers "$T/r")"
 
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; }
 echo "$fails FAILED"; exit 1

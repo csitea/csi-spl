@@ -677,9 +677,25 @@ for k in no-such-kind 'Bad"kind'; do
     ! grep -q -- --origin "$T/fake.log" && pass "an unknown kind ($k) is posted all the same, with the mark" ||
     fail "unknown kind $k (rc=$rc): $out / $(cat "$T/fake.log")"
 done
+# part 3: a new alert with no kind is posted all the same and says so at its end
+NOKIND="(no kind named, so no priority: set DESK_ALERT_KIND)"
 alert_post ""
 [[ $rc -eq 0 && "$out" == *"names no DESK_ALERT_KIND"* ]] && grep -qxF -- "$ALERT_SEND" "$T/fake.log" &&
-  pass "an alert with no kind is posted as it was, with one WARN" || fail "no kind (rc=$rc): $out / $(cat "$T/fake.log")"
+  [[ "$(tail -1 "$T/fake.log")" == "$NOKIND" ]] && ! grep -q -- --origin "$T/fake.log" &&
+  pass "an alert with no kind is posted all the same, the mark at its end" || fail "no kind (rc=$rc): $out / $(cat "$T/fake.log")"
+alert_post no-orchestrator
+! grep -qF "$NOKIND" "$T/fake.log" && pass "CONTROL an alert with a known kind carries no mark" || fail "known kind marked: $(cat "$T/fake.log")"
+alert_post "" DESK_ORIGIN=SPL-1
+grep -qxF -- "$ALERT_SEND --origin SPL-1" "$T/fake.log" && ! grep -qF "$NOKIND" "$T/fake.log" &&
+  pass "no kind, but the caller named an origin: no mark" || fail "no kind + origin: $(cat "$T/fake.log")"
+alert_post "" DESK_CHANNEL=ops
+grep -q -- "--channel ops " "$T/fake.log" && ! grep -qF "$NOKIND" "$T/fake.log" &&
+  pass "no kind in another channel: no mark" || fail "no kind in #ops: $(cat "$T/fake.log")"
+alert_post "" SPL_ALERT_MAX_BYTES=20
+[[ $rc -eq 0 && "$out" == *"posted without it"* ]] && [[ "$(tail -1 "$T/fake.log")" == "$ALERT_SEND" ]] &&
+  pass "a mark that would pass the hub's body limit is left off, the alert goes out" || fail "limit (rc=$rc): $out / $(cat "$T/fake.log")"
+alert_post no-such-kind SPL_ALERT_MAX_BYTES=20
+[[ $rc -eq 0 && "$(tail -1 "$T/fake.log")" == "$ALERT_SEND" ]] && pass "the limit holds for the unknown-kind mark too" || fail "limit unknown kind: $(cat "$T/fake.log")"
 alert_post box-benched DESK_CHANNEL=ops
 grep -qx -- "send .* ops .*--body \*\*ALERT\*\* x" "$T/fake.log" && pass "a kind counts in the alarm channel only" || fail "kind in #ops: $(cat "$T/fake.log")"
 alert_post box-benched DESK_ORIGIN=SPL-1
@@ -770,6 +786,12 @@ out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_
   DESK_BODY='here' DESK_ORIGIN="$ORIGIN" DESK_FILES="$T/shot.png $T/att.txt" DRY_RUN=0 2>&1); rc=$?
 [[ $rc -eq 0 ]] && grep -q -- '^send ' "$T/fake.log" && ! grep -q -- '--origin' "$T/fake.log" &&
   pass "do_spl_desk_reply passes no --origin" || fail "reply with DESK_ORIGIN (rc=$rc): $out / $(cat "$T/fake.log")"
+# SPL-10195 part 3: a reply is no new alert, so it carries no "no kind" mark
+: >"$T/fake.log"; rm -f "$T/state/dev/desk/t1/box-desk/answered"
+out=$(SNIPPET="$REPLY" in_orc FAKE="$T/fakereply" FAKE_LOG="$T/fake.log" TENANT_ID=t1 DESK_AGENT=CLE-00 \
+  DESK_BODY='here' DESK_CHANNEL=alerts DESK_ALERT_KIND='' DRY_RUN=0 2>&1); rc=$?
+[[ $rc -eq 0 ]] && grep -q -- '^send .*--body here' "$T/fake.log" && ! grep -qF "no kind named" "$T/fake.log" &&
+  pass "CONTROL a reply with no kind carries no mark" || fail "reply marked (rc=$rc): $out / $(cat "$T/fake.log")"
 # SPL-1776 (owner, t1 4f98d07c): a blob attached by --file-id is named by its
 # 64-hex sha, so a .png reached the owner as a nameless download. The answer
 # never attaches by id: no put-file call, no --file-id.

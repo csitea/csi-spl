@@ -13,7 +13,11 @@
 #   a kind with no row         posted all the same: BODY_VAR ends with a visible
 #                              mark, in brackets, so the alert tick's fingerprint
 #                              (alert-issue-fold.py norm) stays the same
-#   no DESK_ALERT_KIND         one WARN, the post as it was
+#   no DESK_ALERT_KIND         posted all the same, with the mark "(no kind named,
+#                              so no priority: set DESK_ALERT_KIND)" (part 3),
+#                              unless the caller named an origin itself
+# A mark that would push the body past the hub's limit (MaxBodyBytes, 64 KiB) is
+# left off with a WARN: the alert goes out without it.
 # Never fails: an alert is never lost for its priority. Messages on stderr.
 #------------------------------------------------------------------------------
 spl_alert_prio() {
@@ -24,7 +28,9 @@ spl_alert_prio() {
   chan="$(yq -r '.env.ops_alarms.channel // ""' "$cnf" 2>/dev/null)"
   [[ "$1" == "${chan:-alerts}" ]] || return 0
   if [[ -z "$kind" ]]; then
-    [[ -n "$_ap_origin" ]] || do_log "WARN a post into #$1 names no DESK_ALERT_KIND: it starts with no priority" >&2
+    [[ -z "$_ap_origin" ]] || return 0
+    do_log "WARN a post into #$1 names no DESK_ALERT_KIND: posted with the mark, no priority" >&2
+    _spl_alert_mark _ap_body "(no kind named, so no priority: set DESK_ALERT_KIND)"
     return 0
   fi
   [[ ! "$kind" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || prio="$(yq -r ".env.ops_alarms.priorities[\"$kind\"] // \"\"" "$cnf" 2>/dev/null)"
@@ -33,7 +39,20 @@ spl_alert_prio() {
     return 0
   fi
   do_log "WARN alert kind '$kind' has no priority in env.ops_alarms.priorities: posted with the mark" >&2
-  _ap_body+=$'\n\n'"(no priority set for the alert kind ${kind//[^A-Za-z0-9-]/?})"
+  _spl_alert_mark _ap_body "(no priority set for the alert kind ${kind//[^A-Za-z0-9-]/?})"
+}
+
+# _spl_alert_mark BODY_VAR MARK: BODY_VAR ends with MARK, after a blank line,
+# while the hub takes the whole body (SPL_ALERT_MAX_BYTES, default 65536).
+_spl_alert_mark() {
+  local -n _am_body="$1"
+  local add=$'\n\n'"$2" max="${SPL_ALERT_MAX_BYTES:-65536}" n
+  n="$(printf %s "${_am_body}${add}" | LC_ALL=C wc -c)"
+  if (( n > max )); then
+    do_log "WARN the alert's mark would pass the hub's $max bytes: posted without it" >&2
+    return 0
+  fi
+  _am_body+="$add"
 }
 
 # spl_alert_send ORIGIN CMD...: CMD, its two outputs as one. A spool binary from

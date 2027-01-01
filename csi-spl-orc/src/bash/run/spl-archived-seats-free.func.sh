@@ -86,6 +86,7 @@
 # @param ARCHIVED_SEATS_FROM (optional) - the blocker's sender, default the orch role seat (lease.conf LEASE_ORCH)
 # @param ARCHIVED_SEATS_STATE_DIR (optional) - where the last blocker's keys live, default $XDG_STATE_HOME/csi-spl/archived-seats-free
 # @param ARCHIVED_SEATS_GC_DIR (optional) - where the GC's close-ask stamps (<id>.closeask) live, default <spool root>/dispatch/gc (do_spl_gc's GC_STATE_DIR)
+# @param ARCHIVED_SEATS_ASK_FILE (optional) - the 10 s tick's file: gets a script that makes the tick's two hub reads alone (spl_archived_seats_ask)
 # @param ARCHIVED_SEATS_NOW (optional, tests) - the epoch the settle time and the 24 h re-ask count to, default now
 # @example ./run -a do_spl_archived_seats_free
 # @example DRY_RUN=0 ./run -a do_spl_archived_seats_free
@@ -102,6 +103,7 @@ do_spl_archived_seats_free() {
     do_log "FATAL the hub did not answer the archived-lanes read of $LANE_BOX (a spool binary older than SPL-3983 has no --archived): nothing freed. $(head -c 300 <<<"$json")"
     return 1
   fi
+  [[ -z "${ARCHIVED_SEATS_ASK_FILE:-}" ]] || spl_archived_seats_ask >"$ARCHIVED_SEATS_ASK_FILE"
   live="$(spl_lane_live_here)"
   [[ "$live" != null ]] || { do_log "WARN no tmux server to read on $LANE_BOX: nothing freed"; return 0; }
   notes="$(mktemp -d)" || { do_log "FATAL no temp dir: nothing freed"; return 1; }
@@ -128,6 +130,17 @@ do_spl_archived_seats_free() {
   spl_archived_seats_blocker "$kept" "$dry"
   verdict="freed"; ((dry)) && verdict="to free (dry run)"
   do_log "OK $LANE_BOX: $n_free lane(s) $verdict, $(grep -c . <<<"$kept") kept"
+}
+
+# spl_archived_seats_ask -> a script of its own: this run's hub call, as
+# spl_lane_init set it up, for the lanes of archived topics, then of archived
+# issues (spl_park_lane_rows). It holds paths, no key. The 10 s tick asks with
+# it in place of two full actions (SPL-10329).
+spl_archived_seats_ask() {
+  declare -p LANE_HUB_CMD LANE_TIMEOUT LANE_DESK_AS LANE_DESK_DIR LANE_DESK_BOX LANE_TENANT LANE_SPOOL SPL_SPOOL SPL_HUB_URL LANE_FLEET LANE_BOX 2>/dev/null
+  declare -f spl_lane_hub spl_lane_spool spl_lane_desk_spool
+  # shellcheck disable=SC2016 # expanded by the script it writes
+  echo 'spl_lane_hub --fleet "$LANE_FLEET" --archived --box "$LANE_BOX" && spl_lane_hub --fleet "$LANE_FLEET" --archived-issues --box "$LANE_BOX"'
 }
 
 # spl_archived_seat_verdict ROOT ID TOPIC AT LIVE -> `free`, or `keep<TAB>why`,

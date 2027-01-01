@@ -8,6 +8,9 @@
 # No case waits. RED CONTROL: without the script every case fails; without
 # `end + 60` c stops at 50 s; without the flock e ticks; without the 10 min limit h and j never end
 # (the ./run stub kills a loop at its 100th tick, rc 143).
+# Cases k to p (SPL-10329): a tick with nothing to close starts no action. $T/ans, when it is there, makes the ./run stub
+# leave the script of the hub reads, which logs its second to $T/asks and runs $T/ans. RED CONTROL: on 372a43c97e k starts
+# 12 actions, not 2, and p 14; a script that takes any answer for an empty one fails l and m.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -21,6 +24,7 @@ printf '#!/bin/sh\necho $(($(cat %q) + $1)) >%q\n' "$T/clk" "$T/clk" >"$T/bin/na
 cat >"$TK/run" <<EOF
 #!/usr/bin/env bash
 [ "\${ARCHIVED_PARK_ONLY:-}" != lanes ] || { echo "\$2 after \$(wc -l <"$T/ticks")" >>"$T/lanes"; exit "\${LANES_RC:-0}"; }
+[ ! -e "$T/ans" ] || printf 'cat %q >>%q; . %q\n' "$T/clk" "$T/asks" "$T/ans" >"\${ARCHIVED_SEATS_ASK_FILE:-/dev/null}"
 c=\$(cat "$T/clk"); echo "\$c" >>"$T/ticks"; echo "\$2" >>"$T/acts"
 n=\$(wc -l <"$T/ticks"); (( n < 100 )) || kill "\$(cat "$T/pid")"
 l=\$(sed -n "\${n}p" "$T/len" 2>/dev/null); echo \$((c + \${l:-1})) >"$T/clk"
@@ -29,7 +33,7 @@ echo "the same line"
 EOF
 chmod +x "$TK/run" "$T/bin/clock" "$T/bin/nap"
 tick() { # <tick lengths> [env...]: a loop from second 0, its output in $out, its starts in $starts
-  printf '%s\n' $1 >"$T/len"; shift; echo 0 >"$T/clk"; : >"$T/ticks"; : >"$T/acts"; : >"$T/lanes"
+  printf '%s\n' $1 >"$T/len"; shift; echo 0 >"$T/clk"; : >"$T/ticks"; : >"$T/acts"; : >"$T/lanes"; : >"$T/asks"
   out="$(env ARCHIVED_SEATS_CLOCK_CMD="$T/bin/clock" ARCHIVED_SEATS_SLEEP_CMD="$T/bin/nap" ARCHIVED_SEATS_TICK_LOCK="$T/tick.lock" \
     "$@" bash -c 'echo $$ >"$1"; exec bash "$2"' _ "$T/pid" "$TK/src/bash/scripts/archived-seats-tick-cron.sh" 2>&1)"; rc=$?
   starts="$(paste -sd' ' "$T/ticks")"
@@ -74,6 +78,30 @@ tick "900"
 [[ $rc -eq 0 && "$starts" == "0 900 910 920 930 940 950" ]] && pass "i one tick of 15 min: the minute it ends in is still covered" || fail "i rc=$rc starts '$starts'"
 tick "$(all 8)" FAIL_AT=70; f1=$rc; tick "$(all 8)" FAIL_AT=3
 [[ $f1 -eq 0 && $rc -eq 1 && "$(cat "$T/clk")" -lt 660 && "$out" == *"failed=1 "* ]] && pass "j a failed tick in a long run: it ends at the limit, exit 1" || fail "j rc=$f1/$rc, clock $(cat "$T/clk")"
+
+none='{"fleet":"main","lanes":[]}' one='{"fleet":"main","lanes":[{"agent_id":"c-701"}]}'
+ans() { printf '%s\n' "$1" >"$T/ans"; } # the hub's two answers, as a script
+asks() { paste -sd' ' "$T/asks"; }
+acts() { cat "$T/acts" "$T/lanes" | wc -l; }
+ans "echo '$none'; echo '$none'"; rm -f "$T/tick.ok"; tick ""
+[[ $rc -eq 0 && "$(acts)" == 2 && "$starts" == 0 && "$(wc -l <"$T/asks")" == 5 && -e "$T/tick.ok" && "$out" == *"ticks=6 failed=0"* ]] &&
+  pass "k no lane to close: one full tick a minute (2 actions), then 5 asks" || fail "k rc=$rc $(acts) actions, starts '$starts', asks '$(asks)': $out"
+touch -d '-20 min' "$T/tick.ok"; tick "1 1"; [[ -n "$(find "$T/tick.ok" -mmin -1)" ]] && pass "k2 the clean mark is fresh" || fail "k2"
+# the answer changes at second 30: the same tick starts both actions, and each later one while a lane is named
+for w in "echo '$one'; echo '$none'" "echo '$none'; echo '$one'"; do
+  ans "if [ \$(cat '$T/clk') -ge 30 ]; then $w; else echo '$none'; echo '$none'; fi"; tick ""
+  [[ $rc -eq 0 && "$starts" == "0 30 40 50" && "$(wc -l <"$T/lanes")" == 4 ]] && pass "l a lane in the answer: both actions in the same tick" || fail "l ($w) rc=$rc starts '$starts'"
+done
+# an answer that is not two empty lists: the full tick, as before
+for w in ":" "echo '$none'" "echo '$none'; echo '{}'" "echo '$none'; echo '{\"lanes\":null}'" "echo '$none'; echo nonsense" "echo '$none'; echo '$none'; exit 1" "echo '$none'; echo '$none'; echo '$none'"; do
+  ans "$w"; tick ""
+  [[ $rc -eq 0 && "$starts" == "0 10 20 30 40 50" ]] && pass "m answer [$w]: the full tick" || fail "m [$w] rc=$rc starts '$starts'"
+done
+ans "echo '$none'; echo '$none'"
+tick "" FAIL_AT=1; [[ $rc -eq 1 && "$starts" == "0 10" ]] && pass "n after a failed full tick the next one is full" || fail "n rc=$rc starts '$starts'"
+tick "" LANES_RC=1; [[ $rc -eq 1 && "$starts" == "0 10 20 30 40 50" ]] && pass "n2 the same for a failed lanes pass" || fail "n2 rc=$rc starts '$starts'"
+tick "65"; [[ $rc -eq 0 && "$starts" == "0 115" && "$(wc -l <"$T/asks")" == 5 ]] && pass "p a long run: full again after 5 asks" || fail "p rc=$rc starts '$starts' asks '$(asks)'"
+rm -f "$T/ans"
 
 echo "archived-seats-tick-cron: $fails failure(s)"
 [[ $fails -eq 0 ]]

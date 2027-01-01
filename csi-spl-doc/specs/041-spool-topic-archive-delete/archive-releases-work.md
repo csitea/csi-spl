@@ -54,6 +54,11 @@ archived discussion is another lane's work and is not described here.
   takes over (SPL-10064). The CPU guard never sheds this row (`cron-no-stack.md` section 4). A failed tick is logged and the loop goes on. The 5-minute row `archived-seats-free` keeps the two slow steps (the
   follow-up and the queue park); it frees lanes itself, with a WARN, only where no tick ended
   clean in the last 10 minutes (the new row not installed there yet, or failing).
+- **A tick with nothing to close only asks the hub (SPL-10329).** The first tick of a run starts both
+  actions and keeps their two hub reads as a small script (`ARCHIVED_SEATS_ASK_FILE`); the next ones, at
+  most 5 in a row, make only these reads. Two empty lists end the tick. A lane in either, a failed read or
+  any other answer starts both actions in the same tick, so a close starts as early as before. Numbers:
+  `csi-spl-doc/specs/206-delivery-throughput/sat-cron-cpu-20270101.md`.
 - **Declined rows only since SPL-5284; issues follow at archive time.** The issues now follow
   their discussion in the hub (section "An issue follows its discussion" below), so
   `do_spl_archived_followup` drops every issue line it reads (`ARCHIVED_FOLLOWUP_ISSUES=1` brings

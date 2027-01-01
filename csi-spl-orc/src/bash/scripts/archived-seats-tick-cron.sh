@@ -14,6 +14,10 @@
 # start skip, so this run then covers that minute too. A run that is 10 min old ends with
 # the minute it is in, and cron's next start takes over (SPL-10064). A failed tick is logged
 # and the loop goes on. A tick whose output is the last one's prints nothing.
+# A full tick starts two actions (about 1.2 CPU-s each) that as a rule only hear "no lane" from the hub. So a tick
+# after a clean full one makes their two hub reads alone (about 0.1 CPU-s each), with the script the first action left
+# (ARCHIVED_SEATS_ASK_FILE). Two empty lists: the tick is done. Anything else, a lane, a failed or an odd answer: the
+# full tick runs at once. A run's first tick, and each one after 5 asks, is full (SPL-10329).
 # <lock>.ok is touched by each tick whose discussion step ran clean: archived-seats-free-cron.sh frees the
 # lanes itself when it is old. A cron job reads no profile: the PATH is set here.
 #
@@ -49,18 +53,27 @@ trap 'rm -rf "$tmp"' EXIT
 # act: one action. tick: the discussions' lanes, then the issues'; their output goes to a file, not a pipe, so a
 # process a close leaves behind never holds the loop. fd 9 closed: nor the lock.
 act() { ( cd "$ORC" && SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" DRY_RUN="${ARCHIVED_SEATS_DRY_RUN:-0}" timeout 900 ./run -a "$1" ) 2>&1 </dev/null 9>&-; }
+# idle: 0 when the hub names no lane of an archived topic or issue on this box
+idle() {
+  (( asked < 5 )) && [ -s "$tmp/ask" ] || return 1
+  asked=$((asked + 1))
+  timeout 70 bash "$tmp/ask" >"$tmp/answer" 2>/dev/null </dev/null 9>&- || return 1
+  jq -se 'length == 2 and all(.[]; .lanes == [])' "$tmp/answer" >/dev/null 2>&1
+}
 tick() {
   local rc rl
-  act do_spl_archived_seats_free >"$tmp/out"; rc=$?
+  if idle; then touch "${lock%.lock}.ok"; return 0; fi
+  asked=0; rm -f "$tmp/ask"
+  ARCHIVED_SEATS_ASK_FILE="$tmp/ask" act do_spl_archived_seats_free >"$tmp/out"; rc=$?
   ARCHIVED_PARK_ONLY=lanes act do_spl_archived_queue_park >>"$tmp/out"; rl=$?
   if [ "$rc$rl" != 00 ] || ! cmp -s "$tmp/out" "$tmp/last"; then cat "$tmp/out"; fi
   cp "$tmp/out" "$tmp/last"
   [ "$rc" != 0 ] || touch "${lock%.lock}.ok"
-  [ "$rc$rl" = 00 ] || { say "WARN archived-seats-tick: a tick failed rc=$rc (discussions) rc=$rl (issues), the loop goes on"; return 1; }
+  [ "$rc$rl" = 00 ] || { rm -f "$tmp/ask"; say "WARN archived-seats-tick: a tick failed rc=$rc (discussions) rc=$rl (issues), the loop goes on"; return 1; }
 }
 
 # limit: well under the 30 min after which cron-no-stack.sh reports a job
-start="$(clock)" at=0 end=60 n=0 bad=0 el=0 limit=600 last=0
+start="$(clock)" at=0 end=60 n=0 bad=0 asked=0 el=0 limit=600 last=0
 while :; do
   was=$el; n=$((n + 1)); tick || bad=$((bad + 1))
   el=$(( $(clock) - start ))

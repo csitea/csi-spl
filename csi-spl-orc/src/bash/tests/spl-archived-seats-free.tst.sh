@@ -542,5 +542,18 @@ out="$(run DRY_RUN=0 ARCHIVED_SEATS_CLOSE_CMD="$T/bin/close16")"
 [[ "$(closed c-797)" == 1 && -s "$lr16/closed.c-797" ]] && pass "16b a close with an issue-end from before leaves its mark" || fail "16b: $out"
 [[ ! -e "$lr16/closed.c-798" && "$out" == *"c-798: tmux-close-window.sh"*"failed"* ]] && pass "16c a failed close leaves no mark, and is told" || fail "16c: $out"
 
+# 17. SPL-10329: the script of the tick's two hub reads, run on its own (no ./run, a clean environment)
+: >"$T/archived.ids"; : >"$LOG"
+out="$(run DRY_RUN=0 ARCHIVED_SEATS_ASK_FILE="$T/ask")"; : >"$LOG"
+got="$(env -i PATH="$PATH" bash "$T/ask" | jq -c .lanes | paste -sd' ')"
+[[ "$got" == "[] []" && "$(cat "$LOG")" == $'hub lane --fleet main --archived --box box-a\nhub lane --fleet main --archived-issues --box box-a' ]] &&
+  pass "17a the script makes the two reads of the two actions" || fail "17a '$got': $(cat "$LOG") // $out"
+printf '#!/usr/bin/env bash\necho "$SPOOL_ROOT $SPOOL_KEYS_DIR $SPOOL_BOX_ID $SPOOL_HUB_URL $SPOOL_TENANT $*"\n' >"$T/bin/fspool"; chmod +x "$T/bin/fspool"
+SNIPPET="unset LANE_HUB_CMD; LANE_DESK_AS=(env A=1) LANE_DESK_DIR='$T/a desk' LANE_DESK_BOX=box-d LANE_TENANT=t1 SPL_HUB_URL=https://hub.invalid SPL_SPOOL='$T/bin/fspool'
+  declare -F spl_lane_hub >/dev/null || source src/bash/run/spl-lane-map.func.sh; spl_archived_seats_ask >'$T/ask2'; spl_lane_hub --fleet main --archived --box box-a" run >"$T/direct"
+got="$(env -i PATH="$PATH" bash "$T/ask2")"
+[[ "$(sed -n 1p <<<"$got")" == "$(tail -n 1 "$T/direct")" && "$got" == "$T/a desk/spool $T/a desk/keys box-d https://hub.invalid t1 lane --fleet main --archived --box box-a"$'\n'*" --archived-issues --box box-a" ]] &&
+  pass "17b without the stub: the desk's own spool call, byte for byte" || fail "17b '$got' // $(cat "$T/direct")"
+
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

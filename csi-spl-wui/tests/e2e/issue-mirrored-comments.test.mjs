@@ -27,6 +27,8 @@
 //      (--focus-ring-w solid) and does not stretch to the panel's width
 //   M10 (round 1 T2) a source with no channel and no title reads
 //      issues.comment_mirror_other ("another topic")
+//   M11 (SPL-9244) with Message order "newest first" the same cards stand newest
+//      first, each pill still on its own card; M1..M10 run with "newest last"
 // Every wait and every goto is an assertion (skill e2e-no-swallowed-waits):
 // the first one that fails stops that width and fails it.
 // CONTROL: without dedupeByMsgId (utils/issue-comments.mjs) M2 fails: the
@@ -94,15 +96,16 @@ async function launch() {
 /* the admin's me(): a role in KIND_SETTER_ROLES, no tenant_owner */
 const ADMIN = { role: 'admin', permissions: ['topics.read', 'notes.send', 'topics.manage'] }
 
-async function page(browser, w, errors, me = null) {
+async function page(browser, w, errors, me = null, order = 'newest-last') {
   const p = await browser.newPage()
-  await p.evaluateOnNewDocument((rows, me) => {
+  await p.evaluateOnNewDocument((rows, me, order) => {
     try {
+      localStorage.setItem('spool.mock.session', JSON.stringify({ hum: 'HUM-1', email: 'dev@example.com', name: 'FirstName LastName', t: 't1', message_order: order }))
       localStorage.setItem('spool.mock.extra-messages', JSON.stringify(rows))
       if (me) localStorage.setItem('spool.mock.me', JSON.stringify(me))
       else localStorage.removeItem('spool.mock.me')
     } catch { /* no storage */ }
-  }, EXTRA, me)
+  }, EXTRA, me, order)
   p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
   p.setDefaultNavigationTimeout(NAV)
   await p.setViewport({ width: w, height: w > 600 ? 900 : 844, isMobile: w <= 600, hasTouch: w <= 600 })
@@ -235,6 +238,27 @@ async function adminChecks(browser, base, tag, w, p) {
   }
 }
 
+/* M11: the same list with the newest at the top */
+async function newestFirst(browser, base, w) {
+  const tag = String(w)
+  const errors = []
+  const p = await page(browser, w, errors, null, 'newest-first')
+  try {
+    await openIssue(p, base)
+    const list = await cards(p)
+    const ids = list.map((c) => c.id)
+    ok(`${tag} M11 newest first: the mirrored messages and the own comments, newest first`, ids.join() === ALL.slice().reverse().join(), { ids })
+    const own = [B.msg_id, F.msg_id]
+    ok(`${tag} M11 newest first: each mirrored card keeps its own pill, an own comment has none`,
+      list.every((c) => (own.includes(c.id) ? !c.mirrored && !c.pill : c.mirrored && c.href.endsWith(c.id))), list)
+  } catch (e) {
+    ok(`${tag} M11 stopped at the first failed wait`, false, String(e && e.message))
+  } finally {
+    ok(`${tag} M11 no page error`, errors.length === 0, errors)
+    await p.close()
+  }
+}
+
 async function run(browser, base, w) {
   const errors = []
   const p = await page(browser, w, errors)
@@ -265,7 +289,10 @@ async function run(browser, base, w) {
 const server = await startServer()
 const browser = await launch()
 try {
-  for (const w of [1440, 390]) await run(browser, server.base, w)
+  for (const w of [1440, 390]) {
+    await run(browser, server.base, w)
+    await newestFirst(browser, server.base, w)
+  }
 } finally {
   await browser.close()
   await server.stop()

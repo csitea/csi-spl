@@ -460,9 +460,10 @@
 #    73. a sibling seat that died on another box (SPL-10352): its lane row
 #        done, the died note of role seat 1 of its box here, no review line
 #        -> rc 0, one GO (was rc 10 for ever); controls (rc 10): no note (one
-#        line names the brief to rename), a note of another box, sender, id or
-#        slug, its PASS or FAIL here, a live row, a second live row, a row
-#        done under 5 min ago, no row, the hub silent
+#        line names the brief to rename), a note of another box, sender, id,
+#        slug or kind, its text not at the very start of the message, its
+#        PASS or FAIL here, a live row, a second live row, a row done under 5
+#        min ago, no row, the hub silent
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
 #    last. SPL-10288: the file starts python3 at most 40 times (py_serve)
@@ -3584,8 +3585,16 @@ owner70 $TASK go; run REVIEW_GO_MSG="$f" "$HI" REVIEW_GO_SIGNOFF=$OK70; run "$HI
 # a-395@<box B> ended with its box, no verdict; re-placed, its PASS waited 17 min: the seat's records are on B.
 # The hub's done row is the same for a dead seat and one that left after its verdict; B's reaper note tells them apart.
 SIB=c002-x-sib-reviewer
-# died <from> <id@box> <slug>: the reaper's note (vanished_body of agent-id-reap.sh) in the holder's archive
-died() { msg 20261028T113000Z "$1" "Seat $2 died together with its window: its registry row (started 20261028T090000Z) is open, it wrote no done mark and nothing holds it. Slug $3, issue SPL-1, work dir /x: no commit of it is missing on the remotes." 73000000-0000-4000-8000-0000000000d1 note archive >/dev/null; }
+# died73 <id@box> <slug>: the note's text, said by vanished_body of agent-id-reap.sh itself (its work dir is an
+# empty repo on the seat's branch), so that another wording there turns the GO cases of 73 red
+eval "$(sed -n '/^vanished_body() {/,/^}/p' "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/agent-id-reap.sh")"
+git init -q "$T/wt73"
+# shellcheck disable=SC2034,SC2329 # R, REAP_H and spl_desk_box_default are vanished_body's
+died73() ( R="$S" REAP_H=6; box73="${1#*@}"
+  spl_desk_box_default() { echo "$box73"; }
+  git -C "$T/wt73" symbolic-ref HEAD "refs/heads/${1%@*}-$2"; vanished_body "${1%@*}" "$T/wt73" 20261028T090000Z; )
+# died <from> <id@box> <slug> [kind] [text before the note] [file-ts]: a message with the note's text in the holder's archive
+died() { msg "${6:-20261028T113000Z}" "$1" "${5:-}$(died73 "$2" "$3")" 73000000-0000-4000-8000-0000000000d1 "${4:-note}" archive >/dev/null; }
 reset73() { reset51 "done:agy:$SIB"; rm -f "$S/dispatch/briefs/c002-x-mistral-reviewer.md"; pbrief $SIB "Author c-222@boxa (claude). Branch \`review/c002-x\` at \`${SHA:0:12}\`."; lanes "a-395@boxb|a-395-$SIB" "a-395@boxc|a-395-c002-other-reviewer"; }
 try73() { f=$(msg 20261028T115900Z g-111@boxa "$(line g-111 grok PASS)" 73000000-0000-4000-8000-000000000001); run18 ASKS_HUB_CMD="$T/asks.sh" ASKS_JSON="$T/s/asks.json" ASKS_LOG="$T/s/asks.log" REVIEW_GO_MSG="$f"; rc=$?; }
 for br in $SIB hand-boxb-$SIB; do
@@ -3594,9 +3603,15 @@ for br in $SIB hand-boxb-$SIB; do
     pass "73. RED CONTROL: a sibling dead on boxb (branch $br, done row, boxb's died note, no line) -> one GO" || fail "73. dead $br rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 done
 D73="died c-001@boxb a-395@boxb $SIB"
+# the order of a real dead seat: the note, then the retire that writes the done row (a-395: 12:45:02Z, 12:57:11Z); and told twice
+reset73; eval "$D73"; died c-001@boxb a-395@boxb "$SIB" note "" 20261028T113500Z; sed -i 's/T11:00:00Z/T11:42:00Z/' "$T/s/lanes.json"; try73
+(( rc == 0 && $(gos) == 1 && $(waits) == 0 )) && pass "73. two notes, then the done row (the order of a real dead seat) -> one GO" || fail "73. two notes, then done: rc=$rc gos=$(gos) out=$(tail -3 "$T/out")"
 for held in "a done row, no died note|:" \
             "the note of another box's role seat|died c-001@boxc a-395@boxb $SIB" \
             "the note of an agent that is no role seat 1|died c-395@boxb a-395@boxb $SIB" \
+            "the note quoted on line 2 of another note of role seat 1|$D73 note \$'Read this one:\\n'" \
+            "the note's text after a blank line|$D73 note \$'\\n'" \
+            "the note's text as a message of another kind|$D73 result" \
             "the note of the same id on another box|died c-001@boxc a-395@boxc $SIB" \
             "the note of an earlier job of the id|died c-001@boxb a-395@boxb c002-old-reviewer" \
             "its PASS here|$D73; msg 20261028T115800Z a-395@boxb \"\$(line a-395 agy PASS)\" 73000000-0000-4000-8000-000000000010 result archive" \

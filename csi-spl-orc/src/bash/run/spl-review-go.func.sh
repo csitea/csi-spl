@@ -131,7 +131,8 @@
 # @description       is done for 5 min, no dispatch seat here has its review
 # @description       line for the sha, and role seat 1 of its box sent the
 # @description       reaper's `Seat <id>@<box> died together with its window`
-# @description       note here (SPL-10352); done with no such note it still
+# @description       note here (kind note, that text first in the body, never
+# @description       a quote of it; SPL-10352); done with no such note it still
 # @description       waits, and one line names the brief to rename; a brief
 # @description       whose line-start `Head:` line names another full sha is a
 # @description       review of that change, no seat of this one (SPL-10260);
@@ -1390,8 +1391,12 @@ EOF_PY
 # <sha>, and each has the died note of its box here. The done row alone is no
 # sign: /exit-clean writes the same one after a verdict. The note is the
 # reaper's (vanished_body, agent-id-reap.sh): sent by role seat 1 of that box
-# for a seat with no window, no process and no done mark. The 5 minutes: a
-# seat started again after its note may have left a verdict still on its way.
+# for a seat with no window, no process and no done mark: kind note, its text
+# at the very start of the body, so a message that quotes it is none. The 5
+# minutes: a seat started again after its note may have left a verdict still on
+# its way. The note's ts does not tell: a dead seat (note, then its retire) and
+# a restored one (note, live again, verdict, done) both have it before the row's
+# updated_at, and the map keeps only the last write.
 # Done with no note: rc 1 and one line that says what the holder can do. The
 # hub silent or its list cut, no row, a live row, a line here: rc 1.
 _spl_review_go_gone_elsewhere() {
@@ -1420,7 +1425,7 @@ except (OSError, ValueError, KeyError, TypeError, AttributeError):
 if not want:
     sys.exit(1)
 LINE = re.compile(r"review: ([acgmq]-[0-9]{3,})(@\S+) [a-z]+ [A-Z]+ " + re.escape(sha))
-DIED = re.compile(r"^Seat (\S+) died together with its window: .*? Slug ([A-Za-z0-9._-]+), ", re.M)
+DIED = re.compile(r"\ASeat (\S+) died together with its window: .*? Slug ([A-Za-z0-9._-]+), ")
 dead = set()
 for f in (f for s in seats.split() for sub in ("inbox", "archive") for f in glob.glob(os.path.join(root, s, sub, "*.json"))):
     try:
@@ -1431,7 +1436,7 @@ for f in (f for s in seats.split() for sub in ("inbox", "archive") for f in glob
         continue
     if any(r[1] + r[2] in want or (frm in want and frm.startswith(r[1] + "@")) for r in LINE.finditer(body)):
         sys.exit(1)
-    d = DIED.search(body)
+    d = DIED.search(body) if m.get("kind") == "note" else None
     if d and want.get(d[1]) == d[2] and re.fullmatch(r"[acgmq]-001@" + re.escape(d[1].split("@", 1)[1]), frm):
         dead.add(d[1])
 print(" ".join(sorted(want if dead == set(want) else set(want) - dead)))

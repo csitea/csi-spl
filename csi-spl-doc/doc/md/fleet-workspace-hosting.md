@@ -19,6 +19,7 @@ seats may run on our fleet boxes, each workspace as its own OS user.
 | `<base>/<W>/fleet-hosted` | root, 0644 | the marker: the desk guard runs the start checks |
 | OS user `<workspace_user_prefix><W>` | system user | in its own group ONLY: no `-G`, no sudoers entry |
 | `<base>/<W>/<W>/` with `spool/`, `state/` | the user, 0700 | its home, spool root and desk state |
+| `<base>/<W>/<W>/.local/bin/agy` | the user | the agy program, installed as the user (spec 159 5.2); a failed install is a WARN, not a stop |
 | lingering (`loginctl enable-linger`) | | its tmpfs `/run/user/<uid>` exists with no login |
 
 It then checks the user holds no root path (`id -nG` is its own group,

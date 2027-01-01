@@ -131,7 +131,8 @@ if sudo -n sh -c "command -v useradd" >/dev/null 2>&1; then
   for t in wsa wsb; do
     SNIPPET=do_spl_box_workspace_setup in_orc SPL_WS_BASE="$R/$t" SPL_WS_USER_PREFIX="$P" TENANT_ID=$t DRY_RUN=0 >"$T/s" 2>&1 || fail "setup $t: $(tail -3 "$T/s")"
   done
-  SNIPPET=do_spl_fleet_ws_host in_orc SPL_FLEET_WS_BASE="$R/fleet" SPL_WS_USER_PREFIX="$P" TENANT_ID=wsh FLEET_WS_DESK=0 OWNER_GO=0123abcd DRY_RUN=0 >"$T/s" 2>&1 ||
+  # AGY_CLI_INSTALLER: an empty installer, the host step downloads no agy here
+  SNIPPET=do_spl_fleet_ws_host in_orc SPOOL_ROOT="$T/spool" AGY_CLI_INSTALLER=/dev/null SPL_FLEET_WS_BASE="$R/fleet" SPL_WS_USER_PREFIX="$P" TENANT_ID=wsh FLEET_WS_DESK=0 OWNER_GO=0123abcd DRY_RUN=0 >"$T/s" 2>&1 ||
     fail "host wsh: $(tail -3 "$T/s")"
   gone() { # <user> <path>...
     local u="$1" x; shift

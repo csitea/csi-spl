@@ -16,7 +16,7 @@
 #      queued or paused row
 #   3. ties: an idle pane before a busy one, then the youngest; with no box
 #      the box with the higher load first; PREEMPT_BOX keeps to that box
-#   4. none eligible: INFO "no eligible prio 2..5 victim" and ONE blocker to
+#   4. none eligible: INFO "no eligible prio 2..5 victim" and ONE note to
 #      the dispatch holder per ask (none on the second run)
 #   5. a bad DRY_RUN and a bad PREEMPT_ASK are refused
 #   6. row B16b, case C414a, DRY_RUN=0 (Q7 = A): the lane gets the PAUSED
@@ -198,11 +198,11 @@ grep -q "1 human hold for 60 min" "$T/out" && grep -q "1 mid-push or gate: git p
   grep -q "1 the facts of boxb were not read" "$T/out" && grep -q "1 role seat" "$T/out" && grep -q "1 priority 1" "$T/out" &&
   pass "2 the INFO line counts each reason" || fail "2 why: $(cat "$T/out")"
 
-# 4. none eligible: one blocker per ask
-[[ "$(grep -c . "$T/sent" 2>/dev/null)" == 1 ]] && grep -q '^c-002@boxa|blocker|\*\*SPAWN QUEUE: priority 1 ask 1a2b3c4d waits' "$T/sent" &&
-  pass "4 ONE blocker to the dispatch holder" || fail "4 sent: $(cat "$T/sent" 2>/dev/null)"
+# 4. none eligible: one note per ask
+[[ "$(grep -c . "$T/sent" 2>/dev/null)" == 1 ]] && grep -q '^c-002@boxa|note|\*\*SPAWN QUEUE: priority 1 ask 1a2b3c4d waits' "$T/sent" &&
+  pass "4 ONE note to the dispatch holder" || fail "4 sent: $(cat "$T/sent" 2>/dev/null)"
 run; [[ "$(grep -c . "$T/sent")" == 1 ]] && pass "4 the second run sends none for the same ask" || fail "4 again: $(cat "$T/sent")"
-ASK=9f9f9f9f run; [[ "$(grep -c . "$T/sent")" == 2 ]] && pass "4 another ask: its own blocker" || fail "4 other ask: $(cat "$T/sent")"
+ASK=9f9f9f9f run; [[ "$(grep -c . "$T/sent")" == 2 ]] && pass "4 another ask: its own note" || fail "4 other ask: $(cat "$T/sent")"
 
 # 3. ties
 reset
@@ -297,9 +297,9 @@ gq -C "$T/repo" config extensions.worktreeConfig true; gq -C "$T/wt/w5" config -
 lanes "$(lane w5 5)" "$(lane w4 4)"
 run DRY_RUN=0
 [[ ! -e "$T/spool/w5/lifetime/paused.json" && -f "$T/wt/w5/csi-spl-x/edit.txt" ]] && ! grep -q -- '--agent w5' "$T/closed" 2>/dev/null &&
-  grep -q '^c-002@boxa|blocker|\*\*SPAWN QUEUE: priority 1 ask 1a2b3c4d could not pause w5' "$T/sent" &&
+  grep -q '^c-002@boxa|note|\*\*SPAWN QUEUE: priority 1 ask 1a2b3c4d could not pause w5' "$T/sent" &&
   grep -q "^preempt-paused	w4@boxa" "$T/out" && [[ -n "$(wipref w4)" ]] &&
-  pass "6 a failed wip push: w5 stays up with its work, the holder gets a blocker, w4 is paused" || fail "6 wip fail: $(cat "$T/out") $(cat "$T/sent")"
+  pass "6 a failed wip push: w5 stays up with its work, the holder gets a note, w4 is paused" || fail "6 wip fail: $(cat "$T/out") $(cat "$T/sent")"
 gq -C "$T/repo" config --unset extensions.worktreeConfig
 
 # nothing eligible under DRY_RUN=0: rc 2
@@ -415,13 +415,13 @@ front '[{"ask_id":"x2","state":"queued","priority":2,"position":1},{"ask_id":"SE
 [[ ! -e "$T/ops" ]] && pass "9b already first of its tier: no move" || fail "9b first: $(cat "$T/ops")"
 front '[{"ask_id":"d5","state":"queued","priority":5,"position":1},{"ask_id":"SELF","state":"queued","priority":4,"position":2}]' 4
 [[ ! -e "$T/ops" ]] && pass "9b a priority 4 resume ask is never moved under a priority 5 row (it would take priority 5)" || fail "9b demote: $(cat "$T/ops")"
-# a refused enqueue: the pause stands, the holder gets a blocker naming the hand restore
+# a refused enqueue: the pause stands, the holder gets a note naming the hand restore
 reset6; wt w5; hb w5 idle; touch "$T/run-fail.do_spl_spawn_enqueue"
 lanes "$(lane w5 5 boxa 100 "$ISS")"
 run DRY_RUN=0
 [[ -f "$T/spool/w5/lifetime/paused.json" ]] && jq -e '.resume_ask_id == null' "$T/spool/w5/lifetime/paused.json" >/dev/null &&
-  grep -q '^c-002@boxa|blocker|\*\*SPAWN QUEUE: the resume ask of paused lane w5 was NOT queued\*\*.*do_spl_spawn_enqueue refused: FATAL.*RESUME_LANE=w5 DRY_RUN=0 ./run -a do_spl_lane_resume' "$T/sent" &&
-  grep -q "Resume ask: NOT queued" "$T/sent" && pass "9a a refused enqueue: the pause stands, one blocker names the hand restore" || fail "9a refused: $(cat "$T/sent")"
+  grep -q '^c-002@boxa|note|\*\*SPAWN QUEUE: the resume ask of paused lane w5 was NOT queued\*\*.*do_spl_spawn_enqueue refused: FATAL.*RESUME_LANE=w5 DRY_RUN=0 ./run -a do_spl_lane_resume' "$T/sent" &&
+  grep -q "Resume ask: NOT queued" "$T/sent" && pass "9a a refused enqueue: the pause stands, one note names the hand restore" || fail "9a refused: $(cat "$T/sent")"
 
 # SPL-9351: the hub parked the resume ask: told as PARKED, kept in paused.json, not moved
 source "$TEST_DIR/parked-line.inc.sh"

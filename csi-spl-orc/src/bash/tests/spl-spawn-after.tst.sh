@@ -45,9 +45,9 @@
 #      and a quiet skip does not re-read the share on the next tick
 #  10. W1: a prerequisite that ends diss after the enqueue, and an After:
 #      line with an unknown key hand-copied into a queued brief: ONE
-#      blocker each to the dispatch holder with the close command, not
+#      note each to the dispatch holder with the close command, not
 #      repeated; CONTROL while it is wip: none
-#  11. W1: a row held past SPAWN_AFTER_ALARM_MIN: ONE held-age blocker;
+#  11. W1: a row held past SPAWN_AFTER_ALARM_MIN: ONE held-age note;
 #      CONTROL under the limit and with SPAWN_AFTER_ALARM_MIN=0: none
 #  12. SPL-6261: a row slug is judged by its own review/<slug> commits, not
 #      by its key. RED before the fix: slug-split (Issue: SPL-9301) pushed
@@ -526,9 +526,9 @@ on do_spl_spawn_enqueue ASK_ID="$A10" SPAWN_CLASS=feature SPAWN_PLACE=claude:row
 printf 'After: SPL-4244\n' >>"$T/briefs/row-hand.md"
 out="$(tick SPAWN_AFTER_CHECK_MIN=0 HUB_ISSUES="${HUB_ISSUES/SPL-9009=wip/SPL-9009=diss}")"
 if [[ "$(sent 'dependent row(s) held')" == 1 && "$(launched row-hand)" == 0 && "$(state "$A9")" == queued ]] &&
-   grep -q "c-001 c-002[@a-z-]* blocker spawn-queue \*\*SPAWN QUEUE: 2 dependent row(s) held on their After: line need you\*\*.*ask a9a9a9a9 (row-dies), [0-9]* min in line: SPL-9009 is diss on the hub: it will never land. End it: \`ASK_ID=a9a9a9a9 ASK_STATE=declined" "$T/send.log" &&
+   grep -q "c-001 c-002[@a-z-]* note spawn-queue \*\*SPAWN QUEUE: 2 dependent row(s) held on their After: line need you\*\*.*ask a9a9a9a9 (row-dies), [0-9]* min in line: SPL-9009 is diss on the hub: it will never land. End it: \`ASK_ID=a9a9a9a9 ASK_STATE=declined" "$T/send.log" &&
    grep -q "ask aaaaaaaa (row-hand), [0-9]* min in line: SPL-4244 is no live issue on the hub (unknown key)" "$T/send.log"; then
-  pass "10. W1: SPL-9009 diss after the enqueue, a hand-copied After: SPL-4244: ONE blocker to the dispatch holder naming both, with the close command"
+  pass "10. W1: SPL-9009 diss after the enqueue, a hand-copied After: SPL-4244: ONE note to the dispatch holder naming both, with the close command"
 else fail "10. W1: $out | $(cat "$T/send.log")"; fi
 tick SPAWN_AFTER_CHECK_MIN=0 HUB_ISSUES="${HUB_ISSUES/SPL-9009=wip/SPL-9009=diss}" >/dev/null
 [[ "$(sent 'dependent row(s) held')" == 1 ]] && pass "10. W1: the next tick, still diss: not repeated" || fail "10. repeat: $(cat "$T/send.log")"
@@ -545,7 +545,7 @@ tick SPAWN_AFTER_ALARM_MIN=0 >/dev/null
 tick >/dev/null; tick >/dev/null
 [[ "$(sent 'ask abababab (row-long)')" == 1 ]] && grep -q "ask abababab (row-long), 1500 min in line, waiting on SPL-9011: not landed on origin/master" "$T/send.log" &&
   grep -q 'The held-age limit is 1440 min' "$T/send.log" &&
-  pass "11. W1: held 1500 min past the 1440 min limit: ONE held-age blocker, not repeated" || fail "11. age: $(cat "$T/send.log")"
+  pass "11. W1: held 1500 min past the 1440 min limit: ONE held-age note, not repeated" || fail "11. age: $(cat "$T/send.log")"
 
 # 12. SPL-6261: the row's own review/<slug> commits decide, not its key ----------------
 work() {  # BRANCH FILE SUBJECT: one commit changing FILE, pushed to origin BRANCH from the pusher

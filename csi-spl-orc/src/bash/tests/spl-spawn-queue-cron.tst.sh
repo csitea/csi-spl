@@ -756,10 +756,10 @@ out="$(tick40 LAUNCH_HOLD_SLUG=k1-reviewer)"
 [[ "$(alarms)" == 0 ]] && grep -q 'back in line' <<<"$out" && pass "40b. first HOLD of a seat 31 min in line: no hold was known at the check, nothing yet" || fail "40b. first: $(sends) | $out"
 heldfor "$K1" 31  # the tick above could start it, which ended the hold
 tick40 LAUNCH_HOLD_SLUG=k1-reviewer >/dev/null
-[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "c-001 c-002 blocker spawn-queue .*ask ${K1:0:8} (claude:k1-reviewer), 3[0-9] min in line, held 3[0-9] min: waiting: grok weekly >= 90% on box-a" "$T/send.log" &&
+[[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && grep -q "c-001 c-002 note spawn-queue .*ask ${K1:0:8} (claude:k1-reviewer), 3[0-9] min in line, held 3[0-9] min: waiting: grok weekly >= 90% on box-a" "$T/send.log" &&
   grep -q "^- ask ${K1:0:8}, 3[0-9] min in line, held 3[0-9] min by: weekly quota; reviews: SPL-9001 \"R7 reviewer, review only\"; seat: claude; author: c-982@box-a$" "$AS" &&
   grep -q "waiting: grok weekly >= 90% on box-a; reviews: SPL-9001 \"R7 reviewer, review only\"; seat: claude; author: c-982@box-a" "$T/send.log" &&
-  pass "40c. the next tick: one blocker to the dispatch holder naming the hold, and one #alerts post; both name the issue, the thing, the seat's vendor and the author (SPL-6219)" || fail "40c. $(sends) | $(cat "$AS" 2>/dev/null)"
+  pass "40c. the next tick: one note to the dispatch holder naming the hold, and one #alerts post; both name the issue, the thing, the seat's vendor and the author (SPL-6219)" || fail "40c. $(sends) | $(cat "$AS" 2>/dev/null)"
 rm -f "$Q40/.place.seat-alarm.last"
 tick40 LAUNCH_HOLD_SLUG=k1-reviewer >/dev/null
 [[ "$(alarms)" == 1 && "$(posts)" == 1 ]] && pass "40d. the same seat, still held, past the alarm gap: no second alarm" || fail "40d. $(sends)"

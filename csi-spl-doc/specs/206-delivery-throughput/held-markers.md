@@ -34,7 +34,7 @@ fleet-stopped alarm share one lane map a run, in a temporary directory that goes
 - **`.place.dark` / `.handed` / `.unread`**: silent box retry (`p:3164`, cleared `p:3147`); handed 
 to the holder (`p:3343`, pruned `p:490`); launch exit 0, no id (`p:3123`, `p:1302`), never put 
 back.
-- **`.place.after-alarm` / `.place.seat-alarm`**: one blocker per ask and kind, pruned to the 
+- **`.place.after-alarm` / `.place.seat-alarm`**: one note per ask and kind, pruned to the 
 queue: `after_alarm` `a:432`, `seat_alarm` `p:1239` (file `p:1241`).
 - **Queue view** (`q:60-79`): `POS` `placing` or `pos/len`; `WAIT` (`q_waits`, placer pauses of 
 `queued` rows by `q_paused` `q:131`, called `q:78`); `HELD`/`RELEASED` (`q_afters` `a:573`). Hub 

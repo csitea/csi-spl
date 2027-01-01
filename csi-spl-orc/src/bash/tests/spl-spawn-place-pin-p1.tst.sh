@@ -17,7 +17,7 @@
 #      of its lanes (SPL-9735, spawn-remote.sh --preempt, stubbed); no answer
 #      yet: nothing is named, no blocker; x answers: G4 on x is named, never a
 #      lane of y
-#   3. every lane of x a 1: the 1 waits, nothing is named, one blocker,
+#   3. every lane of x a 1: the 1 waits, nothing is named, one note,
 #      no fall-over to another box
 #   4. a priority 3 row pinned to x waits there too and asks no pause
 #   5. the load of x cannot be read (no % on its line), or x's free CPU
@@ -137,10 +137,10 @@ hold "$(rows "$P1" "$K3")" ASKS_BOX=y
 # 3. every lane of x a 1 -------------------------------------------------------------
 reset; lanes "$(lane c-a1 1 x)" "$(lane c-x1 1 x)" "$(lane c-z1 1 x)" "$(lane c-e3 3 y)"
 hold "$(rows "$P1")" ASKS_BOX=x
-[[ -z "$(left)" && -z "$(named)" && "$(grep -c 'blocker' "$T/sent" 2>/dev/null)" == 1 ]] && grep -q "capacity hold on x .*no eligible priority 2..5 lane (3 priority 1)" "$T/sent" &&
-  pass "3. every lane of x a 1: the 1 waits on x, nothing named, one blocker" || fail "3. all ones: left '$(left)' named '$(named)' sent '$(cat "$T/sent" 2>/dev/null)' / $(cat "$T/err")"
+[[ -z "$(left)" && -z "$(named)" && "$(grep -c '|note|[*]*SPAWN QUEUE: priority 1 ask' "$T/sent" 2>/dev/null)" == 1 ]] && grep -q "capacity hold on x .*no eligible priority 2..5 lane (3 priority 1)" "$T/sent" &&
+  pass "3. every lane of x a 1: the 1 waits on x, nothing named, one note" || fail "3. all ones: left '$(left)' named '$(named)' sent '$(cat "$T/sent" 2>/dev/null)' / $(cat "$T/err")"
 hold "$(rows "$P1")" ASKS_BOX=x
-[[ "$(grep -c 'blocker' "$T/sent" 2>/dev/null)" == 1 ]] && pass "3. ... a second tick sends no second blocker" || fail "3. blockers: $(cat "$T/sent")"
+[[ "$(grep -c '|note|[*]*SPAWN QUEUE: priority 1 ask' "$T/sent" 2>/dev/null)" == 1 ]] && pass "3. ... a second tick sends no second note" || fail "3. notes: $(cat "$T/sent")"
 lanes "$(lane c-a1 1 x)" "$(lane c-d2 2 x)" "$(lane c-g4 4 x)" "$(lane c-b1 1 y)" "$(lane c-e3 3 y)"
 
 # 4. a priority 3 row pinned to x ---------------------------------------------------

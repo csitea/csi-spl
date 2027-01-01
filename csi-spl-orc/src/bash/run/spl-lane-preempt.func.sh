@@ -28,7 +28,7 @@
 # @description     with the higher load first; an idle pane before a busy one;
 # @description     the youngest first
 # @description   none eligible: INFO "prio-1 preemption: no eligible prio 2..5
-# @description     victim" and ONE blocker per ask to the dispatch lease holder
+# @description     victim" and ONE note per ask to the dispatch lease holder
 # @description DRY_RUN=1 (the default, row B16a) prints the pick and pauses
 # @description nothing. DRY_RUN=0 (row B16b, Q7 = A, case C414a) pauses it, with
 # @description no work lost:
@@ -52,7 +52,7 @@
 # @description      lane's, then moved to the FRONT of that priority tier (PUT
 # @description      /v1/operator/fleet-asks/<id>/position, standing owner msg
 # @description      9b05df65) when other rows of that priority are queued; its
-# @description      id is paused.json's resume_ask_id. Not queued: one blocker
+# @description      id is paused.json's resume_ask_id. Not queued: one note
 # @description      to the dispatch holder, the pause stands. The placer places
 # @description      it like any row (the priority barrier holds it) and
 # @description      spawn-window.sh restores the lane (do_spl_lane_resume).
@@ -257,7 +257,7 @@ spl_lane_preempt_pause() {  # ASK ID ROW
   if ! (ID="$id" WIP_WORKTREE="${w[wt]}" DRY_RUN=0 do_spl_lane_wip_push); then
     PREEMPT_WHY="the wip push was refused or failed (a secret scan or hygiene hit, or the remote): nothing paused"
     spl_lane_preempt_send "$id" "$task" "**Pause called off:** your work could not be saved to a wip ref, so you keep running. Carry on."
-    spl_lane_preempt_holder blocker "**SPAWN QUEUE: priority 1 ask ${ask:0:8} could not pause $id** (spec 150 3.4.1, row B16b): $PREEMPT_WHY. The next victim is tried."
+    spl_lane_preempt_holder note "**SPAWN QUEUE: priority 1 ask ${ask:0:8} could not pause $id** (spec 150 3.4.1, row B16b): $PREEMPT_WHY. The next victim is tried."
     return 1
   fi
   g="$(spl_lane_preempt_gate "$id")"
@@ -271,7 +271,7 @@ spl_lane_preempt_pause() {  # ASK ID ROW
   spl_lane_preempt_paused_json "$ask" "$id" "$row" "${w[wt]}" "${w[branch]}" || { PREEMPT_WHY="paused.json could not be written: nothing paused"; return 1; }
   spl_lane_preempt_close "$id" || do_log "WARN prio-1 preemption: the window of $id did not close; paused.json stays, the slot frees when it exits"
   spl_lane_preempt_resume_ask "$ask" "$id" "$row" ||
-    spl_lane_preempt_holder blocker "**SPAWN QUEUE: the resume ask of paused lane $id was NOT queued** (spec 150 3.4.1, row B16c): $PREEMPT_WHY. Its work is on refs/heads/wip/${w[branch]} and $SPOOL_ROOT/$id/lifetime/paused.json stays: queue a lane on its brief, or restore it by hand (\`cd csi-spl-orc && RESUME_LANE=$id DRY_RUN=0 ./run -a do_spl_lane_resume\`)."
+    spl_lane_preempt_holder note "**SPAWN QUEUE: the resume ask of paused lane $id was NOT queued** (spec 150 3.4.1, row B16c): $PREEMPT_WHY. Its work is on refs/heads/wip/${w[branch]} and $SPOOL_ROOT/$id/lifetime/paused.json stays: queue a lane on its brief, or restore it by hand (\`cd csi-spl-orc && RESUME_LANE=$id DRY_RUN=0 ./run -a do_spl_lane_resume\`)."
   spl_lane_preempt_told "$ask" "$id" "$row" "${w[branch]}"
   return 0
 }
@@ -301,7 +301,8 @@ spl_lane_preempt_send() {  # ID TASK BODY
   spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$1" note "$2" "$3" || do_log "WARN prio-1 preemption: the note to $1 was not sent"
 }
 
-# B16b. KIND (note|blocker) to the dispatch lease holder on spawn-queue.
+# B16b. KIND to the dispatch lease holder on spawn-queue: a note, never a
+# blocker, which the hub files as an issue when nobody answers (SPL-10365).
 spl_lane_preempt_holder() {  # KIND TEXT
   local to; to="$(spl_spawn_place_dispatch 2>/dev/null)"
   [[ -n "$to" ]] || { do_log "WARN prio-1 preemption: no dispatch holder to tell"; return 0; }
@@ -640,13 +641,13 @@ spl_lane_preempt_why() {  # LANES FACTS BOX
     | group_by(.) | map("\(length) \(.[0])") | if length == 0 then "no live lane" else join(", ") end' <<<"$1"
 }
 
-# ONE blocker per ask to the dispatch lease holder (<spool root>/dispatch/
+# ONE note per ask to the dispatch lease holder (<spool root>/dispatch/
 # .preempt.none holds the asks already told).
 spl_lane_preempt_none_note() {  # ASK BOX WHY
   local f="$SPOOL_ROOT/dispatch/.preempt.none" to
   grep -qxF "$1" "$f" 2>/dev/null && return 0
   to="$(spl_spawn_place_dispatch 2>/dev/null)"
   [[ -n "$to" ]] || { do_log "WARN prio-1 preemption: no dispatch holder to tell about ask ${1:0:8}"; return 0; }
-  spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$to" blocker spawn-queue "**SPAWN QUEUE: priority 1 ask ${1:0:8} waits on a capacity hold${2:+ on $2} and no running lane can make room** (spec 150 3.4.1, row B16a): no eligible priority 2..5 lane ($3). Free a slot, or lift the hold. The queue: \`./run -a do_spl_spawn_queue\`." || return 0
+  spl_spawn_q_send "${AGENT_ID:-orchestrator}" "$to" note spawn-queue "**SPAWN QUEUE: priority 1 ask ${1:0:8} waits on a capacity hold${2:+ on $2} and no running lane can make room** (spec 150 3.4.1, row B16a): no eligible priority 2..5 lane ($3). Free a slot, or lift the hold. The queue: \`./run -a do_spl_spawn_queue\`." || return 0
   printf '%s\n' "$1" >>"$f"
 }

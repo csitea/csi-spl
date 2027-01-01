@@ -31,6 +31,8 @@ blocker was. A plain `--kind note` to the orchestrator journals no ask.
 | spawn share and supply lead (`spl-spawn-place.func.sh`, `spawn-share`) | dispatch holder | note |
 | asks re-raise (`spl-asks-tick.func.sh`, `asks-open`) | the holder and the DO seats | note (never an ask) |
 | push orphan (`spl-push-orphan-check.func.sh`) | dispatch holder | note |
+| spawn queue (SPL-10365): priority 1 row or review seat held (`spl_spawn_place_alarm_send`), `After:` row (`spl_spawn_after_alarm`) | dispatch holder, else the orch holder | note |
+| preemption (SPL-10365, `spl-lane-preempt.func.sh`): no lane to pause (`spl_lane_preempt_none_note`), a failed pause or resume ask (`spl_lane_preempt_holder`) | dispatch holder | note |
 
 `alarm` is a kind only `spl_wd_send` and `spl_ars_send` take: they send it as
 `--kind note`, adding `--ask blocker` when the recipient is `orchestrator`.
@@ -41,13 +43,31 @@ lost when one seat holds both the dispatch and the orch lease:
 `orchestrator`, so `spl_wd_send` adds no `--ask blocker`. The alarm still
 reaches the seat as a note, but no ask is journaled and nothing re-raises it.
 
+Where the spawn queue and preemption alarms are seen besides the note. Each is
+sent once per ask (the failed pause: once per try) and is not repeated while
+the cause stays, as before; what stays is the row's reason in the queue
+(`do_spl_spawn_queue`, the Queue tab), written again each tick.
+
+- held row or seat: one post in #alerts, an `ALERT` line in the placer's log.
+  Neither the note nor the post went out: tried again next tick.
+- `After:` row: an `ALERT` line in the placer's log, and the row's
+  `held: waiting on ...` reason. Note not delivered: tried again next tick.
+- no lane to pause: an `INFO` line in the placer's log, and the row's capacity
+  hold. Note not delivered: tried again at the next preemption of that ask.
+- failed pause: a `WARN` line in the log. Failed resume ask: `paused.json`, and
+  the comment on the paused lane's issue ("Resume ask: NOT queued") when it has one.
+
 ## 3. What stays a blocker
 
 Still `--kind blocker` in `csi-spl-orc`, outside this change (none is in the
 RCA's list):
 
-- `desk-reconcile-cron.sh` and `spl-spawn-place.func.sh` (`spawn-queue`): sent
-  by a seat to itself, so the hub assigns no one and files no issue.
+- `desk-reconcile-cron.sh`, and on `spawn-queue` `spl_spawn_place_failed`,
+  `spl_spawn_place_unread`, `spl_spawn_place_dark_alarm` and
+  `spl_spawn_place_hand`: sent by the placing seat to itself, whoever holds
+  dispatch. The hub never assigns a blocker to its author
+  (`BlockerPost.Assignees`), so it files no issue, unless the text @mentions
+  somebody else (a summary or launcher output can carry one).
 - `restore-mistral.sh` (NO-BRIEF), `spl-workspace-seat-alarm.func.sh`,
   `spl-workspace-delivery-probe.func.sh`, `spl-archived-seats-free.func.sh`,
   `spl-hub-member-access-schedule-check.func.sh`: each asks a person or a
@@ -67,11 +87,13 @@ RCA's list):
 - `csi-spl-orc/src/bash/tests/alarm-kind-note.tst.sh`: each send helper (or
   the site) through the real `spool-send.sh` on a sandbox root
   (`alarm-real-send.inc.sh`): the message that lands is a note, the
-  orchestrator ones journal ONE blocker ask, the others none. Red controls:
-  the old `blocker` call lands a blocker; a plain note journals no ask. On an
+  orchestrator ones journal ONE blocker ask, the others none. Case 7: the spawn
+  queue alarms and "no lane to pause" (a failed pause or resume ask: cases 6 and
+  9a of `spl-lane-preempt.tst.sh`). Red controls: the old `blocker` call lands a blocker; a plain note journals no ask. On an
   `origin/master` tree the test fails 9 of 11.
 - The site tests assert the argv: `wd-situations`, `wd-human-window`,
   `wd-orch-outcome`, `wd-takeover`, `wd-ensure`, `wd-peer-restart`,
   `agent-restart`, `spl-issue-close-landed`, `spl-epic-stall-check`,
-  `spl-spawn-group`, `spl-spawn-queue`, `spl-spawn-place-supply`,
+  `spl-spawn-group`, `spl-spawn-queue`, `spl-spawn-after`,
+  `spl-spawn-queue-cron`, `spl-lane-preempt`, `spl-spawn-place-pin-p1`, `spl-spawn-place-supply`,
   `spl-push-orphan-check`.

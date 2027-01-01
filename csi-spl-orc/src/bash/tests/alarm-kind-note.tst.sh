@@ -22,6 +22,11 @@
 #   5. epic stall (spl_epic_stall_report): note to the dispatch holder, no
 #      ask (spl_spawn_q_send never journals one)
 #   6. asks re-raise (spl_asks_send): note, no ask
+#   7. the spawn queue's alarms to the dispatch holder (SPL-10365), from the
+#      orch holder: priority 1 row or review seat (spl_spawn_place_alarm_send),
+#      dependent row (spl_spawn_after_alarm), no lane to pause
+#      (spl_lane_preempt_none_note): ONE note, no ask, at the dispatch holder;
+#      one seat with both roles, or no dispatch holder: a note to the orch holder
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -130,5 +135,39 @@ out="$( ( set +u
   spl_asks_send c-002@box-a "**ASKS: 1 open ask**" c-009 ) 2>&1)"; rc=$?
 [[ "$rc" == 0 && "$(alarm_kinds "$D" c-002)" == note && "$(alarm_asks "$D")" == "0 -" ]] &&
   pass "6. the asks re-raise lands as a note, no ask" || fail "6. re-raise (rc $rc): $(seen) / $out"
+
+# 7. the spawn queue's alarms to the dispatch holder
+spawnq() {  # FN ARGS...: one call in a fresh shell, as the orch holder c-001
+  ( set +u
+    do_log() { echo "$*"; }
+    source "$RUN_DIR/spl-asks-tick.func.sh"; source "$RUN_DIR/spl-spawn-queue.func.sh"; source "$RUN_DIR/spl-spawn-place.func.sh"
+    source "$RUN_DIR/spl-spawn-after.func.sh"; source "$RUN_DIR/spl-lane-preempt.func.sh"
+    spl_asks_alert_post() { echo posted; }
+    spl_spawn_place_brief_r() { REPLY="$T/$1.md"; }
+    spl_spawn_after_li() { :; }
+    spl_spawn_after_dead() { echo "$1 is diss on the hub: it will never land"; }
+    export SPOOL_ROOT="$D/spool" SPAWN_QUEUE_SEND="$D/bin/send" ASKS_BOX=box-a AGENT_ID=c-001 PROJ_PATH="$PROJ_ROOT" SPAWN_AFTER_CHECK_MIN=0
+    spool_asks_dir() { echo "$T/qasks"; }
+    "$@" ) 2>&1
+}
+printf '# a brief\nAfter: SPL-9009\n' >"$T/row-dies.md"
+row='[{"ask_id":"a9a9a9a9-2222-4333-8444-555555555555","state":"queued","_l":true,"placement":"claude:row-dies","wait_s":600}]'
+q7() {  # WHAT WANT_C001 WANT_C002 FN ARGS...: the kinds that land at each seat
+  local what="$1" w1="$2" w2="$3" out; shift 3
+  alarm_reset "$D"; rm -rf "$T/qasks" "$D/spool/dispatch/.preempt.none"; mkdir -p "$T/qasks"
+  out="$(spawnq "$@")"
+  [[ "$(alarm_kinds "$D" c-001)" == "$w1" && "$(alarm_kinds "$D" c-002)" == "$w2" && "$(alarm_asks "$D")" == "0 -" ]] &&
+    pass "7. $what" || fail "7. $what: $(seen) / $out"
+}
+echo "c-002 $(date +%s)" >"$D/spool/dispatch/lease"
+q7 "a stuck row or held seat: a note at the dispatch holder" "" note spl_spawn_place_alarm_send c-001@box-a "**SPAWN QUEUE: 1 row**" post p1-row-stuck
+q7 "a dependent row: a note at the dispatch holder" "" note spl_spawn_after_alarm c-001@box-a "$row"
+q7 "no lane to pause: a note at the dispatch holder" "" note spl_lane_preempt_none_note 1a2b3c4d box-a "1 role seat"
+echo "c-001 $(date +%s)" >"$D/spool/dispatch/lease"
+q7 "one seat with both roles: a stuck row is a note to itself" note "" spl_spawn_place_alarm_send c-001@box-a "**SPAWN QUEUE: 1 row**" post p1-row-stuck
+q7 "one seat with both roles: a dependent row is a note to itself" note "" spl_spawn_after_alarm c-001@box-a "$row"
+rm -f "$D/spool/dispatch/lease"
+q7 "no dispatch holder: a stuck row is a note to the orch holder" note "" spl_spawn_place_alarm_send c-001@box-a "**SPAWN QUEUE: 1 row**" post p1-row-stuck
+q7 "no dispatch holder: a dependent row is a note to the orch holder" note "" spl_spawn_after_alarm c-001@box-a "$row"
 
 [[ "$fails" == 0 ]] && echo "ALL PASS" || { echo "FAILED: $fails"; exit 1; }

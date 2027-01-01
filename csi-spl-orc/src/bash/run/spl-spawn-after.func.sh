@@ -556,7 +556,7 @@ spl_spawn_after_dead() {  # AFTER
 #          read at most once per SPAWN_AFTER_CHECK_MIN, default 15)
 #   age  - still held SPAWN_AFTER_ALARM_MIN or more in line (wait_s: since
 #          enqueued_at)
-# ONE blocker per ask and kind to the dispatch lease holder (none: HOLDER)
+# ONE note per ask and kind (SPL-10365) to the dispatch lease holder (none: HOLDER)
 # with the close command; <asks dir>/.place.after-alarm keeps "<ask>\t<kind>",
 # pruned to the rows in the queue. Not delivered: retried next tick.
 spl_spawn_after_alarm() {  # HOLDER MARKED_ROWS
@@ -586,7 +586,7 @@ spl_spawn_after_alarm() {  # HOLDER MARKED_ROWS
   done < <(jq -r '.[] | select(.state == "queued" and ._l) | "\(.ask_id)\t\(.placement | sub("^[^:]*:"; ""))\t\(.wait_s // 0 | floor)"' <<<"$2")
   if (( ${#fired[@]} > 0 )); then
     to="$(spl_spawn_place_dispatch)"
-    spl_spawn_q_send "$1" "${to:-$1}" blocker spawn-queue "**SPAWN QUEUE: ${#fired[@]} dependent row(s) held on their After: line need you** (spec 157 4.2).$lines"$'\n\n'"The held-age limit is $(( lim / 60 )) min (SPAWN_AFTER_ALARM_MIN, cnf env.box.spawn_after.alarm_min). The queue: \`./run -a do_spl_spawn_queue\`." ||
+    spl_spawn_q_send "$1" "${to:-$1}" note spawn-queue "**SPAWN QUEUE: ${#fired[@]} dependent row(s) held on their After: line need you** (spec 157 4.2).$lines"$'\n\n'"The held-age limit is $(( lim / 60 )) min (SPAWN_AFTER_ALARM_MIN, cnf env.box.spawn_after.alarm_min). The queue: \`./run -a do_spl_spawn_queue\`." ||
       { do_log "WARN the dependent-row alarm was not delivered: retried next tick"; return 0; }
     printf '%s\n' "${fired[@]}" >>"$f"
     do_log "ALERT dependent row(s) held:$(tr '\n' ' ' <<<"$lines")"

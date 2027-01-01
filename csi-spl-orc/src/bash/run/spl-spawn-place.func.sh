@@ -341,7 +341,7 @@
 # @description      A held row never waits unseen (SPL-5897): a prerequisite
 # @description      that will never land (diss, unknown, a bad hand-copied
 # @description      After: line) or a hold SPAWN_AFTER_ALARM_MIN old gives the
-# @description      dispatch lease holder ONE blocker per ask (spl_spawn_after_alarm);
+# @description      dispatch lease holder ONE note per ask (spl_spawn_after_alarm);
 # @description      such a row is no review-seat alarm and no supply of its class
 # @description   9. HOLDS (spec 153 3.22.8, row Q3) - after the tick, the whole map
 # @description      of .place.wait (ask id -> why it was passed over) goes to
@@ -2018,13 +2018,13 @@ spl_spawn_place_quota_other() {  # PLACEMENT WHY
   spl_spawn_place_review_pick "$brief" "$skip" "$REPLY" >/dev/null
 }
 
-# 2a. Sends the alarm TEXT as a blocker to the dispatch lease holder (none:
-# HOLDER) and POST to #alerts as an alert of KIND (spec 175 3.5). 1 = neither
-# channel took it.
+# 2a. Sends the alarm TEXT as a note (SPL-10365: the hub files an unanswered
+# blocker as an issue) to the dispatch lease holder (none: HOLDER) and POST to
+# #alerts as an alert of KIND (spec 175 3.5). 1 = neither channel took it.
 spl_spawn_place_alarm_send() {  # HOLDER TEXT POST KIND
   local to out ok=1
   to="$(spl_spawn_place_dispatch)"
-  spl_spawn_q_send "$1" "${to:-$1}" blocker spawn-queue "$2" && ok=0
+  spl_spawn_q_send "$1" "${to:-$1}" note spawn-queue "$2" && ok=0
   if out="$(spl_asks_alert_post "${1%@*}" "$3" "$4" 6>&-)"; then ok=0; else do_log "WARN the review-seat alarm did not post in #alerts: ${out:0:200}"; fi
   (( ok == 0 )) || do_log "WARN the review-seat alarm reached nobody: retried next tick"
   return "$ok"

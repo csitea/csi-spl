@@ -762,7 +762,7 @@ spl-spawn-queue-dark.tst.sh 70
 spl-spawn-queue-gap.tst.sh 38
 spl-spawn-queue-issue.tst.sh 26
 spl-spawn-queue-pin.tst.sh 27
-spl-spawn-queue.tst.sh 413
+spl-spawn-queue.tst.sh 540
 spl-spawn-queue-ui-swap.tst.sh 67
 spl-spawn-review-notify.tst.sh 34
 spl-spawn-share.tst.sh 2

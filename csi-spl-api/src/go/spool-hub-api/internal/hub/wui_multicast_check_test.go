@@ -129,8 +129,7 @@ func TestMulticastCheckNoCap(t *testing.T) {
 // is not refused as a whole.
 func TestMulticastCheckQuotaOnce(t *testing.T) {
 	r := newSelectRig(t)
-	used := messageCount(t, r.e, r.tid)
-	e2 := rbacEnvSharing(t, r.e, used+2) // two messages left this period
+	e2 := rbacEnvSharing(t, r.e, r.tid, 2)
 	c := dialMember(t, e2, r.tid, "x", r.author)
 	a := bulkCall(t, c, "multicast_checked", checkFrame(r.pub, r.mine, r.lob))
 	if a.OK || a.Error != billing.TokenQuota || !strings.Contains(a.Detail, "3 topics") || !strings.Contains(a.Detail, "2 messages") {
@@ -141,10 +140,20 @@ func TestMulticastCheckQuotaOnce(t *testing.T) {
 	}
 }
 
-// rbacEnvSharing is a second hub on e's store with a month quota of limit.
-func rbacEnvSharing(t *testing.T, e *env, limit int) *env {
+// rbacEnvSharing is a second hub on e's store whose month quota leaves tid
+// left messages. Its clock stands still: the month counted here is the month
+// the hub counts, also when the rig's messages or the test cross a month's end.
+func rbacEnvSharing(t *testing.T, e *env, tid string, left int) *env {
 	t.Helper()
-	e2 := rbacEnv(t, func(o *hub.Options) { o.Store, o.QuotaMessagesPerMonth = e.st, limit })
+	now := time.Now()
+	used, err := e.st.CountMessagesSince(context.Background(), tid, billing.PeriodStart(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2 := rbacEnv(t, func(o *hub.Options) {
+		o.Store, o.QuotaMessagesPerMonth = e.st, used+left
+		o.Now = func() time.Time { return now }
+	})
 	e2.st = e.st
 	return e2
 }

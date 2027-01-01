@@ -174,7 +174,7 @@ func TestMulticastSendNoCap(t *testing.T) {
 // re-acks (messageQuota exempts a stored msg_id) and stores nothing.
 func TestMulticastSendQuota(t *testing.T) {
 	r := newSelectRig(t)
-	e2 := rbacEnvSharing(t, r.e, messageCount(t, r.e, r.tid)+2)
+	e2 := rbacEnvSharing(t, r.e, r.tid, 2)
 	c := dialMember(t, e2, r.tid, "x", r.author)
 	mc := uuidV4()
 	var frames []map[string]any

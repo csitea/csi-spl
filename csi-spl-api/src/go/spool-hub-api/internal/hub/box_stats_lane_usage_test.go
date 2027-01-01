@@ -333,8 +333,9 @@ func TestBoxStatsLaneUsageDeskSeat(t *testing.T) {
 		t.Errorf("the log of the stamps left out: %s, want one line on c-623, 2 workspaces, none named", raw)
 	}
 
-	// The token stamp does not look at the seats.
-	m := r.sameDay().Truncate(time.Minute).Add(-2 * time.Minute)
+	// The token stamp does not look at the seats. No day is summed here, so not
+	// sameDay(): the clock it moves 12 h hides the next put from usageOf.
+	m := now.UTC().Truncate(time.Minute).Add(-2 * time.Minute)
 	if _, err := r.push(t, r.opBox, tokSample{agent: "c-621", vendor: "claude", minute: m, in: 10}); err != nil {
 		t.Fatal(err)
 	}

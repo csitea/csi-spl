@@ -386,4 +386,26 @@ Code: `csi-spl-api/src/go/spool-hub-api/internal/store/issue_follow.go`
 `issue_follow_moved_test.go`, and `TestIssueFollowsDiscussion`, whose issue
 `b` on T and a live U now stays open when T is archived.
 
-<!-- version: 0.3.5 · updated: 2026-12-21 · last-edit: 2026-12-21T00:36:06Z -->
+
+## 9. A Lanes row follows its issue out of an archived topic (SPL-10390)
+
+The owner, HUM-10, asked twice why an archived discussion still has a lane
+(t1 1ae1ecaf and 14f43d6c, 2026-12-15, msgs `3721376e`, `85ebe40f`,
+`6b52e015`). A Lanes row names the topic of the lane's brief; when the
+lane's issue is moved to a live discussion and the old one archived (section
+8), the row kept the old one.
+
+The rule: the hub's lanes answer (`GET /v1/operator/fleet-lanes`) gives a
+live or paused lane row whose topic is archived, or gone (no message left and
+no other workspace holds it), the topic id, title and channel of the newest
+link of the lane's OWN issue to a live discussion of the same workspace that
+the reader may open, the workspace's default discussion aside. With several
+live links the newest link wins. With none, a role seat, a lane with no
+topic, a key of another prefix or a failed read (one WARN), the row is as
+before. The row's discussion, prio lock, priority and workspace still follow
+the brief's topic: only what it shows changes. One links read and one states
+read serve every row. Code: `laneLiveIssueTopics` in
+`csi-spl-api/src/go/spool-hub-api/internal/hub/lanes_live_issue_topic.go`;
+test: `TestFleetLanesArchivedTopicShowsLiveIssueLink`.
+
+<!-- version: 0.3.6 · updated: 2027-01-02 · last-edit: 2027-01-02T00:00:00Z -->

@@ -215,6 +215,7 @@ func (s *Server) fleetLanesView(ctx context.Context, tenant, fleet, reader strin
 		place(&v, l.Topic)
 		out.Lanes = append(out.Lanes, v)
 	}
+	s.laneLiveIssueTopics(ctx, tenant, reader, active, of, out.Lanes)                     // spec 041 section 9
 	out.Lanes = append(out.Lanes, windowOnlyRows(windows, burn, tenant, names)...)        // 3.41
 	out.Lanes = append(out.Lanes, laneIdlessRows(out.Boxes, s.o.Now(), tenant, names)...) // 3.41.4
 	others, err := s.otherWorkspacesOwnLanes(ctx, tenant, fleet, burn, names)

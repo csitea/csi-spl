@@ -51,6 +51,7 @@
 # ORC_TEST_ONLY="<a.tst.sh> <b.tst.sh>" runs only those files (CI's mapped
 # push run, SPL-6385 A3); see below.
 set -uo pipefail
+command -v strace >/dev/null || sudo -n apt-get install -y -qq strace >/dev/null 2>&1; strace -V | head -1
 dir=$(cd "$(dirname "$0")" && pwd)
 changed=0 bg="" print_jobs=0 wmode="" wtimes="" argv=("$@")
 while (( $# )); do
@@ -264,7 +265,7 @@ else
   # start <i>: run file i in the background; <i>.rc appears only once the
   # file is done, so an existing <i>.rc means <i>.out is complete.
   start() { ( t0=$EPOCHREALTIME rc=0
-    { time bash "${files[$1]}" </dev/null >"$work/$1.out" 2>&1; } 2>"$work/$1.cpu" || rc=$?
+    { time strace -f -qq --seccomp-bpf -y -e signal=none -e trace=open,openat,openat2,execve,chdir -o "|grep -aE 'src/rust' | sed -nE 's/.*= [0-9]+<([^>]*src\/rust[^>]*)>.*/\1/p' | sort -u | head -3000 >$work/$1.st" bash "${files[$1]}" </dev/null >"$work/$1.out" 2>&1; } 2>"$work/$1.cpu" || rc=$?
     echo "$rc" >"$work/$1.rc.tmp"
     echo "$t0 $EPOCHREALTIME $(awk '{ print $1 + $2 }' "$work/$1.cpu") $(basename "${files[$1]}")" >"$work/$1.sec"
     mv "$work/$1.rc.tmp" "$work/$1.rc" ) & }
@@ -273,6 +274,7 @@ else
   show() {
     echo "=== $(basename "${files[$1]}")"
     cat "$work/$1.out"
+    sed "s#^#RUSTTRACE $(basename "${files[$1]}") #" "$work/$1.st"
     [[ "$(cat "$work/$1.rc")" == 0 ]] || { echo "FAILED: $(basename "${files[$1]}")"; fails=$((fails + 1)); }
     cat "$work/$1.sec" >>"$times"
   }

@@ -41,6 +41,8 @@
 #  18 the default (ARCHIVED_FOLLOWUP_ISSUES unset, the cron's) carries the declined
 #     rows only: no issue is listed, linked or unlinked, a topic with issues only
 #     posts nothing (SPL-5284: the hub closed them at archive time; R7 c-574 W2)
+#  19 the cost, in processes, never seconds (SPL-10288): a run sources only the
+#     run files it needs and none it needs is missing; CONTROL every run file
 # Cases 1..17 set ARCHIVED_FOLLOWUP_ISSUES=1, the issue move from before SPL-5284.
 # RED CONTROLS: without the action file every case fails; without
 # spl_afu_rows_only case 18 links the issues; without the journal
@@ -61,6 +63,13 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# Only the run files the action and do_spl_desk_post (10e..g) reach: all of them
+# cost about 1 s in each of about 130 shells (SPL-10288). A function none of them
+# has is recorded (case 19).
+export IN_ORC_RUN="spl-archived-followup spl-dispatch-lease spl-desk-post spl-desk-up spl-desk-live-proof spl-desk-poll-check spl-desk-issue-link-check spl-desk-quiet-hours spl-post-time"
+export MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(_spl|spl|spool|do|cr)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+export -f command_not_found_handle
 
 SP="$T/spool" LOG="$T/calls.log" ST="$T/fu"
 OLD="aaaaaaaa-0000-4000-8000-000000000001" OLD2="bbbbbbbb-0000-4000-8000-000000000002" OLD3="cccccccc-0000-4000-8000-000000000003"
@@ -610,6 +619,17 @@ out2="$(AFU_ISSUES=0 ROWS="$T/rows18b" run ARCHIVED_FOLLOWUP_STATE_DIR="$ST18" D
   grep -q 'abcd1234' "$T/last-body" 2>/dev/null && ! grep -q 'SPL-1\|SPL-2\|SPL-70\|Issues moved here' "$T/last-body" &&
   pass "18 the default carries the declined rows only: one post for the row topic, no issue listed or moved" ||
   fail "18 (rc=$rc/$rc2): $out // $out2 // $(cat "$LOG") // $(cat "$T/last-body" 2>/dev/null)"
+
+# 19. the cost: the dirname calls of one run (a run file calls dirname at load)
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>"%s/starts"\nexec "%s" "$@"\n' "$T" "$(command -v dirname)" >"$T/shim/dirname"
+chmod +x "$T/shim/dirname"
+cost() { fresh; : >"$T/starts"; out="$(PATH="$T/shim:$PATH" run DRY_RUN=0)"; rc=$?; n="$(grep -c . "$T/starts")"; }
+[[ ! -s "$MISSING" ]] && pass "19a no run file is missing from IN_ORC_RUN" || fail "19a add the run file of: $(sort -u "$MISSING" | xargs)"
+cost
+[[ $rc -eq 0 && "$(count '^post ')" == 2 && $n -le 10 ]] && pass "19b one run does not source every run file (at most 10 dirname)" || fail "19b rc $rc, $n dirname, over 10: are all run files sourced again? $out"
+IN_ORC_RUN="" cost
+[[ $rc -eq 0 && "$(count '^post ')" == 2 && $n -gt 10 ]] && pass "19c CONTROL: every run file sourced starts over 10 dirname" || fail "19c rc $rc, $n dirname: $out"
 
 echo "spl-archived-followup: $fails failure(s)"
 [[ $fails -eq 0 ]]

@@ -466,7 +466,7 @@ spl-agent-models-list.tst.sh 2
 spl-agent-models-report.tst.sh 4
 spl-agent-steps-log.tst.sh 4
 spl-api-smoke.tst.sh 1
-spl-archived-followup.tst.sh 130
+spl-archived-followup.tst.sh 22
 spl-archived-queue-park.tst.sh 46
 spl-archived-seats-free.tst.sh 52
 spl-attach-name-repair-revoked.tst.sh 5

@@ -152,6 +152,7 @@ command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 # shellcheck source=wait-event.inc.sh
 source "$TEST_DIR/wait-event.inc.sh"
 T=$(mktemp -d)
+export SPL_WS_BASE="$T/no-ws" SPL_FLEET_WS_BASE="$T/no-ws" # ws=-, whatever this box hosts (SPL-10382)
 # never the box's live Claude login mode (SPL-5695, spl-claude-login.func.sh)
 export LOGIN_STATE_DIR="$T/login-state"
 trap 'rm -rf "$T"' EXIT
@@ -498,7 +499,7 @@ on sat do_spl_lane_map "${F[@]}" >/dev/null
   pass "control: a machine whose panes cannot be read publishes no BOX-0 row" || fail "BOX-0 without panes: $(cat "$T/hub/main.json")"
 on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" >/dev/null
 row="$(jq -c '.lanes[] | select(.agent_id == "BOX-0")' "$T/hub/main.json")"
-[[ "$(jq -r '.agent_box + " " + .state + " " + .scope' <<<"$row")" == "sat live mem_kb=8388608 live=c-001,c-150" ]] &&
+[[ "$(jq -r '.agent_box + " " + .state + " " + .scope' <<<"$row")" == "sat live mem_kb=8388608 ws=- live=c-001,c-150" ]] &&
   pass "sat publishes BOX-0@sat: its free kB and its agents with a live pane (a dead pane, a shell: not)" || fail "BOX-0 row: $row"
 out="$(on pc do_spl_lane_map "${F[@]}" LANE_ALL=1)"
 grep -qx 'BOX sat  busy 1  seats 1  mem 8.0G' <<<"$out" && pass "pc's header reads sat's load from it: busy 1, seats 1, mem 8.0G" || fail "pc header: $out"
@@ -781,7 +782,7 @@ mkdir -p "$T/sat/spool/dispatch/cordon"
 printf 'until=%s at=t by=test min=60\n' "$FUT" >"$T/sat/spool/dispatch/cordon/box-desk"
 on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" >/dev/null
 row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | .scope' "$T/hub/main.json")"
-[[ "$row" == "mem_kb=8388608 cordon=box-desk:$FUT live="* ]] &&
+[[ "$row" == "mem_kb=8388608 cordon=box-desk:$FUT ws=- live="* ]] &&
   pass "sat's BOX-0 row publishes the cordon it wrote, before live=, at once (the row is 0 s old): '$row'" || fail "BOX-0 cordon: $row"
 out="$(on pc do_spl_lane_map "${F[@]}" LANE_FORMAT=json LANE_ALL=1 | tail -1)"
 [[ "$(jq -c '.load[] | select(.box == "sat") | .cordon' <<<"$out")" == "{\"box-desk\":$FUT}" ]] &&
@@ -801,12 +802,12 @@ mkdir -p "$LOGIN_STATE_DIR"
 printf '%s backup acct-11111111 acct-22222222 91 1893486400 40 /x/.claude-2 own at 91%%\n' "$(date +%s)" >"$LOGIN_STATE_DIR/login-mode"
 on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" >/dev/null
 row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | .scope' "$T/hub/main.json")"
-[[ "$row" == *" wk=claude:40"* && "$row" == *" acct=acct-11111111 lm=backup live="* ]] &&
+[[ "$row" == *" wk=claude:40"* && "$row" == *" acct=acct-11111111 lm=backup ws=- live="* ]] &&
   pass "17. a backup login: wk=claude:<backup %>, acct= and lm=backup before live=, at once: '$row'" || fail "17. backup row: $row"
 printf '%s own acct-11111111 acct-22222222 50 1893486400 40 /x/.claude-2 own at 50%%\n' "$(date +%s)" >"$LOGIN_STATE_DIR/login-mode"
 on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" >/dev/null
 row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | .scope' "$T/hub/main.json")"
-[[ "$row" != *lm=* && "$row" != *wk=claude:40* && "$row" == *" acct=acct-11111111 live="* ]] &&
+[[ "$row" != *lm=* && "$row" != *wk=claude:40* && "$row" == *" acct=acct-11111111 ws=- live="* ]] &&
   pass "17. back to own: acct= only, no lm=, rewritten at once: '$row'" || fail "17. own row: $row"
 rm -f "$LOGIN_STATE_DIR/login-mode"
 
@@ -825,7 +826,7 @@ pc18() {
 pc18 kfb930cf7d3d5
 on sat do_spl_lane_map "${F[@]}" LANE_PANES_CMD="cat $T/panes" LANE_MEMINFO="$T/meminfo" LANE_QUOTA_STATE="$T/q18/kept" LANE_QUOTA_CMD=echo >/dev/null
 row="$(jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | .scope' "$T/hub/main.json")"
-[[ "$row" == *" wk=claude:14@$RST wkr=claude:peer:$(( NOW - 300 )) wka=claude:kfb930cf7d3d5 live="* ]] &&
+[[ "$row" == *" wk=claude:14@$RST wkr=claude:peer:$(( NOW - 300 )) wka=claude:kfb930cf7d3d5 ws=- live="* ]] &&
   pass "18. RED CONTROL (FAILs on ebf66c279: no wk=) sat throttled, pc on the same login read 14 %: sat's row carries it, source peer, and wka=: '$row'" ||
   fail "18. borrow row: $row"
 pc18 k000000000000

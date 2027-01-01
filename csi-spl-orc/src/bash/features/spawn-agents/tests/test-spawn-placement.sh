@@ -276,7 +276,7 @@ rm -f "$T_TMP/hub.puts"
 { rows "$HERE_BOX" 1 100; echo "c-001 $HERE_BOX"; report "$OTHER" $((32 * G)) 60 c-200; } | set_rows
 hdr="$(FMT=table "$T_TMP/bin/map" 2>/dev/null)"
 has "12. this box publishes its BOX-0 row: free kB and its live pane ids" \
-  "lane --fleet main --agent BOX-0 --box $HERE_BOX --scope mem_kb=4194304 cli=$ALL_KINDS live=c-001,c-100 --state live" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
+  "lane --fleet main --agent BOX-0 --box $HERE_BOX --scope mem_kb=4194304 cli=$ALL_KINDS ws=- live=c-001,c-100 --state live" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
 has "12. the header shows the other box's mem from its report" "BOX $OTHER  busy 1  seats 0  mem 32.0G" "$hdr"
 hasnt "12. BOX-0 is never a lane in the table" "BOX-0" "$hdr"
 eq "12. ... nor in the json lanes" "[]" "$(FMT=json "$T_TMP/bin/map" 2>/dev/null | jq -c '[.lanes[] | select(.agent_id == "BOX-0")]')"
@@ -350,16 +350,16 @@ check "13. CONTROL with agy here: falls back here" bash -c '[ "$1" = 5 ] && [[ "
 rm -f "$T_TMP/hub.puts"
 { rows "$HERE_BOX" 1 100; } | set_rows
 SPOOL_VENDOR_CLIS_CMD="$NO_AGY" FMT=table "$T_TMP/bin/map" >/dev/null 2>&1
-has "13. the BOX-0 row publishes this box's kinds" "--scope mem_kb=4194304 cli=claude,grok,qwen,mistral live=c-100" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
+has "13. the BOX-0 row publishes this box's kinds" "--scope mem_kb=4194304 cli=claude,grok,qwen,mistral ws=- live=c-100" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
 rm -f "$T_TMP/hub.puts"
 SPOOL_VENDOR_CLIS_CMD=false FMT=table "$T_TMP/bin/map" >/dev/null 2>&1
-has "13. CONTROL a probe that cannot measure publishes no cli=" "--scope mem_kb=4194304 live=c-100" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
+has "13. CONTROL a probe that cannot measure publishes no cli=" "--scope mem_kb=4194304 ws=- live=c-100" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
 
 # 14. weekly quota (SPL-2035): the BOX-0 row publishes this box's wk=; a pick
 # that holds on it is exit 10 with the waiting reason, nothing spawned
 rm -f "$T_TMP/hub.puts"
 LANE_QUOTA_CMD="echo claude:96" SPOOL_VENDOR_CLIS_CMD="$NO_AGY" FMT=table "$T_TMP/bin/map" >/dev/null 2>&1
-has "14. the BOX-0 row publishes this box's weekly usage" "--scope mem_kb=4194304 cli=claude,grok,qwen,mistral wk=claude:96 live=c-100" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
+has "14. the BOX-0 row publishes this box's weekly usage" "--scope mem_kb=4194304 cli=claude,grok,qwen,mistral wk=claude:96 ws=- live=c-100" "$(cat "$T_TMP/hub.puts" 2>/dev/null)"
 spawn_k claude SPAWN_BOX_PICK=1 SPAWN_BOX_PICK_CMD="echo pick=hold reason=waiting: claude weekly >= 90% on box-a, box-b: queue the lane, spawn nothing"
 check "14. pick=hold on the weekly quota: exit 10, the reason on stderr, no remote request" \
   bash -c '[ "$1" = 10 ] && [[ "$2" == *"HOLD auto: waiting: claude weekly >= 90% on box-a, box-b"* ]] && [ ! -e "$3" ]' _ "$RC" "$OUT" "$T_TMP/remote.calls"

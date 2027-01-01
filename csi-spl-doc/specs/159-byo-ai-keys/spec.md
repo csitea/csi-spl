@@ -305,7 +305,10 @@ beside the box's own claim file.
   the sign-in is not established.
 
 Not built yet: the placer (row T4) does not choose the box that hosts `<W>` or
-name `<W>`'s checkout. A restore is judged by the same check, but still hands
+name `<W>`'s checkout. What it will read is there (SPL-10382): each box's load
+row in the lane map carries `ws=`, the first 12 hex digits of the sha256 of
+each workspace it hosts with `y`, `n` or `?` for its agy sign-in, and
+`do_spl_lane_map` answers it as `hosts` with the row's age. A restore is judged by the same check, but still hands
 the session the fleet's spool root, which `<W>`'s user has no access to; this also
 holds for `do_spl_ws_vendor_restart`. Nothing rings the pane when a message
 lands in `<W>`'s spool root. A `Workspace:` lane on a box that does not host

@@ -567,8 +567,9 @@ PROBE_HERE="$PROBE_KEEP"
 # 26. SPL-9237: two refreshers of one renewal token
 # The vendor's state in $T/vendor: at, rt (the live tokens), n, dead, uses.
 # cli DIR: a claude on DIR/cred.json or DIR/.credentials.json. CLI_NOLOCK=1 =
-# it ignores the lock (the red control). VENDOR_MODE (a file): lost = the
-# vendor renews but the answer is lost.
+# it ignores the lock. The mode (a file): lost = the vendor renews but the
+# answer is lost; nolock = the red control: a seat that ignores the lock calls
+# once the old login is dead and before the renewed one is saved.
 cat >"$T/bin/cli" <<EOF
 #!/bin/bash
 V="$T/vendor" d="\$1" f="\$1/cred.json" got=0
@@ -590,6 +591,7 @@ if [ "\$(at)" = "\$a0" ]; then
   case "\$(cat "\$V/mode")" in hang) exec sleep 300 ;; deaf) trap '' TERM; exec sleep 300 ;; slow) for i in \$(seq 300); do [ ! -e "\$V/go" ] || break; sleep 0.1; done ;; esac
   if [ ! -e "\$V/dead" ] && [ "\$r" = "\$(cat "\$V/rt")" ]; then
     n=\$((\$(cat "\$V/n") + 1)); echo \$n >"\$V/n"; echo "at-V\$n" >"\$V/at"; echo "rt-V\$n-secret" >"\$V/rt"
+    [ "\$(cat "\$V/mode")" != nolock ] || CLI_NOLOCK=1 "\$0" "$T/here" >"$T/seat" 2>&1
     if [ "\$(cat "\$V/mode")" = lost ]; then [ -n "\${CLI_NOLOCK:-}" ] || rmdir "\$d.lock"; echo "API Error: Connection error"; exit 1; fi
     save "at-V\$n" "rt-V\$n-secret" $(( (NOW0 + 28800) * 1000 ))
   else touch "\$V/dead"; save "" "" 0; fi
@@ -601,10 +603,13 @@ EOF
 chmod +x "$T/bin/cli"
 # The probe in the copy: the copy's claude renews; while it still answers, a
 # live seat calls the API (its old access token gets a 401) and ends first.
+# newer: the person's login is live BEFORE the copy is renewed: the renew may
+# look at both as soon as the copy is.
 PROBE_HERE="if [ -n \"\${LOGIN_RENEW_DIR:-}\" ]; then echo renew-probe >>'$T/calls'; m=\$(cat '$T/vendor/mode');
   [ \$m != nostart ] || exit 127;
-  env -u CLI_NOLOCK '$T/bin/cli' \"\$LOGIN_RENEW_DIR\"; rc=\$?;
-  case \$m in seat) '$T/bin/cli' '$T/here' >'$T/seat' 2>&1;; newer) cp '$T/newer.json' '$T/here/cred.json'; echo at-PERSON >'$T/vendor/at'; echo rt-PERSON-secret >'$T/vendor/rt';; esac; exit \$rc;
+  [ \$m != newer ] || cp '$T/newer.json' '$T/here/cred.json';
+  '$T/bin/cli' \"\$LOGIN_RENEW_DIR\"; rc=\$?;
+  case \$m in seat) '$T/bin/cli' '$T/here' >'$T/seat' 2>&1;; newer) echo at-PERSON >'$T/vendor/at'; echo rt-PERSON-secret >'$T/vendor/rt';; esac; exit \$rc;
   else '$T/bin/cli' '$T/here'; fi"
 race_reset() {
   reset; rm -rf "$T/vendor" "$T/seat" "$T/here.lock"; mkdir -p "$T/vendor" "$T/home"
@@ -613,6 +618,8 @@ race_reset() {
   chmod 600 "$T/here/cred.json"; cp -p "$T/here/cred.json" "$T/peer/cred.json"
 }
 uses() { grep -c use "$T/vendor/uses"; }
+# labels26 FILE...: whose logins they hold, by label (PERSON, V0, V1)
+labels26() { cat "$@" 2>/dev/null | grep -oE 'rt-(PERSON|V[0-9]+)-secret' | cut -d- -f2 | sort -u | paste -sd+ -; }
 leaks26() { printf '%s\n' "$out" >"$T/out26"; grep -rlE 'rt-V|at-V' "$T/out26" "$T/calls" "$T/state" 2>/dev/null | wc -l; }
 
 race_reset seat
@@ -625,8 +632,8 @@ out="$(NOW=$NOW0 tick)"
 grep -qE '^renew login-check@box1: try for [0-9a-f]{12}, 19 min before its expiry \[20[0-9-]{8}T[0-9:]{8}Z\]$' <<<"$out" \
   && grep -qE '^renew login-check@box1: renewed [0-9a-f]{12} -> [0-9a-f]{12}, 19 min .*\[20[0-9-]{8}T[0-9:]{8}Z\]$' <<<"$out" \
   && pass "26. ...the try and its success are lines with labels and times" || fail "26. lines ($out)"
-race_reset seat
-out="$(NOW=$NOW0 CLI_NOLOCK=1 tick)"
+race_reset nolock
+out="$(NOW=$NOW0 tick)"
 [ -e "$T/vendor/dead" ] && [ "$(uses)" -ge 2 ] && pass "26. red control: a seat that ignores the lock uses the token twice and the vendor revokes the sign-in" || fail "26. red control (uses $(uses); $out)"
 
 race_reset ok; mkdir "$T/here.lock"
@@ -652,8 +659,10 @@ out="$(NOW=$NOW0 tick)"
 
 race_reset newer; cred "$T/newer.json" PERSON $(( (NOW0 + 28700) * 1000 ))
 out="$(NOW=$NOW0 tick)"
-grep -q rt-PERSON-secret "$T/here/cred.json" && grep -q rt-V1-secret "$T/here/"cred.json.bak-login-* \
-  && pass "26. a newer login written meanwhile stays; the renewed one is kept as .bak-login-<UTC>" || fail "26. newer ($out; $(ls -A "$T/here"))"
+live="$(labels26 "$T/here/cred.json")" kept="$(labels26 "$T/here/"cred.json.bak-login-*)" bad=""
+[ "$live" = PERSON ] || bad="the live login is ${live:-none}, not PERSON; "
+[ "$kept" = V1 ] || bad+="the .bak-login is ${kept:-none}, not V1; "
+[ -z "$bad" ] && pass "26. a newer login written meanwhile stays; the renewed one is kept as .bak-login-<UTC>" || fail "26. newer: $bad($out; $(ls -A "$T/here"))"
 
 if [ "$(id -u)" = 0 ]; then echo "SKIP 26. an unwritable folder: root writes everywhere"; else
   race_reset nowrite; chmod 500 "$T/here"

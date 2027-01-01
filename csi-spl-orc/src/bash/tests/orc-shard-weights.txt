@@ -842,7 +842,7 @@ tax-sync-cron.tst.sh 0
 tenant-create-pin-wui.tst.sh 0
 tenant-create.tst.sh 8
 tenant-host-reserve.tst.sh 50
-tenant-host.tst.sh 157
+tenant-host.tst.sh 30
 tenant-member-add.tst.sh 29
 tenant-member-remove.tst.sh 35
 tenant-member-role-add.tst.sh 18

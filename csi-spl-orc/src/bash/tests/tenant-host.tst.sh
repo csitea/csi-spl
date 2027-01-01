@@ -63,6 +63,8 @@
 #      CNF_PUSH=0 commits nothing and needs none. SPL-5895: a key whose prefix
 #      is not cnf env.hub.commit_issue_prefix (what commit-links reads) is
 #      refused the same way, before any change; no prefix in cnf -> FATAL
+#  10. SPL-10288: the processes one in_orc call starts are counted, and no case
+#      calls a function of a run file that in_orc does not load
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -161,14 +163,19 @@ S
 chmod +x "$T/bin/make"
 export STUB_LOG="$T/make.log" STUB_CNF="$CNF" STUB_TFV="$FAKE/csi-spl-cnf/csi-spl/dev/tf/019-firebase-static-site.vars.tfvars"
 
-# run SNIPPET with every orc function loaded and the cloud / DB edges stubbed
+# the run files the cases reach, not all 883 (SPL-10288: 1.4 s and ~50
+# processes for each of ~160 calls); case 10 fails on a function of another one
+export IN_ORC_RUN="spl-tenant-host-provision spl-tenant-host-reconcile spl-tenant-host-deprovision spl-tenant-host-reserve spl-tenant-create spl-wait-for-firebase-domain spl-commit-links-check"
+# run SNIPPET with the orc libs and those run files loaded and the cloud / DB edges stubbed
 in_orc() {
   env PATH="$T/bin:$PATH" PROJ_PATH="$FAKE/csi-spl-orc" APP_PATH="$FAKE" ENV=dev SPOOL_ROOT="$T/spool" SPL_TH_NOTIFY_FN=stub_notify GITHUB_ACTIONS= SPOOL_DESK_BOX=sat TH_ISSUE=SPL-1 "$@" bash -c '
     set -uo pipefail
     # REAL_LOG=1: run.sh'"'"'s own do_log (2d: a stub hid what a real line prints)
     if [[ "${REAL_LOG:-0}" == 1 ]]; then eval "$(sed -n "/^do_log() {/,/^}/p; /^_do_log_[a-z_]*() {/,/^}/p" '"$PROJ_ROOT"'/src/bash/run/run.sh)"
     else do_log() { msg="clobbered by do_log"; echo "$*"; }; fi  # the real do_log sets a global msg
-    for f in '"$PROJ_ROOT"'/lib/bash/funcs/*.func.sh '"$PROJ_ROOT"'/src/bash/run/*.func.sh; do source "$f"; done
+    for f in '"$PROJ_ROOT"'/lib/bash/funcs/*.func.sh; do source "$f"; done
+    for f in $IN_ORC_RUN; do source '"$PROJ_ROOT"'/src/bash/run/"$f".func.sh || exit 3; done
+    command_not_found_handle() { [[ "$1" != @(do|spl|_spl)_* ]] || echo "$1" >>'"$T"'/missing; echo "$1: command not found" >&2; return 127; }
     do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_FQDN=dev.example.test SPL_CNF=/dev/null SPL_STATE_DIR='"$T"'; mkdir -p "$SPL_STATE_DIR"; }
     do_gcp_pin_account() { GCP_ACCOUNT=sa@example.test; }
     do_gcp_require_live_account() { :; }
@@ -997,6 +1004,19 @@ tc TH_ISSUE= TENANT_HOST=0 >/dev/null; grep -qx CLI "$T/mark.log" && pass "9. CO
 reset; sed -i 's/^      wui_tenant_hosts: .*/      wui_tenant_hosts: false/' "$CNF"
 tc TH_ISSUE= >/dev/null; grep -qx CLI "$T/mark.log" && pass "9. CONTROL: wui_tenant_hosts off chains no host and needs no TH_ISSUE" || fail "9. create hosts off: $(cat "$T/mark.log")"
 reset
+
+# --- 10. SPL-10288: the cost of in_orc, processes counted, never seconds ------
+# a counter in front of the tools a run file starts while it loads
+mkdir -p "$T/count"
+for b in dirname basename readlink git id sed awk cat date; do
+  printf '#!%s\necho %s >>"$T_STARTED"\nexec %s "$@"\n' "$BASH" "$b" "$(command -v "$b")" >"$T/count/$b"
+done
+chmod +x "$T/count/"*; : >"$T/started"
+SNIPPET='dirname /control/x' in_orc PATH="$T/count:$T/bin:$PATH" T_STARTED="$T/started" >/dev/null 2>&1; n=$(wc -l <"$T/started")
+(( n >= 1 && n <= 5 )) && pass "10. one in_orc call starts at most 5 processes to load its run files" ||
+  fail "10. one in_orc call started $n processes (0 = nothing counted): $(sort "$T/started" | uniq -c | tr '\n' ' ')"
+[[ ! -s "$T/missing" ]] && pass "10. no case called a function of a run file IN_ORC_RUN leaves out" ||
+  fail "10. add the run file of: $(sort -u "$T/missing" | tr '\n' ' ')"
 
 [[ $fails == 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

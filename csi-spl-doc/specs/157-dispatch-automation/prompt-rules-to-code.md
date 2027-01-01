@@ -85,7 +85,7 @@ Each job lands alone, at most about 200 changed lines, with its red test. "Old J
 - **Rule**: no agent of any vendor runs outside a tmux window; one found is reported at once with box, pid, user, vendor and id, by a cron, not by a loop of the owner.
 - **Case**: owner 2026-12-17, SPL-8341 (FRI:36).
 - **Copies**: P06:4-12, P20:49, FRI:36, FRI:55, RBO:92-93.
-- **State**: built, off in the cnf ([spec 058](../058-multi-machine-fleet/spec.md) section 12.8): the alert and its box cron row `nowindow-alert`.
+- **State**: built, on in the cnf since 2027-01-01 ([spec 058](../058-multi-machine-fleet/spec.md) section 12.8): the alert and its box cron row `nowindow-alert`.
 
 ### 2.12 Old J10.1: a review FAIL queues its takeover lane (no issue yet)
 - **Rule**: a round 1 FAIL with the reviewer's takeover brief queues one takeover row (`SPAWN_TAKEOVER_OF`) once per sha; rounds 2 and up are SPL-9993's.

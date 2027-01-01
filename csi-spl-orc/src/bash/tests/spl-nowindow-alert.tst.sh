@@ -119,7 +119,7 @@ fresh() { rm -rf "$T/spool/.nowindow"; : >"$T/sent"; : >"$T/calls"; }
 calls() { wc -l <"$T/calls"; }
 ROW="$(grep -E '^nowindow-alert ' "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" | tr -s ' ')"
 ok "12. the manifest row: every 5 minutes, on every box, the cron script" '[[ "$ROW" == "nowindow-alert | "[0-4]"-59/5 * * * * | src/bash/scripts/nowindow-alert-cron.sh | nowindow-alert/cron.log |" && -x "$PROJ_ROOT/src/bash/scripts/nowindow-alert-cron.sh" ]]'
-ok "12. the cnf ships the switch, off" '[[ "$(yq ".env.box.nowindow_alert.enabled" "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" == false ]]'
+ok "12. the cnf ships the switch, on" '[[ "$(yq ".env.box.nowindow_alert.enabled" "$PROJ_ROOT/../csi-spl-cnf/csi-spl/all.env.yaml")" == true ]]'
 
 sw false; fresh; tick; a="$OUT"; tick
 ok "13. off: the action is not called (no process read), nothing sent, one log line in two runs" '[[ $rc == 0 && $(calls) == 0 && $(all) == 0 && "$a" == *" OFF "* && $(wc -l <<<"$a") == 1 && -z "$OUT" ]]'

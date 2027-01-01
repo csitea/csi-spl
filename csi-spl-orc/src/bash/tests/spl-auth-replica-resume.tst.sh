@@ -79,7 +79,14 @@
 #      note that is not sent is sent by the next tick; a held seat is not
 #      started; one the watchdog brought back is neither started nor reported.
 #      Red on master: no second try, no note
-#   RED control: RESUME_RED=nosince replays a retry that starts over (case 13
+#  20. SPL-8862: a seat whose own check runs is not stopped: a gate slot or a
+#      ticket that names it, a check under its claude; the others are resumed,
+#      exit 76, also when another seat failed; still so after a second renewal
+#      and for a seat stuck on a dead login; the tick after the check's end
+#      resumes it once. A slot of a reused pid, of another id or a check past
+#      the age limit holds nothing. Red on master: every one is stopped
+#   RED control: RESUME_RED=nogate replays "no check is looked for" (20 fails),
+#   RESUME_RED=nosince replays a retry that starts over (case 13
 #   fails), RESUME_RED=all replays "restart every seat whatever"
 #   (case 2 fails, 1 and 3 with it), RESUME_RED=nolock replays "no box lock"
 #   (case 4 fails), RESUME_RED=noanswer leaves the dialog as is (8 fails),
@@ -183,13 +190,14 @@ run() {
     noparked) sn="_arr_parked() { :; }; $sn" ;;
     nosocket) sn="_arr_socket() { :; }; _arr_no_panes() { return 1; }; $sn" ;;
     noscreen2) sn="eval \"\$(declare -f _arr_dialog | sed 's/Continue this session as/NO SUCH TITLE/g')\"; $sn" ;;
+    nogate) sn="_arr_gate() { return 1; }; $sn" ;;
     nostopped) sn="_arr_stopped() { :; }; $sn" ;;
   esac
   SNIPPET="$sn" in_orc SPOOL_ROOT="$T/spool" SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box1 SPOOL_AGENT_USER="$(id -un)" \
     LOGIN_STATE_DIR="$T/state" LOGIN_AGENTS_CMD="cat '$T/agents'" LOGIN_CAPTURE_CMD="$T/bin/capture" LOGIN_TURN_CMD="$T/bin/turn" \
     LOGIN_KILL_CMD="$T/bin/kill" LOGIN_RESTORE_CMD="$T/bin/restore" LOGIN_AGENT_HOME="$T/home" LOGIN_COOLDOWN_MIN=10 \
     AUTH_REPLICA_KEYS_CMD="$T/bin/keys" LOGIN_SEND="$T/bin/send" LOGIN_ALERT_TO=c-001 LOGIN_FROM=c-009 \
-    AUTH_REPLICA_CNF="$T/cnf.yaml" SPL_PRIVATE_CNF="$T/overlay.yaml" AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 "$@" 2>&1
+    AUTH_REPLICA_CNF="$T/cnf.yaml" SPL_PRIVATE_CNF="$T/overlay.yaml" AUTH_REPLICA_READY_WAIT=3 START_CHECK_POLL=0.1 SPL_GATE_SLOT_DIR="$T/slots" "$@" 2>&1
 }
 n() { grep -c "$1" "$T/calls"; }
 
@@ -356,7 +364,7 @@ reset; { dialog user1@example.com user2@example.com; cat "$T/box"; } >"$T/panes/
 [[ $rc == 0 && -z "$(keys)" && ! -s "$T/sent" && "$out" == *"parked=0"* ]] \
   && pass "14 the dialog quoted above a drawn input box: not parked, no keys" || { fail "14 quoted rc=$rc"; echo "$out"; cat "$T/calls"; }
 reset; dialog user1@example.com user2@example.com >"$T/panes/%12"; out="$(run DRY_RUN=1)"
-[[ ! -s "$T/calls" && ! -s "$T/sent" && "$out" == *"PLAN answer Claude's account dialog c-702 is parked on (pane %12)"* && "$out" == *"parked=1 (DRY_RUN)"* ]] \
+[[ ! -s "$T/calls" && ! -s "$T/sent" && "$out" == *"PLAN answer Claude's account dialog c-702 is parked on (pane %12)"* && "$out" == *"parked=1 gated=0 (DRY_RUN)"* ]] \
   && pass "14 DRY_RUN=1: the parked seat planned, no keys" || { fail "14 dry"; echo "$out"; cat "$T/calls"; }
 
 # 15 (SPL-8361 N3): the checker claude cut off at its time limit (timeout
@@ -543,6 +551,40 @@ down19; mkdir -p "$T/spool/c-702/lifetime"; touch "$T/spool/c-702/lifetime/heldo
 [[ "$(n '^restore c-702')" == 1 && "$o" == *"c-702 stays stopped: held out"* && ! -s "$T/sent" ]] && pass "19 a held seat is not started" || { fail "19 held"; echo "$o"; }
 down19; echo 'c-702 999999712 %12' >>"$T/agents"; tick19 >/dev/null
 [[ "$(n '^restore c-702')" == 1 && ! -s "$T/sent" && ! -e "$T/state/stopped.c-702" ]] && pass "19 a seat the watchdog brought back: not started again, no note" || { fail "19 back"; cat "$T/calls" "$T/sent"; }
+
+# 20: $gp plays a check out of the seat's tree, $cp a claude with one under it
+pst() { awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat"; }
+sleep 600 & gp=$!
+bash -c 'bash -c "exec -a \"bash ./run -a do_spl_review_ready\" sleep 600" & wait' & cp=$!
+under() { kid="$(pgrep -P "$cp")" && grep -qa do_spl_review_ready "/proc/$kid/cmdline"; }; wait_event 20 under
+new20() { reset; rm -rf "$T/slots" "$T/arst"; mkdir -p "$T/slots" "$T/arst"; }
+slot20() { echo "$gp $(pst "$gp") me c-702 2026-12-31T23:50:00Z pre-push orc c-702" >"$T/slots/slot-1.who"; }
+got() { grep '^restore' "$T/calls" | cut -d' ' -f2 | paste -sd,; }
+held20() { # <label> <rc> <restored ids> <held id>: $out, $rc
+  [[ $rc == "$2" && "$(got)" == "$3" && "$out" == *"$4 left alone until its check ends: pid "*"gated=1"* && ! -e "$T/state/stopped.$4" ]] \
+    && ! grep -qE "^kill (pane %1${4#c-70}|TERM $(awk -v i="$4" '$1 == i { print $2 }' "$T/agents"))$" "$T/calls" \
+    && pass "20 $1: left until it ends" || { fail "20 $1 rc=$rc"; echo "$out"; cat "$T/calls"; }
+}
+new20; slot20; out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?; held20 "a renewal, a check that holds a gate slot" 76 c-701,c-703 c-702
+new20; echo "$gp $(pst "$gp") - pre-push api c-703 [land turn]" >"$T/slots/q-17"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?; held20 "a land worker's ticket" 76 c-701,c-702 c-703
+new20; sed -i "s/999999701/$cp/" "$T/agents"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 LOGIN_COOLDOWN_MIN=0)"; rc=$?; held20 "a self-check under its claude" 76 c-702,c-703 c-701
+new20; slot20; stuck %12 999999702 'Login expired · Please run /login'
+out="$(run DRY_RUN=0)"; rc=$?; held20 "a seat stuck on a dead login, its check still runs" 0 "" c-702
+new20; slot20; printf '  Settings Warning\n❯ 1. Continue\n' >"$T/after/c-703"
+out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0)"; rc=$?; held20 "another seat failed, still 76" 76 c-701,c-703 c-702
+# two renewals in ten minutes, then the check ends: the replicator's own retry
+t20() { RUN_SN="${1:-_ar_retry}" run DRY_RUN=0 AUTH_REPLICA_STATE_DIR="$T/arst" AUTH_REPLICA_CHECKER_CMD=false; }
+new20; slot20; ck='_ar_checker "$AUTH_REPLICA_STATE_DIR" me box1'
+t20 "$ck" >/dev/null; t20 "$ck" >/dev/null; g1="$(got)"; p1="$(cat "$T/arst/resume.pending" 2>/dev/null)"; rm "$T/slots/"*; out="$(t20)"
+[[ "$g1" == c-701,c-703 && -n "$p1" && "$(got)" == c-701,c-703,c-702 && ! -e "$T/arst/resume.pending" ]] \
+  && pass "20 two renewals during one check: pending; the tick after its end resumes the seat, once" || { fail "20 pending $g1 mark=$p1 $(got)"; echo "$out"; }
+bad=0; for v in reused other old; do new20; slot20; ex=AUTH_REPLICA_GATE_MAX_AGE=14400
+  case $v in reused) sed -i "s/^$gp [0-9]*/$gp 1/" "$T/slots/slot-1.who" ;; other) sed -i 's/c-702/c-7020/g' "$T/slots/slot-1.who" ;; old) ex=AUTH_REPLICA_GATE_MAX_AGE=0 ;; esac
+  out="$(run AUTH_REPLICA_CHANGED=1 DRY_RUN=0 "$ex")"; rc=$?; [[ $rc == 0 && "$(got)" == c-701,c-702,c-703 && "$out" == *"gated=0"* ]] || { bad=1; echo "  $v rc=$rc $out"; }; done
+((bad == 0)) && pass "20 a reused pid, another id's check, a check past the age limit: no hold" || fail "20 no hold"
+kill "$gp" "$kid" "$cp" 2>/dev/null; wait "$gp" "$cp" 2>/dev/null
 
 echo "=== spl-auth-replica-resume${RESUME_RED:+ (RED control $RESUME_RED)}: $fails failure(s) ==="
 ((fails == 0))

@@ -463,6 +463,10 @@ wait_event 60 test -f "$T/hung"; kill -TERM -- "-$pg"; wait "$pg" 2>/dev/null; r
 p1="$(cat "$PEND" 2>/dev/null)"; o="$(t12)"; ALL+="$o"
 [[ "$p1" =~ ^[0-9]+$ && "$o" == *"skip: the last fetch was"*"pending since"* && "$(alog)" == "resume changed=1 dry=0" && "$(cat "$T/since")" == "$p1" && ! -e "$PEND" ]] \
   && pass "12i the first try killed by the cron: pending, the next tick runs it" || { fail "12i killed first try pending=$p1 log=$(alog)"; cat "$T/out12i"; echo "$o"; }
+# 12j (SPL-8862) 76 = a seat's own check runs: pending, from the checker (no second resume in that tick) and from the shell, no WARN
+new12; echo 76 >"$T/checker.rc"; echo 76 >"$T/resume.rc"; o1="$(r11)"; l1="$(alog)"; o2="$(t12)"; l2="$(alog)"; p2="$(ls "$PEND" 2>/dev/null)"; ALL+="$o1$o2"
+[[ "$l1" == checker && "$l2" == "resume changed=1 dry=0" && -n "$p2" && "$o1$o2" == *"a seat's own check runs"* && "$o1$o2" != *"WARN the resume"* && "$o1" != *"WARN checker"* ]] \
+  && pass "12j a resume that left a seat with a running check (76): pending, no WARN" || { fail "12j log=$l1/$l2 pending=$p2"; echo "$o1"; echo "$o2"; }
 rm -f "$T/checker.rc" "$T/resume.rc" "$T/checker.fail"
 # 11h (SPL-8374): one login in two byte forms - the hub copy with the renewal
 # token, the box's without it (a box where only another one renews strips it).

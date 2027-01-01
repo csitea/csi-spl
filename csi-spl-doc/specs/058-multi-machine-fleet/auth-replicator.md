@@ -352,7 +352,7 @@ sync exit 0):
   one, and the shell action runs (SPL-9721; owner HUM-10, t1 `f11c6364`, msg
   `18a45213`: "I do not want any of the work of the agents to be hidden").
   `RESUME-DONE 0` (it ran, also when no seat needed it) and `1` (it ran, a
-  seat failed) are done; `75` is not, see the next point; any other number
+  seat failed) are done; `75` and `76` are not, see the next points; any other number
   counts as no answer.
 - **A resume is done only when it ran to its end** (SPL-8361), exit 0 or 1.
   Exit 75 of the action means: stopped before the first seat, nothing
@@ -367,6 +367,22 @@ sync exit 0):
   that the cron's 240 s limit cuts off goes on at the next tick where it
   stopped, and restarts no seat twice. A newer renewal moves the epoch, so
   every seat restarts for it. A dry run prints the pending resume as a plan.
+- **A seat whose own check runs is not stopped** (SPL-8862). A stop kills the
+  check with the seat: on 2026-12-31 a renewal cut two running self-checks.
+  A check is what the lane rotation and the watchdog call one: a live ticket or
+  slot in the box's gate slot dir that names the seat (pid and start time, so a
+  reused pid is none; a land worker's counts), or a process under its claude
+  that matches `spl_wd_gate_re` (pre-push gate, push, module suite,
+  `do_spl_review_ready`). The action resumes the other seats, prints
+  `gated=<n>` and, after a renewal, ends with 76, also when another seat
+  failed: `resume.pending` stays, and each next tick looks again until the
+  seat is resumed. This holds too when the old login has really expired: the
+  check needs no login. What ends the wait is the check's end, or its age: from
+  cnf `env.prepush.rotate_defer_max_s` (14400 s, a slot wait plus a full run)
+  on it counts as hung, and a hung check must not keep a seat on a dead login.
+  `do_spl_agent_login_check` does not look for a check yet: it can still stop a
+  stuck seat. Test: case 20 (red control `RESUME_RED=nogate`), and 12j of
+  `spl-auth-replica.tst.sh`.
 - **A seat stopped by a try that was cut off is brought back** (SPL-8361
   N3). The action marks a seat (`stopped.<id>` in login-check's state
   directory) right before its stop and removes the mark once the restore

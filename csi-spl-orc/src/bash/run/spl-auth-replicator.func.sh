@@ -66,7 +66,8 @@
 # @description a spent limit still heals). changed=no runs the shell action
 # @description alone: only seats stuck on the login or limit screen restart.
 # @description A resume after a renewal is done only when it ran to its end
-# @description (exit 0 or 1, SPL-8361). <state>/resume.pending, the epoch of
+# @description (exit 0 or 1, SPL-8361; 76 = it left a seat whose own check runs,
+# @description SPL-8862: still pending, the next tick looks again). <state>/resume.pending, the epoch of
 # @description the try, is written BEFORE the first try and removed only by
 # @description such an end; any other end (75: the tick lock still held or not
 # @description openable; another checker running; the tick killed) keeps it, and every later
@@ -280,8 +281,8 @@ _ar_resume() {
   local rc; AR_RAN=1
   _ar_resume_load
   AUTH_REPLICA_CHANGED="$1" AUTH_REPLICA_SINCE="${3:-}" DRY_RUN=0 ${AUTH_REPLICA_RESUME_CMD:-do_spl_auth_replica_resume} 2>&1 | sed 's/^/  /'
-  rc="${PIPESTATUS[0]}"; ((rc == 0)) || _ar_say "WARN the resume exited $rc"
-  ((rc > 1)) || AR_LOOKED=1
+  rc="${PIPESTATUS[0]}"; ((rc == 0 || rc == 76)) || _ar_say "WARN the resume exited $rc"
+  ((rc > 1 && rc != 76)) || AR_LOOKED=1
   [[ "$1" != 1 ]] || _ar_settle "$2" "$rc" "$3"
   return 0
 }
@@ -293,7 +294,8 @@ _ar_resume_load() {
 
 # _ar_settle <state dir> <rc> <since>: the one owner of <state>/resume.pending.
 # 0 or 1 = the resume ran to its end: the mark goes, unless it is of a later
-# renewal than this try. Anything else = it did not: the mark stays, or is
+# renewal than this try. 76 = it ran, but left a seat whose own check runs
+# (SPL-8862): the mark stays. Anything else = it did not: the mark stays, or is
 # made with <since>, for the next tick.
 _ar_settle() {
   local f="$1/resume.pending" at
@@ -303,6 +305,7 @@ _ar_settle() {
     return 0
   fi
   [[ -n "$at" ]] || { echo "$3" >"$f"; } 2>/dev/null || { _ar_say "WARN cannot write $f: no tick retries the resume"; return 0; }
+  [[ "$2" != 76 ]] || { _ar_say "a seat's own check runs: the next tick looks at it again"; return 0; }
   _ar_say "WARN the resume did not run to its end (exit $2): the next tick tries it again"
 }
 
@@ -337,7 +340,7 @@ _ar_left() {
 
 # _ar_checker <state dir> <user> <tag>: ONE plain claude after a renewal
 # (owner 3daa84d5). RESUME-DONE 0 or 1 in its answer = the resume ran; 75 =
-# it did not run, pending for the next tick; any other number or no such line
+# it did not run, 76 = it left a seat whose check runs: pending for the next tick; any other number or no such line
 # = the shell resume runs here. Another checker running = skipped, pending.
 # The mark is written first, with this renewal's epoch (an earlier renewal's
 # mark moves to it), so a tick killed during the try (the cron's timeout 240)
@@ -352,10 +355,10 @@ _ar_checker() {
   exec 7>&-
   n="$(sed -nE 's/^RESUME-DONE ([0-9]+)$/\1/p' <<<"$out" | tail -n 1)"
   if ((rc == 0)); then
-    [[ ! "$n" =~ ^(0|1|75)$ ]] || _ar_note "$3" "$n" "$out"
+    [[ ! "$n" =~ ^(0|1|75|76)$ ]] || _ar_note "$3" "$n" "$out"
     case "$n" in
       0 | 1) AR_LOOKED=1; _ar_say "checker: claude ran the resume, RESUME-DONE $n"; _ar_settle "$1" "$n" "$at"; return 0 ;;
-      75) _ar_settle "$1" 75 "$at"; return 0 ;;
+      75 | 76) ((n == 75)) || AR_LOOKED=1; _ar_settle "$1" "$n" "$at"; return 0 ;;
     esac
   fi
   _ar_say "WARN checker: the claude did not finish (exit $rc: $(tail -n 1 <<<"$out" | cut -c1-160)); the shell resume runs instead"

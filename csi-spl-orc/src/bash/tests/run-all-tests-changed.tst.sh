@@ -57,6 +57,12 @@
 #      sources the lib; CONTROLS: without the switch (CI) every test naming
 #      the lib runs; a change outside any function, a comment-only change and
 #      a changed function no test names keep the whole lib selection
+#  17. (SPL-10288) a source, parity, Cargo, toolchain or .cargo file of a Rust
+#      crate, a new or deleted one too, selects the tests that open that
+#      crate's files, not `full`; a bash file beside it still selects its own;
+#      --ext-paths lists no orc path; CONTROLS: a new crate (also its main.rs,
+#      which a test names), a file of a crate no row covers and any other
+#      unnamed orc file stay `full`, each with its reason
 #------------------------------------------------------------------------------
 set -uo pipefail
 # the map reads these: a caller's (the pre-push orc part, rc01) must not steer the cases
@@ -284,6 +290,26 @@ sed -i 's/echo delta/echo DELTA/' "$R/$lib16"
 p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
 [ "$(runs16 "$p16")" = "$all16" ] \
   && pass "16 CONTROL a changed function no test calls keeps every test naming the lib" || fail "16 control no caller" "$p16"
+g reset -q --hard master; g clean -qfd
+# 17
+any17="agy-login-forms alert-priorities install-box-crons"
+cg17="force-push-guard force-push-guard-hook-impl spl-cmd-guard-mode"
+for t in $any17 $cg17 spl-orch-watch run-path-bin; do printf '#!/usr/bin/env bash\necho stub\n' >"$D/$t.tst.sh"; done
+printf '#!/usr/bin/env bash\n# writes a main.rs\n' >"$D/names17.tst.sh"
+rs17=csi-spl-orc/src/rust
+plan17() { (cd "$R" && ORC_TEST_BASE=master ORC_TEST_ALWAYS='' ORC_TEST_FILES="$1" bash "$D/changed-tests.sh") | cut -f1,2 | sed 's/^run\t//; s/\.tst\.sh$//; s/\t/:/' | sort | paste -sd' '; }
+is17() { local p w; p=$(plan17 "$2"); w=$(tr ' ' '\n' <<<"$3" | sort | paste -sd' '); [ "$p" = "$w" ] && pass "17 $1" || fail "17 $1" "$p"; }
+for f in src/zz.rs parity/zz.py .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml; do
+  is17 "spl-agent-hook/$f" "$rs17/spl-agent-hook/$f" "$any17"
+  is17 "spl-cmd-guard/$f" "$rs17/spl-cmd-guard/$f" "$any17 $cg17"
+done
+is17 "spl-orch-watch/src/zz.rs" "$rs17/spl-orch-watch/src/zz.rs" "$any17 spl-orch-watch"
+is17 "spl-run-path/Cargo.toml" "$rs17/spl-run-path/Cargo.toml" "$any17 run-path-bin"
+is17 "a crate file and a bash file: both selections" "$rs17/spl-agent-hook/src/zz.rs csi-spl-orc/lib/bash/funcs/foo.func.sh" "$any17 foo"
+full17() { local p; p=$(cd "$R" && ORC_TEST_BASE=master ORC_TEST_FILES="$2" bash "$D/changed-tests.sh"); [ "$p" = "full"$'\t'"$3" ] && pass "17 CONTROL $1 is full" || fail "17 control $1" "$p"; }
+for f in spl-new/src/zz.rs spl-new/src/main.rs spl-agent-hook/build.rs; do full17 "$f" "$rs17/$f" "no crate row for $rs17/$f"; done
+full17 "an unnamed orc file beside a crate file" "$rs17/spl-agent-hook/src/zz.rs csi-spl-orc/src/zz-made-up.py" "no test names csi-spl-orc/src/zz-made-up.py"
+! bash "$D/changed-tests.sh" --ext-paths | grep '^csi-spl-orc/' >/dev/null && pass "17 --ext-paths lists no orc path" || fail "17 --ext-paths"
 g reset -q --hard master; g clean -qfd
 # 8
 printf 'do_foo() { echo foo4; }\n' >"$O/lib/bash/funcs/foo.func.sh"

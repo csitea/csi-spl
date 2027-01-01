@@ -68,6 +68,16 @@
 #   check-fleet-rules-drift.tst.sh step names only; the pre-push hygiene part
 #                                  runs the drift check on the real tree on
 #                                  every push
+# THE CRATES (SPL-10288): CI's rust-suite builds and tests csi-spl-orc/src/rust;
+# the orc tests that read a crate's files or run its binary have a row per
+# crate below. Found by running every orc test under
+#   strace -f -Y -y -e trace=open,openat,openat2     (kept: paths in src/rust)
+# and by faults planted in all four crates. No row, on purpose: the always-run
+# guards; check-fleet-rules-drift (as above); wd-go-gather, which only copies
+# the tree; the tests whose go build runs `git status` for its version stamp.
+# A crate, or a file in one, that no row covers is `full`, also when a test
+# names its basename (main.rs, Cargo.toml). --ext-paths leaves these rows out:
+# the gate's orc part has all of csi-spl-orc.
 #------------------------------------------------------------------------------
 set -uo pipefail
 ext=(
@@ -75,8 +85,17 @@ ext=(
   "check-hub-image-regress.tst.sh csi-spl-iac/src/terraform/030-cloud-run-hub/04-cloud-run-service.tf"
   "tf-import-existing.tst.sh csi-spl-iac/src/terraform/040-cloud-sql-postgres"
 )
+for crate in spl-agent-hook spl-cmd-guard spl-orch-watch spl-run-path; do
+  cfiles=(csi-spl-orc/src/rust/"$crate"/{src,parity,.cargo,Cargo.toml,Cargo.lock,rust-toolchain.toml,rustfmt.toml})
+  for t in alert-priorities agy-login-forms install-box-crons; do ext+=("$t.tst.sh ${cfiles[*]}"); done
+  case "$crate" in
+    spl-cmd-guard) ext+=("spl-cmd-guard-mode.tst.sh ${cfiles[*]}" "force-push-guard.tst.sh ${cfiles[*]}" "force-push-guard-hook-impl.tst.sh ${cfiles[*]}") ;;
+    spl-orch-watch) ext+=("spl-orch-watch.tst.sh ${cfiles[*]}") ;;
+    spl-run-path) ext+=("run-path-bin.tst.sh ${cfiles[*]}") ;;
+  esac
+done
 if [[ "${1:-}" == --ext-paths ]]; then
-  for r in "${ext[@]}"; do read -r -a w <<<"$r"; printf '%s\n' "${w[@]:1}"; done | sort -u
+  for r in "${ext[@]}"; do read -r -a w <<<"$r"; printf '%s\n' "${w[@]:1}"; done | grep -v '^csi-spl-orc/' | sort -u
   exit 0
 fi
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -222,12 +241,14 @@ while IFS= read -r f; do
     keys "$f" | sort -u >"$kf"
     [[ -s "$kf" ]] && hits=$(cd "$dir" && grep -lwF -f "$kf" -- *.tst.sh 2>/dev/null)
   fi
+  row=0
   for r in "${ext[@]}"; do
     read -r -a w <<<"$r"
     for p in "${w[@]:1}"; do
-      [[ "$f" == "$p" || "$f" == "$p"/* ]] && [[ -f "$dir/${w[0]}" ]] && hits+="${hits:+$'\n'}${w[0]}"
+      [[ "$f" == "$p" || "$f" == "$p"/* ]] && [[ -f "$dir/${w[0]}" ]] && row=1 && hits+="${hits:+$'\n'}${w[0]}"
     done
   done
+  [[ "$f" == "$orc"src/rust/* && "$f" != *.md ]] && (( ! row )) && full "no crate row for $f"
   if [[ -n "$hits" ]]; then
     while IFS= read -r t; do add "$t" "$reason"; done <<<"$hits"
   elif [[ "$f" == *.md ]]; then

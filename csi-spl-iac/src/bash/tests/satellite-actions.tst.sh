@@ -142,9 +142,23 @@ eng=$(grep -rnE 'ysg-box[a-z-]*\.git|claude-(apply|render|pack)\.sh|render-yield
 grep -q 'claude auth status --json .*jq -r .loggedIn' "$PROJ_PATH/src/bash/run/satellite-verify.func.sh" \
   && pass "verify reads only claude's loggedIn flag" || fail "verify does not check the claude login (loggedIn)"
 grep -q 'ok "timezone \$tz"' "$PROJ_PATH/src/bash/run/satellite-verify.func.sh" && pass "verify has the timezone row" || fail "verify has no timezone row"
-nv=$(bash -c "$(_satellite_versions_script)" 2>/dev/null | grep -c '^ver ')
-nr=$(grep -cv '^#' "$PROJ_PATH/cnf/satellite-replica.tsv")
-[[ "$nv" == "$nr" && "$nr" -gt 20 ]] && pass "verify's version script: one ver line per manifest row ($nr)" || fail "verify's version script: $nv ver lines for $nr rows"
+# SPL-10288: the version script runs on a manifest of the test's own, never the
+# real tools (they took 8..60+ s and met the file's 120 s limit). Each row kind:
+# a version, none, a failure (with and without a version), several lines,
+# quotes and a pipe, a missing tool; a comment and an empty line are skipped.
+mkdir -p "$T/vs/cnf"
+{ printf '%s\t%s\tx\n' '# comment' 'exit 1' vone 'echo "tool 1.2.3"' vnone 'echo hello' vfail 'exit 3'; echo
+  printf '%s\t%s\tx\n' vfailv 'echo 9.9.9; exit 1' vmulti "printf 'x\nv 4.5\nw 6.7.8\n'" \
+    vquote "echo 'a \"b\" 7.1' | cat" vgone 'no-such-tool-spl10288 --version'; } >"$T/vs/cnf/satellite-replica.tsv"
+want=$'ver vone 1.2.3\nver vnone present\nver vfail MISSING\nver vfailv MISSING\nver vmulti 4.5\nver vquote 7.1\nver vgone MISSING'
+got=$( PROJ_PATH="$T/vs"; _satellite_versions_script | bash 2>/dev/null | grep '^ver ' )
+[[ "$got" == "$want" ]] && pass "verify's version script: each row kind gives its ver line (7 rows)" \
+  || fail "verify's version script on the test manifest: $(tr '\n' '|' <<<"$got")"
+# the real manifest, no command run: one `ver <name>` echo per row, in order
+rn=$(awk -F'\t' '!/^#/ && NF { print $1 }' "$PROJ_PATH/cnf/satellite-replica.tsv")
+sn=$(_satellite_versions_script | sed -n 's/.*; echo "ver \([^ ]*\) \$v"$/\1/p')
+nr=$(grep -c . <<<"$rn")
+[[ "$sn" == "$rn" && "$nr" -gt 20 ]] && pass "verify's version script: one ver line per manifest row ($nr)" || fail "verify's version script: $(grep -c . <<<"$sn") ver lines for $nr rows"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

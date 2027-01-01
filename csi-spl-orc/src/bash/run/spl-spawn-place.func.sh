@@ -1878,6 +1878,7 @@ spl_spawn_place_hold_class() {  # WHY
     "held: waiting on "*|"on "*": held: waiting on "*) echo "After: prerequisite" ;;
     "PRIO-01 first: "*|"it stays off "*" goes first "*) echo "PRIO-01 first" ;;  # before the rest, its line names slugs; the 2nd: SPL-9956
     "topic "*" paused by "*) echo "paused" ;;
+    "work window "*": placed from the window's end"*) echo "work window, no opening" ;;  # SPL-10344: no next edge known
     "work window "*) echo "work window" ;;
     "held: its brief"*) echo "brief not readable" ;;
     "this box is full: "*) echo "window ceiling" ;;
@@ -1988,11 +1989,17 @@ spl_spawn_place_alarm_cnf() {
 
 # 2a. REPLY = the minutes (a priority 1 row: in line; a review seat: held,
 # spl_spawn_place_seat_held_r) after which a hold of class CLS alarms, "" =
-# never: the queue's order, a pause, an After: line (its own alarm, 4.2). KEY:
-# the time of every class but capacity (p1_stuck_min for a priority 1 row).
+# never: the queue's order, a pause, an After: line (its own alarm, 4.2), a
+# work window that opens again by itself (SPL-10344: on 2027-01-01 three
+# refactoring reviews waiting for their 19:00Z window raised "cannot start and
+# need somebody to act"). A work window with no next opening ("work window, no
+# opening": its WAIT line says "placed from the window's end") still alarms,
+# after the time of the other classes. A work window table that cannot be read
+# holds no row (spl_ww_state, fail-open), so it writes no work window line.
+# KEY: the time of every class but capacity (p1_stuck_min for a priority 1 row).
 spl_spawn_place_alarm_min_r() {  # CLS [KEY]
   case "$1" in
-    "PRIO-01 first"|paused|"After: prerequisite") REPLY="" ;;
+    "PRIO-01 first"|paused|"After: prerequisite"|"work window") REPLY="" ;;
     "CPU overflow"|"lane cap"|"no free capacity"|"window ceiling"|"CI cap"|"box limits"|"hardware load") REPLY="${SPAWN_PLACE_ALARM_MIN[capacity_min]}" ;;
     "agy quota"|"weekly quota") REPLY="${SPAWN_PLACE_ALARM_MIN[${2:-quota_min}]}" ;;
     *) REPLY="${SPAWN_PLACE_ALARM_MIN[${2:-other_min}]}" ;;
@@ -2039,7 +2046,7 @@ spl_spawn_place_p1_cause_r() {  # ID PLACEMENT
       case "$why" in ""|"no room: "*|"home placer: "*|"work window "*) return 0 ;; esac
       [[ -z "$(spl_spawn_q_p1_hold_class "$why")" ]] || return 0
       ALARM_CLS="$(spl_spawn_place_hold_class "$why")" ;;
-    "work window "*) ALARM_CLS="work window" ;;
+    "work window "*) ALARM_CLS="$(spl_spawn_place_hold_class "$why")" ;;
     "nobody can launch it"*) ALARM_CLS="no placement or brief" ;;
     "its brief "*) ALARM_CLS="brief not readable" ;;
     *) ALARM_CLS="${why%%: *}" ;;  # spl_spawn_q_p1_hold_r: "<class>: <why>"

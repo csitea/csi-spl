@@ -304,10 +304,28 @@ CAP
 fresh; { box x 95%; box y 60%; } >"$T/pick"; C1="$(jq -c '.priority = 3' <<<"$C1")"
 full 59 ci; quiet "a ci row of priority 3 (it counts as 1) on a full pinned box, 59 min"
 full 61 ci; fires "... and at 61 min it alarms as a priority 1 row" "1 priority 1 row.*61 min in line, cannot start: pinned to x: box x at 95%" "cannot start: CPU overflow;"
-WW=(SPL_WW_HELD=" feature " SPL_WW_NOW="$(date +%s)")
+# SPL-10344: a work window that opens again by itself never alarms (like a
+# pause); the real window table: feature held 00-23 every day, UTC
+printf 'env:\n  rhythm:\n    timezone: UTC\n    work_windows:\n      feature: {start: 0, end: 23, days: [1, 2, 3, 4, 5, 6, 7]}\n' >"$T/ww.yaml"
+WW=(RHYTHM_CNF="$T/ww.yaml" RHYTHM_NOW=2027-01-01T10:00Z) WO=(RHYTHM_CNF="$T/ww.yaml" RHYTHM_NOW=2027-01-01T23:30Z)
 fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 14)")" "${WW[@]}"; quiet "a priority 1 row its work window holds, 14 min"
-fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 16)")" "${WW[@]}"
-fires "a priority 1 row its work window holds: 15 min" "16 min in line, cannot start: work window feature" "cannot start: work window;"
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 16)")" "${WW[@]}"; quiet "a priority 1 row its work window holds, 16 min (SPL-10344)"
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 1200)")" "${WW[@]}"; quiet "a priority 1 row its work window holds, 20 hours"
+fresh; cord; held $A1 "$CORD"; al "$(rows "$(ar $A1 1 claude:hand-x-lane-p1 1200)")" "${WO[@]}"
+fires "the same row once its window is open, held by a cordon: it alarms for the cordon" "1200 min in line, cannot start: box cordoned: pinned to x" "cannot start: box cordoned;"
+fresh; cord; held $B1 "$CORD"; al "$(rows "$(ar $A1 1 claude:lane-p1 16)" "$(jq -c '.class = "bug"' <<<"$(ar $B1 1 claude:hand-x-lane-p1 16)")")" "${WW[@]}"
+[[ "$(said)" == 1 ]] && grep -q '^blocker .*1 priority 1 row.*bbbbbbbb' "$T/alarm" && ! grep -q aaaaaaaa "$T/alarm" &&
+  pass "10. a window row and a cordoned row in one tick: the cordoned one alarms alone, the count leaves the window row out" || fail "10. mixed: $(cat "$T/alarm" "$T/err" 2>/dev/null)"
+# a held class whose window has no next opening ("placed from the window's
+# end": SPL_WW_HELD names a class the table does not know) still alarms
+WE=(SPL_WW_HELD=" feature " SPL_WW_NOW="$(date +%s)")
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 14)")" "${WE[@]}"; quiet "a priority 1 row its window holds with no next opening, 14 min"
+fresh; al "$(rows "$(ar $A1 1 claude:lane-p1 16)")" "${WE[@]}"
+fires "... and at 15 min it alarms" "16 min in line, cannot start: work window feature .*placed from the window's end" "cannot start: work window, no opening;"
+WWS="work window refactor (08-20 Mon-Fri Europe/Berlin): placed from Fri 2027-01-01 20:00 CET (19:00Z)"
+fresh; held $S2 "$WWS"; since 90; al "$(rows "$(seat 90)")"; quiet "a review seat its work window holds, 90 min"
+fresh; held $S2 "work window refactor (no window: always open): placed from the window's end"; since 31; al "$(rows "$(seat 31)")"
+fires "CONTROL a review seat its window holds with no next opening: 30 min" "held 31 min: work window refactor" "held 31 min by: work window, no opening;"
 
 fresh; held $S2 "no reply from y since 10:00"; since 31; al "$(rows "$(seat 31)")"
 fires "CONTROL a seat on a silent box alarms after 30 min" "cccccccc \(claude:s-reviewer\), 31 min in line, held 31 min: no reply from y" "\[review-seats-held\] .*31 min in line, held 31 min by: silent box;"

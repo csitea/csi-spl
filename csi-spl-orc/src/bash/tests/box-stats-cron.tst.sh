@@ -51,6 +51,7 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 T=$(mktemp -d)
+export SPL_WS_BASE="$T/no-ws" SPL_FLEET_WS_BASE="$T/no-ws" # ws=-, whatever this box hosts (SPL-10382)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/hub" "$T/spool"
 
@@ -267,7 +268,7 @@ post SAMPLE_GONE=1 LANE_DF_CMD="cat $T/df20" >/dev/null
 
 # 1b. the BOX-0 row ---------------------------------------------------------
 row() { jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") | "\(.state) \(.age_s) \(.scope)"' "$T/hub/lanes.json"; }
-[[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+[[ "$(row)" == "live 0 mem_kb=6000000 ws=- live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "the tick writes BOX-0@sat: free kB and the agents with a live pane, as the lane map writes it" || fail "BOX-0 row: $(row) / $(cat "$T/hub/lane.calls")"
 : >"$T/hub/lane.calls"; post >/dev/null
 [[ "$(cat "$T/hub/lane.calls")" == "lane --fleet main --state live" ]] &&
@@ -275,13 +276,13 @@ row() { jq -r '.lanes[] | select(.agent_id == "BOX-0" and .agent_box == "sat") |
 # CI busy (owner HUM-10, t1 f67e3656): a runner job starting or ending
 # rewrites the young row at once; the same count waits for the rate limit
 : >"$T/hub/lane.calls"; CI_JOBS_CMD="echo 2" post >/dev/null
-[[ "$(row)" == "live 0 mem_kb=6000000 ci=2 live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+[[ "$(row)" == "live 0 mem_kb=6000000 ci=2 ws=- live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "2 runner jobs start: the young row is rewritten at once with ci=2" || fail "ci start: $(row) / $(cat "$T/hub/lane.calls")"
 : >"$T/hub/lane.calls"; CI_JOBS_CMD="echo 2" post >/dev/null
 [[ "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 0 ]] &&
   pass "control: the same 2 jobs on the next tick: no write" || fail "ci same: $(cat "$T/hub/lane.calls")"
 : >"$T/hub/lane.calls"; post >/dev/null
-[[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+[[ "$(row)" == "live 0 mem_kb=6000000 ws=- live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "the jobs end: rewritten at once, no ci= on an idle box" || fail "ci end: $(row) / $(cat "$T/hub/lane.calls")"
 # the same tick compares the box's windows, processes and lanes (SPL-9721), on
 # the rows it has just read; RED on master: no reading is written
@@ -295,10 +296,10 @@ post >/dev/null
 HWC="$T/spool/.hwload/hwload.json"; mkdir -p "${HWC%/*}"; HWNOW=$(date +%s)
 hwline() { printf '{"hw_load_pct":%s,"cpu_pct":%s,"ram_pct":10,"psi_cpu_avg10":0.5,"psi_mem_avg10":0,"action":"%s","at":%s}\n' "$2" "$2" "$1" "$HWNOW"; }
 hwline SCALE_UP 40 >"$HWC"; post >/dev/null
-[[ "$(row)" == "live 0 mem_kb=6000000 hw=SCALE_UP:40@$HWNOW live=c-001,c-150" ]] &&
+[[ "$(row)" == "live 0 mem_kb=6000000 ws=- hw=SCALE_UP:40@$HWNOW live=c-001,c-150" ]] &&
   pass "hw=: the row carries the cached SCALE_UP reading before live=" || fail "hw= SCALE_UP: $(row)"
 hwline THROTTLE 90 >"$HWC"; : >"$T/hub/lane.calls"; post >/dev/null
-[[ "$(row)" == "live 0 mem_kb=6000000 hw=THROTTLE:90@$HWNOW live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+[[ "$(row)" == "live 0 mem_kb=6000000 ws=- hw=THROTTLE:90@$HWNOW live=c-001,c-150" && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "hw=: the action changes to THROTTLE: the young row (age 0 < LANE_BOX_ROW_S) is rewritten at once" ||
   fail "hw= republish: $(row) / $(cat "$T/hub/lane.calls")"
 : >"$T/hub/lane.calls"; post >/dev/null
@@ -318,7 +319,7 @@ post PROJ_PATH=/x/csi-spl-orc APP_PATH=/x BOX_PICK_CNF="$T/hwcnf.yaml" HWLOAD_BI
   jq -e '.action == "HOLD" and .hw_load_pct == 81 and (.at | type == "number")' "$HWC" >/dev/null 2>&1 &&
   pass "hwload on: the tick runs hwload with the cnf's marks and writes the cache" ||
   fail "hwload refresh: calls '$(cat "$T/hub/hwload.calls" 2>&1)' cache '$(cat "$HWC" 2>&1)'"
-[[ "$(row)" =~ ^live\ 0\ mem_kb=6000000\ hw=HOLD:81@[0-9]+\ live=c-001,c-150$ && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
+[[ "$(row)" =~ ^live\ 0\ mem_kb=6000000\ ws=-\ hw=HOLD:81@[0-9]+\ live=c-001,c-150$ && "$(grep -c -- '--agent BOX-0' "$T/hub/lane.calls")" == 1 ]] &&
   pass "hwload on: the posted BOX-0 row carries the fresh hw=HOLD:81 (THROTTLE before: rewritten at once)" || fail "hwload row: $(row) / $(cat "$T/hub/lane.calls")"
 # SPL-9377: a THROTTLE by the cpu PSI mark alone is read again 30 s later and
 # the second reading is published. The stub prints line N of $HUB_DIR/hwload.seq
@@ -341,7 +342,7 @@ recheck() {  # NAME WANT_HW_SCOPE WANT_RUNS WANT_NAPS READING...
   local name="$1" want="$2" runs="$3" naps="$4" got; shift 4
   rm -f "$HWC" "$T/hub/hwload.calls" "$T/hub/hwload.naps"; printf '%s\n' "$@" >"$T/hub/hwload.seq"
   post LANE_BOX_ROW_S=0 HWC="$HWC" PROJ_PATH=/x/csi-spl-orc APP_PATH=/x BOX_PICK_CNF="$T/hwcnf.yaml" HWLOAD_BIN="$T/bin/hwseq" HWLOAD_SLEEP_CMD="$T/bin/nap" >/dev/null 2>&1
-  got="$(row | sed -E 's/^.*mem_kb=6000000 ?//; s/@[0-9]+//; s/ ?live=.*//') runs=$(wc -l <"$T/hub/hwload.calls") naps=$(paste -sd, "$T/hub/hwload.naps" 2>/dev/null)"
+  got="$(row | sed -E 's/^.*mem_kb=6000000 ws=- ?//; s/@[0-9]+//; s/ ?live=.*//') runs=$(wc -l <"$T/hub/hwload.calls") naps=$(paste -sd, "$T/hub/hwload.naps" 2>/dev/null)"
   [[ "$got" == "$want runs=$runs naps=$naps" ]] && pass "recheck: $name" || fail "recheck: $name: got '$got'"
 }
 NAP="nap 30 cache=no"
@@ -357,7 +358,7 @@ recheck "a smoothed load of 59 (50, 80, 60) with one reading over 70: read again
 recheck "the second reading fails: the first is published" "hw=THROTTLE:86 hwby=cpu:15.4>15" 2 "$NAP" "$SPIKE"
 # back to no reading: hw= leaves the row at once (the cases below read it)
 rm -f "$HWC"; post >/dev/null
-[[ "$(row)" == "live 0 mem_kb=6000000 live=c-001,c-150" ]] && pass "no reading: hw= leaves the row" || fail "hw= gone: $(row)"
+[[ "$(row)" == "live 0 mem_kb=6000000 ws=- live=c-001,c-150" ]] && pass "no reading: hw= leaves the row" || fail "hw= gone: $(row)"
 # the other box: pc, whose lease.conf ranks sat, so sat has a header line
 mkdir -p "$T/pc/dispatch"; printf 'LEASE_PRIORITY=pc,sat\n' >"$T/pc/dispatch/lease.conf"
 pcmap() {

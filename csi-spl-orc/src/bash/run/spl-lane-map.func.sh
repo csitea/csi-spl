@@ -80,7 +80,7 @@ declare -F spl_box_cordon_active >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-box-cordon.func.sh"
 
 do_spl_lane_map() {
-  local rows hub_json="" fmt="${LANE_FORMAT:-table}" rc=0 live_here load
+  local rows hub_json="" fmt="${LANE_FORMAT:-table}" rc=0 live_here load hosts
   [[ "$fmt" =~ ^(table|json)$ ]] || { do_log "FATAL LANE_FORMAT must be table or json"; return 1; }
   spl_lane_init || return 1
   [[ -z "${LANE_ARCHIVED_TOPICS:-}" ]] || { spl_lane_topics_archived "$LANE_ARCHIVED_TOPICS"; return; }
@@ -100,14 +100,15 @@ do_spl_lane_map() {
   load="$(spl_lane_load "$rows" "$live_here" "$(spl_lane_clis_here)")"
   rows="$(spl_lane_window_rows "$rows" "$load")"
   spl_lane_box_report "$rows" "$live_here" "$load"
-  # the box rows feed the load only: they are no lane
+  # the box rows feed the load and the hosts only: they are no lane
+  hosts="$(spl_lane_hosts "$rows")"
   rows="$(jq -c --arg b "$LANE_BOX_ROW_ID" '[.[] | select(.agent_id != $b)]' <<<"$rows")"
   rows="$(spl_lane_seat_gone "$rows" "$load")"
   [[ "${LANE_ALL:-0}" == 1 ]] || rows="$(jq -c --arg d "${LANE_DONE:-0}" '[.[] | select(.state == "live" or ($d == "1" and .state == "done"))]' <<<"$rows")"
 
   if [[ "$fmt" == json ]]; then
-    jq -c --arg f "${LANE_FLEET:-}" --arg h "$LANE_HUB_STATE" --argjson t "${LANE_HUB_TRIED:-0}" --argjson load "$load" \
-      '{fleet: $f, hub: $h, hub_tries: $t, load: $load, lanes: .}' <<<"$rows"
+    jq -c --arg f "${LANE_FLEET:-}" --arg h "$LANE_HUB_STATE" --argjson t "${LANE_HUB_TRIED:-0}" --argjson load "$load" --argjson hosts "${hosts:-[]}" \
+      '{fleet: $f, hub: $h, hub_tries: $t, load: $load, hosts: $hosts, lanes: .}' <<<"$rows"
   elif [[ -z "${LANE_CHECK:-}" ]]; then
     [[ "$LANE_HUB_STATE" == unreachable ]] && spl_lane_local_only_line
     spl_lane_load_header "$load"
@@ -750,7 +751,7 @@ spl_lane_seat_gone() {  # ROWS LOAD (spl_lane_load)
 }
 
 # The reserved id of a box's LOAD row in the lane map: one row per box,
-# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [gw=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] [noid=<vendor>:<name>:<w|n>,...] live=<id>,...`: the agents
+# BOX-0@<box>, scope `mem_kb=<MemAvailable> [ci=<n>] [gw=<n>] [cli=<kind>,...] [wk=<kind>:<pct>[@<reset epoch>],...] [wkr=...] [wka=claude:<account key>] [cordon=<box>:<until>,...] [hw=<ACTION>:<pct>@<at> [hwby=<mark>:<n>><max>,...]] ws=<hash>:<y|n|?>,... [noid=<vendor>:<name>:<w|n>,...] live=<id>,...`: the agents
 # with a live tmux pane on that box and its free memory, as that box itself
 # read them. The hub stores it like any lane (no field of its own, no hub
 # change); this action writes it (spl_lane_box_report) and the map never
@@ -1025,6 +1026,22 @@ spl_lane_load() {  # ROWS (every merged row, done and BOX-0 too) LIVE_HERE (JSON
            cordon: (if $b == $here then $herecordon else $x.cordon // {} end), src: $x.src})' <<<"$1"
 }
 
+# Which box hosts which customer workspace (SPL-10382, spec 159 5.3), from the
+# ws= of every BOX-0 row (ws_lane_report), however old: [{box, age_s, ws:
+# {"<ws_lane_hash>": "y|n|?"}, unread}]. ws null = unknown: an older box, or a
+# ws= that does not read or that the 500-char cut hit; unread = the box could
+# not read every claim. A box with no entry is unknown too. Beside the load, not
+# in it: a box in the load is taken as up by its readers, and an old row is not.
+spl_lane_hosts() {  # ROWS
+  jq -c --arg brid "$LANE_BOX_ROW_ID" '
+    [.[] | select(.agent_id == $brid and .state == "live" and .age_s >= 0)] | group_by(.agent_box)
+    | map(min_by(.age_s)
+        | ([(.scope // "") | capture("(^| )ws=(?<v>[^ ]+) ")][0].v // "" | if . == "-" then [] else split(",") end) as $w
+        | (.scope // "" | test("(^| )ws=- ") or ($w | length > 0 and all(test("^([0-9a-f]{12}:[yn?]|[?])$")))) as $ok
+        | {box: .agent_box, age_s, ws: (if $ok then [$w[] | select(. != "?") | split(":") | {(.[0]): .[1]}] | add // {} else null end),
+           unread: ($ok and ($w | index(["?"]) != null))})' <<<"$1"
+}
+
 # Publish THIS box's load as its BOX-0 row, so the other boxes read real
 # activity, free memory, its active CI runner jobs (ci=<N>,
 # lib/bash/funcs/spl-box-ci.func.sh) and its vendors' weekly usage (wk=,
@@ -1039,7 +1056,7 @@ _lane_lm_key() { local k; k="$(xargs <<<"$1" | tr ' ' '+')"; echo "${k:--}"; }
 
 spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   [[ "$LANE_MODE" == hub && "$LANE_HUB_STATE" == ok && "${2:-null}" != null ]] || return 0
-  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt noid gw
+  local age was ci scope out id wk wkr wka="" b cordon wascordon lm waslm hw washw pt noid gw ws
   ci="$(spl_box_ci_jobs)"
   declare -F spl_claude_login_wk >/dev/null ||
     source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/bash/funcs/spl-claude-login.func.sh"
@@ -1075,13 +1092,16 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   # wk=<kind>:<pct>[@<reset>],... (left out when never measured) and cordon=<box>:<until>,...
   # (left out when none), wkr=<kind>:<source>:<read at>,... with wk=,
   # wka=claude:<account key> with a claude wk= (SPL-7104), before live=: the cut below never drops them
+  # ws= (SPL-10382): always written, a row without it is an older box
+  declare -F ws_lane_report >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/ws-lane-user.inc.sh"
+  ws="$(ws_lane_report 2>/dev/null)"
   # pn= / px= / pw= (SPL-9519): the CLI processes, for do_spl_live_agents on the other boxes
   pt="$(spl_lane_proc_scope "$2" "$(spl_lane_procs_here)")"
   # noid=<vendor>:<name>:<w|n>,... (SPL-9721): the agents with no id, w = in a
   # tmux window, for the hub's Lanes view (spec 153 3.41.4); left out when none
   noid="$(spl_lane_idless_here | jq -r 'if . == null or length == 0 then "" else
     " noid=" + (map("\(.vendor):\(.name):\(if .window then "w" else "n" end)") | join(",")) end')"
-  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg gw "$gw" --arg pt "$pt$noid" \
+  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg gw "$gw" --arg pt " ws=${ws:-?}$pt$noid" \
     '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(if $gw == "" then "" else " gw=\($gw)" end)\(
       if .clis == null then "" elif (.clis | length) == 0 then " cli=-" else " cli=\(.clis | join(","))" end)\(
       if $wk == "" then "" else " wk=\($wk)" end)\(if $wk == "" or $wkr == "" then "" else " wkr=\($wkr)" end)\(

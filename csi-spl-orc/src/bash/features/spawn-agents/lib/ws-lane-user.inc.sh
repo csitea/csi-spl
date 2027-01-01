@@ -44,6 +44,42 @@ _wlu_hosted() {
   done
 }
 
+# ws_lane_hash WORKSPACE: how a box's load row names a workspace, 12 hex digits
+# of its slug's sha256: everyone who reads the lane map reads that row.
+ws_lane_hash() { printf '%s' "$1" | sha256sum | cut -c1-12; }
+
+# ws_lane_report: the workspaces hosted here, for that row (SPL-10382):
+# "<hash>:<y|n|?>,..." by their agy sign-in, "-" = none. "?" = no answer; alone
+# in the list: a claim or its directory does not read. About 10 s at most.
+ws_lane_report() {
+  local WLU_WB="" WLU_FB="" d w u h a out="" lost="" end=$((SECONDS + 6))
+  _wlu_bases || { echo '?'; return 0; }
+  for d in ${WLU_WB:+"$WLU_WB"} ${WLU_FB:+"$WLU_FB" "$WLU_FB"/*}; do
+    [ ! -d "$d" ] || { [ -r "$d" ] && [ -x "$d" ]; } || lost=',?'
+    [ ! -e "$d/claim" ] || { [ -s "$d/claim" ] && [ -r "$d/claim" ]; } || lost=',?'
+  done
+  while read -r w u h; do
+    [[ "$w" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { lost=',?'; continue; }
+    a='?'; [ "$SECONDS" -ge "$end" ] || a="$(_wlu_signed_in "$u" "$h")"
+    out+=",$(ws_lane_hash "$w"):$a"
+  done < <(_wlu_hosted 2>/dev/null)
+  out+="$lost"; out="${out#,}"
+  printf '%s\n' "${out:--}"
+}
+
+# _wlu_signed_in USER HOME: y, n or "?". It looks for the login files as USER
+# and reads none; no login shell, no agy, so nothing signs in or refreshes.
+_wlu_signed_in() {
+  local r; local -a as=(sudo -n -H -u "$1")
+  # shellcheck source=agy-login.inc.sh
+  . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agy-login.inc.sh" || { echo '?'; return 0; }
+  [ "$1" != "$(id -un)" ] || as=()
+  # shellcheck disable=SC2016  # the positionals expand in the inner shell
+  r="$(timeout -k 1 3 "${as[@]}" sh -c '[ "$HOME" = "$1" ] || exit 1; if (eval "$2") >/dev/null; then echo y; else echo n; fi' \
+    _ "$2" "$(spool_agy_login_sh)" </dev/null 2>/dev/null)"
+  case "$r" in y|n) echo "$r" ;; *) echo '?' ;; esac
+}
+
 # ws_lane_refusal KIND TENANT: 0 = this start may go on. 1 = refused, the
 # reason on stdout. TENANT is the lane's workspace ("" = the brief names none:
 # then the spool root's own, SPOOL_FLEET_TENANT). Only agy is judged.

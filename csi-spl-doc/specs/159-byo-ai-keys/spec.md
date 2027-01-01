@@ -327,6 +327,11 @@ checked. Code:
 `csi-spl-orc/src/bash/features/spawn-agents/lib/ws-lane-user.inc.sh`; test:
 `spawn-agents/tests/test-ws-lane-login.sh`.
 
+Each box reports which workspaces it hosts (SPL-10382), for the placer to read:
+its load row in the lane map carries `ws=`, the first 12 hex digits of the
+sha256 of each workspace's slug with `y`, `n` or `?` for its agy sign-in, and
+`do_spl_lane_map` answers it as `hosts` with the row's age.
+
 ### 5.4 The risk the owner accepted, and what still limits it
 
 **Any fleet lane that uses sudo on a box can read every workspace key and

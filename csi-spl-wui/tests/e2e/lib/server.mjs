@@ -4,23 +4,14 @@
 // startServer(): BASE_URL when set (waits for /login), otherwise `nuxi dev`
 // on a free 127.0.0.1 port with the mock tenant (NUXT_PUBLIC_USE_MOCK=1).
 import { spawn } from 'node:child_process'
-import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { freePort } from '../../../src/node/test/free-port.mjs'
+
+export { freePort }
 
 const WUI = join(dirname(fileURLToPath(import.meta.url)), '../../..')
 const SERVER_TIMEOUT = Number(process.env.SERVER_TIMEOUT ?? 90000)
-
-export function freePort() {
-  return new Promise((resolve, reject) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address()
-      s.close((err) => (err ? reject(err) : resolve(port)))
-    })
-    s.on('error', reject)
-  })
-}
 
 export async function waitHttp(url, timeoutMs) {
   const t0 = Date.now()

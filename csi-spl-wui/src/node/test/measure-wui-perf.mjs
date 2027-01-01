@@ -41,6 +41,7 @@ import { createRequire } from 'node:module'
 import { loadavg } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { freePort } from './free-port.mjs'
 import { PERF_FIXTURE, perfStorage, isMockChannelsChunk, patchMockChannels } from './perf-fixture.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -129,14 +130,6 @@ export function findMockChunk(root) {
   const hits = readdirSync(dir).filter((f) => f.endsWith('.js') && isMockChannelsChunk(readFileSync(join(dir, f), 'utf8')))
   if (hits.length !== 1) throw new Error(`perf fixture: ${hits.length} mock-data chunk(s) under ${dir}; build with NUXT_PUBLIC_USE_MOCK=1`)
   return { name: hits[0], body: patchMockChannels(readFileSync(join(dir, hits[0]), 'utf8')) }
-}
-
-function freePort() {
-  return new Promise((ok, fail) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) })
-    s.on('error', fail)
-  })
 }
 
 /* the signed-out auth stub wui-e2e-mock-api.py gives the e2e bundle, so

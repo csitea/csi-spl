@@ -6,20 +6,13 @@ import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { freePort } from '../../src/node/test/free-port.mjs'
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '../../src/node/test/serve-generated.mjs')
 const ID = '2026-10-09-x'
-
-const freePort = () => new Promise((resolve) => {
-  const s = createServer().listen(0, '127.0.0.1', () => {
-    const { port } = s.address()
-    s.close(() => resolve(port))
-  })
-})
 
 async function startServer(root) {
   const port = await freePort()

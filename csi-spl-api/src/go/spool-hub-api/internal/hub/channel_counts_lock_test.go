@@ -27,6 +27,8 @@ type countRow struct {
 	Last             *string `json:"last_ts"`
 	Participants     []string
 	Kinds            map[string]int
+	Cursor           string `json:"last_cursor"`
+	Members          struct{ Posters int }
 }
 
 // stat is ch's row of the channel list as hum; query may carry read=.

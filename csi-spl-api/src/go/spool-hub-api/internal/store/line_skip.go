@@ -9,13 +9,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// LineSkip names the lines a count leaves out: those of Tasks, and those
-// from or to one of Boxes. The caller decides which (hub listRules); the
-// zero value leaves out none and changes no statement.
-type LineSkip struct{ Tasks, Boxes []string }
+// LineSkip names the lines a count leaves out: those of Tasks, those from or
+// to one of Boxes, those of a topic in one channel (Topics: task, channel)
+// and single ones (Msgs). The caller decides which (hub listRules); the zero
+// value leaves out none and changes no statement.
+type LineSkip struct {
+	Tasks, Boxes, Msgs []string
+	Topics             [][2]string
+}
 
 func (k LineSkip) skips(m *Message) bool {
-	return slices.Contains(k.Boxes, m.FromBox) || slices.Contains(k.Boxes, m.ToBox) || slices.Contains(k.Tasks, strings.ToLower(m.TaskID))
+	return slices.Contains(k.Boxes, m.FromBox) || slices.Contains(k.Boxes, m.ToBox) || slices.Contains(k.Tasks, strings.ToLower(m.TaskID)) ||
+		slices.Contains(k.Msgs, m.MsgID) || slices.Contains(k.Topics, [2]string{strings.ToLower(m.TaskID), m.Channel})
 }
 
 // sql is the filter on alias a, its arguments bound to c. The tasks are a
@@ -29,6 +34,16 @@ func (k LineSkip) sql(a string, c *sqlc) string {
 	if len(k.Tasks) > 0 {
 		w += " AND " + a + ".task_id NOT IN (SELECT unnest(" + c.arg(k.Tasks) + "::uuid[]))"
 	}
+	if len(k.Msgs) > 0 {
+		w += " AND " + a + ".msg_id NOT IN (SELECT unnest(" + c.arg(k.Msgs) + "::uuid[]))"
+	}
+	if len(k.Topics) > 0 {
+		tasks, chans := make([]string, len(k.Topics)), make([]string, len(k.Topics))
+		for i, t := range k.Topics {
+			tasks[i], chans[i] = t[0], t[1]
+		}
+		w += " AND (" + a + ".task_id, " + a + ".channel) NOT IN (SELECT u.task, u.ch FROM unnest(" + c.arg(tasks) + "::uuid[], " + c.arg(chans) + "::text[]) AS u(task, ch))"
+	}
 	return w
 }
 
@@ -41,11 +56,14 @@ type ChannelStatsQuery struct {
 	Skip          LineSkip
 }
 
-// ChannelStatsSkipper is the channel list for a reader a box owner lock
-// applies to: BoxTopics is every topic with a live line from or to one of
-// boxes (All holds those of boxes it touches), from which the hub decides
+// ChannelStatsSkipper is the channel list for a reader whose topic lists
+// leave something out: BoxTopics is every topic with a live line from or to
+// one of boxes (All holds those of boxes it touches), FirstLines the first
+// line of each of tasks in each of its channels as that channel's topic list
+// reads it (TaskID, Channel and FirstMsg set), from which the hub decides
 // Skip for ViewChannelStatsSkip. Each is one round trip.
 type ChannelStatsSkipper interface {
+	FirstLines(ctx context.Context, tenant string, tasks []string, now time.Time) ([]TopicRow, error)
 	BoxTopics(ctx context.Context, tenant string, boxes []string, now time.Time) (map[string]TopicBoxes, error)
 	ViewChannelStatsSkip(ctx context.Context, tenant string, q ChannelStatsQuery) ([]ChannelStat, error)
 }
@@ -84,6 +102,38 @@ func (s *Postgres) BoxTopics(ctx context.Context, tenant string, boxes []string,
 			out[task] = TopicBoxes{All: addBox(out[task].All, box)}
 			return nil
 		})
+	return out, err
+}
+
+// FirstLines implements ChannelStatsSkipper on the Memory store.
+func (s *Memory) FirstLines(_ context.Context, tenant string, tasks []string, now time.Time) ([]TopicRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []TopicRow
+	seen := map[[2]string]bool{}
+	for _, m := range s.liveLocked(tenant, now) { // oldest first
+		k := [2]string{m.TaskID, m.Channel}
+		if m.Channel != "" && m.LoopID == "" && !seen[k] && slices.Contains(tasks, m.TaskID) {
+			seen[k] = true
+			out = append(out, TopicRow{TaskID: m.TaskID, Channel: m.Channel, FirstMsg: m.Msg})
+		}
+	}
+	return out, nil
+}
+
+// FirstLines implements ChannelStatsSkipper on the Postgres store.
+func (s *Postgres) FirstLines(ctx context.Context, tenant string, tasks []string, now time.Time) ([]TopicRow, error) {
+	var out []TopicRow
+	err := s.queryTenant(ctx, tenant, `SELECT DISTINCT ON (m.task_id, m.channel) m.task_id::text, m.channel, `+subjectSQL+` FROM messages m
+		WHERE m.tenant_id = $1 AND m.task_id = ANY($2::uuid[]) AND m.expires_at > $3 AND m.channel IS NOT NULL AND m.loop_id IS NULL
+		ORDER BY m.task_id, m.channel, m.received_at, m.msg_id::text`, []any{tenant, tasks, now}, func(rows pgx.Rows) error {
+		var r TopicRow
+		if err := rows.Scan(&r.TaskID, &r.Channel, &r.FirstMsg); err != nil {
+			return err
+		}
+		out = append(out, r)
+		return nil
+	})
 	return out, err
 }
 

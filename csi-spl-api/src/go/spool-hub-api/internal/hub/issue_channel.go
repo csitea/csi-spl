@@ -51,8 +51,12 @@ func (s *Server) viewChannelStats(ctx context.Context, tenant string, reads map[
 	if err != nil {
 		return nil, err
 	}
-	if lv.any() { // the counts follow the topic lists (spec 025 box-owner-lock.md path 4)
-		return s.lockedChannelStats(ctx, tenant, lv, store.ChannelStatsQuery{Now: s.o.Now(), Reads: reads, Reader: hum, Lobby: s.o.LobbyTaskID})
+	mod, err := s.moderation(ctx, tenant, hum)
+	if err != nil {
+		return nil, err
+	}
+	if lv.any() || (len(mod.hidden) > 0 && !mod.moderator) { // the counts follow the topic lists (spec 025 box-owner-lock.md path 4c)
+		return s.listedChannelStats(ctx, tenant, lv, mod, store.ChannelStatsQuery{Now: s.o.Now(), Reads: reads, Reader: hum, Lobby: s.o.LobbyTaskID})
 	}
 	if is, ok := s.o.Store.(store.IssueChannelStats); ok {
 		return is.ViewChannelStatsIssues(ctx, tenant, s.o.Now(), reads, hum, s.o.LobbyTaskID)

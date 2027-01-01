@@ -16,7 +16,7 @@ import (
 
 // line stores one line of task from "<id>@<box>" to "<id>@<box>", tagged
 // channel ("" = a direct line), i seconds after now.
-func (r *viewRig) line(t *testing.T, task, channel, from, to, body string, i int) {
+func (r *viewRig) line(t *testing.T, task, channel, from, to, body string, i int) string {
 	t.Helper()
 	fid, fbox, _ := strings.Cut(from, "@")
 	tid, tbox, _ := strings.Cut(to, "@")
@@ -28,6 +28,7 @@ func (r *viewRig) line(t *testing.T, task, channel, from, to, body string, i int
 	if _, err := r.e.st.InsertMessage(context.Background(), m); err != nil {
 		t.Fatal(err)
 	}
+	return m.MsgID
 }
 
 // lists is agent@b's topic list of channel and member hum's selection by

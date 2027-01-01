@@ -285,7 +285,7 @@ has one, never as the fleet's agent user:
 - The lane talks to the spool like any lane. W's desk relays it, and the
   lane-map shows the lane with its box and OS user.
 
-**What holds today for an agy sign-in** (SPL-10374, SPL-10381). On a box that
+**What holds today for an agy sign-in** (SPL-10374, SPL-10381, SPL-10383). On a box that
 hosts `<W>`, the launcher starts an agy lane with `Workspace: <W>` as `<W>`'s
 OS user. The brief names the workspace only; the user is the owner of the home
 beside the box's own claim file.
@@ -307,10 +307,20 @@ beside the box's own claim file.
   `GOOGLE_API_KEY` in its environment. Whether agy would prefer such a key to
   the sign-in is not established.
 
+After a restart of the box, `do_spl_agent_identity_restore` brings such a lane
+back the same way: as the user of the box's claim, in its own conversation, a
+window of the box's tmux and `<home>/spool`, where its restore note tells it to
+read its inbox. The fleet's identity map records the lane, because its pane is
+named for its id. A lane that may not start (no agy sign-in, the claim is gone,
+its record names no workspace) stays down with no window: one REFUSE line, one
+message to the orchestrator, and `<id>/lifetime/ws-wait` in the fleet's spool
+root. After the sign-in, `do_spl_ws_vendor_restart` brings it back, run as the
+box user on the fleet's spool root; the message holds the command.
+
 Not built yet: the placer (row T4) does not choose the box that hosts `<W>` or
-name `<W>`'s checkout. A restore is judged by the same check, but still hands
-the session the fleet's spool root, which `<W>`'s user has no access to; this also
-holds for `do_spl_ws_vendor_restart`. Nothing rings the pane when a message
+name `<W>`'s checkout. The restart that `<W>`'s own desk runs after a sign-in
+reads `<W>`'s spool root, so it does not see the fleet's lanes: that command is
+run by hand. Nothing rings the pane when a message
 lands in `<W>`'s spool root. A `Workspace:` lane on a box that does not host
 `<W>` runs on our sign-in as before (12.3), and the other agent kinds are not
 checked. Code:
@@ -832,5 +842,7 @@ owners decide:
   holds for an agy lane of a hosted workspace until row T4 is built.
 - v0.3 + the agy lane start (2027-01-01, c-485, SPL-10381): 5.3, such a lane
   starts as the workspace's own OS user; what is not built yet.
+- v0.3 + the agy lane restore (2027-01-02, c-511, SPL-10383): 5.3, such a lane
+  comes back after a restart of the box, or waits for the sign-in.
 
 <!-- version: 0.3.0 · updated: 2026-11-21 · last-edit: 2026-11-21T03:00:00Z -->

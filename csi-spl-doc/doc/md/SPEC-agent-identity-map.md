@@ -129,6 +129,9 @@ agent the restart killed:
   an ALERT with a non-zero exit;
 - an agy seat is also told, in its restore note, that its background commands
   are dead and its task is its first message (`restore-agy.sh`, SPL-10376);
+- an agy lane of a workspace hosted on the box is the exception to the agent
+  user: it comes back as that workspace's OS user or stays down
+  ([spec 159](../../specs/159-byo-ai-keys/spec.md) 5.3, SPL-10383);
 - each gets a fresh spool-registry row (`IDENTITY_LEGACY_REGISTRY` also takes
   one), then reconcile names the windows and check runs.
 

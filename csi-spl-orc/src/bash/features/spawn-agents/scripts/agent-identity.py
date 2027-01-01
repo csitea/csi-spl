@@ -541,12 +541,31 @@ def walk_up(p, parents, members):
     return None
 
 
-def skip_reason(aid, env):
+def hosted_lane(aid, kind, proot, user, pane):
+    """An agy lane of a workspace hosted on this box works in its own OS
+    user's spool root, <home>/spool (spec 159 5.3). It is ours only when its
+    pane on the box's tmux is named for the id: that user cannot set that."""
+    return (
+        kind == "agy"
+        and pane is not None
+        and strip_name(pane["name"])[0] == aid
+        and bool(user_home(user))
+        and os.path.realpath(proot)
+        == os.path.realpath(os.path.join(user_home(user), "spool"))
+    )
+
+
+def skip_reason(aid, env, kind="", user="", pane=None):
     """Why an outermost agent process is left out of the facts; '' = kept."""
     if not ID_RE.match(aid):
         return "its environment carries no agent id (unreadable, or not a fleet agent)"
     proot = env.get("SPOOL_ROOT", "")
-    if MAP_ROOT and proot and os.path.realpath(proot) != os.path.realpath(MAP_ROOT):
+    if (
+        MAP_ROOT
+        and proot
+        and os.path.realpath(proot) != os.path.realpath(MAP_ROOT)
+        and not hosted_lane(aid, kind, proot, user, pane)
+    ):
         return "%s belongs to spool root %s, not %s" % (aid, proot, MAP_ROOT)
     if env.get("SPOOL_TEST") == "1" and os.environ.get("SPOOL_TEST") != "1":
         return "%s is a test's process (SPOOL_TEST=1)" % aid
@@ -591,13 +610,14 @@ def facts(proc, panes):
             continue
         argv, env = proc.argv(pid), proc.environ(pid)
         aid = renamed(env.get("SPOOL_AGENT_ID", "") or env.get("MCP_BOT_AGENT_ID", ""))
-        why = skip_reason(aid, env)
+        p = walk_up(pid, parents, by_pid)
+        pane = by_pid[p] if p is not None else None
+        user = user_of(proc.uid(pid))
+        why = skip_reason(aid, env, kind, user, pane)
         if why:
             skipped.append((pid, kind, why))
             continue
         sid, cwd, sname = session_of(proc, pid, kind, env, start, argv)
-        p = walk_up(pid, parents, by_pid)
-        pane = by_pid[p] if p is not None else None
         perm = flag(argv, "--permission-mode") or (
             "bypassPermissions" if "--dangerously-skip-permissions" in argv else ""
         )
@@ -609,7 +629,7 @@ def facts(proc, panes):
                 "worktree": cwd or None,
                 "model": model_of(kind, argv, env) or None,
                 "permission_mode": perm or None,
-                "user": user_of(proc.uid(pid)),
+                "user": user,
                 "pid": int(pid),
                 "proc_start": start,
                 "tmux_session": pane["session"] if pane else None,
@@ -1449,7 +1469,9 @@ def print_restore_line(args, r, sid_n, running):
         r.get("kind") or "claude",
         r.get("user") or "",
     )
-    user = args.agent_user or ran
+    # an agy lane of a workspace hosted here: that workspace's user (SPL-10383)
+    lane_users = dict(kv.split("=", 1) for kv in args.lane_users.split())
+    user = lane_users.get(i) or args.agent_user or ran
     why, copy_from = "", ""
     # A lane never starts in the checkout every seat reads (SPL-7936: c-006
     # did, box reboot 2026-12-14). A role seat may: spl_rotate_workdir.
@@ -1661,6 +1683,7 @@ def arg_parser():
     rp.add_argument("--until", default="")
     rp.add_argument("--ids", default="")
     rp.add_argument("--agent-user", default="")
+    rp.add_argument("--lane-users", default="")
     st = sub.add_parser("set-title")
     st.add_argument("id")
     st.add_argument("title")

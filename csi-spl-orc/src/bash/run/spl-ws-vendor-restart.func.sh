@@ -14,7 +14,8 @@
 # @description            brought back by do_spl_agent_identity_restore. A
 # @description            seat the restore cannot bring back (no session,
 # @description            worktree, adapter or transcript) is not stopped and
-# @description            is named. The lift carries the counts to the hub
+# @description            is named. An agy lane a restart of the box left down
+# @description            (lifetime/ws-wait) is brought back too. The lift carries the counts to the hub
 # @description            (`spool fleet-load unpause <kind> <restarted> <skipped>`)
 # @description   none     (signed out) pause (workspace, kind) on this box for
 # @description            8 days less a minute, reason "logged out"; a run
@@ -126,7 +127,7 @@ spl_wvr_restart() {
   seats="$(spl_wvr_seats "$kind" "$user")"
   while read -r id pid pane; do
     [[ -n "$id" ]] || continue
-    if ! why="$(LOGIN_AGENT_HOME="${LOGIN_AGENT_HOME:-$home}" _lc_restorable "$id")"; then
+    if ! why="$(IDENTITY_RESTORE_USER="$user" LOGIN_AGENT_HOME="${LOGIN_AGENT_HOME:-$home}" _lc_restorable "$id")"; then
       WVR_SKIPPED+=("$id"); do_log "WARN $id cannot be restored ($why): not stopped"; continue
     fi
     if (( dry )); then WVR_PLAN+=("stop $id (pane $pane, pid $pid) and restore it"); continue; fi
@@ -138,8 +139,24 @@ spl_wvr_restart() {
       do_log "WARN FAILED to stop $id (pid $pid): left running"; WVR_SKIPPED+=("$id")
     fi
   done <<<"$seats"
+  [[ "$kind" != agy ]] || spl_wvr_waiting "$user" "$dry"
   WVR_RESTORED="$LC_RESTORED"
   local n; for n in "${LC_NOTE[@]}"; do do_log "INFO $n"; done
+}
+
+# spl_wvr_waiting <user> <dry>: bring back each lane of that user that the boot
+# restore left down (<id>/lifetime/ws-wait "<user> <session>", SPL-10383), when
+# the id still has that session and does not run.
+spl_wvr_waiting() {
+  local f id u sid had
+  for f in "${SPOOL_ROOT:-/var/spool-hub}"/*/lifetime/ws-wait; do
+    { [[ -r "$f" ]] && read -r u sid <"$f" && [[ "$u" == "$1" ]]; } || continue
+    id="${f%/lifetime/ws-wait}"; id="${id##*/}"
+    [[ "$(ai_field "$id" session_id)" == "$sid" ]] && ! ai_alive_fast "$id" >/dev/null || continue
+    if (( $2 )); then WVR_PLAN+=("restore $id, down since a restart of the box"); continue; fi
+    had="$LC_RESTORED"; IDENTITY_RESTORE_USER="$1" _lc_restore "$id" </dev/null >&2
+    (( LC_RESTORED > had )) || WVR_SKIPPED+=("$id")
+  done
 }
 
 # spl_wvr_deps: the identity map and the login check's stop and restore.

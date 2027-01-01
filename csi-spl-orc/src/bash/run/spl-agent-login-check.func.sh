@@ -610,7 +610,9 @@ _lc_restorable() {
   sid="$(ai_field "$id" session_id)"; wt="$(ai_field "$id" worktree)"; kind="$(ai_field "$id" kind)"
   kind="${kind:-claude}"
   [[ -n "$sid" ]] || { echo "its session is unknown"; return 1; }
-  [[ -n "$wt" && -d "$wt" ]] || { echo "its worktree ${wt:-?} is gone"; return 1; }
+  # a closed home is asked as the user the seat is restored as (SPL-10383)
+  declare -F spool_agent_dir >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/agent-dir.inc.sh"
+  [[ -d "$wt" ]] || SPOOL_AGENT_USER="${IDENTITY_RESTORE_USER:-}" spool_agent_dir "$wt" >/dev/null || { echo "its worktree ${wt:-?} is gone"; return 1; }
   [[ -r "${IDENTITY_RESTORE_ADAPTER_DIR:-$PROJ_PATH/src/bash/features/spawn-agents/scripts}/restore-$kind.sh" ]] || { echo "no restore adapter for $kind"; return 1; }
   [[ "$kind" == claude ]] || return 0
   home="${LOGIN_AGENT_HOME:-$(getent passwd "${SPOOL_AGENT_USER:-$(id -un)}" | cut -d: -f6)}"

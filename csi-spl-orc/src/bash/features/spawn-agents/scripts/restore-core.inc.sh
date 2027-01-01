@@ -147,9 +147,11 @@ _rs_clear_hold() {  # ID
 # only its path, as a spawn's seed does (c-698 2026-10-09: 'pkill -f' on a
 # word in a prompt killed every seat whose argv held it).
 _rs_write_kick() {  # FILE KICK
-  mkdir -p "${1%/*}" 2>/dev/null && chmod 0775 "${1%/*}" 2>/dev/null
-  printf '%s' "$2" 2>/dev/null > "$1" || return 1
-  chmod 0664 "$1" 2>/dev/null || true
+  local f="${SPOOL_ROOT}${1#"${RS_SROOT:-$SPOOL_ROOT}"}"  # the box's own copy
+  mkdir -p "${f%/*}" 2>/dev/null && chmod 0775 "${f%/*}" 2>/dev/null
+  printf '%s' "$2" 2>/dev/null > "$f" || return 1
+  chmod 0664 "$f" 2>/dev/null || true
+  [ "$f" = "$1" ] || ws_lane_put "${f%/*}" "${1%/lifetime/*}" "${1##*/}"
 }
 
 # _rs_mem ID: the lane's memory scope prefix (SPL-8044, lib/lane-mem.inc.sh)
@@ -250,13 +252,16 @@ _rs_need_window() {
 }
 
 # An agy seat of a workspace hosted on this box comes back on that workspace's
-# own sign-in or not at all (lib/ws-lane-user.inc.sh, SPL-10374). Its workspace:
-# the brief it was started with, else the one its issue was filed in.
+# own sign-in or not at all (lib/ws-lane-user.inc.sh, SPL-10374). RS_SROOT: the
+# session's spool root, <home>/spool for such a seat as at its start (SPL-10383).
 _rs_ws_lane() {  # ID
-  local d="${SPOOL_ROOT}/$1" t why
-  t="$(wr_tenant_of_brief "$d/lifetime/brief.md" || wr_tenant_of_brief "$d/brief.md")" ||
-    t="$(cut -f1 "$d/lifetime/issue-tenant" 2>/dev/null | sed -n 1p)"
+  local t why x
+  t="$(ws_lane_tenant "$1")" RS_SROOT="$SPOOL_ROOT"
   why="$(ws_lane_refusal "$RESTORE_KIND" "$t")" || _rs_fail "$why"
+  x="$(ws_lane_user "$RESTORE_KIND" "$t")" && [ "$SPOOL_ROOT" != "${x#* }/spool" ] || return 0
+  RS_SROOT="${x#* }/spool"
+  printf -v "$RESTORE_BIN_VAR" '%s' "$(ws_lane_bin)"
+  [ -n "${!RESTORE_BIN_VAR}" ] || _rs_fail "'$SPOOL_AGENT_USER' has no agy CLI on this box"
 }
 
 # A RUNDIR closed to the box user counts when the agent user can enter it (SPL-7926).
@@ -290,9 +295,9 @@ restore_main() {
   _rs_model "$title"; _rs_mem "$title"
   args="$(spool_claude_perm_flags "$RESTORE_KIND")${RESTORE_EXTRA_FLAGS:+ ${RESTORE_EXTRA_FLAGS}}${RS_MODEL_FLAGS:+ ${RS_MODEL_FLAGS}} $("$RESTORE_ARGS" "$sid")" || _rs_fail "no permission flags for ${RESTORE_KIND}"
   [ "$RESTORE_KIND" = claude ] && args="--name '${display}' ${args}"
-  cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${SPOOL_ROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' SPOOL_SEAT_BOX_USER='${SPOOL_BOX_USER}' SPOOL_SEAT_TMUX_SOCKET='${SPOOL_TMUX_SOCKET}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RS_MEM_PREFIX:+${RS_MEM_PREFIX} }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
+  cmd="export ${pane_env}_TMUX_PANE='${pane}' ${pane_env}_TMUX_SOCK='${sock}' SPOOL_ROOT='${RS_SROOT}' SPOOL_AGENT_ID='${title}' MCP_BOT_AGENT_ID='${title}' SPOOL_SEAT_BOX_USER='${SPOOL_BOX_USER}' SPOOL_SEAT_TMUX_SOCKET='${SPOOL_TMUX_SOCKET}' ${SPOOL_CLI_ENV}; cd '${rundir}' && exec ${RS_MEM_PREFIX:+${RS_MEM_PREFIX} }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }bash '${_RS_DIR}/spool-harness.sh' --as '${title}' --mirror ${RESTORE_UMASK:+--umask '${RESTORE_UMASK}' }-- '${bin}' ${args}"
   stub="$(spool_agent_cmd_text) -c 'cd \"${rundir}\" ; ${RESTORE_UMASK:+umask ${RESTORE_UMASK} ; }${RESTORE_EXEC_PREFIX:+${RESTORE_EXEC_PREFIX} }${bin##*/} ${args}'"
-  kick_file="${SPOOL_ROOT}/${title}/lifetime/kick.txt"
+  kick_file="${RS_SROOT}/${title}/lifetime/kick.txt"
   if [ -n "$kick" ]; then spool_dq_escape kick_esc "Read and follow your restore note: ${kick_file}"; fi
   if [ "${RESTORE_PRINT:-0}" = 1 ]; then
     printf '%s\n' "${cmd}${kick:+ $(_rs_kick_flag "$sid")\"${kick_esc}\"}"

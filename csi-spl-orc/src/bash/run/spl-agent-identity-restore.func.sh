@@ -76,6 +76,11 @@
 # @description branch), a topic the hub refuses retried with the issue's other
 # @description lane, then the issue's own discussion; a row not written is a
 # @description FAILED line, told to the orchestrator.
+# @description An agy lane of a workspace hosted on this box comes back as that
+# @description workspace's OS user, named by the box's claim (spec 159 5.3). One
+# @description that may not start (no agy sign-in, the claim is gone) is REFUSED
+# @description before any window opens, the orchestrator is told once, and its
+# @description lifetime/ws-wait lets do_spl_ws_vendor_restart bring it back.
 # @description Dry run unless DRY_RUN=0: prints the socket and the plan (RESTORE / REFUSE / SKIP / FALLBACK), and each lane's row (LANE).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param IDENTITY_RESTORE_IDS (optional) - only these ids ("CLE-07 CLE-12"); the since rule is not applied, and each id not started is named with why (SKIP: no record on this box, already running (pid N); REFUSE ...)
@@ -131,7 +136,7 @@ do_spl_agent_identity_restore() {
   # as "<ID>@<tag>" (specs/058), its window and its CLI --name alike. An
   # @reboot job reads no profile, so ai_tag falls back to box.env.
   tag="$(ai_tag)"
-  plan="$(ai_panes | ai_py restore-plan --since "$since" --until "$until" --ids "${IDENTITY_RESTORE_IDS:-}" --agent-user "$agent_user")" || return 1
+  plan="$(ai_panes | ai_py restore-plan --since "$since" --until "$until" --ids "${IDENTITY_RESTORE_IDS:-}" --agent-user "$agent_user" --lane-users "$(_ai_restore_ws_users "$agent_user" "$box_user")")" || return 1
   _ai_restore_head "$since" "$until" "$agent_user" "${tag:-none}"
   while IFS= read -r line; do
     case "$line" in
@@ -148,6 +153,7 @@ do_spl_agent_identity_restore() {
         fi
         why="$(_ai_restore_recheck "$id" "$wt" "${started[*]}")"; [[ -z "$why" ]] || { _ai_restore_skip "$id" "$wt" "$why" || refused=$((refused + 1)); continue; }
         if [[ "$kind" == grok ]] && _ai_grok_fallback "$id" "${user:-$agent_user}" "$dry" "$rid"; then refused=$((refused + 1)); continue; fi
+        [[ "$kind" != agy ]] || why="$(_ai_restore_ws_why "$id" "$user")" || { _ai_restore_ws_wait "$id" "$user" "$sid" "$why" "$dry"; refused=$((refused + 1)); continue; }
         why="$(_ai_restore_lane check "$id" "$wt")" || { _ai_restore_unlinked "$id" "$why" "$dry"; refused=$((refused + 1)); continue; }
         dead="$(_ai_dead_pane "$id")"
         if [[ "$dry" == 1 ]]; then
@@ -167,14 +173,61 @@ do_spl_agent_identity_restore() {
         printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$reg" 2>/dev/null
         [[ -n "${IDENTITY_LEGACY_REGISTRY:-}" ]] && printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$IDENTITY_LEGACY_REGISTRY" 2>/dev/null
         echo "STARTED $id: $kind session $sid in $wt [$pane]${dead:+ in place}"; started+=("$id"); AI_STARTED_PANE[$id]="$pane"
-        _ai_rlog "$rid" DONE OK "$kind session $sid in $wt [$pane]"
+        _ai_rlog "$rid" DONE OK "$kind session $sid in $wt [$pane]"; rm -f "${SPOOL_ROOT:?}/${id:?}/lifetime/ws-wait"
         _ai_restore_lane_row "$id" "$wt" || failed=$((failed + 1))
-        n=$((n + 1))
-        (( pause > 0 )) && sleep "$pause"
+        n=$((n + 1)); (( pause == 0 )) || sleep "$pause"
         ;;
     esac
   done <<< "$plan"
   _ai_restore_finish "$dry" "$n" "$refused" "$failed" "$box_user" "$agent_user" "${started[@]}"
+}
+
+# The two libs of a hosted workspace's lane, and the agent hop's settings; the
+# callers below run in a $(...), so nothing of it stays.
+_ai_restore_ws_env() {  # AGENT-USER
+  # shellcheck source=../features/spawn-agents/lib/workspace-repo.inc.sh
+  . "$feat/lib/workspace-repo.inc.sh" && . "$feat/lib/ws-lane-user.inc.sh" || return 1
+  SPOOL_AGENT_USER="$1"; SPOOL_ENV_NO_BINS=1 spool_env_resolve >/dev/null 2>&1
+}
+
+# "<id>=<OS user> " per agy record that is a lane of a hosted workspace: the
+# user of the box's claim; else (claim gone, no workspace named) the user it
+# ran as, never the fleet's: _ai_restore_ws_why then refuses it by name.
+_ai_restore_ws_users() {  # AGENT-USER BOX-USER
+  local f id t u ran
+  _ai_restore_ws_env "$1" || return 1
+  for f in "$(ai_dir)"/*.json; do
+    id="${f##*/}"; id="${id%.json}"
+    ai_load "$id" && [[ "${AI_REC[kind]:-}" == agy ]] || continue
+    t="$(ws_lane_tenant "$id")" ran="${AI_REC[user]:-}"; [[ "$t" != t1 ]] || t=""
+    case "$ran" in null|"$1"|"$2") ran="" ;; esac
+    [[ -n "$t$ran" ]] || continue
+    if ! u="$(ws_lane_user agy "$t")"; then
+      u="$ran"  # with no workspace named, only when a workspace here owns that user
+      [[ -n "$t" ]] || ! SPOOL_AGENT_USER="$ran" ws_lane_refusal agy "" >/dev/null || u=""
+    fi
+    [[ -z "$u" ]] || printf '%s=%s ' "$id" "${u%% *}"
+  done
+}
+
+# 1 and the reason when agy seat ID may not start as USER (ws_lane_refusal).
+_ai_restore_ws_why() {  # ID USER
+  local t
+  _ai_restore_ws_env "$2" || { echo "the workspace libs do not load"; return 1; }
+  t="$(ws_lane_tenant "$1")"
+  ws_lane_refusal agy "$t" || return 1
+  [[ "$2" == "$agent_user" ]] || ws_lane_user agy "$t" >/dev/null ||
+    { echo "it ran as '$2', and workspace '$t' is not hosted on this box any more"; return 1; }
+}
+
+# Such a seat stays down: one REFUSE line; a real run keeps "<user> <session>"
+# in lifetime/ws-wait and tells the orchestrator, once per session.
+_ai_restore_ws_wait() {  # ID USER SESSION WHY DRY
+  local f="$SPOOL_ROOT/$1/lifetime/ws-wait"
+  echo "REFUSE  $1: $4"
+  [[ "$5" == 0 && "$(cat "$f" 2>/dev/null)" != "$2 $3" ]] || return 0
+  mkdir -p "${f%/*}" && printf '%s %s\n' "$2" "$3" > "$f" || echo "WARN    $1: cannot write $f: restore it by id later"
+  _ai_restore_tell "$1" "restore of $1 on $(_ai_box): it stays down, nothing is lost: $4. When that is solved: TENANT_ID=<workspace> VENDOR_KIND=agy WS_VENDOR_USER=$2 WS_VENDOR_LOGIN=ok DRY_RUN=0 ./run -a do_spl_ws_vendor_restart"
 }
 
 # The hub lane row of a restored lane (SPL-9013; owner HUM-10, t1 09da753a
@@ -246,13 +299,14 @@ _ai_box() {
   spl_box_name
 }
 
-# git in a lane worktree as the box user, else as the agent user (a worktree
-# closed to the box user, SPL-7926); nothing when neither can read it.
+# git in a lane worktree as the box user, else as the user the lane starts as
+# (the caller's user; a worktree closed to the box user, SPL-7926); nothing
+# when neither can read it.
 _ai_wt_git() {  # WORKTREE GIT-ARGS...
-  local wt="$1"; shift
+  local wt="$1" as="${user:-${agent_user:-}}"; shift
   git -c safe.directory='*' -C "$wt" "$@" 2>/dev/null && return 0
-  [[ -n "${agent_user:-}" && "$(id -un)" != "$agent_user" ]] || return 0
-  sudo -n -u "$agent_user" git -c safe.directory='*' -C "$wt" "$@" 2>/dev/null </dev/null || true
+  [[ -n "$as" && "$(id -un)" != "$as" ]] || return 0
+  sudo -n -u "$as" git -c safe.directory='*' -C "$wt" "$@" 2>/dev/null </dev/null || true
 }
 
 # A lane the check refused: one REFUSE line naming it and why; a real run also
@@ -362,8 +416,8 @@ _ai_restore_head() {  # SINCE UNTIL AGENT-USER TAG
 # start reuses it (_ai_dead_pane).
 _ai_restore_recheck() {  # ID WORKTREE STARTED-IDS
   local id="$1" wid name pane ppid hp
-  # a dir closed to the box user is asked as the agent user (SPL-7926)
-  [[ -d "$2" ]] || SPOOL_AGENT_USER="${agent_user:-${SPOOL_AGENT_USER:-}}" spool_agent_dir "$2" >/dev/null || { echo gone; return 0; }
+  # a dir closed to the box user is asked as the user it starts as (SPL-7926)
+  [[ -d "$2" ]] || SPOOL_AGENT_USER="${user:-${agent_user:-${SPOOL_AGENT_USER:-}}}" spool_agent_dir "$2" >/dev/null || { echo gone; return 0; }
   [[ " $3 " == *" $id "* ]] && { echo "already started by this run"; return 0; }
   hp="$(_ai_harness_pid "$id")"
   while IFS=$'\t' read -r _ _ pane ppid name; do

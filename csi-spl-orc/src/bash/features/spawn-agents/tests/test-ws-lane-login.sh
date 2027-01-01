@@ -28,6 +28,7 @@ REAL_STAT="$(command -v stat)" REAL_GETENT="$(command -v getent)"
 cat > "$FX/bin/sudo" <<STUB
 #!/usr/bin/env bash
 # sudo su [--pty] - USER -c CMD: a login shell has a clean env and USER's HOME
+[ "\$1 \$2" != "-n -u" ] || { shift; set -- -n -H "\$@"; }
 if [ "\$1 \$2 \$3" = "-n -H -u" ]; then
   h="\$(awk -v u="\$4" '\$1 == u { print \$2 }' "$FX/users")"; shift 4
   [ -n "\$h" ] && exec env -i PATH="\$PATH" HOME="\$h" "\$@"; exit 1
@@ -55,6 +56,8 @@ cat > "$FX/bin/agy" <<STUB
 . "$T_FEAT/lib/agy-login.inc.sh"
 echo "user=\$USER home=\$HOME login=\$HOME/\$(spool_agy_login_file "\$HOME")" > "$FX/ran"
 echo "root=\$SPOOL_ROOT keys=\$(env | grep -oE '^(GEMINI|GOOGLE)_API_KEY' | sort | paste -sd,)" > "$FX/seen"
+cat "$FX/ran" "$FX/seen" | paste -sd' ' > "$FX/ran.\$SPOOL_AGENT_ID"
+[ ! -e "$FX/stay" ] || exec -a agy bash -c 'while :; do sleep 1; done' agy "\$@"
 STUB
 chmod +x "$FX/bin/"*
 export PATH="$FX/bin:$PATH" AGY_BIN="$FX/bin/agy"
@@ -218,5 +221,51 @@ lib ws_lane_put "$T_TMP/life" "$HA/spool/a-078" prompt.txt brief.md channel-rule
 eq "8 the seed and the brief are in wsa's spool root" "b p" "$(cat "$HA/spool/a-078/lifetime/"{brief.md,prompt.txt} 2>&1 | paste -sd' ')"
 check "8 ... with its inbox" [ -d "$HA/spool/a-078/inbox" ]
 lib ws_lane_put "$T_TMP/life" "$HA/repo/.git/HEAD/x" brief.md >/dev/null; check "8 ... a dir it cannot make fails" [ $? -ne 0 ]
+
+# ---- 9. a restart of the box: the boot restore, in a real tmux -----------------
+# a-071 wsa, a-072 wsb (signed out), a-073 the fleet's own, a-074 names no
+# workspace, a-075 of a workspace whose claim is gone. The boot killed them all.
+fixtures; rm -f "$HB/$TOK"; echo "usrz $T_TMP/gone" >> "$FX/users"; : > "$FX/stay"; : > "$FX/told"
+. "$T_REPO/csi-spl-orc/src/bash/tests/wait-event.inc.sh"
+printf '#!/bin/sh\necho "$*" >> "%s/told"\n' "$FX" > "$FX/bin/send"
+export PROJ_PATH="$T_REPO/csi-spl-orc" IDENTITY_SOCKET_OWNER=boxusr IDENTITY_RESTORE_PAUSE=0 IDENTITY_RESTORE_SETTLE=0 IDENTITY_RESTORE_SESSION=t
+AI_TRANSCRIPT_HOME_MAP="$(id -un):$HA"; export AI_TRANSCRIPT_HOME_MAP IDENTITY_RESTORE_SEND="$FX/bin/send"
+t_tmux
+seat() { # ID WORKSPACE USER
+  mkdir -p "$SPOOL_ROOT/$1/lifetime" "$SPOOL_ROOT/agents" "$T_TMP/w/$1"; brief "$2"; cp "$T_TMP/brief.md" "$SPOOL_ROOT/$1/lifetime/brief.md"
+  jq -n --arg i "$1" --arg u "$3" --arg w "$T_TMP/w/$1" '{v: 1, id: $i, kind: "agy", session_id: ("conv-" + $i), worktree: $w, title: "x", user: $u,
+    pid: 4000000, proc_start: "1", tmux_session: "t", alive: true, updated_at: "2026-10-01T02:00:00Z"}' --indent 1 -S > "$SPOOL_ROOT/agents/$1.json"
+}
+act() { # ACTION [VAR=VALUE...]
+  env SPOOL_AGENT_USER=fleetusr DRY_RUN=0 "${@:2}" bash -c 'do_log() { echo "$*"; }
+    for f in agent-identity-restore agent-login-check ws-vendor-restart; do . "$PROJ_PATH/src/bash/run/spl-$f.func.sh"; done; "$1"' _ "$1" 2>&1
+}
+windows() { tmux -S "$SPOOL_TMUX_SOCKET" list-windows -a -F '#{window_name}' | grep -oE 'a-07[1-5]' | sort | paste -sd' '; }
+seat a-071 wsa usra; seat a-072 wsb usrb; seat a-073 "" fleetusr; seat a-074 "" usra; seat a-075 wsz usrz
+OUT="$(act do_spl_agent_identity_restore DRY_RUN=1)"
+has "9 the dry run plans wsa's lane as wsa's user" "RESTORE a-071: agy session conv-a-071 in $T_TMP/w/a-071, as usra," "$OUT"
+eq "9 ... and tells nobody" "" "$(cat "$FX/told")"
+OUT="$(act do_spl_agent_identity_restore)"
+wait_event 20 test -s "$FX/ran.a-071"; wait_event 20 test -s "$FX/ran.a-073"
+eq "9 wsa's lane is back on wsa's login, in wsa's spool root, with no API key" "$LOGIN_A root=$HA/spool keys=" "$(cat "$FX/ran.a-071" 2>/dev/null)"
+has "9 ... its restore note is there" "SESSION RESTORED" "$(cat "$HA/spool/a-071/lifetime/kick.txt" 2>/dev/null)"
+eq "9 the fleet's own seat comes back as before" "$LOGIN_F root=$SPOOL_ROOT keys=" "$(cat "$FX/ran.a-073" 2>/dev/null)"
+eq "9 only those two have a window" "a-071 a-073" "$(windows)"
+has "9 no sign-in: it stays down" "REFUSE  a-072: workspace 'wsb' has no agy sign-in on this box" "$OUT"
+has "9 no workspace named: never as the fleet's user" "REFUSE  a-074: 'usra' is the OS user of workspace 'wsa'" "$OUT"
+has "9 the claim is gone" "REFUSE  a-075: it ran as 'usrz', and workspace 'wsz' is not hosted on this box any more" "$OUT"
+eq "9 the holder gets one line for each" "1 1 1" "$(for i in 2 4 5; do grep -c "restore of a-07$i on" "$FX/told"; done | paste -sd' ')"
+OUT="$(act do_spl_agent_identity_restore)"
+has "9 a second run: wsa's lane is known as running" "SKIP    a-071: already running" "$OUT"
+eq "9 ... no second window and no second line" "a-071 a-073 3" "$(windows) $(grep -c . "$FX/told")"
+eq "9 the map has it as the lane of its pane" "conv-a-071 true" "$(jq -r '"\(.session_id) \(.alive)"' "$SPOOL_ROOT/agents/a-071.json")"
+tmux -S "$SPOOL_TMUX_SOCKET" list-panes -a -F '#{session_name}	#{window_id}	#{pane_id}	#{pane_pid}	#{window_name}' | sed 's/a-071/a-099/' > "$T_TMP/panes"
+has "9 ... but not from a pane that is not named for it" "a-071 belongs to spool root $HA/spool" "$(AI_PANES_FILE="$T_TMP/panes" bash -c '. "$1/lib/agent-identity.inc.sh"; ai_record' _ "$T_FEAT" 2>&1)"
+sign_in "$HB"
+OUT="$(act do_spl_ws_vendor_restart TENANT_ID=wsb VENDOR_KIND=agy WS_VENDOR_USER=usrb WS_VENDOR_LOGIN=ok WS_VENDOR_SEATS_CMD=true WS_VENDOR_HUB_CMD=true)"
+wait_event 20 test -s "$FX/ran.a-072"
+eq "9 a later sign-in brings wsb's lane back on wsb's login" "$LOGIN_B root=$HB/spool keys=" "$(cat "$FX/ran.a-072" 2>/dev/null)"
+has "9 ... and counts it" "stopped=0 restored=1 skipped=none" "$OUT"
+check "9 ... its wait mark is gone" [ ! -e "$SPOOL_ROOT/a-072/lifetime/ws-wait" ]
 
 t_done

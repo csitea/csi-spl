@@ -90,6 +90,14 @@ ws_lane_user() {
   printf '%s\n' "$own"
 }
 
+# ws_lane_tenant ID: the workspace of a lane that ran: the brief it was started
+# with, else the one its issue was filed in; nothing when neither names one.
+ws_lane_tenant() {
+  local d="${SPOOL_ROOT}/$1"
+  wr_tenant_of_brief "$d/lifetime/brief.md" || wr_tenant_of_brief "$d/brief.md" ||
+    cut -f1 "$d/lifetime/issue-tenant" 2>/dev/null | sed -n 1p
+}
+
 # ws_lane_bin: the agy that the workspace's user runs, nothing when it has none.
 # Its home is closed to the box user, so that user's own login shell looks.
 ws_lane_bin() {

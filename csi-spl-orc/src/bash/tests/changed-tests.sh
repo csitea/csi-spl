@@ -68,15 +68,21 @@
 #   check-fleet-rules-drift.tst.sh step names only; the pre-push hygiene part
 #                                  runs the drift check on the real tree on
 #                                  every push
+# Two crates' parity/ dirs are rows too (SPL-10288): CI's rust-suite runs those
+# files and no orc test does, but these two tests grep every orc .py and .sh
+# file, so a parity file can turn them red. With no row, one such file is `full`.
+# --ext-paths leaves the orc rows out: the gate's orc part has all of csi-spl-orc.
 #------------------------------------------------------------------------------
 set -uo pipefail
 ext=(
   "tf-030-import-existing-cloud-run.tst.sh csi-spl-iac/src/terraform/030-cloud-run-hub"
   "check-hub-image-regress.tst.sh csi-spl-iac/src/terraform/030-cloud-run-hub/04-cloud-run-service.tf"
   "tf-import-existing.tst.sh csi-spl-iac/src/terraform/040-cloud-sql-postgres"
+  "alert-priorities.tst.sh csi-spl-orc/src/rust/spl-agent-hook/parity csi-spl-orc/src/rust/spl-cmd-guard/parity"
+  "agy-login-forms.tst.sh csi-spl-orc/src/rust/spl-agent-hook/parity csi-spl-orc/src/rust/spl-cmd-guard/parity"
 )
 if [[ "${1:-}" == --ext-paths ]]; then
-  for r in "${ext[@]}"; do read -r -a w <<<"$r"; printf '%s\n' "${w[@]:1}"; done | sort -u
+  for r in "${ext[@]}"; do read -r -a w <<<"$r"; printf '%s\n' "${w[@]:1}"; done | grep -v '^csi-spl-orc/' | sort -u
   exit 0
 fi
 dir=$(cd "$(dirname "$0")" && pwd)

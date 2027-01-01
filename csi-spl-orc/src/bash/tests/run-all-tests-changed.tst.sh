@@ -57,6 +57,10 @@
 #      sources the lib; CONTROLS: without the switch (CI) every test naming
 #      the lib runs; a change outside any function, a comment-only change and
 #      a changed function no test names keep the whole lib selection
+#  17. (SPL-10288) a file in a crate's parity/ dir, a new one too, selects the
+#      two tests that grep every orc file, not `full`; a bash file beside it or
+#      a test that names it still selects its own; --ext-paths lists no orc
+#      path; CONTROLS: the crate's src/ and any other unnamed file stay `full`
 #------------------------------------------------------------------------------
 set -uo pipefail
 # the map reads these: a caller's (the pre-push orc part, rc01) must not steer the cases
@@ -284,6 +288,23 @@ sed -i 's/echo delta/echo DELTA/' "$R/$lib16"
 p16=$(plan16 env ORC_TEST_FN_SCOPE=1)
 [ "$(runs16 "$p16")" = "$all16" ] \
   && pass "16 CONTROL a changed function no test calls keeps every test naming the lib" || fail "16 control no caller" "$p16"
+g reset -q --hard master; g clean -qfd
+# 17
+for t in alert-priorities agy-login-forms; do printf '#!/usr/bin/env bash\necho scan\n' >"$D/$t.tst.sh"; done
+printf '#!/usr/bin/env bash\n# reads named-parity.py\n' >"$D/reader17.tst.sh"
+rs17=csi-spl-orc/src/rust; hook17=$rs17/spl-agent-hook
+plan17() { (cd "$R" && ORC_TEST_BASE=master ORC_TEST_ALWAYS='' ORC_TEST_FILES="$1" bash "$D/changed-tests.sh") | cut -f1,2 | tr '\t\n' ': '; }
+is17() { local p; p=$(plan17 "$2"); [ "$p" = "$3" ] && pass "17 $1" || fail "17 $1" "$p"; }
+two17='run:agy-login-forms.tst.sh run:alert-priorities.tst.sh '
+for f in $hook17/parity/zz-old.py $hook17/parity/zz-new.py $rs17/spl-cmd-guard/parity/zz-gen.py; do
+  is17 "test: ${f#"$rs17"/} selects the two whole-tree greps" "$f" "$two17"
+done
+is17 "a bash file beside it selects its own test too" "$hook17/parity/zz-old.py csi-spl-orc/lib/bash/funcs/foo.func.sh" "${two17}run:foo.tst.sh "
+is17 "a parity file a test names selects that test too" "$hook17/parity/named-parity.py" "${two17}run:reader17.tst.sh "
+for f in $hook17/src/zz-made-up.rs csi-spl-orc/src/zz-made-up.py; do
+  is17 "CONTROL ${f##*/} beside a parity file is still full" "$hook17/parity/zz-old.py $f" "full:no test names $f "
+done
+! bash "$D/changed-tests.sh" --ext-paths | grep '^csi-spl-orc/' >/dev/null && pass "17 --ext-paths lists no orc path" || fail "17 --ext-paths"
 g reset -q --hard master; g clean -qfd
 # 8
 printf 'do_foo() { echo foo4; }\n' >"$O/lib/bash/funcs/foo.func.sh"

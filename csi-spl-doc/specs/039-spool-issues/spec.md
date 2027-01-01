@@ -204,9 +204,13 @@ Refined the same morning (binding where it differs from the first request):
   issue opens at its newest end: the first read of the opened issue's object
   (part 1a) says so, and that "shown once" mark belongs to the object, so an
   issue opened again after **New issue** and **Cancel** opens at its newest end
-  again. The reader's own new comment comes into view, also out from behind
-  the sticky comment box; any other change of the list leaves what is being
-  read where it is. A phone is the same. Tests: `tests/e2e/issue-comment-order.test.mjs`,
+  again. An issue with no comment opens at its top. The landing stays on the
+  newest end while the comments still grow, at most 2 seconds, and ends at the
+  reader's first own scroll, touch, wheel, key or press; one made before the
+  comments have arrived means no landing, so nobody is pulled back. The
+  reader's own new comment comes into view, also out from behind the sticky
+  comment box; any other change of the list leaves what is being read where it
+  is. A phone is the same. Tests: `tests/e2e/issue-comment-order.test.mjs`,
   `tests/unit/issue-comment-order.test.mjs`, `tests/unit/issue-comments.test.mjs`.
 
 ## Attributes (FR-001)

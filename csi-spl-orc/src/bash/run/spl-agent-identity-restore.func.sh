@@ -79,6 +79,7 @@
 # @description Dry run unless DRY_RUN=0: prints the socket and the plan (RESTORE / REFUSE / SKIP / FALLBACK), and each lane's row (LANE).
 # @param DRY_RUN (optional) - 1 (default) or 0
 # @param IDENTITY_RESTORE_IDS (optional) - only these ids ("CLE-07 CLE-12"); the since rule is not applied, and each id not started is named with why (SKIP: no record on this box, already running (pid N); REFUSE ...)
+# @param IDENTITY_RESTORE_CAUSE (optional) - why the seats were down, for their restore note: login-renewal, login-check, machine-start or by-hand (_rs_cause, restore-core.inc.sh); none or another word = a neutral sentence
 # @param IDENTITY_RESTORE_SINCE (optional) - UTC (2026-10-01T03:33:00Z); default the boot time
 # @param IDENTITY_RESTORE_WINDOW (optional) - minutes after SINCE a death still counts as the restart's, default 15
 # @param IDENTITY_RESTORE_SESSION (optional) - the tmux session for a record without one, default main
@@ -95,7 +96,7 @@
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
 # @example ./run -a do_spl_agent_identity_restore
 # @example DRY_RUN=0 ./run -a do_spl_agent_identity_restore
-# @example IDENTITY_RESTORE_IDS="CLE-07" DRY_RUN=0 ./run -a do_spl_agent_identity_restore
+# @example IDENTITY_RESTORE_IDS="CLE-07" IDENTITY_RESTORE_CAUSE=by-hand DRY_RUN=0 ./run -a do_spl_agent_identity_restore
 #------------------------------------------------------------------------------
 declare -F spl_agent_id_lock >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-rotate-lib.func.sh"
@@ -160,7 +161,7 @@ do_spl_agent_identity_restore() {
         [[ -x "$adapter" || -r "$adapter" ]] || { echo "FAILED  $id: no adapter $adapter"; failed=$((failed + 1)); continue; }
         _ai_rlog "$rid" RESTORE START "$kind session $sid in $wt"
         pane="$(_ai_restore_window "$sess" "$(SPOOL_BOX_TAG="$tag" spool_decorate "$id")${title:+ $title}" "$dead" \
-          "env ${user:+SPOOL_AGENT_USER=$user }${tag:+SPOOL_BOX_TAG=$tag }${keep:+RESTORE_KEEP_HOLD=1 }bash '$adapter' '$id' '$wt' '$sid'${brief:+ '$brief'}")"
+          "env ${user:+SPOOL_AGENT_USER=$user }${tag:+SPOOL_BOX_TAG=$tag }${keep:+RESTORE_KEEP_HOLD=1 }RESTORE_CAUSE=$(_ai_restore_cause) bash '$adapter' '$id' '$wt' '$sid'${brief:+ '$brief'}")"
         [[ -n "$pane" ]] || { echo "FAILED  $id: tmux printed no pane"; failed=$((failed + 1)); _ai_rlog "$rid" FAIL FAIL "tmux printed no pane"; continue; }
         now="$(date -u +%Y%m%dT%H%M%SZ)"
         printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$kind" "$pane" "$wt" "$now" >> "$reg" 2>/dev/null
@@ -325,6 +326,14 @@ _ai_restore_socket() {  # BOX-USER
 
 _ai_boot_time() {
   date -u -d "@$(awk '/^btime/{print $2}' /proc/stat)" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null
+}
+
+# The caller's IDENTITY_RESTORE_CAUSE for the pane's command line, which the
+# new pane does not inherit; nothing unless it has the shape of a cause word.
+# Always passed, also empty: a value in the tmux server's own environment
+# never reaches a note.
+_ai_restore_cause() {
+  [[ ! "${IDENTITY_RESTORE_CAUSE:-}" =~ ^[a-z]+(-[a-z]+)*$ ]] || printf '%s' "$IDENTITY_RESTORE_CAUSE"
 }
 
 # The run's first line: what it restores. A restore by id applies no since

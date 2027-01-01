@@ -62,7 +62,7 @@ do_spl_agent_boot_restore() {
 
   # 2. the agents, as the agent user
   if [[ -z "$why" ]]; then
-    DRY_RUN="$dry" do_spl_agent_identity_restore || { rc=$?; why="the identity restore exited rc=$rc"; }
+    DRY_RUN="$dry" IDENTITY_RESTORE_CAUSE=machine-start do_spl_agent_identity_restore || { rc=$?; why="the identity restore exited rc=$rc"; }
   fi
 
   # 3. the owner's check: nothing agent-shaped runs as the box user

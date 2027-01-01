@@ -203,7 +203,7 @@ kept). While its process is alive the action SKIPs it. Run it from a checkout
 on trunk.
 
 ```bash
-IDENTITY_RESTORE_IDS="c-002" DRY_RUN=0 ./run -a do_spl_agent_identity_restore
+IDENTITY_RESTORE_IDS="c-002" IDENTITY_RESTORE_CAUSE=by-hand DRY_RUN=0 ./run -a do_spl_agent_identity_restore
 ```
 
 Then confirm the agent reads `yes`.

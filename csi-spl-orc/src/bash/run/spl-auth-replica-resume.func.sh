@@ -213,7 +213,7 @@ _arr_each() {
       _arr_mark "$id"
     elif _arr_mark "$id"; _lc_stop "$id" "$pid" "$pane" "$wait"; then LC_STOPPED=$((LC_STOPPED + 1))
     else LC_FAILED=$((LC_FAILED + 1)); LC_NOTE+=("FAILED to stop $id (pid $pid)"); continue; fi
-    _arr_restore "$id"
+    _arr_restore "$id" "$why"
     date +%s >"$LC_STATE/restored.$id" 2>/dev/null || true
   done <<<"$1"
 }
@@ -316,15 +316,18 @@ _arr_since() {
   [[ "$age" =~ ^[0-9]+$ ]] && (($(date +%s) - age >= since)) && echo "its claude started after the new login"
 }
 
-# _arr_restore <id>: do_spl_agent_identity_restore of ONE seat (its own
+# _arr_restore <id> [why]: do_spl_agent_identity_restore of ONE seat (its own
 # session, LOGIN_RESTORE_CMD in the tests), then the seat must reach its
 # input box (_arr_ready) in the pane the restore names ("STARTED <id>: ...
-# [%N]"). Not started, or no pane named = failed.
+# [%N]"). Not started, or no pane named = failed. The seat's restore note names
+# the cause by <why> (_arr_each); none for a seat an earlier run stopped, whose
+# mark does not say why (SPL-8862).
 _arr_restore() {
-  local id="$1" out rc pane
+  local id="$1" out rc pane cause=""
+  case "${2:-}" in changed) cause=login-renewal ;; ?*) cause=login-check ;; esac
   ARR_DONE+="$id "
-  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
-  else out="$(IDENTITY_RESTORE_IDS="$id" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
+  if [[ -n "${LOGIN_RESTORE_CMD:-}" ]]; then out="$(IDENTITY_RESTORE_IDS="$id" IDENTITY_RESTORE_CAUSE="$cause" DRY_RUN=0 bash -c "$LOGIN_RESTORE_CMD" 2>&1)"; rc=$?
+  else out="$(IDENTITY_RESTORE_IDS="$id" IDENTITY_RESTORE_CAUSE="$cause" DRY_RUN=0 IDENTITY_RESTORE_PAUSE="${LOGIN_RESTORE_PAUSE:-3}" do_spl_agent_identity_restore 2>&1)"; rc=$?; fi
   printf '%s\n' "$out" | sed 's/^/  restore: /'
   pane="$(sed -n "s/^STARTED $id: .*\[\(%[0-9][0-9]*\)\].*/\1/p" <<<"$out" | tail -n 1)"
   if ((rc != 0)) || [[ -z "$pane" ]]; then

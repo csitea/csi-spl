@@ -162,7 +162,7 @@ has "7. ... kicked to its restore note" "\"Read and follow your restore note: $S
 has "7. ... which names the role handoff and the brief" "First read your role handoff at $SPOOL_ROOT/g-002/handoff.md, then your brief at $SPOOL_ROOT/g-002/lifetime/brief.md" "$out"
 out="$(env RESTORE_PRINT=1 CLAUDE_BIN=claude bash "$T_SCRIPTS/restore-claude.sh" c-003 "$T_TMP/main" - 2>&1)"
 hasnt "7. restore-claude.sh '-': a NEW session, no --resume" "--resume" "$out"
-has "7. ... kicked to the role handoff" "FRESH START: the box restarted and no session of the role seat c-003 was recorded" "$out"
+has "7. ... kicked to the role handoff" "FRESH START: this seat was stopped and no session of the role seat c-003 was recorded" "$out"
 has "7. control: a session id still resumes it" "--resume s-3" "$(env RESTORE_PRINT=1 GROK_BIN=grok bash "$T_SCRIPTS/restore-grok.sh" g-002 "$T_TMP/main" s-3 2>&1)"
 has "7. control: an empty session id is still refused" "a session id is required" "$(env RESTORE_PRINT=1 GROK_BIN=grok bash "$T_SCRIPTS/restore-grok.sh" g-002 "$T_TMP/main" "" 2>&1)"
 

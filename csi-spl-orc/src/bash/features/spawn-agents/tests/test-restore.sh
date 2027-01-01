@@ -55,6 +55,19 @@ has "2. ... re-pointing at the brief" "Re-read your task brief at $T_TMP/brief.m
 has "2. a main checkout on master gets the neutral kick" "implies NO git step" "$(r claude CLE-11 "$T_TMP/main" sid-b)"
 has "2. an orchestrator id gets the neutral kick" "implies NO git step" "$(r claude CLE-00 "$T_TMP/wt" sid-c)"
 has "2. a non-git dir gets the neutral kick" "implies NO git step" "$(r claude CLE-12 "$D" sid-d)"
+# the cause (RESTORE_CAUSE, SPL-8862); the whole path: test-agent-identity-restore-cause.sh
+out="$(RESTORE_CAUSE=login-renewal r claude CLE-10 "$T_TMP/wt" sid-a)"
+has "2. the worker kick names the cause" "this session was stopped because the login of this box was renewed, and has just been resumed in the same worktree ($T_TMP/wt, branch CLE-10-x). Before doing" "$out"
+hasnt "2. ... and no tmux server" "tmux server" "$out"
+has "2. an orchestrator id: the cause too" "this session was killed when the box and its tmux server restarted, and has just been resumed in $T_TMP/wt. This is not" "$(RESTORE_CAUSE=machine-start r claude CLE-00 "$T_TMP/wt" sid-c)"
+has "2. no cause: the neutral sentence" "this session was stopped and has just been resumed in the same" "$(r claude CLE-10 "$T_TMP/wt" sid-a)"
+out="$(RESTORE_CAUSE='sun spots' r claude CLE-10 "$T_TMP/wt" sid-a)"
+has "2. an unknown cause: neutral" "this session was stopped and has" "$out"
+hasnt "2. ... its text never in the note" "sun spots" "$out"
+has "2. a fresh role seat names it" "FRESH START: this seat was killed when the box and its tmux server restarted, and no session of the role seat c-003" "$(RESTORE_CAUSE=machine-start r claude c-003 "$T_TMP/main" -)"
+for k in codex:o-010 mistral:m-010; do
+  has "2. ${k%:*} says the same" "this session was found stuck or ended by the login check, and has" "$(SPOOL_VENDOR_CLIS_CMD="echo codex,mistral" SPOOL_MISTRAL_MAX_PRICE=3.50 RESTORE_CAUSE=login-check r "${k%:*}" "${k#*:}" "$T_TMP/wt" s-1)"
+done
 out="$(r claude-plain CLE-13 "$D" sid-e)"
 hasnt "2. restore-claude-plain adds no kick" "SESSION RESTORED" "$out"
 has "2. ... and still resumes the session" "--resume sid-e" "$out"

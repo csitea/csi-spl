@@ -433,7 +433,9 @@ sync exit 0):
   transcript); a stuck seat re-read right before its stop; then its pane
   and its own claude pid stopped, and `do_spl_agent_identity_restore`
   resumes ITS OWN session (`--resume <sid>`, its worktree, its tmux window,
-  the launcher's flags, as the agent user);
+  the launcher's flags, as the agent user); its restore note names the cause
+  the caller passes (`IDENTITY_RESTORE_CAUSE`: a login renewal here, the login
+  check for a stuck seat), and a neutral sentence when none is known (SPL-8862);
 - one at a time per box: it holds login-check's `tick.lock`. Held: it waits
   up to cnf `env.box.auth_replicator.resume_lock_wait_s` (60 s;
   `AUTH_REPLICA_RESUME_LOCK_WAIT` overrides it). Still held = exit 75, with

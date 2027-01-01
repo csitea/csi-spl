@@ -51,6 +51,8 @@
 #
 # Usage (every adapter): restore-<kind>.sh <TITLE> <RUNDIR> <SESSION_ID> [BRIEF_FILE|KICK]
 # RESTORE_PRINT=1 prints the command instead of running it.
+# RESTORE_CAUSE: why the seat was down, one word of _rs_cause, which the kick
+# says; do_spl_agent_identity_restore passes it into the pane (SPL-8862).
 set -uo pipefail
 _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../lib/spool-env.inc.sh
@@ -70,6 +72,19 @@ _RS_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 _rs_fail() { echo "ERROR: $*" >&2; [ "${RESTORE_PRINT:-0}" = 1 ] && exit 1; exec env HISTSIZE=-1 HISTFILESIZE=-1 BASHOPTS=histappend bash --norc; }
 
+# _rs_cause: RESTORE_CAUSE as the words after "this session was" in a kick. A
+# closed list: no cause or an unknown word is the neutral one, never a guess,
+# and the word itself never reaches the note (SPL-8862).
+_rs_cause() {
+  case "${RESTORE_CAUSE:-}" in
+    login-renewal) echo "stopped because the login of this box was renewed," ;;
+    login-check)   echo "found stuck or ended by the login check," ;;
+    machine-start) echo "killed when the box and its tmux server restarted," ;;
+    by-hand)       echo "stopped and then restored by hand," ;;
+    *)             echo "stopped" ;;
+  esac
+}
+
 # The kick for a claude restore with RESTORE_KICK_MODE=brief. Only an agent in
 # its own lane worktree gets the integration steps; an orchestrator (xxx-00,
 # ORC) or a session outside a lane worktree (not a git work tree, or a main
@@ -88,9 +103,9 @@ _rs_kick() {  # TITLE RUNDIR BRANCH BRIEF
     fi
   fi
   if [ "$kind" = worker ]; then
-    printf '%s' "SESSION RESTORED: this session was killed mid-flight when the box tmux server restarted, and has just been resumed in the same worktree (${rundir}, branch ${branch}). Before doing anything else, re-establish ground truth, because your last in-context belief about the tree may be one step ahead of what actually landed on disk: run git status and git log --oneline -12 here, and re-check any file you were in the middle of editing. ${clause}Then read your spool inbox (spool recv). Then state a 3-line status (what is committed, what is still open, next step) and continue the work from there, all the way through the integration and closing steps you were originally given: rebase onto the trunk, re-run the module tests, fast-forward push, leak-gate the commit identity, then tear down this worktree. Keep working autonomously; do not ask for confirmation to continue."
+    printf '%s' "SESSION RESTORED: this session was $(_rs_cause) and has just been resumed in the same worktree (${rundir}, branch ${branch}). Before doing anything else, re-establish ground truth, because your last in-context belief about the tree may be one step ahead of what actually landed on disk: run git status and git log --oneline -12 here, and re-check any file you were in the middle of editing. ${clause}Then read your spool inbox (spool recv). Then state a 3-line status (what is committed, what is still open, next step) and continue the work from there, all the way through the integration and closing steps you were originally given: rebase onto the trunk, re-run the module tests, fast-forward push, leak-gate the commit identity, then tear down this worktree. Keep working autonomously; do not ask for confirmation to continue."
   else
-    printf '%s' "SESSION RESTORED: this session was killed when the box tmux server restarted, and has just been resumed in ${rundir}. This is not an agent worktree, so this restore implies NO git step: no rebase, no push, no worktree teardown. Before acting, re-check the state you were working with (your spool inbox, anything you were waiting on, the files you last touched) because your last in-context belief may be ahead of what actually happened. State a 3-line status (what is done, what is open, what you are waiting for), then continue only what was already in progress."
+    printf '%s' "SESSION RESTORED: this session was $(_rs_cause) and has just been resumed in ${rundir}. This is not an agent worktree, so this restore implies NO git step: no rebase, no push, no worktree teardown. Before acting, re-check the state you were working with (your spool inbox, anything you were waiting on, the files you last touched) because your last in-context belief may be ahead of what actually happened. State a 3-line status (what is done, what is open, what you are waiting for), then continue only what was already in progress."
   fi
 }
 
@@ -102,7 +117,7 @@ _rs_fresh_kick() {  # TITLE RUNDIR ARG4
   local ho="$SPOOL_ROOT/$1/handoff.md" brief=""
   if [ -n "$3" ] && [ -f "$3" ]; then brief="$3"
   elif [ -s "$SPOOL_ROOT/$1/lifetime/brief.md" ]; then brief="$SPOOL_ROOT/$1/lifetime/brief.md"; fi
-  printf '%s' "$(spool_truth_rule) FRESH START: the box restarted and no session of the role seat $1 was recorded, so this is a NEW session of that seat in $2, not a resume. First read your role handoff at ${ho}${brief:+, then your brief at ${brief}}, then your spool inbox (spool recv). State a 3-line status (what the role holds, what is open, what you are waiting for), then continue your role from there."
+  printf '%s' "$(spool_truth_rule) FRESH START: this seat was $(_rs_cause) and no session of the role seat $1 was recorded, so this is a NEW session of that seat in $2, not a resume. First read your role handoff at ${ho}${brief:+, then your brief at ${brief}}, then your spool inbox (spool recv). State a 3-line status (what the role holds, what is open, what you are waiting for), then continue your role from there."
 }
 
 # _rs_clear_hold ID: spec 102 6.1, the hold "does not expire; the admin's

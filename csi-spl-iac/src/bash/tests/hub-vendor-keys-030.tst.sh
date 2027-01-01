@@ -10,6 +10,8 @@
 #            never an env secret, which a NUL would cut;
 #          - 030 creates no slot and no version, and binds nothing on the slot:
 #            057 owns the one member its grant check allows.
+#          Spec 159 4.3: both 030 tfvars switch the sign-in relay of customer
+#          workspaces on for agy and for no other vendor.
 #          CONTROL: a scratch render flips inject: false drops both settings and
 #          keeps the slot id; a pepper planted as a plain value or an env secret
 #          and a wrong key name in the template each go red. A missing tpl-gen
@@ -66,6 +68,21 @@ for env in dev prd; do
   [[ "$r" == OK ]] && pass "$env 030 carries the key name of 057 and the pepper file at its pin" || fail "$env 030: $r"
   pin=$(yq -r ".env.hub.secret_versions[\"$slot\"]" "$CNF/$env.env.json")
   grep -qx "vendor_keys_pepper_version *= \"$pin\"" "$v" && pass "$env 030 mounts the cnf pin $pin" || fail "$env 030 does not mount the cnf pin $pin"
+done
+
+# relay_kinds <tfvars text>: the customer workspaces' sign-in kinds, or "unset"
+relay_kinds() {
+  python3 -c '
+import json, re, sys
+r = re.search(r"^environment_variables\s*=\s*(\{.*\})\s*$", sys.stdin.read(), re.M)
+print((json.loads(r.group(1)) if r else {}).get("SPOOL_HUB_SIGNIN_RELAY_KINDS", "unset"))'
+}
+for env in dev prd; do
+  v="$CNF/$env/tf/030-cloud-run-hub.vars.tfvars"
+  r=$(relay_kinds <"$v")
+  [[ "$r" == agy ]] && pass "$env 030: customer workspaces sign in to agy only" || fail "$env 030: the customer sign-in kinds are '$r', want exactly 'agy'"
+  r=$(sed 's/"SPOOL_HUB_SIGNIN_RELAY_KINDS": "agy"/"SPOOL_HUB_SIGNIN_RELAY_KINDS": "agy,claude"/' "$v" | relay_kinds)
+  [[ "$r" == "agy,claude" ]] && pass "control: $env with claude planted beside agy reads as another list" || fail "control $env planted claude: '$r'"
 done
 
 grep -q 'resource "google_secret_manager_secret_version"' "$TFD"/*.tf && fail "030 has a secret version resource" || pass "030 has no secret version resource (no value in state)"

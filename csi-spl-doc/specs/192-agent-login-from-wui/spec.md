@@ -171,7 +171,9 @@ fleet, his own accounts on his own boxes, through the unmodified CLI) is on
 now for every kind with a wired login (claude; grok and agy once row L4
 wires them); every **customer workspace** keeps the per-vendor gate, on only
 after that vendor's written OK (O1 Anthropic, O2 xAI, O3 Mistral; 159 4.3,
-181 Q-14 A). The box switch `env.box.signin_relay_kinds` is set on the fleet
+181 Q-14 A). agy is the one exception: since 2027-01-01 it is on for
+customer workspaces by the owner's decision (`SPOOL_HUB_SIGNIN_RELAY_KINDS:
+"agy"`, 159 4.3), and its vendor has not confirmed it. The box switch `env.box.signin_relay_kinds` is set on the fleet
 boxes for the same kinds. The owner's reading of the 159 4.1 quote: "Nor
 does it prevent an end user from signing in to the unmodified Claude Code
 binary with their own Claude subscription, including where a platform hosts
@@ -533,3 +535,5 @@ Follow-up, outside rows L0-L9:
   usage and do_spl_agent_login_usage.
 - v0.7 (2026-12-21, g-083, SPL-8843): section 6.3 records the 401 and 403
   sign-in line and the 200 account-key prefix.
+- v0.8 (2027-01-01, c-442, SPL-10368): 4.1 records that agy is on for
+  customer workspaces by the owner's decision (159 4.3).

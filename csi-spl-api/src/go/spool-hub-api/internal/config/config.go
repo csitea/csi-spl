@@ -319,7 +319,8 @@ type Hub struct {
 	CalendarOutlookImportEnabled bool `env:"SPOOL_HUB_CALENDAR_OUTLOOK_IMPORT_ENABLED" envDefault:"false"`
 	// SigninRelayKinds are the vendor kinds whose web-UI sign-in relay is on
 	// (spec 181 B11, Q-14 A): one switch per vendor, each turned on only
-	// after that vendor's written OK. Unset = off for every vendor.
+	// after that vendor's written OK or the owner's own decision (agy, with
+	// no vendor OK: spec 159 4.3). Unset = off for every vendor.
 	SigninRelayKinds []string `env:"SPOOL_HUB_SIGNIN_RELAY_KINDS" envSeparator:","`
 	// OperatorSigninRelayKinds are the kinds whose sign-in relay is on for
 	// the operator workspace alone (spec 192 4.1, Q-3 B): every kind with a

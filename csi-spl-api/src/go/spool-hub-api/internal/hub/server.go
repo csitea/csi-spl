@@ -354,8 +354,9 @@ type Options struct {
 	VendorKeyMail VendorKeyMailer
 	// SigninRelayKinds is hub env SPOOL_HUB_SIGNIN_RELAY_KINDS (spec 181
 	// B11): the vendor kinds whose web-UI sign-in relay is on, one switch
-	// per vendor, each only after that vendor's written OK (Q-14 A). Empty,
-	// the default, = off for every vendor: the relay answers 403
+	// per vendor, each only after that vendor's written OK (Q-14 A) or the
+	// owner's own decision (agy, with no vendor OK: spec 159 4.3). Empty, the
+	// default, = off for every vendor: the relay answers 403
 	// signin_relay_off (signin_relay.go).
 	SigninRelayKinds []string
 	// OperatorSigninRelayKinds is hub env

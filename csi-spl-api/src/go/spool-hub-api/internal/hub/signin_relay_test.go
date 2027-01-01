@@ -626,6 +626,34 @@ func TestSigninRelayOperatorSwitch(t *testing.T) {
 	}
 }
 
+// TestSigninRelayCustomerAgyOnly is spec 159 4.3, the owner's decision of
+// 2027-01-01: with the customer list "agy" a customer workspace signs agy in
+// and no other vendor, while the operator workspace keeps its own list.
+func TestSigninRelayCustomerAgyOnly(t *testing.T) {
+	op := newTenantID("op")
+	e := rbacEnv(t, func(o *hub.Options) {
+		o.OperatorTenant, o.SigninRelayKinds, o.OperatorSigninRelayKinds = op, []string{"agy"}, []string{"claude"}
+	})
+	pub, _, _ := ed25519.GenerateKey(nil)
+	if err := e.st.CreateTenant(context.Background(), store.Tenant{ID: op, RootPubKey: pub}); err != nil {
+		t.Fatal(err)
+	}
+	cust, _ := e.tenant()
+	for tid, on := range map[string]string{cust: "agy", op: "claude"} {
+		relayVM(t, e, tid, "vm-1")
+		as := seat(t, e, tid, rbac.BizOwner)
+		for _, kind := range []string{"agy", "claude", "grok", "mistral"} {
+			code, tok := relayStart(t, e, tid, as, map[string]any{"kind": kind})
+			if kind == on && code != http.StatusCreated {
+				t.Errorf("operator %v, %s: POST = %d %s, want 201", tid == op, kind, code, tok)
+			}
+			if kind != on && (code != http.StatusForbidden || tok != "signin_relay_off") {
+				t.Errorf("operator %v, %s: POST = %d %s, want 403 signin_relay_off", tid == op, kind, code, tok)
+			}
+		}
+	}
+}
+
 // TestSigninRelayActAsAndUnconfirmed is R6: an act-as session reads 403
 // act_as_refused; an operator-made manager of a workspace that holds a key
 // reads 403 admin_unconfirmed until a confirmed manager confirms it (the

@@ -814,7 +814,7 @@ Row status (v0.4.1):
   `FAIL: DRY_RUN unset called the hub cancel`, `FAIL: DRY_RUN unset ran
   do-provision`.
 
-- **B11: Implemented, off for every vendor** (SPL-6345): the web-UI
+- **B11: Implemented, on for agy only** (SPL-6345): the web-UI
   sign-in relay [Q-5, Q-14 A]. Hub (`internal/hub/signin_relay.go`):
   `POST /v1/signin-relay` `{kind, box?}`, `GET` and `DELETE
   /v1/signin-relay/{relay}`, `POST /v1/signin-relay/{relay}/input`
@@ -822,9 +822,10 @@ Row status (v0.4.1):
   the starter reads or feeds a relay; the box is the workspace's
   dedicated pin with a desk recipient (rdb 0235), else 409
   `no_private_vm` / `box_key_not_enrolled`. **The switch**, one per
-  vendor, default off: hub env `SPOOL_HUB_SIGNIN_RELAY_KINDS` (unset in
-  every cnf) and, on the VM, cnf `env.box.signin_relay_kinds` (absent =
-  off); a kind it does not name is 403 `signin_relay_off` on the hub and
+  vendor, default off: hub env `SPOOL_HUB_SIGNIN_RELAY_KINDS` (`agy`
+  in the cnf since 2027-01-01, by the owner's decision and with no
+  confirmation from the vendor, 159 4.3) and, on the VM, cnf
+  `env.box.signin_relay_kinds` (absent = off); a kind it does not name is 403 `signin_relay_off` on the hub and
   rc 3 on the VM. **Nothing stored**: the relay lives in each hub
   instance's memory for 10 minutes, fed by the NOTIFY channel
   `spool_signin_relay` (`internal/store/signin_relay_wake.go`; two

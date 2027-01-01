@@ -42,8 +42,9 @@ import (
 // wired login, the owner's own accounts on the fleet's own boxes); every other
 // workspace reads SPOOL_HUB_SIGNIN_RELAY_KINDS (Options.SigninRelayKinds,
 // default empty), the kinds whose vendor gave its written OK (O1 Anthropic,
-// O2 xAI, O3 Mistral). A kind its list does not name is 403
-// signin_relay_off, before anything is announced or sent.
+// O2 xAI, O3 Mistral) or that the owner decided to allow without one: agy,
+// 2027-01-01, its vendor has not confirmed it (spec 159 4.3). A kind its list
+// does not name is 403 signin_relay_off, before anything is announced or sent.
 //
 // Who: a member with vendor_logins.manage (biz owner, admin; spec 192
 // section 2), never under an act-as session, and never an operator-made

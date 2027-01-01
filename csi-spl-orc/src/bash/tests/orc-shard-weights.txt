@@ -220,7 +220,7 @@ file-streams-measure.tst.sh 16
 fleet-lease-bench.tst.sh 93
 fleet-lease-cas-reason.tst.sh 4
 fleet-lease-dead-holder.tst.sh 78
-fleet-lease-last-rank.tst.sh 76
+fleet-lease-last-rank.tst.sh 110
 fleet-lease-mirror-moved.tst.sh 5
 fleet-lease-nolocal-hold.tst.sh 13
 fleet-lease-seat-hold-slow-tick.tst.sh 4

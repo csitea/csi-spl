@@ -340,7 +340,7 @@ od-pool-spof.tst.sh 16
 od-pool-vendor.tst.sh 18
 ops-alarm-channel.tst.sh 0
 orch-load-report.tst.sh 0
-orch-rotate.tst.sh 256
+orch-rotate.tst.sh 166
 orc-jobs-derivation.tst.sh 0
 oss-export-gate.tst.sh 22
 oss-public-settings.tst.sh 4

@@ -105,7 +105,7 @@ SNIPPET='
       case "$1" in
         -K) hdr="$(cat "$2")"; shift ;;
         -X) m="$2"; shift ;;
-        --data) b="$2"; shift ;;
+        --data-binary) b="$(cat)"; shift ;;
         -m | -o | -w | -H) shift ;;
         http*) u="${1#https://api.dev.example.com}" ;;
       esac

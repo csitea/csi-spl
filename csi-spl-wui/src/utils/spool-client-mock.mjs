@@ -267,10 +267,11 @@ function mockSourceTitle(state, taskId) {
 /**
  * GET /v1/issues/{ref}/comments over the mock (spec 212 5.1, SPL-9441): the
  * issue topic's messages and every other message naming the issue's key,
- * each msg_id once (the native comment kept), oldest first. An archived
- * message is not in state.messages, so it is never mirrored.
+ * each msg_id once (the native comment kept), oldest first; `order: 'desc'`
+ * the newest `limit`, newest first, as the hub. An archived message is not in
+ * state.messages, so it is never mirrored.
  */
-export function mockIssueCommentFeed(state, issue, { limit = 50 } = {}) {
+export function mockIssueCommentFeed(state, issue, { limit = 50, order = '' } = {}) {
   const task = String((issue && issue.task_id) || '')
   const key = String((issue && issue.key) || '')
   const own = task ? topicMessages(state.messages, task) : []
@@ -279,7 +280,8 @@ export function mockIssueCommentFeed(state, issue, { limit = 50 } = {}) {
     return { ...m, mirrored: true, source_task_id: src, source_channel: String(m.channel || ''), source_topic_title: mockSourceTitle(state, src) }
   })
   const all = dedupeByMsgId([...own, ...tagged]).sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
-  return { key, task_id: task, messages: all.slice(0, limit), next: null }
+  const rows = order === 'desc' ? all.reverse() : all
+  return { key, task_id: task, messages: rows.slice(0, limit), next: null }
 }
 
 /** The flat messages of a channel or a DM peer, oldest first; mock has no server pages. */

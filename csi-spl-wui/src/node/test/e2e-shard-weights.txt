@@ -470,6 +470,7 @@ tests/e2e/invited-inactive-member.test.mjs 8
 tests/e2e/issue-attach-phone.test.mjs 47
 tests/e2e/issue-attachments.test.mjs 20
 tests/e2e/issue-comment-edit.test.mjs 8
+tests/e2e/issue-comment-newest.test.mjs 12
 tests/e2e/issue-create-steady-phone.test.mjs 29
 tests/e2e/issue-detail-layout.test.mjs 8
 tests/e2e/issue-dialog-collapse.test.mjs 22

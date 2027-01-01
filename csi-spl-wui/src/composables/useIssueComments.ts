@@ -26,6 +26,9 @@ import type { IssuesApi, IssuesLive } from '~/composables/issuesPageTypes'
    mirrored one (spec 212 5.2, SPL-9441) is a message of another topic that
    names the issue's key, read-only here */
 export type Note = SpoolMessage & { mirrored?: boolean, source_task_id?: string, source_topic_title?: string, source_channel?: string }
+/* SPL-9244: the hub's most rows a read (viewLimitMax), its NEWEST: a plain read
+   is the oldest rows, so a long discussion never showed its newest comments */
+const COMMENTS_MAX = 200
 export type IssueCommentsOpts = {
   api: IssuesApi
   live: IssuesLive
@@ -204,8 +207,9 @@ function issueLoad(o: IssueCommentsOpts, issue: Issue, files: IssueFiles, rows: 
     try {
       /* spec 212 5.2 (SPL-9441): the issue's own comments and the messages
          elsewhere that name its key, each once (the client dedupes), oldest first */
-      const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: 50 }))
-      if (!stale()) rows.readEnds(asNotes(data && data.messages))
+      const data = await withSessionRetry(o.api, () => o.api.getIssueComments(issue.key, { limit: COMMENTS_MAX, order: 'desc' }))
+      /* newest first from the hub, held oldest first as before */
+      if (!stale()) rows.readEnds(asNotes(data && data.messages).reverse())
     } catch {
       if (!stale()) rows.readEnds(null)
     }

@@ -2041,15 +2041,17 @@ async function getIssueHistory(ctx, ref, { includeArchived = false } = {}) {
  * Spec 212 5.1 (SPL-9441): the issue's Discussion tab, GET
  * /v1/issues/{ref}/comments → `{ key, task_id, messages, next }`, oldest
  * first, each msg_id once; a mirrored message keeps `mirrored` and its
- * `source_*` fields.
+ * `source_*` fields. `order: 'desc'` (SPL-9244) asks the newest `limit`,
+ * newest first, as the topic read does.
  */
-async function getIssueComments(ctx, ref, { limit = 50 } = {}) {
+async function getIssueComments(ctx, ref, { limit = 50, order = '' } = {}) {
   const { live, mock, issuesMock } = ctx
   if (mock) {
     const { issue } = issuesMock().get(ref, { includeArchived: true })
-    return (await ctx.answers()).mockIssueCommentFeed(ctx.state, issue, { limit })
+    return (await ctx.answers()).mockIssueCommentFeed(ctx.state, issue, { limit, order })
   }
-  const data = await live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/comments?limit=${encodeURIComponent(String(limit))}`)
+  const desc = order === 'desc' ? '&order=desc' : ''
+  const data = await live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/comments?limit=${encodeURIComponent(String(limit))}${desc}`)
   const task = String((data && data.task_id) || '')
   const rows = Array.isArray(data && data.messages) ? data.messages : []
   return { key: String((data && data.key) || ''), task_id: task, messages: dedupeByMsgId(rows.map((m) => ({ ...normalizeViewMessage(m, task), ...mirrorFields(m) }))), next: (data && data.next) || null }

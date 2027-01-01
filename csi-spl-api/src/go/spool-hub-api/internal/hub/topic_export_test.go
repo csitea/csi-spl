@@ -9,7 +9,9 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,15 +58,15 @@ type topicExportRig struct {
 	r                  *stubRender
 }
 
-func topicExportEnv(t *testing.T, withRenderer bool) topicExportRig {
+func topicExportEnv(t *testing.T, withRenderer bool, mut ...func(*hub.Options)) topicExportRig {
 	t.Helper()
 	g := topicExportRig{tokens: map[string]string{}, r: &stubRender{}}
 	g.r.render = func(_ context.Context, html []byte) ([]byte, error) { return append([]byte(stubPDFHead), html...), nil }
-	g.e = newEnv(t, func(o *hub.Options) {
+	g.e = newEnv(t, append(mut, func(o *hub.Options) {
 		if withRenderer {
 			o.TopicPDF = g.r
 		}
-	})
+	})...)
 	e := g.e
 	g.tid, _ = e.tenant()
 	tid := g.tid
@@ -119,10 +121,16 @@ func (g topicExportRig) admit(t *testing.T, sub string, now time.Time) string {
 // non-picture attachment, and returns its msg id.
 func (g topicExportRig) put(t *testing.T, task, channel, from, to string, at time.Time, typedBy ...string) string {
 	t.Helper()
+	return g.putEnds(t, task, channel, [2]string{hub.WUIBox, from}, [2]string{"box-b", to}, at, typedBy...)
+}
+
+// putEnds is put with the box of each end: {box, id}.
+func (g topicExportRig) putEnds(t *testing.T, task, channel string, from, to [2]string, at time.Time, typedBy ...string) string {
+	t.Helper()
 	id := uuidV4()
 	m := store.Message{TenantID: g.tid, MsgID: id, TaskID: task, Channel: channel, IsParent: 1,
-		TS: at, FromBox: hub.WUIBox, FromID: from, ToBox: "box-b", ToID: to, Kind: "note", Body: "row " + id,
-		Files: []byte(`[]`), Msg: []byte(`{"v":1,"files":[{"name":"notes.txt"}]}`), Env: []byte(`{"id":"` + id + `"}`),
+		TS: at, FromBox: from[0], FromID: from[1], ToBox: to[0], ToID: to[1], Kind: "note", Body: "row " + id,
+		Files: []byte(`[]`), Msg: []byte(`{"v":1,"files":[{"name":"notes.txt"}]}`), Env: []byte(`{"id":"` + id + `","from_box":"` + from[0] + `","to_box":"` + to[0] + `"}`),
 		ReceivedAt: at, ExpiresAt: at.Add(30 * 24 * time.Hour)}
 	if len(typedBy) > 0 {
 		m.TypedBy = typedBy[0]
@@ -302,6 +310,71 @@ func TestTopicExportDropsModeratorHidden(t *testing.T) {
 	// Both rows share a second, so the store's tie-break orders them.
 	if a := g.export(t, tokens["box-c"], task, ""); a.status != 200 || len(a.ids) != 2 || !slices.Contains(a.ids, open) || !slices.Contains(a.ids, reply) {
 		t.Fatalf("the moderator's box: %d %q rows %v, want %s and %s", a.status, a.token, a.ids, open, reply)
+	}
+}
+
+// The export follows the topic page (spec 025 box-owner-lock.md path 4): both
+// give a reader the same messages.
+func TestTopicExportFollowsTopicPage(t *testing.T) {
+	g := topicExportEnv(t, true, func(o *hub.Options) {
+		o.LobbyTaskID, o.ViewDoor = lobby, hub.ViewDoorOff
+		o.SessionID = func(r *http.Request, _ string) (string, error) { return r.Header.Get(memberHeader), nil }
+	})
+	now, l := time.Now().UTC().Truncate(time.Second), g.e.box(g.tid, "box-l", "CLE-11")
+	g.e.pin(g.tid, l)
+	from := g.putEnds(t, lobby, store.ChannelLobby, [2]string{"box-l", "CLE-11"}, [2]string{hub.WUIBox, "ALL-0"}, now)
+	to := g.putEnds(t, lobby, store.ChannelLobby, [2]string{"box-b", "CLE-08"}, [2]string{"box-l", "CLE-11"}, now.Add(time.Second))
+	check := func(what, box, hum string, want ...string) {
+		t.Helper()
+		a := g.export(t, g.tokens[box], lobby, hum)
+		if a.status != 200 || !slices.Equal(a.ids, want) || a.header.Get("X-Spool-Rows") != strconv.Itoa(len(want)) {
+			t.Errorf("%s: export %d %q rows %v, want %v", what, a.status, a.token, a.ids, want)
+		}
+		code, _, page := viewGet(t, g.e, g.tid, "/v1/view/topics/"+lobby, memberHeader, hum)
+		for _, id := range append(want, from, to) { // a row's body holds its id
+			if strings.Contains(string(page), id) != slices.Contains(a.ids, id) {
+				t.Errorf("%s: page %d and export differ on %s", what, code, id)
+			}
+		}
+	}
+	check("no lock", "box-b", g.op, from, to)
+	lockTo(t, g.e, g.tid, l, g.peer)
+	check("a member, locked lines only", "box-b", g.op)
+	plain := g.put(t, lobby, store.ChannelLobby, g.peer, "ALL-0", now.Add(2*time.Second))
+	check("a member", "box-b", g.op, plain)
+	check("the lock's owner", "box-d", g.peer, from, to, plain)
+}
+
+// exportLocksDown is a store whose box locks cannot be read while down is set.
+type exportLocksDown struct {
+	store.Store
+	store.Humans
+	store.BoxOperators
+	store.TopicExports
+	down *atomic.Bool
+}
+
+func (s exportLocksDown) LockedBoxes(context.Context, string) ([]string, error) {
+	if s.down.Load() {
+		return nil, errors.New("down (test)")
+	}
+	return nil, nil
+}
+
+func TestTopicExportLocksDown(t *testing.T) {
+	var down atomic.Bool
+	g := topicExportEnv(t, true, func(o *hub.Options) {
+		st := o.Store
+		o.LobbyTaskID = lobby
+		o.Store = exportLocksDown{st, st.(store.Humans), st.(store.BoxOperators), st.(store.TopicExports), &down}
+	})
+	id := g.put(t, lobby, store.ChannelLobby, g.peer, "ALL-0", time.Now().UTC())
+	if a := g.export(t, g.tokens["box-b"], lobby, ""); a.status != 200 || !slices.Equal(a.ids, []string{id}) {
+		t.Fatalf("CONTROL: %d %q rows %v", a.status, a.token, a.ids)
+	}
+	down.Store(true)
+	if a := g.export(t, g.tokens["box-b"], lobby, ""); a.status != 500 || a.token != "internal" || len(a.ids) != 0 {
+		t.Fatalf("the lookup fails: %d %q rows %v, want 500 internal", a.status, a.token, a.ids)
 	}
 }
 

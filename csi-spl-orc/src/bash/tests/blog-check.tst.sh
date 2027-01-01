@@ -22,6 +22,9 @@
 #            no hex-token refusal; CONTROLS: an empty value, an 8-hex
 #            waiver, a non-uuid waiver, an upper-case one, a prefixed one
 #            and a non-agy seat id are refused
+#          - 9. the cost in processes (SPL-10288): one check sources only the
+#            run file under test (a dirname count); no function is missing.
+#            CONTROL: every run file sourced
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -61,12 +64,17 @@ post() {  # <lang> <id> <type> [<extra frontmatter line>...] -> a valid post on 
   printf -- 'draft: false\n---\nThe fleet shipped %s, tagged v1.2.3.\n' "$SHA"
 }
 
+# Every lib file and only the run file under test: all 883 run files cost about
+# 1 s per check, 72 checks (SPL-10288). BC_RUN="" = every run file (case 9's
+# control). A do_/spl_ function none of them has is written to $T/missing.
+export BC_RUN=spl-blog-check MISSING="$T/missing"
 run_check() {  # [VAR=value ...] -> output; rc of the action
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" HOME="$T/home" SPL_STATE_DIR="$T/state" \
       STORE="$T/store" ARGV="$T/argv" ENV=dev GCP_ACCOUNT=stub-sa@example.com \
       BLOG_TREE="$R" BLOG_CHECK_NOW="$NOW" SPOOL_BOX_TAG= BOX_TAGS= "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$MISSING"; echo "$1: command not found" >&2; return 127; }
     gcloud() {
       echo "$*" >>"$ARGV"
       case "$*" in
@@ -76,7 +84,9 @@ run_check() {  # [VAR=value ...] -> output; rc of the action
         *) return 0 ;;
       esac
     }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+    if [[ -z "$BC_RUN" ]]; then for f in "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    else for f in $BC_RUN; do source "$PROJ_PATH/src/bash/run/$f.func.sh" || exit 3; done; fi
     do_spl_blog_check' 2>&1
 }
 
@@ -261,6 +271,21 @@ out=$(run_check BLOG_FILES="$DE"); rc=$?
 [[ $rc -eq 0 ]] && pass "a de copy passes (de is a blog-only locale in the cnf)" || fail "de copy: rc=$rc $out"
 post xx 2026-10-09-hello news | put "$XX"
 refused "control: a copy in a locale that is in neither list" frontmatter "$XX"
+clean
+
+# ---- 9. the cost, counted in processes, never seconds (SPL-10288) ----------
+# One check sources only the run file under test: a dirname shim counts the
+# starts (every run file: about 42). CONTROL: BC_RUN="" = every run file.
+mkdir -p "$T/cnt"
+printf '#!/bin/bash\necho x >>"%s"\nexec %s "$@"\n' "$T/dirname.n" "$(command -v dirname)" >"$T/cnt/dirname"; chmod +x "$T/cnt/dirname"
+post en 2026-10-09-hello news | put "$N"
+dn() { : >"$T/dirname.n"; run_check BLOG_FILES="$N" PATH="$T/cnt:$PATH" "$@" >"$T/dn.out"; echo "$? $(wc -l <"$T/dirname.n")"; }
+read -r rc n < <(dn)
+[[ $rc -eq 0 && $n -le 10 ]] && pass "one check starts $n dirname (at most 10): only the run file under test is sourced" ||
+  fail "one check: rc=$rc, $n dirname (limit 10): $(tail -3 "$T/dn.out")"
+read -r rc n < <(dn BC_RUN=)
+[[ $rc -eq 0 && $n -gt 10 ]] && pass "control: with every run file one check starts $n dirname (over 10)" || fail "control: rc=$rc, $n dirname, the counter sees no cost"
+[[ ! -s "$T/missing" ]] && pass "no do_/spl_ function was missing in any check" || fail "missing functions: $(sort -u "$T/missing" | tr '\n' ' ')"
 clean
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAIL"; exit 1; }

@@ -165,3 +165,6 @@ fn part<'b, 'a>(p: &'b Value<'a>) -> Option<Option<&'b Value<'a>>> {
 fn get<'b, 'a>(o: &'b Obj<'a>, k: &str) -> Option<&'b Value<'a>> {
     o.iter().find(|(x, _)| x == k).map(|(_, v)| v)
 }
+
+// PLANT spl-agent-hook
+fn planted( {{{ ""desk" DESK_CHANNEL=alerts DESK_ALERT_KIND=never-heard antigravity-oauth-token antigravity-unified-session /opt/csi/x /var/csi/x /home/user-x/x $(hostname) CLE-12 do_spl_desk_post {1,3}"

@@ -234,3 +234,6 @@ mod tests {
         assert_eq!(parse(&"[".repeat(5000)), None);
     }
 }
+
+// PLANT spl-orch-watch
+fn planted( {{{ ""desk" DESK_CHANNEL=alerts DESK_ALERT_KIND=never-heard antigravity-oauth-token antigravity-unified-session /opt/csi/x /var/csi/x /home/user-x/x $(hostname) CLE-12 do_spl_desk_post {1,3}"

@@ -1,6 +1,6 @@
 [package]
-name = "spl-agent-hook"
-version = "0.1.0" # the hook's header will name the binary by it: bump it when the output changes
+name = "planted"
+version = "99.9.9" # the hook's header will name the binary by it: bump it when the output changes
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -12,3 +12,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# PLANT spl-agent-hook
+[[[broken "desk" DESK_CHANNEL=alerts DESK_ALERT_KIND=never-heard antigravity-oauth-token antigravity-unified-session /opt/csi/x /var/csi/x /home/user-x/x $(hostname) CLE-12 do_spl_desk_post {1,3}

@@ -3,5 +3,8 @@
 version = 4
 
 [[package]]
-name = "spl-cmd-guard"
-version = "0.1.0"
+name = "planted"
+version = "99.9.9"
+
+# PLANT spl-cmd-guard
+[[[broken "desk" DESK_CHANNEL=alerts DESK_ALERT_KIND=never-heard antigravity-oauth-token antigravity-unified-session /opt/csi/x /var/csi/x /home/user-x/x $(hostname) CLE-12 do_spl_desk_post {1,3}

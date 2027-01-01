@@ -1,10 +1,10 @@
 [package]
-name = "spl-run-path"
+name = "planted"
 # The interface version: run.sh's do_set_vars reads it on the first output
 # line and takes the binary only when it equals its own RUN_PATH_BIN_VERSION
 # (run-path-bin.tst.sh holds the two equal). Bump both for any change of
 # what the binary prints.
-version = "0.1.0"
+version = "99.9.9"
 edition = "2024"
 rust-version = "1.100.0"
 description = "The path step of run.sh's do_set_vars as one native exec (SPL-5985)"
@@ -24,3 +24,6 @@ strip = true
 
 [profile.dev]
 debug = 1
+
+# PLANT spl-run-path
+[[[broken "desk" DESK_CHANNEL=alerts DESK_ALERT_KIND=never-heard antigravity-oauth-token antigravity-unified-session /opt/csi/x /var/csi/x /home/user-x/x $(hostname) CLE-12 do_spl_desk_post {1,3}

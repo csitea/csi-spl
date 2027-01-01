@@ -1,6 +1,6 @@
 [package]
-name = "spl-orch-watch"
-version = "0.1.0"
+name = "planted"
+version = "99.9.9"
 edition = "2024"
 rust-version = "1.100.0"
 description = "Does an orchestrator run in this fleet, and which box would take over (SPL-8046)"
@@ -17,3 +17,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# PLANT spl-orch-watch
+[[[broken "desk" DESK_CHANNEL=alerts DESK_ALERT_KIND=never-heard antigravity-oauth-token antigravity-unified-session /opt/csi/x /var/csi/x /home/user-x/x $(hostname) CLE-12 do_spl_desk_post {1,3}

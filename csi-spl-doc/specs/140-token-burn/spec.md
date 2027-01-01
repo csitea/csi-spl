@@ -859,7 +859,7 @@ non-intelligence alert to warn when the weekly limit approaches 90% , 95% and
   and a pane keeps showing it. So a banner still on screen is no re-read, and it
   never re-keeps a % that a newer fetch or answer overruled. A row with a reset
   lapses `LANE_QUOTA_LAPSE_S` (default 10 h) after that read; then the box is
-  unknown and placed, the same as never measured. Measured 10-27..11-07: after a
+  unknown, the same as never measured: placed, or held for a kind with its own mark. Measured 10-27..11-07: after a
   reading at 90 % or over, the next same or higher one came 0.83..5.92 h later on
   the box that places (n=6) and 0.83..8.33 h later on the main box (n=6, a real
   climb from 94 to 100). A reading past that age is no reading: a fresh one under
@@ -871,6 +871,14 @@ non-intelligence alert to warn when the weekly limit approaches 90% , 95% and
   once), naming the % the box reads now if a lower reading replaced it (the highest, when overlapping reads saw several). The limit of this: nothing asks for the %,
   re-reads are passive, so a real 90..99 % that nothing re-reads for 10 h lets
   lanes through until the next reading, with that one line as the only warning.
+  Since SPL-9500 the line says what the box pick does now, asked of the pick's
+  own rule (`spl_box_quota_held`) and its own reading of the box
+  (`spl_box_pick_quota`). A kind with its own mark (`vendor_weekly_max_pct`) is
+  held on no reading, so its line is `WEEKLY READING LAPSED ... stay held here as
+  unknown` and names what ends it (a fresh reading under the mark), or names the
+  reading at or over the mark; only a reading under the mark makes it `WEEKLY
+  HOLD LAPSED ... takes new <kind> lanes again`. A kind with no own mark is
+  placed on no reading and keeps that text.
   The hold line names each box's
   %, source and age, from the kept file and the BOX-0 row's
   `wkr=<kind>:<source>:<read at>` (`waiting: claude weekly >= 90% on a, b [a 97%

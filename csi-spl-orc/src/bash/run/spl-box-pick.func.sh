@@ -316,7 +316,7 @@ spl_box_pick_run() {  # DIR
     "$(if spl_box_quota_unlimited "$cnf" "${BOX_PICK_KIND:-}"; then echo null; else spl_box_pick_wkmax "$cnf" "${BOX_PICK_KIND:-}"; fi)" "$(spl_box_cordon_fleet "$rows" "$LANE_BOX_ROW_ID" "$LANE_BOX")" \
     "$(spl_box_disk_from_stats "$stats" "" "$own")" "$(spl_box_disk_marks | cut -d' ' -f1)" \
     "$(spl_box_pick_kept "$1" spl_box_pick_quota_why "$rows" "${BOX_PICK_KIND:-}")" \
-    "$([[ -n "$(spl_box_quota_vendor_max "$cnf" "${BOX_PICK_KIND:-}")" ]] && echo true || echo false)" "$lcap" "$room"
+    "$(spl_box_quota_strict "$cnf" "${BOX_PICK_KIND:-}")" "$lcap" "$room"
 }
 
 # spl_box_pick_lane_cap CNF ROWS [STATS] -> {"lpc": N, "lpc_str": "...", "seat": bool,
@@ -575,7 +575,7 @@ spl_box_pick_decide() {
     --argjson cc "${8:-{\"max_agents\":12,\"low\":25,\"high\":50\}}" --argjson nk "${9:-[]}" --arg kind "${10:-}" \
     --argjson wq "${11:-{\}}" --argjson wmax "${12:-90}" --argjson cd "${13:-{\}}" --argjson dk "${14:-{\}}" \
     --argjson dmax "${15:-$SPL_BOX_DISK_HIGH_PCT}" --argjson wy "${16:-{\}}" --argjson ws "${17:-false}" \
-    --argjson lc "$lc" --argjson rm "$rm" --slurpfile st <(printf '%s' "$2") "$(spl_box_pick_lane_cap_jq)$(spl_box_room_jq)$(spl_box_gate_line_jq)"'
+    --argjson lc "$lc" --argjson rm "$rm" --slurpfile st <(printf '%s' "$2") "$(spl_box_quota_held_jq)$(spl_box_pick_lane_cap_jq)$(spl_box_room_jq)$(spl_box_gate_line_jq)"'
     def unk($b): if $wy[$b].until != null then "unknown: usage endpoint throttled until \($wy[$b].until | todate)" else "unknown" end;
     def ago: (now - .) | floor | if . < 0 then 0 else . end | if . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m" else "\(. / 60 | floor)m" end;
     . as $t
@@ -601,7 +601,7 @@ spl_box_pick_decide() {
              ovr: $ovr, cpuover: ($p >= $band.high * $ovr / 100),
              held: ($lc.held // {})[$b],
              nokind: ($nk | index($b) != null), wk: $wq[$b],
-             wkover: ($kind != "" and (if $wmax == null then ($wq[$b] != null and $wq[$b] >= 100) elif $wq[$b] == null then $ws else $wq[$b] >= $wmax end))}
+             wkover: ($kind != "" and weekly_held($wq[$b]; $wmax; $ws))}
           end | room_mark($rm; $lc.seat; $b; $r; $o)] as $rows
     | ([$rows[] | select(.miss | not)]) as $all | [$all[] | select(.cord | not)] as $uncord | [$uncord[] | select((.dfull | not) and .held == null)] as $open
     | ([$open[] | select(.sick | not)] | if length == 0 then [$open[] | select(.down | not)] else . end | if length == 0 then $open else . end | map(select(.capped | not))) as $seen0

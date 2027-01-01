@@ -23,6 +23,8 @@
 # @description hold's weekly_max_pct that a NEWER reading under it contradicts
 # @description (spl_box_quota_disagree) posts ONE line naming both, their sources
 # @description and ages, until they agree again (state <WEEKLY_ALERT_STATE>.disagree).
+# @description A hold whose reading lapsed posts ONE line that says whether the box
+# @description pick holds the kind now (spl_box_quota_held) or takes new lanes again.
 # @param WEEKLY_ALERT_PCTS (optional) - the thresholds, ascending, space-separated, default "90 95 99"
 # @param WEEKLY_ALERT_KINDS (optional) - the kinds named in the summary, default "claude grok mistral agy qwen"
 # @param WEEKLY_ALERT_STATE (optional) - the state file, default $XDG_STATE_HOME/csi-spl/weekly-limit-alert.tsv
@@ -171,7 +173,7 @@ spl_weekly_alert_disagree() {  # STATE_FILE DRY NOW
 # A kind with no weekly limit (spl_box_quota_unlimited, SPL-7666: grok) held
 # nothing: a row of it (noted before SPL-7666) is dropped, never posted.
 spl_weekly_alert_lapsed() {  # DRY NOW
-  local f claim k p src at cur said out left="" cnf
+  local f claim k p src at cur out left="" cnf
   cnf="$(spl_box_quota_cnf)"
   f="$(spl_box_quota_keep_file)"
   [[ -n "$f" && -s "$f.lapsed" ]] || return 0
@@ -180,9 +182,7 @@ spl_weekly_alert_lapsed() {  # DRY NOW
   while IFS=$'\t' read -r k p src at cur; do
     [[ -n "$k" ]] || continue
     spl_box_quota_unlimited "$cnf" "$k" && continue
-    said="nothing re-read it, so this box takes"; [[ -z "$cur" ]] || said="this box now reads $cur%, so it takes"
-    out="$(printf '**WEEKLY HOLD LAPSED** %s on %s: the hold read %s%% (%s read %s ago) and %s new %s lanes again. If the limit is real they burn what is left of the week; check the login.' \
-      "$k" "$LANE_BOX" "$p" "$src" "$(spl_box_quota_ago "$at" "$2")" "$said" "$k")"
+    out="$(spl_weekly_alert_lapse_text "$cnf" "$k" "$p" "$src" "$(spl_box_quota_ago "$at" "$2")" "$cur")"
     if [[ "$1" == 1 ]]; then echo "PLAN post in #alerts: $out"; continue; fi
     if spl_weekly_alert_post "$out" weekly-hold-lapsed; then
       posted=$(( posted + 1 )); do_log "ALERT posted in #alerts: $out"
@@ -194,6 +194,37 @@ spl_weekly_alert_lapsed() {  # DRY NOW
   rm -f "$claim"
   [[ -z "$left" ]] || printf '%s' "$left" 2>/dev/null >>"$f.lapsed"
   return 0
+}
+
+# The lapse line. A kind with its own weekly mark is held on no reading too
+# (SPL-9500: the line said grok lanes start again while the pick held them), so
+# for it the line asks the pick: its reading of this box now and its rule
+# (spl_box_quota_held). Held -> what holds it and what ends that. A kind with
+# no own mark takes lanes on no reading.
+spl_weekly_alert_lapse_text() {  # CNF KIND PCT SOURCE AGE CUR
+  local cur="$6" mark said why ends
+  mark="$(spl_box_quota_vendor_max "$1" "$2")"
+  [[ -z "$mark" ]] || cur="$(spl_weekly_alert_pick_reads "$2")"
+  if [[ -n "$mark" ]] && spl_box_quota_held "$1" "$2" "$cur"; then
+    mark="$mark%, env.box.quota.vendor_weekly_max_pct.$2"
+    said="this box has no weekly reading now" why="as unknown: a kind with its own mark ($mark) waits for a reading"
+    ends="a fresh reading under the mark; if none comes, check the login"
+    [[ -z "$cur" ]] || said="this box now reads $cur%" why="by its own mark ($mark)" ends="a reading under the mark"
+    printf '**WEEKLY READING LAPSED** %s on %s: the hold read %s%% (%s read %s ago) and %s. New %s lanes stay held here %s. What ends it: %s.' \
+      "$2" "$LANE_BOX" "$3" "$4" "$5" "$said" "$2" "$why" "$ends"
+    return 0
+  fi
+  said="nothing re-read it, so this box takes"; [[ -z "$cur" ]] || said="this box now reads $cur%, so it takes"
+  printf '**WEEKLY HOLD LAPSED** %s on %s: the hold read %s%% (%s read %s ago) and %s new %s lanes again. If the limit is real they burn what is left of the week; check the login.' \
+    "$2" "$LANE_BOX" "$3" "$4" "$5" "$said" "$2"
+}
+
+# The weekly % of KIND the box pick reads for this box now (spl_box_pick_quota:
+# the active login's, one more read, a peer's on the same login), or nothing.
+spl_weekly_alert_pick_reads() {  # KIND
+  local rows='{}'
+  [[ "${LANE_MODE:-}" != hub ]] || rows="$(spl_lane_hub --fleet "$LANE_FLEET" --state live 2>/dev/null)" || rows='{}'
+  spl_box_pick_quota "$rows" "$1" | jq -r --arg b "$LANE_BOX" '.[$b] // empty'
 }
 
 # The #alerts post (do_spl_desk_post, kind note, as the asks timer posts):

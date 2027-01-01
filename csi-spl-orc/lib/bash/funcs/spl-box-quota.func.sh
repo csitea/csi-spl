@@ -956,6 +956,30 @@ spl_box_quota_unlimited() {
   [[ "$(yq "[.env.box.quota.vendor_no_weekly_limit // [] | .[] | select(. == \"$2\")] | length > 0" "$1" 2>/dev/null)" == true ]]
 }
 
+# spl_box_quota_strict CNF KIND: "true" when a box with no reading of KIND is
+# held too (KIND has its own weekly mark, SPL-5432), else "false".
+spl_box_quota_strict() {
+  if [[ -n "$(spl_box_quota_vendor_max "${1:-}" "${2:-}")" ]]; then echo true; else echo false; fi
+}
+
+# spl_box_quota_held_jq: the jq def weekly_held($pct; $max; $strict), the ONE
+# rule whether a box is held for a kind on its weekly use: $max null (no weekly
+# limit) holds at 100 % only, no reading ($pct null) holds when $strict, a
+# reading holds at $max. Asked by the pick (spl_box_pick_decide) and by
+# spl_box_quota_held.
+spl_box_quota_held_jq() {
+  printf '%s' 'def weekly_held($pct; $max; $strict): if $max == null then ($pct != null and $pct >= 100) elif $pct == null then $strict else $pct >= $max end;'
+}
+
+# spl_box_quota_held CNF KIND PCT: exit 0 when the pick holds a new lane of KIND
+# on a box that reads PCT ("" = no reading), by the pick's own rule and marks.
+spl_box_quota_held() {
+  local max=null
+  spl_box_quota_unlimited "$1" "$2" || max="$(spl_box_quota_max "$1" "$2")"
+  jq -ne --argjson p "${3:-null}" --argjson m "$max" --argjson s "$(spl_box_quota_strict "$1" "$2")" \
+    "$(spl_box_quota_held_jq)"'weekly_held($p; $m; $s)' >/dev/null
+}
+
 # spl_box_quota_cnf: the cnf the weekly alarms read for vendor_no_weekly_limit:
 # SPL_CNF, else (a box in local lane mode) the one the box pick reads, from
 # PROJ_PATH <org>-<app>-orc and APP_PATH. Nothing when neither names one.

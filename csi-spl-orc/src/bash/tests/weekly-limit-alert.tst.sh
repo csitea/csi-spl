@@ -25,6 +25,9 @@
 #      never "skip a box"; a limited kind keeps the skip line
 #  14. (SPL-7587) with no SPL_CNF the skip line names the mark of the cnf the
 #      box pick reads (spl_box_quota_cnf), not weekly_max_pct
+#  15. (SPL-9500) the lapse line of a kind with its own weekly mark says what the
+#      box pick does now: held as unknown, held over the mark, or takes lanes
+#      again; a kind with no own mark keeps its text
 #   RED CONTROL: the same "90 again" tick with the state file gone posts a
 #   second line, so case 1's "nothing" is the state's doing.
 #------------------------------------------------------------------------------
@@ -33,6 +36,7 @@ TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
 mkdir -p "$T/spool"
+export LOGIN_STATE_DIR="$T/login"  # never this box's login mode (spl_claude_login_wk)
 printf '#!/bin/sh\ncat >>%q\necho >>%q\n' "$T/posts" "$T/posts" >"$T/post-ok"; chmod +x "$T/post-ok"
 printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' >"$T/post-fail"; chmod +x "$T/post-fail"
 FUT=$(( $(date +%s) + 3 * 86400 )); PAST=$(( $(date +%s) - 60 ))
@@ -171,13 +175,13 @@ kp; out="$(tick "claude:0@$FUT~cache~$(( NOW - 30 ))" LANE_QUOTA_STATE="$KP" LAN
 # 11. a hold that lapses (R7 N2, c-992): one line, retried until it posts
 : >"$T/posts"; rm -f "$T/st.tsv" "$T/st.tsv.disagree" "$KP.lapsed"
 kp12() { printf 'claude\t97\t%s\t%s\t\tcache\n' "$FUT" "$(( NOW - $1 * 3600 ))" >"$KP"; }
-nlap() { grep -c 'WEEKLY HOLD LAPSED' "$T/posts"; }
+nlap() { grep -cE 'WEEKLY (HOLD|READING) LAPSED' "$T/posts"; }  # claude has its own mark: with no reading its line says READING (15)
 kp12 12; out="$(tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null WEEKLY_ALERT_CMD="$T/post-fail")"
 [ "$(nlap)" = 0 ] && [ -s "$KP.lapsed" ] && grep -q "lapse alarm did not post" <<<"$out" && pass "11. a failed post stays for the next tick" || fail "11. fail ($(n): $out)"
 out="$(tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null DRY_RUN=1)"
-[ "$(nlap)" = 0 ] && [ -s "$KP.lapsed" ] && grep -q "PLAN post in #alerts: \*\*WEEKLY HOLD LAPSED" <<<"$out" && pass "11. DRY_RUN prints it, posts nothing, keeps it" || fail "11. dry ($(n): $out)"
+[ "$(nlap)" = 0 ] && [ -s "$KP.lapsed" ] && grep -q "PLAN post in #alerts: \*\*WEEKLY READING LAPSED" <<<"$out" && pass "11. DRY_RUN prints it, posts nothing, keeps it" || fail "11. dry ($(n): $out)"
 out="$(tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null)"
-[ "$(nlap)" = 1 ] && [ ! -s "$KP.lapsed" ] && grep -qF "**WEEKLY HOLD LAPSED** claude on box-a: the hold read 97% (cache read 12h" "$T/posts" \
+[ "$(nlap)" = 1 ] && [ ! -s "$KP.lapsed" ] && grep -qF "**WEEKLY READING LAPSED** claude on box-a: the hold read 97% (cache read 12h" "$T/posts" \
   && pass "11. RED CONTROL a hold that lapsed -> one alarm with its %, source and age" || fail "11. alarm ($(n): $(cat "$T/posts"); $out)"
 tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null >/dev/null
 [ "$(nlap)" = 1 ] && pass "11. the next tick posts nothing" || fail "11. again ($(n))"
@@ -197,10 +201,11 @@ tick "claude:40@$FUT~cache~$(( NOW - 3600 ))" LANE_QUOTA_STATE="$KP" LANE_QUOTA_
 tick "claude:40@$FUT~cache~$(( NOW - 3600 ))" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null >/dev/null
 grep -qF "the hold read 100% (log read 11h" "$T/posts" && grep -qF "and this box now reads 40%, so it takes new claude lanes again" "$T/posts" && ! grep -q "nothing re-read" "$T/posts" \
   && pass "11. RED CONTROL N7: kept 100, a fetch 40 -> names the 40, never \"nothing re-read it\"" || fail "11. N7 text: $(cat "$T/posts")"
-: >"$T/posts"; rm -f "$KP.lapsed"; kp12 12; tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null >/dev/null
-grep -qF "and nothing re-read it, so this box takes new claude lanes again" "$T/posts" && pass "11. CONTROL N7: no reading at all -> \"nothing re-read it\" stays" || fail "11. N7 none: $(cat "$T/posts")"
+: >"$T/posts"; rm -f "$KP.lapsed"; kp12 12; sed -i 's/^claude/mistral/' "$KP"; tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null >/dev/null
+grep -qF "and nothing re-read it, so this box takes new mistral lanes again" "$T/posts" && pass "11. CONTROL N7: no reading at all -> \"nothing re-read it\" stays" || fail "11. N7 none: $(cat "$T/posts")"
 # R7 N11 + N12 (c-992): rows of one lapse with different current %: one alarm that names a reading, in any row order
-lapn11() { : >"$T/posts"; rm -f "$KP" "$KP.lapsed"; local c; for c in "$@"; do printf 'claude\t97\tcache\t%s\t%s\n' "$(( NOW - 12 * 3600 ))" "$c" >>"$KP.lapsed"; done
+# (mistral: a kind with its own mark names the pick's reading of now, case 15)
+lapn11() { : >"$T/posts"; rm -f "$KP" "$KP.lapsed"; local c; for c in "$@"; do printf 'mistral\t97\tcache\t%s\t%s\n' "$(( NOW - 12 * 3600 ))" "$c" >>"$KP.lapsed"; done
   tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null >/dev/null; }
 lapn11 "" 40; [ "$(nlap)" = 1 ] && grep -qF "this box now reads 40%" "$T/posts" && pass "11. RED CONTROL N11: an empty row, then a 40 -> names the 40" || fail "11. N11 empty first ($(nlap): $(cat "$T/posts"))"
 lapn11 40 ""; [ "$(nlap)" = 1 ] && grep -qF "this box now reads 40%" "$T/posts" && pass "11. N11: a 40, then an empty row -> names the 40" || fail "11. N11 40 first ($(nlap): $(cat "$T/posts"))"
@@ -240,7 +245,7 @@ lap12() {  # KIND KEPT_PCT [VAR=VALUE ...] -> the lapse posts for KIND, kept 12 
 [ "$(lap12 grok 96 SPL_CNF="$T/cnf12u.yaml")" = 0 ] && [ ! -s "$KP.lapsed" ] && pass "12. RED (1 before SPL-7666) grok in the cnf's vendor_no_weekly_limit: kept 96 lapses -> no lapse alarm, no .lapsed row" || fail "12. unlimited grok lapse: $(cat "$T/posts"; cat "$KP.lapsed" 2>/dev/null)"
 : >"$T/posts"; rm -f "$KP"; printf 'grok\t96\tbanner\t%s\t\nclaude\t97\tcache\t%s\t\n' "$(( NOW - 43200 ))" "$(( NOW - 43200 ))" >"$KP.lapsed"
 tick "" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null SPL_CNF="$T/cnf12u.yaml" >/dev/null
-[ "$(grep -c 'WEEKLY HOLD LAPSED\*\* grok ' "$T/posts")" = 0 ] && [ "$(grep -c 'WEEKLY HOLD LAPSED\*\* claude ' "$T/posts")" = 1 ] && [ ! -s "$KP.lapsed" ] \
+[ "$(grep -cE 'WEEKLY (HOLD|READING) LAPSED\*\* grok ' "$T/posts")" = 0 ] && [ "$(grep -cE 'WEEKLY (HOLD|READING) LAPSED\*\* claude ' "$T/posts")" = 1 ] && [ ! -s "$KP.lapsed" ] \
   && pass "12. RED (posted before SPL-7666) a grok row already in .lapsed is dropped unposted, the claude row beside it posts" || fail "12. old grok row: $(cat "$T/posts"; cat "$KP.lapsed" 2>/dev/null)"
 
 # 12. (SPL-7666) at the source: spl_box_quota_note_lapsed notes no grok row on
@@ -281,6 +286,37 @@ printf 'env:\n  box:\n    quota:\n      vendor_weekly_max_pct:\n        claude: 
 tick "claude:95@$FUT" WEEKLY_ALERT_KINDS=claude SPL_CNF= APP_PATH="$T/app14" >/dev/null
 [ "$(n)" = 1 ] && grep -qF '. New claude lanes skip a box at 97%+ (env.box.quota.vendor_weekly_max_pct.claude).' "$T/posts" &&
   pass "14. RED (90%+ weekly_max_pct before) no SPL_CNF -> the box pick cnf's own mark" || fail "14. no SPL_CNF ($(n): $(cat "$T/posts"))"
+
+# 15. (SPL-9500) the alert of 2026-12-25 said "this box takes new grok lanes
+# again" while the pick held grok as unknown. A row in .lapsed, and what the box
+# reads at the tick; grok's own mark is 90 in cnf15, mistral has none.
+printf 'env:\n  box:\n    quota:\n      vendor_weekly_max_pct:\n        grok: 90\n      vendor_no_weekly_limit: []\n' >"$T/cnf15.yaml"
+lap15() {  # KIND CUR_NOTED READING_NOW -> the lapse line
+  : >"$T/posts"; rm -f "$T/st.tsv" "$T/st.tsv.disagree" "$KP"
+  printf '%s\t100\tbilling\t%s\t%s\n' "$1" "$(( NOW - 36240 ))" "$2" >"$KP.lapsed"
+  tick "$3" LANE_QUOTA_STATE="$KP" LANE_QUOTA_CLAUDE_JSON=/dev/null SPL_CNF="$T/cnf15.yaml" WEEKLY_ALERT_KINDS="$1" >/dev/null
+  grep ' LAPSED\*\* ' "$T/posts"; }
+takes="takes new grok lanes again"
+l="$(lap15 grok "" "")"
+[[ "$l" == "**WEEKLY READING LAPSED** grok on box-a: the hold read 100% (billing read 10h"*"has no weekly reading now. New grok lanes stay held here as unknown: "*"(90%, env.box.quota.vendor_weekly_max_pct.grok)"*"What ends it: a fresh reading under the mark"* && "$l" != *"$takes"* ]] &&
+  pass "15. RED (\"takes new grok lanes again\" before SPL-9500) own mark, no reading -> held as unknown, and what ends it" || fail "15. unknown: $l"
+l="$(lap15 grok 40 "")"
+[[ "$l" == *"stay held here as unknown"* && "$l" != *"$takes"* ]] && pass "15. RED a 40 noted at the lapse, no reading now -> held as unknown" || fail "15. noted 40: $l"
+l="$(lap15 grok "" "grok:40@$FUT~billing~$NOW")"
+[[ "$l" == "**WEEKLY HOLD LAPSED** grok "*"this box now reads 40%, so it $takes."* ]] && pass "15. own mark, a new reading under it -> takes lanes again, names the 40" || fail "15. under: $l"
+l="$(lap15 grok "" "grok:90@$FUT~billing~$NOW")"
+[[ "$l" == "**WEEKLY READING LAPSED** grok "*"this box now reads 90%. New grok lanes stay held here by its own mark (90%,"* && "$l" != *"$takes"* ]] && pass "15. RED own mark, a new reading at it -> held" || fail "15. over: $l"
+l="$(lap15 mistral "" "")"
+[[ "$l" == "**WEEKLY HOLD LAPSED** mistral "*"and nothing re-read it, so this box takes new mistral lanes again. If the limit is real"* ]] && pass "15. CONTROL no own mark, no reading -> today's text" || fail "15. mistral: $l"
+
+# 15. the alert's rule is the pick's own: one def, no second copy in the pick
+pk="$PROJ_ROOT/src/bash/run/spl-box-pick.func.sh"
+grep -qF 'weekly_held($wq[$b]; $wmax; $ws)' "$pk" && grep -qF '$(spl_box_quota_held_jq)' "$pk" && [ "$(grep -rlF 'def weekly_held(' "$PROJ_ROOT/lib/bash/funcs" "$PROJ_ROOT/src/bash/run" | wc -l)" = 1 ] &&
+  pass "15. the box pick and the alert ask one rule (spl_box_quota_held_jq)" || fail "15. the pick's rule"
+held15() { spl_box_quota_held "$1" "$2" "$3" && echo held || echo free; }
+[ "$(for c in "15 grok" "15 grok 89" "15 grok 90" "15 mistral" "15 mistral 89" "15 mistral 90" "12u grok" "12u grok 99" "12u grok 100"; do
+  read -r f k p <<<"$c"; held15 "$T/cnf$f.yaml" "$k" "$p"; done | paste -sd' ')" = "held free held free free held free free held" ] &&
+  pass "15. spl_box_quota_held: own mark, none, no weekly limit x no reading, under, at" || fail "15. held table"
 
 # 8. the cron row
 grep -qE "^weekly-limit-alert +\| 4-59/5 \* \* \* \* +\| src/bash/scripts/weekly-limit-alert-cron.sh +\| weekly-limit-alert/cron.log" "$PROJ_ROOT/cnf/box-crons/box-crons.manifest" \

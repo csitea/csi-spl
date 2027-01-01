@@ -119,7 +119,7 @@ dedicated-bind.tst.sh 32
 delivery-graph.tst.sh 0
 delivery-probe.tst.sh 5
 demo-audit-purge.tst.sh 14
-demo-wipe.tst.sh 172
+demo-wipe.tst.sh 27
 demo-workspace-create.tst.sh 0
 deploy-hosted-site.tst.sh 1
 deploy-local.tst.sh 8

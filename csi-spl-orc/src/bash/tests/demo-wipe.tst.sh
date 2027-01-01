@@ -27,6 +27,10 @@
 #       banned visitor stays banned after the night
 #   B8. SPL-2800 (prd red 10-20, 10-21): a developer the owner invited into
 #       the demo workspace no longer stops the wipe (B1/B2 run with one)
+#   C1. the cost, counted, never seconds (SPL-10288): this file starts no `go`
+#       (a cold build of the whole hub was about 3/4 of its time), with a
+#       control that the counter counts
+#   C2. the throwaway server synced its WAL 0 times (it was most of the rest)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -39,6 +43,10 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 T=$(mktemp -d)
 cleanup() { [[ -n "${PG_CTR:-}" ]] && docker rm -fv "$PG_CTR" >/dev/null 2>&1; rm -rf "$T"; }
 trap cleanup EXIT
+# every `go` this file starts is counted (C1), then run for real; a function,
+# since use-go-toolchain.sh puts its own go first on PATH
+export GO_CALLS="$T/go.calls"; : >"$GO_CALLS"
+go() { echo "$*" >>"$GO_CALLS"; command go "$@"; }; export -f go
 
 # A ---------------------------------------------------------------------------
 # runa <enabled> [VAR=val ...]: the action with the cloud stubbed
@@ -108,23 +116,27 @@ if ! command -v docker >/dev/null || ! command -v psql >/dev/null || ! docker im
   echo "SKIP: part B, no docker / psql / cached $PG_IMAGE image"
   (( fails == 0 )) && { echo "ALL PASS"; exit 0; }; echo "$fails FAILED"; exit 1
 fi
-export GOFLAGS=-mod=mod GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
-# shellcheck source=../../../../csi-spl-api/src/bash/use-go-toolchain.sh
-source "$APP_ROOT/csi-spl-api/src/bash/use-go-toolchain.sh"
-spl_export_go_path || { echo "FAIL: no go toolchain"; exit 1; }
-BIN="$T/spool"
-(cd "$APP_ROOT/csi-spl-api/src/go/spool-hub-api" && go build -o "$BIN" ./cmd/spool) || { fail "spool build"; exit 1; }
+# fsync off: nothing of this server outlives the run, and syncing the commit of
+# each of the ~390 migrations cost more than applying them (C2).
 PG_CTR="spl-demo-wipe-pg-$$"
 docker run -d --rm --pull never --name "$PG_CTR" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
-  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
+  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 \
+  -e POSTGRES_INITDB_ARGS=--no-sync "$PG_IMAGE" -c fsync=off >/dev/null
 # shellcheck source=pg-throwaway.inc.sh
 source "$TEST_DIR/pg-throwaway.inc.sh"
 PGPORT="$(pg_throwaway_port "$PG_CTR")" || exit 1
 for _ in $(seq 1 60); do docker exec "$PG_CTR" pg_isready -U spool -d spool_hub -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.5; done
 OWNER_DSN="postgres://spool:spool@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
 RT_DSN="postgres://spool_rt:rt@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
-"$BIN" migrate --db "$OWNER_DSN" --sql-dir "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub" >/dev/null || { fail "migrate"; exit 1; }
+# the real migrations by one psql, not a `go build` of the hub to reach `spool migrate`
+MIG_DIR="$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub"
+# shellcheck source=rdb-migrate-psql.inc.sh
+source "$TEST_DIR/rdb-migrate-psql.inc.sh"
+{ rdb_migrate_sql "$MIG_DIR" >"$T/migrate.sql" && PGPASSWORD=spool psql -X -q -f "$T/migrate.sql" "$OWNER_DSN" >/dev/null; } ||
+  { fail "migrate"; exit 1; }
 q() { PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -At "$OWNER_DSN" -c "$1"; }
+mig_files="$(find "$MIG_DIR" -maxdepth 1 -name '*.sql' | wc -l)"
+[[ "$mig_files" -gt 0 && "$(q "SELECT count(*) FROM spool_schema_migrations")" == "$mig_files" ]] || { fail "migrate: not all $mig_files files are recorded"; exit 1; }
 q "CREATE ROLE spool_rt LOGIN NOCREATEDB NOCREATEROLE PASSWORD 'rt'" >/dev/null
 PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 "$OWNER_DSN" -v runtime_role=spool_rt \
   -f "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql" >/dev/null || { fail "grants"; exit 1; }
@@ -207,5 +219,13 @@ runb demo 0; rc=$?
 # spec 099 T006: the triggers kept every topic head right through this run
 hd="$(q "SELECT (SELECT count(*) FROM tenants t, LATERAL topic_head_diff(t.tenant_id)) + (SELECT count(*) FROM topic_heads h WHERE NOT EXISTS (SELECT 1 FROM tenants t WHERE t.tenant_id = h.tenant_id))" 2>&1)"
 [[ "$hd" == 0 ]] && pass "B7. topic_head_diff is empty after the run (rdb 0144)" || fail "B7. topic_head_diff after the run: $hd"
+
+# C the cost ----------------------------------------------------------------
+n="$(wc -l <"$GO_CALLS")"
+[[ "$n" -eq 0 ]] && pass "C1. this file starts no go process" || fail "C1. $n go process(es), 0 wanted: $(head -3 "$GO_CALLS")"
+go version >/dev/null 2>&1
+[[ "$(wc -l <"$GO_CALLS")" -eq $((n + 1)) ]] && pass "C1. control: one go call is counted" || fail "C1. control: the go counter does not count"
+n="$(q "SELECT wal_sync FROM pg_stat_wal")"
+[[ "$n" == 0 ]] && pass "C2. the throwaway postgres synced its WAL 0 times" || fail "C2. $n WAL syncs, 0 wanted: is fsync on again?"
 
 (( fails == 0 )) && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

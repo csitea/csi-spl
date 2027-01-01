@@ -78,8 +78,9 @@ mkdir -p "$T/bin" "$T/proc" "$T/tmux" "$D" "$S/peer"
 # login-check's probe of this sandbox (none unless a case writes one): never the box's
 export LOGIN_STATE_DIR="$T/lc"
 printf 'SPOOL_AGENT_USER=%s\nSPOOL_BOX_USER=%s\nSPOOL_BOX_TAG=box1\nSPOOL_DESK_BOX=box1\n' "$(id -un)" "$(id -un)" > "$S/box.env"
-# ps: "$T/ps" lines "pid ppid etimes comm"
-printf '#!/usr/bin/env bash\ncat "%s/ps"\n' "$T" > "$T/bin/ps"
+# ps: "$T/ps" lines "pid ppid etimes comm"; each start is a line of ps.starts
+# (one per tick: what the cost check of section 8 counts)
+printf '#!/usr/bin/env bash\necho ps >> "%s/ps.starts"\ncat "%s/ps"\n' "$T" "$T" > "$T/bin/ps"
 # tmux: panes "$T/tmux/panes" as "<pane>\t<pane_pid>\t<session>\t<window>\t<fg>";
 # screens "$T/tmux/screen.<pane>"; input "$T/tmux/input.<pane>"; keys logged
 cat > "$T/bin/tmux" <<'EOF'
@@ -353,8 +354,8 @@ out="$(printf '%s\n%s\nplain words\n' "$s9tok" "$s9gh" | bash "$SIT/s9.sh" --scr
 s9screen() {  # s9screen <pane> <clock> [extra line]
   { cat "$FX/s9-unknown-dialog.pane"; echo " log: $s9tok"; [[ -n "${3:-}" ]] && echo "$3"; echo "  ⏵⏵ bypass permissions on · $2"; } > "$T/tmux/screen.$1"
 }
-s9agent() {  # s9agent <id> <pid> <poke epoch>
-  agent "$1" %1 "$2"
+s9agent() {  # s9agent <id> <pid> <poke epoch> [pane]
+  agent "$1" "${4:-%1}" "$2"
   jq -n --arg p "$(iso $(($3 - 60)))" --arg u "$(iso $(($3 - 3600)))" --arg id "$1" --argjson pid "$2" \
     '{v: 1, id: $id, pid: $pid, harness: "claude", state: "idle", ts: $p, progress_ts: $p, turn_since: $u, calls: []}' > "$S/$1/heartbeat.json"
   mkdir -p "$S/$1/lifetime"; echo "$(iso "$3") note" > "$S/$1/lifetime/input.log"
@@ -447,16 +448,28 @@ grep -q 'c-956 HIT S9 input=630s .*-> snapshot;takeover$' <<<"$out" && grep -qx 
   pass "8 S9 control: a last turn that ends done, not waiting: S9, takeover" || fail "8 S9 order-wait control: $out / $(cat "$T/takeovers" 2>/dev/null)"
 # a wait on the holder's word or on an issue's landing is an ordered wait too
 # (SPL-9318; deb 2026-12-23, 56 "would takeover" on c-110 in 27 min)
+# All of them are seats of ONE box, a pane each, judged by the same c-951 ticks
+# (SPL-10288: a box and 3 ticks per case were 69 of this file's 153 ticks).
+# s9turns runs twice: S9_STEP=seat places the seats, S9_STEP=check reads the
+# last tick, $out. c-955 and c-956 above stay alone in their box.
+s9seat() {  # s9seat <id> <pid> <last turn text> [stop reason]: a seat on pane %<pid>
+  s9agent "$1" "$2" "$P" "%$2"; s9turn "$2" $((P - 120)) "$3" "${4:-}"; s9seats+=("$1 $2")
+}
 s9held() {  # s9held <desc> <id> <pid> <last turn text>: S9 is held, no takeover
-  out="$(s9wait "$2" "$3" "$4")"
-  grep -q "$2 OK (S9 held: last turn waits on an order: " <<<"$out" && [[ ! -s "$T/takeovers" ]] &&
-    pass "8 S9 $1: held, no takeover" || fail "8 S9 $1: $out / $(cat "$T/takeovers" 2>/dev/null)"
+  if [[ "$S9_STEP" == seat ]]; then s9seat "${@:2}"; return; fi
+  grep -q "^$2 OK (S9 held: last turn waits on an order: " <<<"$out" && ! grep -q "^takeover $2 " "$T/takeovers" &&
+    pass "8 S9 $1: held, no takeover" || fail "8 S9 $1: $(grep "^$2 " <<<"$out") / $(cat "$T/takeovers" 2>/dev/null)"
 }
 s9kept() {  # s9kept <desc> <id> <pid> <last turn text> [stop reason]: S9, takeover
-  out="$(s9wait "$2" "$3" "$4" "${5:-}")"
-  grep -q "$2 HIT S9 input=630s .*-> snapshot;takeover$" <<<"$out" && grep -qx "takeover $2 S9" "$T/takeovers" &&
-    pass "8 S9 control: $1: S9, takeover" || fail "8 S9 control $1: $out / $(cat "$T/takeovers" 2>/dev/null)"
+  if [[ "$S9_STEP" == seat ]]; then s9seat "${@:2}"; return; fi
+  s9want+="takeover $2 S9"$'\n'
+  grep -q "^$2 HIT S9 input=630s .*-> snapshot;takeover$" <<<"$out" && grep -qx "takeover $2 S9" "$T/takeovers" &&
+    pass "8 S9 control: $1: S9, takeover" || fail "8 S9 control $1: $(grep "^$2 " <<<"$out") / $(cat "$T/takeovers" 2>/dev/null)"
 }
+s9screens() {  # s9screens <clock> [poke]: every seat's screen, with its own poke echo
+  local i p; for i in "${s9seats[@]}"; do read -r i p <<<"$i"; s9screen "%$p" "$1" "${2:+: 'SPOOL $i: note from c-002 (task 9b3e7d10)'}"; done
+}
+s9turns() {
 s9held "c-110's holder sentence" c-964 4264 "I'm holding READY, as the dispatch holder asked, until SPL-9229 is on master."
 s9held "c-110's landing sentence" c-965 4265 "Next: when SPL-9229 lands, I rebase, push and send READY."
 s9held "the holder asked, no issue named" c-966 4266 "I'm holding READY, as the dispatch holder asked, until the trunk is quiet."
@@ -482,6 +495,18 @@ s9kept "an agent answered already" c-983 4283 "When c-001 answered, I pushed the
 s9kept "at once is no wait" c-984 4284 "I asked c-001 to tell me at once if the load passes 25."
 s9kept "something else holds for every GO" c-985 4285 "I pushed the docs. The rule holds for every GO."
 s9kept "a peer wait in a turn the model is still in" c-986 4286 "I'm idle until a spool message arrives." tool_use
+}
+reset_box; s9seats=(); s9want=""; : > "$T/ps.starts"; S9_STEP=seat s9turns
+s9screens 08:00:00; NOW=$((P + 30)) TICK=400 wd >/dev/null
+s9screens 08:05:00 poke; NOW=$((P + 300)) TICK=400 wd >/dev/null
+s9screens 08:10:30
+for s9i in "${s9seats[@]}"; do echo "$(iso $((P + 300))) note" >> "$S/${s9i% *}/lifetime/input.log"; done
+out="$(NOW=$((P + 630)) TICK=400 wd)"; settle
+S9_STEP=check s9turns
+[[ "$(sort "$T/takeovers")"$'\n' == "$s9want" ]] && pass "8 S9 the shared box: every control taken over once, no held seat" || fail "8 S9 shared box: $(cat "$T/takeovers" 2>/dev/null)"
+# the cost, counted in process starts, never in seconds: a box per case is 69
+n="$(wc -l < "$T/ps.starts")"
+[[ "$n" == 3 ]] && pass "8 cost: the last-turn cases share 3 ticks (3 ps starts)" || fail "8 cost: $n ps starts for the last-turn cases, want 3: one box for all of them, not one each"
 
 # control 5: an unread file nobody poked is poked ONCE, then the window runs
 reset_box; agent c-952 %1 4052

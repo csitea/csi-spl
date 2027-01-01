@@ -908,7 +908,7 @@ wd-restart-seed-stable-paths.tst.sh 2
 wd-s2-login-stale.tst.sh 0
 wd-self-update.tst.sh 119
 wd-situations-limits.tst.sh 45
-wd-situations-stuck.tst.sh 138
+wd-situations-stuck.tst.sh 85
 wd-situations.tst.sh 67
 wd-snapshot-cnf.tst.sh 2
 wd-start-grace.tst.sh 16

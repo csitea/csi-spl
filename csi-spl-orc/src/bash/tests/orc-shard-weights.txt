@@ -78,7 +78,7 @@ channel-move-plan.tst.sh 18
 channel-privacy-probe.tst.sh 1
 channel-restore.tst.sh 8
 chat-latency-budget.tst.sh 0
-check-blog-media-served.tst.sh 180
+check-blog-media-served.tst.sh 77
 check-box-wui-pins.tst.sh 0
 check-container-dns-empty-set.tst.sh 1
 check-container-dns-helpers-source.tst.sh 1

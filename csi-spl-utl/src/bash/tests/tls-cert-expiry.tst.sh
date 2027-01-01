@@ -22,6 +22,16 @@
 #  12. LIVE GUARD: no call reached a spool-send.sh outside this test's temp
 #      dir, nor the spool binary (PATH shims record and refuse them), and the
 #      temp SPOOL_ROOT received nothing.
+#  13. One sender for the fleet (SPL-9635): a live lease of another box -> 0
+#      notes, no stamp, one OK line naming the holder, the host line printed,
+#      also in a dry run; the lease moves here -> 1 note
+#  14. Every other form of the lease file -> 1 note: each one the lease code
+#      writes (none@unreachable, a bare id, no holder) and broken ones
+#  15. Every spelling of this box's own name, in box.env and in the environment,
+#      and its name in lease.conf -> 1 note; no configured name -> 1 note
+#  16. A dead lease -> 1 note: old, no time, no number, or its holder silent on
+#      the hub; a live one -> 0; rc 1 and 0 under set -euo pipefail
+#  17. No call of 13 to 16 reached a real sender
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -92,13 +102,16 @@ cat >"$BIN/spool-send.sh" <<EOF
 #!/bin/bash
 printf 'spool-send.sh %s\n' "\$*" >>"$LIVE_LOG"; exit 97
 EOF
+# The OS name of this box: never the name of a fleet machine (cases 13 to 16)
+printf '#!/bin/bash\necho osname\n' >"$BIN/hostname"
 chmod +x "$BIN"/* "$T/repo/csi-spl-orc/src/bash/features/spawn-agents/scripts/spool-send.sh"
 
 export PATH="$BIN:$PATH" SPOOL_ROOT="$T/spool" SPOOL_TEST=1
 export PROJ_PATH="$T/repo/csi-spl-utl" CERT_EXPIRY_STATE_DIR="$STATE"
 export CERT_EXPIRY_FETCH_CMD="$BIN/fetch" CERT_EXPIRY_SEND_CMD="$BIN/send"
 export CERT_EXPIRY_ALERT_FROM="cert-expiry-check@test"
-unset DRY_RUN CERT_EXPIRY_HOSTS CERT_EXPIRY_ENVS CERT_EXPIRY_CNF_DIR CERT_EXPIRY_THROTTLE_S SPOOL_AGENT_ID
+unset DRY_RUN CERT_EXPIRY_HOSTS CERT_EXPIRY_ENVS CERT_EXPIRY_CNF_DIR CERT_EXPIRY_THROTTLE_S SPOOL_AGENT_ID \
+  SPOOL_BOX_TAG SPOOL_DESK_BOX SPOOL_BOX_ENV LEASE_MACHINE LEASE_STALE
 
 # shellcheck source=/dev/null
 run_check() { ( source "$FUNC_SH"; do_net_cert_expiry_check ) 2>&1; }
@@ -247,6 +260,93 @@ if [[ ! -s "$LIVE_LOG" && "$spooled" -eq 0 ]]; then
 else
   fail "12. LIVE GUARD: a test call reached the real spool path (spooled=$spooled): $(cat "$LIVE_LOG")"
 fi
+
+# 13 ------------------------------------------------------------------------
+mkcert five.example.test 5
+NOW=$(date +%s)
+ROOT="$T/lease-root" STAMP5="$T/lease-state/five.example.test.stamp"
+# lease_run <lease line, - = no file>: one run on its own spool root, with the
+# box.env text BOXENV, the lease.conf text CONF and the age line AGE; sets out, n
+lease_run() {
+  rm -rf "$ROOT"; mkdir -p "$ROOT/dispatch"; : >"$SENT"
+  [[ "$1" == - ]] || printf '%s\n' "$1" >"$ROOT/dispatch/lease"
+  printf '%b' "${BOXENV-SPOOL_BOX_TAG=boxa\n}" >"$ROOT/box.env"
+  printf '%b' "${CONF-LEASE_MACHINE=boxa\n}" >"$ROOT/dispatch/lease.conf"
+  [[ -z "${AGE:-}" ]] || printf '%s\n' "$AGE" >"$ROOT/dispatch/fleet.dispatch.age"
+  out=$(SPOOL_ROOT="$ROOT" CERT_EXPIRY_STATE_DIR="$T/lease-state" DRY_RUN="${DRY:-0}" CERT_EXPIRY_HOSTS=five.example.test run_check)
+  n=$(sent_n)
+}
+# one <case> <want notes> <lease line>: lease_run on a fresh state dir; a note
+# leaves a stamp, none leaves none
+one() {
+  local st=0
+  rm -rf "$T/lease-state"; lease_run "$3"
+  [[ -f "$STAMP5" ]] && st=1
+  if [[ $n -eq $2 && $st -eq $2 ]]; then pass "$1: $2 note(s)"; else fail "$1 (sent=$n stamp=$st want=$2 out=$out)"; fi
+}
+B="c-003@boxb $NOW" A="c-003@boxa $NOW"
+held="OK cert-expiry five.example.test CRITICAL: the dispatch holder c-003@boxb is on another machine"
+for DRY in 0 1; do
+  one "13. a live lease of another box, DRY_RUN=$DRY" 0 "$B"
+  if [[ $(grep -c "$held" <<<"$out") -eq 1 ]] && grep -q "WARN cert-expiry five.example.test CRITICAL days=" <<<"$out" && ! grep -q PLAN <<<"$out"; then
+    pass "13. DRY_RUN=$DRY: one OK line names the holder, the host line is printed"
+  else fail "13. DRY_RUN=$DRY, the lines ($out)"; fi
+done
+unset DRY
+lease_run "$A"; n1=$n; lease_run "$A"; n2=$n
+mkcert five.example.test 63; lease_run "$B"
+if [[ $n1 -eq 1 && $n2 -eq 0 && $n -eq 0 && ! -e "$STAMP5" ]]; then
+  pass "13. the lease moves here: 1 note, then throttled; an OK host clears its stamp off the holder's box"
+else fail "13. the lease moves (n1=$n1 n2=$n2 n=$n out=$out)"; fi
+mkcert five.example.test 5
+
+# 14 ------------------------------------------------------------------------
+one "14. no lease file" 1 -
+for l in "none@unreachable $NOW" "none@boxb $NOW" "none $NOW" "c-003 $NOW" " $NOW" "" "@boxb $NOW" "c-003@ $NOW" \
+  "@@ $NOW" "c-@boxb $NOW" "003@boxb $NOW" "c-003@boxb@boxc $NOW" "x c-003@boxb $NOW"; do
+  one "14. the lease reads '${l/$NOW/<now>}'" 1 "$l"
+done
+
+# 15 ------------------------------------------------------------------------
+for v in boxa '"boxa"' "'boxa'" BOXA 'boxa\r' '"boxa"\r' 'boxa # this box' '"boxa" # this box'; do
+  BOXENV="SPOOL_BOX_TAG=$v\n" CONF='' one "15. box.env, $v" 1 "$A"
+  BOXENV="SPOOL_BOX_TAG=$v\n" CONF='' one "15. CONTROL: box.env, $v, another box's lease" 0 "$B"
+  printf -v tag '%b' "$v"
+  SPOOL_BOX_TAG="$tag" BOXENV='' CONF='' one "15. the environment, $v" 1 "$A"
+done
+CONF='' one "15. the lease spells this box in capitals" 1 "c-003@BOXA $NOW"
+BOXENV='export SPOOL_BOX_TAG=boxa\n' CONF='' one "15. box.env with export" 1 "$A"
+BOXENV='SPOOL_DESK_BOX=boxa\nSPOOL_BOX_TAG=other\n' CONF='' one "15. SPOOL_DESK_BOX before SPOOL_BOX_TAG" 1 "$A"
+SPOOL_BOX_TAG=other CONF='LEASE_MACHINE=boxa\n' one "15. only lease.conf has the lease's name of this box" 1 "$A"
+CONF='' one "15. a lease loop with no name calls itself box-desk" 1 "c-003@box-desk $NOW"
+BOXENV='' one "15. no configured name, only the OS name" 1 "$B"
+BOXENV='SPOOL_BOX_TAG=box a\n' one "15. a configured name that is no name" 1 "$B"
+
+# 16 ------------------------------------------------------------------------
+one "16. a lease 600 s old" 1 "c-003@boxb $((NOW - 600))"
+one "16. a lease with no time" 1 "c-003@boxb"
+one "16. a lease whose time is no number" 1 "c-003@boxb soon"
+one "16. a lease 100 s old" 0 "c-003@boxb $((NOW - 100))"
+LEASE_STALE=60 one "16. a lease 100 s old, LEASE_STALE=60" 1 "c-003@boxb $((NOW - 100))"
+LEASE_STALE=soon one "16. LEASE_STALE is no number" 1 "$B"
+# a number of 20 digits wraps around in shell arithmetic and would look alive
+big=99999999999999999999
+one "16. a lease whose time has 20 digits" 1 "c-003@boxb $big"
+LEASE_STALE=$big one "16. LEASE_STALE has 20 digits" 1 "$B"
+AGE="c-003@boxb 18446744073709551616 $NOW" one "16. a silence of 20 digits" 1 "$B"
+one "16. a lease ahead of this clock" 0 "c-003@boxb $((NOW + 600))"
+AGE="c-003@boxb 900 $NOW" one "16. its holder silent 900 s on the hub" 1 "$B"
+AGE="c-003@boxb - $NOW" one "16. no data on its holder's silence" 1 "$B"
+AGE="c-003@boxb 56 $NOW" one "16. its holder renews on the hub" 0 "$B"
+AGE="c-002@boxc 900 $NOW" one "16. the silence of another holder" 0 "$B"
+# strict <root>: the helper's output and rc in a set -euo pipefail caller
+# shellcheck source=/dev/null
+strict() { ( set -euo pipefail; source "$FUNC_SH"; export SPOOL_ROOT="$1"; rc=0; cert_expiry_other_holder || rc=$?; echo "rc=$rc" ) 2>&1; }
+lease_run "$B"; out="$(strict "$T/none") $(strict "$ROOT")"
+if [[ "$out" == "rc=1 c-003@boxb"$'\n'"rc=0" ]]; then pass "16. set -euo pipefail: rc 1 with no files, rc 0 when held back"; else fail "16. set -euo pipefail ($out)"; fi
+
+# 17 ------------------------------------------------------------------------
+if [[ ! -s "$LIVE_LOG" ]]; then pass "17. no call of 13 to 16 reached a real sender"; else fail "17. a real sender was called: $(cat "$LIVE_LOG")"; fi
 
 echo "=========================================="
 echo "tls-cert-expiry: $fails failure(s)"

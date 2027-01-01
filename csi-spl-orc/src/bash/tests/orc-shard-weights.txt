@@ -701,7 +701,7 @@ spl-push-orphan-check.tst.sh 33
 spl-qas-ci-accept.tst.sh 4
 spl-receipts-mail.tst.sh 3
 spl-red-control-check.tst.sh 2
-spl-reflection-gather.tst.sh 104
+spl-reflection-gather.tst.sh 124
 spl-registry-dead-sweep.tst.sh 4
 spl-release-notes-lag-alarm.tst.sh 26
 spl-review-go-dashed-box.tst.sh 2

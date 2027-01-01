@@ -203,12 +203,23 @@
 #      from when on it read. 25e. a run list or a failed run's jobs not read
 #      says so, never (none). Red control: origin/master's gather asks for the
 #      newest 100 and lists no red (commit body)
+#  26. SPL-10288: the cost of this file, counted, never timed: a run loads only
+#      the run files of IN_ORC_RUN (each one not needed makes the shell and all
+#      its forks slower); no run called an action function that set lacks; the
+#      throwaway Postgres does not sync to disk
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# the run files the gather and the real enqueue call (an xtrace of every case,
+# SPL-10288), and those a declare -F on their way asks for. Case 26 names a
+# function that is called but not loaded; one behind a declare -F it cannot see
+export IN_ORC_RUN="spl-reflection-gather spl-zombie-topics spl-rhythm-phase spl-owner-digest-post spl-lane-issue
+  spl-lane-issue-enqueue spl-lane-map spl-lane-mix spl-brief-header-check spl-asks-open spl-asks-tick spl-spawn-enqueue
+  spl-spawn-queue spl-spawn-queue-issue spl-spawn-links spl-spawn-place spl-spawn-placed spl-spawn-after
+  spl-spawn-claim spl-spawn-brief-fetch spl-work-windows"
 NIGHT_NOW=2026-01-15T19:30Z
 NIGHT=2026-01-15
 SLUG="reflection-$NIGHT"
@@ -313,6 +324,7 @@ chmod +x "$T/stub/gh"
 # The hub and the readers, replaced (SNIPPET of in_orc): calls land in
 # $T/calls.log. The real do_spl_spawn_enqueue and its gate run.
 STUBS='
+command_not_found_handle() { [[ "$1" != *spl_* ]] || echo "$1" >>"$T/missing"; echo "$1: command not found" >&2; return 127; }
 spl_reflection_ci_report() { [[ "${CI_FAIL:-0}" == 1 ]] && { echo "gh: no token"; return 1; }; echo ci >>"$T/reads"; cat "$T/ci.txt"; }
 spl_reflection_owner_msgs() { [[ "${OWNER_FAIL:-0}" == 1 ]] && { printf "psql: a first line\npsql: error: %0250d\n" 0 >&2; return 1; }; cat "$T/owner.tsv"; }
 spl_reflection_ended_read() { [[ "${ENDED_FAIL:-0}" == 2 ]] && { printf "\033[0;31m 💣 [FATAL] no desk for c-002 on box-a\033[0m\n"; return 1; }
@@ -498,7 +510,9 @@ run 2026-01-16T05:30Z DRY_RUN=0
   pass "6. 06:30 CET the next morning is the same night: nothing" || fail "6. second tick: $(cat "$T/out")"
 
 # --- 7. DRY_RUN=1 -------------------------------------------------------------------
-reset; run "$NIGHT_NOW"
+# one dirname for each run file that sources a neighbour: counted here, judged in 26
+mkdir "$T/count"; printf '#!/bin/sh\necho x >>"%s"\nexec "%s" "$@"\n' "$T/dirnames" "$(command -v dirname)" >"$T/count/dirname"; chmod +x "$T/count/dirname"
+reset; PATH="$T/count:$PATH" run "$NIGHT_NOW"; dirnames="$(wc -l <"$T/dirnames")"
 [[ $rc == 0 && -s "$GF" ]] && ! grep -q '^hub\|^qop\|^post' "$T/calls.log" && grep -q "PLAN reflection: would queue $SLUG" "$T/out" &&
   grep -qx 'Spec: csi-spl-doc/specs/166-orchestrator-daily-rhythm' "$T/out" && [[ ! -e "$T/briefs/$SLUG.md" ]] &&
   pass "7. DRY_RUN=1: the gathered file and the brief, nothing posted, no ask, no queue op" || fail "7. dry: rc=$rc $(cat "$T/calls.log") $(cat "$T/out")"
@@ -1100,7 +1114,8 @@ else
   PG_CTR="spl-reflection-pg-$$"
   trap 'docker rm -fv "$PG_CTR" >/dev/null 2>&1; rm -rf "$T"' EXIT
   docker run -d --rm --pull never --name "$PG_CTR" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
-    -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
+    -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data \
+    "$PG_IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
   # shellcheck source=pg-throwaway.inc.sh
   source "$TEST_DIR/pg-throwaway.inc.sh"
   PGPORT="$(pg_throwaway_port "$PG_CTR")" || exit 1
@@ -1109,6 +1124,7 @@ else
   RT_DSN="postgres://spool_rt:rt@127.0.0.1:$PGPORT/spool_hub?sslmode=disable"
   q() { PGPASSWORD=spool psql -X -q -v ON_ERROR_STOP=1 -At "$OWNER_DSN" "$@"; }
   "$BIN" migrate --db "$OWNER_DSN" --sql-dir "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub" >/dev/null || fail "13. migrate"
+  [[ "$(q -c 'SHOW fsync')" == off ]] && pass "26. the throwaway Postgres does not sync to disk" || fail "26. fsync is on: the migrations take several times longer"
   q -c "CREATE ROLE spool_rt LOGIN NOCREATEDB NOCREATEROLE PASSWORD 'rt'" >/dev/null
   q -v runtime_role=spool_rt -f "$APP_ROOT/csi-spl-rdb/src/sql/postgres/spool-hub-roles/runtime-grants.sql" >/dev/null || fail "13. grants"
   q -c "INSERT INTO humans (human_id) VALUES ('HUM-10'), ('HUM-5'), ('HUM-51'), ('HUM-46')" >/dev/null
@@ -1215,7 +1231,7 @@ cat >"$T/asks23.json" <<'EOF'
  {"ask_id": "a9", "state": "placing", "summary": "REFLECTION night of 2026-01-14", "topic": "reflection-2026-01-14", "placement": "claude:reflection-2026-01-14"}]}
 EOF
 STUBS23="${STUBS%do_spl_reflection_gather}"'
-spl_reflection_wip_read() { jq ".result.issues |= map(select(.status == \"wip\"))" "$T/store.json"; [[ -z "${STORE_SLOW:-}" ]] || sleep "$STORE_SLOW"; }
+spl_reflection_wip_read() { jq ".result.issues |= map(select(.status == \"wip\"))" "$T/store.json"; [[ -z "${STORE_SLOW:-}" || " ${FUNCNAME[*]} " != *" spl_reflection_stale "* ]] || sleep "$STORE_SLOW"; }
 spl_reflection_asks_read() { cat "$T/asks23.json"; }
 spl_desk_issue_run() {
   echo "$1 $3" >>"$T/writes.log"
@@ -1354,6 +1370,11 @@ gate 100; got="$(sec1g)"; [[ "$got" == "- run 7  2026-01-15T17:25:00Z  $RED7" ]]
 gate 1000; got="$(sec1g CI_GATE_RUNS=120)"
 [[ "$got" == "(not read: any run created before 2026-01-15T17:01:00Z: the list stopped at its cap of 120 runs)" ]] &&
   pass "25d. a list cut at its cap says from when on it read, never (none)" || fail "25d. cap: $got"
+
+# --- 26. the cost of this file (SPL-10288) ----------------------------------------
+[[ "$dirnames" -gt 0 && "$dirnames" -le 30 ]] && pass "26. a dry run started $dirnames dirname (bound 30): only the run files it needs are loaded" ||
+  fail "26. a dry run started $dirnames dirname (bound 30): is IN_ORC_RUN set?"
+[[ ! -s "$T/missing" ]] && pass "26. no run called a function that IN_ORC_RUN does not load" || fail "26. not loaded: $(sort -u "$T/missing" | tr '\n' ' ')"
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-reflection-gather: all passed" || echo "spl-reflection-gather: $fails FAILED"

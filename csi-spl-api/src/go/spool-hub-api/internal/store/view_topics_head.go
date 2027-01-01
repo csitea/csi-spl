@@ -49,7 +49,7 @@ func (s *Postgres) headTables(ctx context.Context) bool {
 
 // headsServe: q is answered from the heads, once its tenant is marked.
 func (s *Postgres) headsServe(ctx context.Context, q TopicQuery) bool {
-	return (s.heads.on.Load() || TopicHeadsTestAll) && len(q.TaskIDs) == 0 && !priorityDrives(q) && s.headTables(ctx)
+	return (s.heads.on.Load() || TopicHeadsTestAll) && len(q.TaskIDs) == 0 && len(q.SkipBoxes) == 0 && !priorityDrives(q) && s.headTables(ctx)
 }
 
 // pgScopeTenantHeads is the head read's own batch header (spec 5.2): the

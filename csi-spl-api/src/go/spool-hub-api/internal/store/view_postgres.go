@@ -266,7 +266,7 @@ func (b *topicsSQL) msgs(a string) string {
 	if len(b.q.Tags) > 0 {
 		w += " AND " + a + ".channel IS NOT NULL"
 	}
-	return w
+	return w + LineSkip{Boxes: b.q.SkipBoxes}.sql(a, b.c)
 }
 
 // topic is a's messages in l's topic.

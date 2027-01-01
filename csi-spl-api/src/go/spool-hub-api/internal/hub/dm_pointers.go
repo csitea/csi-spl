@@ -15,14 +15,17 @@ import (
 // page (before=) carries none.
 
 // attachDMPointers sets body.Pointers for a DM view of one peer; false = it
-// answered (an error).
-func (s *Server) attachDMPointers(w http.ResponseWriter, r *http.Request, t store.Tenant, sq store.TopicQuery, mod modView, body *topicsBody) bool {
+// answered (an error). Each leads to a topic page that opens (lv, mod).
+func (s *Server) attachDMPointers(w http.ResponseWriter, r *http.Request, t store.Tenant, sq store.TopicQuery, mod modView, lv lockView, body *topicsBody) bool {
 	pr, ok := s.o.Store.(store.DMPointerReader)
 	if !ok || !sq.DM || sq.Agent == "" || sq.Viewer == "" || !sq.BeforeAt.IsZero() {
 		return true
 	}
 	rows, err := pr.ViewDMPointers(r.Context(), t.ID, store.DMPointerQuery{Viewer: sq.Viewer, Agent: sq.Agent, AgentBox: sq.AgentBox,
 		Reader: sq.Reader, ReaderChannels: sq.ReaderChannels, Lobby: sq.Lobby, Now: sq.Now})
+	if err == nil && lv.any() {
+		rows, err = s.pointersThatOpen(r.Context(), t.ID, lv, rows)
+	}
 	if err == nil && len(rows) > 0 {
 		var react map[string][]store.StoredReaction
 		if react, err = s.rowReactions(r.Context(), t.ID, rows); err == nil {

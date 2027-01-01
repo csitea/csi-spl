@@ -73,8 +73,11 @@ type TopicQuery struct {
 	// topic nobody set counting as TopicPriorityDefault (SPL-9668: the hub
 	// reads a priority-sorted list band by band, spec 150 3.2). 0 = any.
 	PriorityBand int
-	Limit        int
-	Now          time.Time
+	// SkipBoxes: a line from or to one of these boxes is no line of any topic
+	// (LineSkip; the lobby row of a reader a box owner lock applies to).
+	SkipBoxes []string
+	Limit     int
+	Now       time.Time
 }
 
 // TopicRow is one task_id's aggregate. Times are hub receive times.
@@ -296,7 +299,7 @@ func (s *Memory) ViewTopics(_ context.Context, tenant string, q TopicQuery) ([]T
 		if m.LoopID != "" || (q.Channel != "" && m.Channel != q.Channel) { // spec 182 5.2: no line of any topic
 			continue
 		}
-		if (q.DM && m.Channel != "") || (len(q.Tags) > 0 && m.Channel == "") { // spec 196 #1A
+		if (q.DM && m.Channel != "") || (len(q.Tags) > 0 && m.Channel == "") || (LineSkip{Boxes: q.SkipBoxes}).skips(m) { // spec 196 #1A
 			continue
 		}
 		if q.Agent == "" || (m.FromID == q.Agent && (q.AgentBox == "" || m.FromBox == q.AgentBox)) ||

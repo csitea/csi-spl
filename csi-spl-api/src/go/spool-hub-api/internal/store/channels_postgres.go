@@ -332,17 +332,18 @@ func (s *Postgres) ChannelMembers(ctx context.Context, tenant, channel string) (
 }
 
 func (s *Postgres) ViewChannelStats(ctx context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
-	return s.viewChannelStats(ctx, tenant, now, reads, reader, lobby, false)
+	return s.viewChannelStats(ctx, tenant, ChannelStatsQuery{Now: now, Reads: reads, Reader: reader, Lobby: lobby}, false)
 }
 
 // ViewChannelStatsIssues is ViewChannelStats plus the #issues row (SPL-9231,
 // IssueChannelStats): only the channel list of GET /v1/view/channels shows it.
 func (s *Postgres) ViewChannelStatsIssues(ctx context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string) ([]ChannelStat, error) {
-	return s.viewChannelStats(ctx, tenant, now, reads, reader, lobby, true)
+	return s.viewChannelStats(ctx, tenant, ChannelStatsQuery{Now: now, Reads: reads, Reader: reader, Lobby: lobby}, true)
 }
 
-func (s *Postgres) viewChannelStats(ctx context.Context, tenant string, now time.Time, reads map[string]ReadMark, reader, lobby string, issues bool) ([]ChannelStat, error) {
-	cs := newChannelStats(tenant)
+func (s *Postgres) viewChannelStats(ctx context.Context, tenant string, q ChannelStatsQuery, issues bool) ([]ChannelStat, error) {
+	cs, now, reads, reader, lobby := newChannelStats(tenant), q.Now, q.Reads, q.Reader, q.Lobby
+	cs.skip = q.Skip
 	// One batch, one round trip (it was a BEGIN .. COMMIT
 	// transaction of 5 + len(reads) round trips). Results come back in queue
 	// order, so the unread counts see the counts the stats read stored, and
@@ -361,6 +362,7 @@ type channelStats struct {
 	tenant   string
 	by       map[string]*ChannelStat
 	archived map[string]bool // rdb 0092: dropped once every read is in
+	skip     LineSkip        // the lines no count holds
 }
 
 func newChannelStats(tenant string) *channelStats {
@@ -424,18 +426,19 @@ func (cs *channelStats) countsRead(now time.Time, reader string) tenantRead {
 	// count(DISTINCT from_id), which sorted every channel line and, once the
 	// planner left the ordered index (loop_id is not in it), spilled to disk
 	// (pg 16.15, 200k messages, JIT off, n=4: 323..338 -> 204..221 ms, no temp).
+	c := &sqlc{args: []any{cs.tenant, now, nullIfEmpty(reader)}}
 	return tenantRead{`WITH c AS (
 			SELECT p.channel, sum(p.n)::int AS n, max(p.last_at) AS last_at, count(*)::int AS posters,
 				COALESCE(sum(p.n) FILTER (WHERE $3::text IS NULL OR p.from_id IS DISTINCT FROM $3), 0)::int AS others
 			FROM (SELECT channel, from_id, count(*) AS n, max(received_at) AS last_at FROM messages
-				WHERE tenant_id = $1 AND channel IS NOT NULL AND expires_at > $2 AND loop_id IS NULL
+				WHERE tenant_id = $1 AND channel IS NOT NULL AND expires_at > $2 AND loop_id IS NULL` + cs.skip.sql("messages", c) + `
 				GROUP BY channel, from_id) p
 			GROUP BY p.channel)
 		SELECT c.channel, c.n, c.last_at, l.msg_id, c.posters, c.others FROM c
 		CROSS JOIN LATERAL (SELECT x.msg_id::text AS msg_id FROM messages x
-			WHERE x.tenant_id = $1 AND x.channel = c.channel AND x.expires_at > $2 AND x.received_at = c.last_at AND x.loop_id IS NULL
+			WHERE x.tenant_id = $1 AND x.channel = c.channel AND x.expires_at > $2 AND x.received_at = c.last_at AND x.loop_id IS NULL` + cs.skip.sql("x", c) + `
 			ORDER BY x.msg_id::text DESC LIMIT 1) l`,
-		[]any{cs.tenant, now, nullIfEmpty(reader)}, func(r pgx.Rows) error {
+		c.args, func(r pgx.Rows) error {
 			var id string
 			var n, posters, others int
 			var last time.Time
@@ -489,13 +492,14 @@ func (cs *channelStats) markArgs(reads map[string]ReadMark, now time.Time, reade
 // same 22 lines). The tuple filter stays, so a mark with no msg id still
 // drops only the equal timestamp. The generic plan keeps the same index range.
 func (cs *channelStats) markedUnreadRead(reads map[string]ReadMark, now time.Time, reader, lobby string) tenantRead {
+	c := &sqlc{args: cs.markArgs(reads, now, reader, lobby)}
 	return tenantRead{`WITH ` + channelMarksCTE + `
 		SELECT mk.ch, c.n FROM mk CROSS JOIN LATERAL (SELECT count(*)::int AS n FROM messages m
 			WHERE m.tenant_id = $1 AND m.channel = mk.ch AND m.expires_at > $2 AND m.loop_id IS NULL
 			AND m.received_at >= mk.at AND (m.received_at, m.msg_id::text) > (mk.at, mk.id)
 			AND ($6::text IS NULL OR (m.from_id IS DISTINCT FROM $6 AND m.typed_by IS DISTINCT FROM $6))` +
-		threadReadSQL("m", "$1", "$6") + archivedHideSQL("m", "$1", "$7") + `) c`,
-		cs.markArgs(reads, now, reader, lobby), func(r pgx.Rows) error {
+		threadReadSQL("m", "$1", "$6") + archivedHideSQL("m", "$1", "$7") + cs.skip.sql("m", c) + `) c`,
+		c.args, func(r pgx.Rows) error {
 			var id string
 			var unread int
 			if err := r.Scan(&id, &unread); err != nil {
@@ -517,16 +521,17 @@ func (cs *channelStats) markedUnreadRead(reads map[string]ReadMark, now time.Tim
 // twice. Driven by the reader's t: marks: one range on
 // messages_task_received per mark, past the mark. No reader, no t: marks.
 func (cs *channelStats) threadUnreadRead(reads map[string]ReadMark, now time.Time, reader, lobby string) tenantRead {
+	c := &sqlc{args: cs.markArgs(reads, now, reader, lobby)}
 	return tenantRead{`WITH ` + channelMarksCTE + `
 		SELECT m.channel, count(*)::int FROM ` + threadMarksSQL("$1", "$6", "$7") + `
 		CROSS JOIN LATERAL (SELECT x.msg_id, x.channel, x.received_at, x.task_id, x.parent_task_id FROM messages x
 			WHERE x.tenant_id = $1 AND x.task_id = k.task
 			AND x.received_at >= tm.at AND (x.received_at, x.msg_id::text) > (tm.at, tm.msg_id)
-			AND x.channel IS NOT NULL AND x.expires_at > $2 AND x.loop_id IS NULL AND x.from_id IS DISTINCT FROM $6 AND x.typed_by IS DISTINCT FROM $6 OFFSET 0) m
+			AND x.channel IS NOT NULL AND x.expires_at > $2 AND x.loop_id IS NULL AND x.from_id IS DISTINCT FROM $6 AND x.typed_by IS DISTINCT FROM $6` + cs.skip.sql("x", c) + ` OFFSET 0) m
 		JOIN mk ON mk.ch = m.channel AND (m.received_at, m.msg_id::text) <= (mk.at, mk.id)
 		WHERE $6::text IS NOT NULL` + archivedHideSQL("m", "$1", "$7") + `
 		GROUP BY m.channel`,
-		cs.markArgs(reads, now, reader, lobby), func(r pgx.Rows) error {
+		c.args, func(r pgx.Rows) error {
 			var id string
 			var unread int
 			if err := r.Scan(&id, &unread); err != nil {
@@ -586,7 +591,8 @@ const hiddenLineSQL = `(u.archived_at IS NOT NULL OR EXISTS (SELECT 1 FROM messa
 // once the tenant has an archived line at all (a one-time check): with none,
 // z is empty anyway (dev t1: 25 buffers, not 1 298).
 func (cs *channelStats) hiddenUnreadRead(reads map[string]ReadMark, now time.Time, reader, lobby string) tenantRead {
-	const unmarked = ` AND m.channel IS NOT NULL AND m.loop_id IS NULL AND NOT EXISTS (SELECT 1 FROM mk WHERE mk.ch = m.channel)`
+	c := &sqlc{args: append(cs.markArgs(reads, now, reader, lobby), hiddenChannels)}
+	unmarked := ` AND m.channel IS NOT NULL AND m.loop_id IS NULL AND NOT EXISTS (SELECT 1 FROM mk WHERE mk.ch = m.channel)` + cs.skip.sql("m", c)
 	return tenantRead{`WITH RECURSIVE ` + channelMarksCTE + `,
 		cl AS (SELECT (SELECT min(channel) FROM messages WHERE tenant_id = $1 AND channel IS NOT NULL) AS ch
 			UNION ALL SELECT (SELECT min(x.channel) FROM messages x WHERE x.tenant_id = $1 AND x.channel > cl.ch) FROM cl WHERE cl.ch IS NOT NULL),
@@ -604,7 +610,7 @@ func (cs *channelStats) hiddenUnreadRead(reads map[string]ReadMark, now time.Tim
 		SELECT h.channel, count(*)::int FROM h
 		WHERE h.expires_at > $2 AND ($6::text IS NULL OR h.from_id IS DISTINCT FROM $6)
 		GROUP BY h.channel`,
-		append(cs.markArgs(reads, now, reader, lobby), hiddenChannels), func(r pgx.Rows) error {
+		c.args, func(r pgx.Rows) error {
 			var id string
 			var hidden int
 			if err := r.Scan(&id, &hidden); err != nil {

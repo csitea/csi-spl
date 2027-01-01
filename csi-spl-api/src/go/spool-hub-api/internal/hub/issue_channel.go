@@ -47,6 +47,13 @@ func (s *Server) issueTopicRefusal(ctx context.Context, tenant, channel, task st
 // viewChannelStats is the channel list of GET /v1/view/channels: with the
 // #issues row where the store has it (store.IssueChannelStats).
 func (s *Server) viewChannelStats(ctx context.Context, tenant string, reads map[string]store.ReadMark, hum string) ([]store.ChannelStat, error) {
+	lv, err := s.lockViewFor(ctx, tenant, hum)
+	if err != nil {
+		return nil, err
+	}
+	if lv.any() { // the counts follow the topic lists (spec 025 box-owner-lock.md path 4)
+		return s.lockedChannelStats(ctx, tenant, lv, store.ChannelStatsQuery{Now: s.o.Now(), Reads: reads, Reader: hum, Lobby: s.o.LobbyTaskID})
+	}
 	if is, ok := s.o.Store.(store.IssueChannelStats); ok {
 		return is.ViewChannelStatsIssues(ctx, tenant, s.o.Now(), reads, hum, s.o.LobbyTaskID)
 	}

@@ -471,8 +471,9 @@ Measured on `387370a79`:
   not hidden from the author by the box owner lock (row B5: a topic that
   touches a box locked to someone else reads as absent, `topicDoor`,
   `internal/hub/privacy.go:145-150`; on a list,
-  `lockViewFor(...).keepTopics`, `internal/hub/view.go:776-781` and
-  `box_lock_view.go:313-333`, the lobby exempt), nor by the demo
+  `readListLock`, `internal/hub/topic_list_lock.go`: every message of
+  the topic, as the page asks it, one read a page; the lobby stays, its
+  title from the first line the author may see), nor by the demo
   workspace's moderation (`dropsTopic`, as the topic list). The lobby and `general`
   are in scope (R1). A hidden topic is never resolved, so its title never
   comes back in any answer: a pattern is not a title oracle.

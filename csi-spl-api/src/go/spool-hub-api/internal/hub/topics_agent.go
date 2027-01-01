@@ -101,7 +101,7 @@ func agentTopicQuery(query string) (store.TopicQuery, bool) {
 
 // agentTopicPage reads one page for agent as on box: an empty page unless
 // the agent is seated in the channel on that box. The box owner lock
-// (agentLockView, the lobby excepted) and the demo moderation leave rows out
+// (agentLockView, asked as the topic page asks it: readListLock) and the demo moderation leave rows out
 // as on the member's list (listTopics): next is of the page as read, so a
 // short or empty page still names the one after it.
 func (s *Server) agentTopicPage(ctx context.Context, tenant, box, as string, sq store.TopicQuery) (agentTopicPage, error) {
@@ -120,13 +120,26 @@ func (s *Server) agentTopicPage(ctx context.Context, tenant, box, as string, sq 
 	if err != nil {
 		return page, err
 	}
+	ll, err := s.readListLock(ctx, tenant, lv, viewTasks(out))
+	if err != nil {
+		return page, err
+	}
 	mod, err := s.moderation(ctx, tenant, "")
 	if err != nil {
 		return page, err
 	}
-	for _, t := range mod.keepTopics(lv.keepTopics(out, s.o.LobbyTaskID)) {
+	for _, t := range mod.keepTopics(ll.keep(out)) {
 		page.Topics = append(page.Topics, agentTopic{TaskID: t.TaskID, Subject: t.Subject, LastTS: t.LastTS})
 	}
 	page.Next = next
 	return page, nil
+}
+
+// viewTasks is the task ids of out.
+func viewTasks(out []viewTopic) []string {
+	ids := make([]string, 0, len(out))
+	for _, t := range out {
+		ids = append(ids, t.TaskID)
+	}
+	return ids
 }

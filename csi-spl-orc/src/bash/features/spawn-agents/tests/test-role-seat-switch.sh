@@ -6,7 +6,8 @@
 # lands in the one live inbox through the spool binary (liveRoleSeat), no
 # orphan dir of the old letter appears, and the lease reads the live seat
 # without a link (spl_fleet_seat_id). A desk dir moves the same way; a stale
-# dir of another letter merges in, and a clash stops it.
+# dir of another letter merges in, and a clash stops it. SPL-8249: no file of a
+# seat is deleted by a merge, and a folder that cannot be entered is a FAIL.
 set -uo pipefail
 . "$(dirname "$0")/lib.inc.sh"
 t_sandbox
@@ -101,4 +102,60 @@ out="$(sw --apply g-001 c-001)"; rc=$?
 eq "5. switch exits 0" 0 "$rc"
 eq "5. no letter link of the seat is left" 0 "$(find "$R" -maxdepth 1 -type l -name '?-001' | wc -l | tr -d ' ')"
 check "5. c-001 is the real dir" test -d "$R/c-001" -a ! -L "$R/c-001"
+
+# 6. SPL-8249: every file of a merged dir arrives, not only the mail
+fresh() { chmod -R u+rwx "$T_TMP/s6" 2>/dev/null; rm -rf "$T_TMP/s6"; R="$T_TMP/s6/spool" D="$T_TMP/s6/desks/prd/desk/t1/box-a/spool"; mkdir -p "$R"; }
+sw6() { SPOOL_ROOT="$R" DESK_STATE_ROOT="$T_TMP/s6/desks" bash "$SW" "$@" 2>&1; }
+files() { ( cd "$1" && find . ! -type d | LC_ALL=C sort | tr '\n' ' ' ); }
+full() {  # DIR: a seat folder as a live seat leaves it
+  mkdir -p "$1"/{inbox,outbox,archive,lifetime/old,.pokes}
+  echo p >"$1/lifetime/prompt.txt"; echo o >"$1/lifetime/old/a b.txt"; echo h >"$1/handoff.md"
+  echo b >"$1/heartbeat.json"; echo m >"$1/inbox/m1.json"; echo n >"$1/.pokes/notices.log"; ln -s handoff.md "$1/last"
+}
+fresh; full "$R/m-001"; mkdir -p "$R/c-001/lifetime" "$R/c-001/.pokes"; echo x >"$R/c-001/lifetime/seed"; echo m >"$R/c-001/own"; echo L >"$R/c-001/.pokes/notices.log"
+want="./.pokes/notices.log ./handoff.md ./heartbeat.json ./inbox/m1.json ./last ./lifetime/old/a b.txt ./lifetime/prompt.txt ./lifetime/seed ./own "
+out="$(sw6 c-001 g-001)"
+for f in lifetime/seed own .pokes/notices.log; do has "6a. the plan names $f" "$R/c-001/$f -> " "$out"; done
+check "6a. the plan moves nothing" test -f "$R/c-001/own" -a -f "$R/m-001/handoff.md"
+out="$(sw6 --apply c-001 g-001)"; rc=$?
+eq "6a. a merge with a sub-dir in both exits 0" 0 "$rc"
+eq "6a. no file is gone" "$want" "$(files "$R/g-001")"
+eq "6a. the .pokes logs are joined" "L n" "$(LC_ALL=C sort "$R/g-001/.pokes/notices.log" | xargs)"
+eq "6a. the link is still a link" handoff.md "$(readlink "$R/g-001/last")"
+check "6a. no other dir is left" test ! -e "$R/c-001" -a ! -e "$R/m-001"
+before="$(files "$R")"; out="$(sw6 --apply c-001 g-001)"; rc=$?
+eq "6a. already switched: exit 0, nothing done" "0 $before" "$rc $(files "$R")"
+
+# 6b. a fresh empty OLD beside a full NEW: the full one is the live one
+fresh; full "$R/g-001"; mkdir -p "$R/c-001"/{inbox,outbox,archive}; want="$(files "$R/g-001")"; ino="$(stat -c %i "$R/g-001")"
+out="$(sw6 --apply c-001 g-001)"; rc=$?
+eq "6b. exit 0, every file of NEW is there" "0 $want" "$rc $(files "$R/g-001")"
+eq "6b. the full folder itself stayed" "$ino" "$(stat -c %i "$R/g-001")"
+check "6b. the empty OLD is gone" gone c-001
+
+# 6c. another handoff.md in both: stop, name it, nothing moved; 6d. the same
+# switch goes on once the clash is solved, with a copy already moved before
+fresh; full "$R/c-001"; mkdir -p "$R/g-001/inbox" "$R/g-001/lifetime"; echo z >"$R/g-001/handoff.md"; echo k >"$R/g-001/keep"; echo p >"$R/g-001/lifetime/prompt.txt"
+before="$(files "$R")"; out="$(sw6 --apply c-001 g-001)"; rc=$?
+eq "6c. a clash exits 1, nothing moved" "1 $before" "$rc $(files "$R")"
+has "6c. ...and names the file" "$R/g-001/handoff.md is also in $R/c-001" "$out"
+echo h >"$R/g-001/handoff.md"; want="$(files "$R/c-001")"
+out="$(sw6 --apply c-001 g-001)"; rc=$?
+eq "6d. identical copies are dropped, the rest moves: exit 0" 0 "$rc"
+eq "6d. every file is there" "$(printf '%s./keep' "$want" | tr ' ' '\n' | sort | xargs)" "$(files "$R/g-001" | tr ' ' '\n' | sort | xargs)"
+
+# 7. SPL-8249 bug 1: a folder this user cannot enter is a FAIL line, and the
+# seat's spool dir has not moved
+if [ "$(id -u)" = 0 ]; then nok "7. run this test as a normal user: root enters every folder"; fi
+for l in desks/prd/desk desks/prd/desk/t1 desks/prd/desk/t1/box-a desks/prd/desk/t1/box-a/spool/c-001; do
+  fresh; full "$R/c-001"; mkdir -p "$D/c-001/inbox"; chmod 000 "$T_TMP/s6/$l"
+  out="$(sw6 --apply --desk-envs prd c-001 g-001)"; rc=$?
+  eq "7. $l is locked: exit 1" 1 "$rc"
+  has "7. ...a FAIL line names it" "$T_TMP/s6/$l cannot be entered" "$(grep '^FAIL' <<<"$out")"
+  check "7. ...and nothing moved" test -d "$R/c-001" -a ! -e "$R/g-001"
+done
+fresh; full "$R/c-001"
+out="$(sw6 --apply --desk-envs "dev prd" c-001 g-001)"; rc=$?
+eq "7. CONTROL: a box with no desk: exit 0" 0 "$rc"
+chmod -R u+rwx "$T_TMP/s6"
 t_done

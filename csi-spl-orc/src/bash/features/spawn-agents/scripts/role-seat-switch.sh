@@ -11,14 +11,21 @@
 #                  seat letter with no entry to its live sibling on send, recv
 #                  and delivery (liveRoleSeat), the lease reads it the same
 #                  way (spl_fleet_seat_id). A legacy alias link into the seat
-#                  (CLE-00N) is pointed at <NEW>. A stale real dir of another
-#                  letter is merged in first (a file name in both = FAIL,
-#                  nothing moved).
+#                  (CLE-00N) is pointed at <NEW>. When the seat has several
+#                  real dirs, the live one is the one that holds the most files
+#                  (a tie: OLD's, then NEW's) and every other one is merged into
+#                  it first: every file and sub-dir, not only the mail (SPL-8249).
+#                  Nothing is deleted but a byte-identical copy; a merged dir is
+#                  removed only when it is empty.
 #   2. registry    registry.tsv column 1 <OLD>[@box] -> <NEW>[@box]
 #   3. identity    agents/<OLD>.json -> agents/<NEW>.json (agent-identity.py)
 #   4. desks       each hub desk dir of the seat (<desk-root>/<env>/desk/
 #                  <tenant>/<box>/spool/<id>) the same way: the sidecar
 #                  announces <NEW> on its next scan (a link is no agent dir)
+# Everything is checked before anything moves: a name in two dirs with other
+# content, or a seat or desk folder this user cannot enter, is a FAIL line that
+# names it, and nothing has moved. Without --apply each file a merge would move
+# is a PLAN line; the last `move` line renames the whole dir.
 # Windows are the rotation's: it renames the old one -retiring and spawns the
 # new one under <NEW>. lease.conf is the rotation's too.
 # The reverse switch (g-001 -> c-001 while c-001 is a link) is the same call.
@@ -63,57 +70,112 @@ DESK_ROOT="${DESK_STATE_ROOT:-$(spool_desk_root "$HOME")}"
 VERB=PLAN; [ "$APPLY" = 1 ] && VERB=DO
 step() { printf '%s %-9s %s\n' "$VERB" "$1" "$2"; }
 
-# _merge FROM INTO: every file of FROM's inbox/outbox/archive/.pokes into the
-# same sub-dir of INTO; a byte-identical copy is dropped, a .pokes log
-# appended; any other name in both stops it (rc 1, nothing of FROM removed).
+# _locked DIR: the first folder on the way to DIR, or DIR itself, that this user
+# cannot enter; rc 1 = none.
+_locked() {
+  case "$1" in / | .) return 1 ;; esac
+  _locked "$(dirname "$1")" && return 0
+  [ -d "$1" ] && [ ! -x "$1" ] && echo "$1 cannot be entered by $(id -un)"
+}
+
+# _same FROM INTO: a byte-identical copy (or a link with the same target).
+_same() {
+  if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
+  else [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; fi
+}
+
+# _merge check|plan|move FROM INTO: everything in FROM into INTO, a sub-dir in both
+# the same way. A copy INTO already has is dropped, a .pokes log appended.
+# check names every other name in both, and each folder that cannot be read or
+# written (rc 1); plan names every file that moves; move does it and removes
+# the empty FROM. A stopped move goes on when it is run again.
 _merge() {
-  local sub f
-  for sub in inbox outbox archive .pokes; do
-    for f in "$1/$sub"/* "$1/$sub"/.[!.]*; do
-      [ -f "$f" ] || continue
-      [ -e "$2/$sub/${f##*/}" ] || continue
-      cmp -s "$f" "$2/$sub/${f##*/}" || [ "$sub" = .pokes ] || { echo "$f is also in $2/$sub"; return 1; }
-    done
+  local f t bad=0
+  for t in "$2" "$3"; do
+    [ -r "$t" ] && [ -w "$t" ] && [ -x "$t" ] || { echo "$t cannot be read and written by $(id -un)"; return 1; }
   done
-  [ "$APPLY" = 1 ] || return 0
-  for sub in inbox outbox archive .pokes; do
-    [ -d "$1/$sub" ] || continue
-    mkdir -p "$2/$sub"
-    for f in "$1/$sub"/* "$1/$sub"/.[!.]*; do
-      [ -f "$f" ] || continue
-      if [ ! -e "$2/$sub/${f##*/}" ]; then mv -n "$f" "$2/$sub/"
-      elif [ "$sub" = .pokes ] && ! cmp -s "$f" "$2/$sub/${f##*/}"; then cat "$f" >>"$2/$sub/${f##*/}"; rm -f "$f"
-      else rm -f "$f"; fi
-    done
+  for f in "$2"/* "$2"/.[!.]* "$2"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    t="$3/${f##*/}"
+    if [ ! -e "$t" ] && [ ! -L "$t" ]; then
+      case "$1" in
+        plan) find "$f" \( ! -type d -o -empty \) -printf "PLAN file      %p -> $3/\n" ;;
+        move) mv -n "$f" "$3/" || { echo "$f did not move to $3"; return 1; } ;;
+      esac
+    elif [ -d "$f" ] && [ -d "$t" ] && [ ! -L "$f" ] && [ ! -L "$t" ]; then
+      _merge "$1" "$f" "$t" || { bad=1; [ "$1" = check ] || return 1; }
+    elif _same "$f" "$t"; then
+      [ "$1" != move ] || rm -f "$f" || return 1
+    elif [[ "$f" == */.pokes/* ]] && [ -f "$f" ] && [ -f "$t" ] && [ ! -L "$f" ] && [ ! -L "$t" ]; then
+      case "$1" in
+        plan) step append "$f -> $t" ;;
+        move) { cat "$f" >>"$t" && rm -f "$f"; } || return 1 ;;
+      esac
+    else echo "$f is also in $3"; bad=1; fi
   done
-  rm -rf "$1"
+  [ "$bad" = 0 ] || return 1
+  [ "$1" != move ] || rmdir "$2" 2>/dev/null || { echo "$2 is not empty, it stays"; return 1; }
+}
+
+# _seat_dirs ROOT: the seat's real dirs in ROOT by name, the live one (the most
+# files; a tie: OLD's, then NEW's) first. None when neither OLD nor NEW is there.
+_seat_dirs() {
+  local root="$1" id real n i=0 seen=" "
+  [ -e "$root/$OLD" ] || [ -e "$root/$NEW" ] || return 0
+  for id in "$OLD" "$NEW" $(spl_role_seat_ids "$NEW"); do
+    real="$(readlink -f "$root/$id")"
+    [ -d "$real" ] && [ "$(dirname "$real")" = "$(readlink -f "$root")" ] || continue
+    [[ "$seen" == *" ${real##*/} "* ]] && continue
+    seen+="${real##*/} "; i=$((i + 1))
+    n="$(find "$real" ! -type d -printf x 2>/dev/null | wc -c || true)"
+    printf '%d %d %s\n' "$n" "$i" "${real##*/}"
+  done | sort -k1,1nr -k2,2n | cut -d' ' -f3
+}
+
+# _seat_preflight ROOT: what would stop the switch in ROOT, each on a line (rc 1).
+_seat_preflight() {
+  local root="$1" dirs i j bad=0
+  _locked "$root" && return 1
+  mapfile -t dirs < <(_seat_dirs "$root")
+  for ((i = 0; i < ${#dirs[@]}; i++)); do
+    [ -r "$root/${dirs[i]}" ] && [ -x "$root/${dirs[i]}" ] || { echo "$root/${dirs[i]} cannot be entered by $(id -un)"; bad=1; continue; }
+    for ((j = 0; j < i; j++)); do _merge check "$root/${dirs[i]}" "$root/${dirs[j]}" || bad=1; done
+  done
+  return "$bad"
+}
+
+# _desks ENV: each desk spool dir of this box; rc 1 and the folder when one
+# cannot be entered: such a desk was skipped without a word (SPL-8249).
+_desks() {
+  local base="$DESK_ROOT/$1/desk" d bad=0
+  _locked "$base" && return 1
+  [ -d "$base" ] || return 0
+  [ -r "$base" ] || { echo "$base cannot be read by $(id -un)"; return 1; }
+  for d in "$base"/*; do
+    if _locked "$d/$BOX/spool"; then bad=1
+    elif [ -d "$d/$BOX/spool" ]; then echo "$d/$BOX/spool"; fi
+  done
+  return "$bad"
 }
 
 # _switch ROOT: in ROOT (the spool root or one desk's spool dir) the seat's
 # real dir becomes ROOT/NEW and no other id of the seat keeps an entry.
 # Nothing of the seat in ROOT = nothing to do.
 _switch() {
-  local root="$1" live="" id real
-  # the live dir: OLD's target (a link chain is followed), else NEW's
-  for id in "$OLD" "$NEW"; do
-    [ -e "$root/$id" ] || continue
-    real="$(readlink -f "$root/$id")"
-    [ -d "$real" ] && [ "$(dirname "$real")" = "$(readlink -f "$root")" ] && { live="${real##*/}"; break; }
-  done
+  local root="$1" live id dirs mode=plan
+  [ "$APPLY" = 1 ] && mode=move
+  mapfile -t dirs < <(_seat_dirs "$root")
+  live="${dirs[0]:-}"
   [ -n "$live" ] || return 0
-  # stale real dirs of the other letters merge into the live one
-  for id in $(spl_role_seat_ids "$NEW"); do
-    [ "$id" = "$live" ] && continue
-    if [ -d "$root/$id" ] && [ ! -L "$root/$id" ]; then
-      step merge "$root/$id -> $root/$live"
-      _merge "$root/$id" "$root/$live" || return 1
-    fi
+  for id in "${dirs[@]:1}"; do
+    step merge "$root/$id -> $root/$live"
+    _merge "$mode" "$root/$id" "$root/$live" || return 1
   done
   if [ "$live" != "$NEW" ]; then
     step move "$root/$live -> $root/$NEW"
     if [ "$APPLY" = 1 ]; then
       [ -L "$root/$NEW" ] && rm -f "$root/$NEW"
-      mv "$root/$live" "$root/$NEW"
+      mv -T "$root/$live" "$root/$NEW" || { echo "$root/$live did not move to $root/$NEW"; return 1; }
     fi
   fi
   local seat l t
@@ -135,7 +197,16 @@ _switch() {
   return 0
 }
 
-rc=0
+rc=0; DESKS=()
+for env in $DESK_ENVS; do
+  [[ "$env" =~ ^(dev|prd)$ ]] || { echo "role-seat-switch: --desk-envs takes dev / prd, got: $env" >&2; exit 2; }
+  why="$(_desks "$env")" || { echo "FAIL     desk $env: $why (nothing moved)" >&2; rc=1; continue; }
+  while IFS= read -r d; do [ -z "$d" ] || DESKS+=("$d"); done <<<"$why"
+done
+for d in "$R" "${DESKS[@]}"; do
+  why="$(_seat_preflight "$d")" || { echo "FAIL     $d: $why (nothing moved)" >&2; rc=1; }
+done
+[ "$rc" = 0 ] || exit 1
 why="$(_switch "$R")" || { echo "FAIL     spool: $why" >&2; exit 1; }
 [ -n "$why" ] && printf '%s\n' "$why"
 
@@ -156,13 +227,9 @@ if [ -e "$R/agents/$OLD.json" ] && [ ! -e "$R/agents/$NEW.json" ]; then
     { echo "WARN     identity record not renamed (agent-identity.py rename)" >&2; rc=1; }; }
 fi
 
-for env in $DESK_ENVS; do
-  [[ "$env" =~ ^(dev|prd)$ ]] || { echo "role-seat-switch: --desk-envs takes dev / prd, got: $env" >&2; exit 2; }
-  for d in "$DESK_ROOT/$env"/desk/*/"$BOX"/spool; do
-    [ -d "$d" ] || continue
-    why="$(_switch "$d")" || { echo "FAIL     desk $env $d: $why" >&2; rc=1; continue; }
-    [ -n "$why" ] && printf '%s\n' "$why"
-  done
+for d in "${DESKS[@]}"; do
+  why="$(_switch "$d")" || { echo "FAIL     desk $d: $why" >&2; rc=1; continue; }
+  [ -n "$why" ] && printf '%s\n' "$why"
 done
 what=planned; [ "$APPLY" = 1 ] && what=switched
 echo "role-seat-switch: $OLD -> $NEW $what (desks: ${DESK_ENVS:-none})"

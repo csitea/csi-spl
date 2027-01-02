@@ -1406,7 +1406,8 @@ sw_model_live() {
 }
 # SPL-7771: the settings' cells, asked once here and exported: the live
 # check below and the launcher (sw_pane_cmd passes SPAWN_MODEL_MAP) read them.
-spool_agent_model_map_load
+# Never for a lane of another workspace (its brief, its spool dir).
+spool_agent_model_map_load "${2:-}" "${SPOOL_ROOT}/${TITLE}"
 sw_model_live
 
 # sw_model_quit RC WHY: the start check saw the CLI quit with a model this

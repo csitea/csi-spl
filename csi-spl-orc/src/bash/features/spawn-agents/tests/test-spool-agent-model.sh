@@ -207,6 +207,55 @@ eq "8o. a role seat's kind reads its cell" opus-orc "$out"
 rm -f "$T/calls"
 SPOOL_AGENT_MODEL_HUB_ENV='' run out spool_agent_model claude simple_coding
 eq "8p. SPOOL_TEST=1, no hub env: the cnf, no call, no WARN" "sonnet:0:0" "$out:$(calls):$(grep -c WARN "$T/err")"
+# 9. SPL-7771 W1: whose lane (spool_lane_foreign): a lane of another
+# workspace by its brief or its spool dir never asks (0 calls, the cnf); ours
+# asks once. push.env's workspace is t1. Red on ef53d7a77e (n=1): 9b, 9d, 9e,
+# 9f, 9g, 9h, 9j, 9k x2, 9l x2 (the loader judged LANE_TENANT and SPOOL_TENANT
+# only).
+export STUB_LINE='SPAWN_MODEL_MAP=claude:*=t1-only-claude,agy:*=t1-only-agy'
+mkdir -p "$T/lane/lifetime" "$T/nolane" "$T/wd"
+wsb() { { echo "# brief"; [ -z "$2" ] || printf '%s\n' "$2"; echo "Kind: tests"; } >"$1"; }
+wsb "$T/b-own" "Workspace: t1"; wsb "$T/b-cust" "Workspace: cust"; wsb "$T/b-none" ""
+wsb "$T/b-bad" 'Workspace: "Cust"'
+# load BRIEF LANE_DIR [VAR=VAL...]: the model a launcher gets after its load,
+# then ":" and the hub calls
+load() {
+  local b="$1" d="$2"; shift 2; rm -f "$T/calls"
+  out="$(env "$@" bash -c ". '$T_FEAT/lib/spool-env.inc.sh'; spool_agent_model_map_load '$b' '$d'; spool_agent_model claude simple_coding" 2>"$T/err")"
+  out="$out:$(calls)"
+}
+load "$T/b-own" "$T/nolane";  eq "9a. brief Workspace: t1 (ours): the hub cell, 1 call" "t1-only-claude:1" "$out"
+load "$T/b-cust" "$T/nolane"; eq "9b. brief Workspace: cust: the cnf, 0 calls" "sonnet:0" "$out"
+load "$T/b-none" "$T/nolane"; eq "9c. brief with no Workspace: line: ours, 1 call" "t1-only-claude:1" "$out"
+load "$T/b-bad" "$T/nolane";  eq "9d. an unreadable Workspace: line: never a guess, 0 calls" "sonnet:0" "$out"
+load "$T/b-cust" "$T/nolane" LANE_TENANT=t1; eq "9e. brief cust, LANE_TENANT t1 (spawn-place): 0 calls" "sonnet:0" "$out"
+cp "$T/b-cust" "$T/lane/lifetime/brief.md"
+load "" "$T/lane"; eq "9f. no brief (a restore), lifetime/brief.md cust: 0 calls" "sonnet:0" "$out"
+load "$T/b-none" "$T/lane"; eq "9g. a rotation seed with no line, lifetime/brief.md cust: 0 calls" "sonnet:0" "$out"
+rm "$T/lane/lifetime/brief.md"; printf 'cust\tSPL-1\n' >"$T/lane/lifetime/issue-tenant"
+load "" "$T/lane"; eq "9h. lifetime/issue-tenant cust: 0 calls" "sonnet:0" "$out"
+printf 't1\tSPL-1\n' >"$T/lane/lifetime/issue-tenant"
+load "" "$T/lane"; eq "9h2. lifetime/issue-tenant t1: ours, 1 call" "t1-only-claude:1" "$out"
+rm "$T/lane/lifetime/issue-tenant"
+load "" "$T/lane" LANE_TENANT=cust; eq "9i. LANE_TENANT cust, nothing else: 0 calls" "sonnet:0" "$out"
+load "" "$T/lane" LANE_TENANT=t1; eq "9i2. LANE_TENANT t1, nothing else: ours, 1 call" "t1-only-claude:1" "$out"
+load "" ""; eq "9i3. nothing names a workspace: ours, 1 call" "t1-only-claude:1" "$out"
+sed -i 's/SPOOL_TENANT=t1/SPOOL_TENANT=cust/' "$T/push.env"
+load "$T/b-own" "$T/nolane"; eq "9j. brief Workspace: t1 on a box of workspace cust: 0 calls" "sonnet:0" "$out"
+sed -i 's/SPOOL_TENANT=cust/SPOOL_TENANT=t1/' "$T/push.env"
+# 9k, 9l: the launchers themselves (the reviewer's commands, brief Workspace: cust)
+mkdir -p "$T/a-077/lifetime"; cp "$T/b-cust" "$T/a-077/lifetime/brief.md"; rm -f "$T/calls"
+out="$(SPOOL_ROOT="$T" RESTORE_PRINT=1 bash "$T_FEAT/scripts/restore-agy.sh" a-077 "$T/wd" conv-1 2>&1)"
+eq "9k. restore-agy of a cust lane: 0 hub calls" 0 "$(calls)"
+check "9k. restore-agy of a cust lane: not our agy cell" bash -c '! grep -q t1-only-agy <<<"$1"' _ "$out"
+rm -f "$T/calls"
+out="$(SPOOL_ROOT="$T" SPAWN_DRY_RUN=1 SPAWN_REQUESTER=- LANE_TENANT=t1 bash "$T_FEAT/scripts/spawn-claude.sh" c-077 "$T/wd" "$T/b-cust" slug 2>&1)"
+eq "9l. spawn-claude of a cust lane: 0 hub calls" 0 "$(calls)"
+check "9l. spawn-claude of a cust lane: not our claude cell" bash -c '! grep -q t1-only-claude <<<"$1"' _ "$out"
+rm -f "$T/calls"
+out="$(SPOOL_ROOT="$T" SPAWN_DRY_RUN=1 SPAWN_REQUESTER=- LANE_TENANT=t1 bash "$T_FEAT/scripts/spawn-claude.sh" c-078 "$T/wd" "$T/b-own" slug 2>&1)"
+has "9l2. spawn-claude of our lane: our claude cell" "model=t1-only-claude" "$out"
+eq "9l2. spawn-claude of our lane: 1 hub call" 1 "$(calls)"
 unset SPOOL_AGENT_MODEL_HUB_ENV STUB_LINE
 
 t_done

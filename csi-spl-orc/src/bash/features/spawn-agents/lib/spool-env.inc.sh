@@ -956,6 +956,30 @@ _spool_agent_model_hub_env() {
   printf '%s/push.env' "$d"
 }
 
+# spool_lane_foreign OWN [BRIEF] [LANE_DIR]: rc 0 when the lane is NOT of
+# workspace OWN (push.env's SPOOL_TENANT), so our settings' models stay out of
+# it (SPL-7771 W1): any of these names another workspace, or a `Workspace:`
+# line cannot be read (never a guess): BRIEF, LANE_DIR/lifetime/brief.md,
+# LANE_DIR/brief.md (the first with such a line), LANE_DIR/lifetime/issue-tenant,
+# LANE_TENANT, SPOOL_TENANT. rc 1 = ours, also when none names one. A line
+# naming t1 reads t1 (wr_tenant_of_brief answers nothing for it).
+# Test: tests/test-spool-agent-model.sh (case 9)
+spool_lane_foreign() {  # OWN [BRIEF] [LANE_DIR]
+  local own="$1" b t d="${3:-}" head='^[-*_ >]*Workspace[*_ ]*:(.+)$'
+  local -a named=("${LANE_TENANT:-}" "${SPOOL_TENANT:-}")
+  declare -F wr_tenant_of_brief >/dev/null ||
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/workspace-repo.inc.sh" 2>/dev/null || return 0
+  for b in "${2:-}" "${d:+$d/lifetime/brief.md}" "${d:+$d/brief.md}"; do
+    [ -n "$b" ] && [ -r "$b" ] || continue
+    ! wr_ws_line_unreadable "$b" || return 0
+    t="$(wr_tenant_of_brief "$b")" || { wr_first_capture "$b" "$head" >/dev/null && t=t1; }
+    [ -z "$t" ] || { named+=("$t"); break; }
+  done
+  [ -z "$d" ] || named+=("$(cut -f1 "$d/lifetime/issue-tenant" 2>/dev/null | sed -n 1p)")
+  for t in "${named[@]}"; do [ -z "$t" ] || [ "$t" = "$own" ] || return 0; done
+  return 1
+}
+
 # spool_agent_model_map_load: the settings page's cells of this box's
 # workspace as SPAWN_MODEL_MAP (spec 184 7.1.2 step 2, SPL-7771), exported,
 # ONE hub call per start: run it outside $(...) before the first
@@ -964,13 +988,15 @@ _spool_agent_model_hub_env() {
 # token burn's push.env (SPOOL_AGENT_MODEL_HUB_ENV, else
 # <TOKEN_BURN_STATE_DIR or SPL_VAR_APP_DIR/token-burn>/push.env; under
 # SPOOL_TEST=1 only the first), the verb `timeout 5 <its SPL_SPOOL>
-# agent-models map`. A lane of another workspace (LANE_TENANT or
-# SPOOL_TENANT not push.env's SPOOL_TENANT) never asks. Any answer but exit 0
+# agent-models map`. A lane of another workspace never asks
+# (spool_lane_foreign: BRIEF, the lane's dir LANE_DIR, LANE_TENANT,
+# SPOOL_TENANT); each launcher passes its BRIEF and LANE_DIR before its first
+# spool_agent_model, which calls it bare (env only). Any answer but exit 0
 # with one line of SPOOL_MODEL_MAP_LINE_RX (a timeout, an old binary with no
 # `map`, exit 1 or 3) is ONE WARN, and the map is set to the empty
 # "SPAWN_MODEL_MAP=": the cnf steps decide, as before. Never eval-ed.
-# Test: tests/test-spool-agent-model.sh (cases 8)
-spool_agent_model_map_load() {
+# Test: tests/test-spool-agent-model.sh (cases 8, 9)
+spool_agent_model_map_load() {  # [BRIEF] [LANE_DIR]
   local f="${SPOOL_AGENT_MODEL_HUB_ENV:-}" k v line rc=0 bin="" ten=""
   local -a hub=()
   [ -z "${SPAWN_MODEL:-}" ] && [ -z "${SPAWN_MODEL_MAP:-}" ] || return 0
@@ -991,7 +1017,7 @@ spool_agent_model_map_load() {
   if [ -z "$ten" ] || [ -z "$bin" ]; then
     echo "spool-env: WARN the settings' models are unread (no hub env in ${f}): the cnf model decides" >&2; return 0
   fi
-  [ "${LANE_TENANT:-$ten}" = "$ten" ] && [ "${SPOOL_TENANT:-$ten}" = "$ten" ] || return 0
+  ! spool_lane_foreign "$ten" "${1:-}" "${2:-}" || return 0
   line="$(env "${hub[@]}" timeout -k 1 5 "$bin" agent-models map 2>/dev/null)" || rc=$?
   if [ "$rc" != 0 ] || [[ ! "$line" =~ $SPOOL_MODEL_MAP_LINE_RX ]]; then
     echo "spool-env: WARN the settings' models are unread (spool agent-models map: exit ${rc}${line:+, a line it may not print}): the cnf model decides" >&2; return 0
@@ -1018,7 +1044,7 @@ spool_agent_model() {  # VENDOR [TASK_KIND]
   spool_spawn_kind_ok "$v" || { echo "spool-env: no model for unknown vendor '${v}'" >&2; return 2; }
   k="${2:-${SPAWN_TASK_KIND:-}}"; k="${k,,}"
   m="${SPAWN_MODEL:-}"
-  [ -n "$m" ] || spool_agent_model_map_load
+  [ -n "$m" ] || spool_agent_model_map_load "" ""  # no brief, no lane dir here: env only
   if [ -z "$m" ] && [ -n "${SPAWN_MODEL_MAP:-}" ]; then
     map=",${SPAWN_MODEL_MAP#SPAWN_MODEL_MAP=},"
     for e in ${k:+"$v:$k="} "$v:*="; do

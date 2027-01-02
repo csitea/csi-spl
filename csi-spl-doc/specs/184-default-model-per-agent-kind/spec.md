@@ -371,7 +371,12 @@ Env: `SPAWN_TASK_KIND` (the brief's `Kind:`, lower case, exported by
 With `SPAWN_MODEL` and `SPAWN_MODEL_MAP` both unset, step 2 asks the hub
 once per start (`spool_agent_model_map_load`, SPL-7771: `timeout 5 spool
 agent-models map` on the token burn's push.env, exported as
-`SPAWN_MODEL_MAP`; never for a lane of another workspace); any answer but
+`SPAWN_MODEL_MAP`; never for a lane of another workspace: `spool_lane_foreign`
+judges the brief's `Workspace:` line, the lane's spool dir (its
+`lifetime/brief.md`, `brief.md`, `lifetime/issue-tenant`), `LANE_TENANT` and
+`SPOOL_TENANT` against push.env's workspace, and a line it cannot read counts
+as another's; spawn-window, the spawn core and the restore core pass it the
+brief and the lane dir before their first resolve); any answer but
 exit 0 with a well-formed line, a timeout or a program without `map` leaves
 steps 3 and 4 to decide, with one WARN.
 

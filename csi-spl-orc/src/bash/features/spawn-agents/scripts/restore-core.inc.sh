@@ -186,6 +186,8 @@ _rs_model_pick() {  # ID -> RS_MODEL
   local k="${SPAWN_TASK_KIND:-}" m list line
   RS_MODEL=""
   [ -n "$k" ] || k="$(jq -r '.work_kind // empty' "$SPOOL_ROOT/$1/lifetime/category.json" 2>/dev/null || true)"
+  # SPL-7771: our settings' cells, never for a lane of another workspace (no brief here: its spool dir)
+  spool_agent_model_map_load "" "$SPOOL_ROOT/$1"
   m="$(spool_agent_model "$RESTORE_KIND" "$k")" || m=""
   [ -n "$m" ] || return 0
   if list="$(spool_agent_models "$RESTORE_KIND" 2>/dev/null)"; then

@@ -305,9 +305,11 @@ spl_lane_restart_fallback() {
 # (exit 4) skips the check; a full claude-* name passes on syntax alone (G8).
 # Sets LANE_RESTART_MODEL (model or "").
 spl_lane_restart_model() {
-  local k="${SPAWN_TASK_KIND:-}" m list
+  local k="${SPAWN_TASK_KIND:-}" m list SPAWN_MODEL_MAP="${SPAWN_MODEL_MAP:-}"
   LANE_RESTART_MODEL=""
   [[ -n "$k" ]] || k="$(jq -r '.work_kind // empty' "$SPOOL_ROOT/$ID/lifetime/category.json" 2>/dev/null || true)"
+  # brief may be a respawn's seed: without a Workspace: line it proves nothing (SPL-7771)
+  SPAWN_REUSE_ID=1 spool_agent_model_map_load "${brief:-}" "$SPOOL_ROOT/$ID"
   m="$(spool_agent_model claude "$k" 2>/dev/null)" || m=""
   if [[ -n "$m" && "$m" != claude-* ]] && { declare -F spool_agent_models >/dev/null || source "$ROTATE_FEAT/lib/agent-models.inc.sh" 2>/dev/null; } &&
      list="$(CLAUDE_BIN="$(spl_lane_restart_bin)" spool_agent_models claude 2>/dev/null)" && ! grep -qxF -- "$m" <<<"$list"; then

@@ -924,6 +924,7 @@ _spawn_model_words() {
   # agy's quota fallback (spec 184 10) already put its own --model in the extra
   # flags: it wins over the cnf default, one --model on the line
   case " ${SPAWN_EXTRA_FLAGS:-} " in *" --model "*) SPAWN_MODEL_USED=""; return 0 ;; esac
+  spool_agent_model_map_load "${BRIEF:-}" "${SPOOL_ROOT}/${TITLE}"
   SPAWN_MODEL_USED="$(spool_agent_model "$SPAWN_KIND")" || {
     echo "WARN: ${TITLE}: no model for ${SPAWN_KIND} (above), it starts on the CLI default" >&2
     SPAWN_MODEL_USED=""

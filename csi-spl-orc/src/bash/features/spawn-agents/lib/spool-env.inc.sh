@@ -939,12 +939,83 @@ spool_extra_flags_read() {  # ID
 # line (no quote, no space, so the single quotes of spool_model_args hold).
 SPOOL_MODEL_RX='^[A-Za-z0-9._:/-]{1,80}$'
 
+# The line of `spool agent-models map`: <vendor>:<kind or *>=<model or empty>,...
+SPOOL_MODEL_MAP_CELL='[a-z]+:([a-z_]+|[*])=[A-Za-z0-9._:/-]{0,80}'
+SPOOL_MODEL_MAP_RX="^SPAWN_MODEL_MAP=(${SPOOL_MODEL_MAP_CELL}(,${SPOOL_MODEL_MAP_CELL})*)?\$"
+
+# _spool_lane_ours OWN BRIEF LANE_DIR: 0 only when the brief or the lane's
+# spool dir PROVES the lane is of workspace OWN. Proof: a brief (BRIEF,
+# lifetime/brief.md, brief.md) whose `Workspace:` line names OWN, or with no
+# such line on a box whose fleet workspace is OWN; lifetime/issue-tenant; a
+# role seat's dir. One that names another workspace or does not read, or
+# LANE_TENANT / SPOOL_TENANT of another: 1. Those two prove nothing (the placer
+# sets ours on a customer's lane), nor does a respawn's seed with no line.
+_spool_lane_ours() {  # OWN BRIEF LANE_DIR
+  local own="$1" d="$3" fleet="${SPOOL_FLEET_TENANT:-t1}" b t proof=""
+  declare -F wr_tenant_of_brief >/dev/null ||
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/workspace-repo.inc.sh" || return 1
+  for t in "${LANE_TENANT:-}" "${SPOOL_TENANT:-}"; do [ -z "$t" ] || [ "$t" = "$own" ] || return 1; done
+  for b in "$2" ${d:+"$d/lifetime/brief.md" "$d/brief.md"}; do
+    [ -n "$b" ] && [ -e "$b" ] || continue
+    [ -r "$b" ] && ! wr_ws_line_unreadable "$b" || return 1
+    if ! t="$(wr_tenant_of_brief "$b")"; then  # no line, or t1
+      if wr_first_capture "$b" '^[-*_ >]*Workspace[*_ ]*:(.+)$' >/dev/null; then t=t1
+      elif [ "$b" = "$2" ] && [ "${SPAWN_REUSE_ID:-0}" = 1 ]; then continue
+      else t="$fleet"; fi
+    fi
+    [ "$t" = "$own" ] && proof=1 || return 1
+  done
+  if [ -n "$d" ] && [ -e "$d/lifetime/issue-tenant" ]; then
+    [ "$(cut -f1 "$d/lifetime/issue-tenant" 2>/dev/null | sed -n 1p)" = "$own" ] && proof=1 || return 1
+  fi
+  [ -n "$proof" ] || { [ "$fleet" = "$own" ] && spool_spawn_is_seat "${d##*/}"; }
+}
+
+# spool_agent_model_map_load BRIEF LANE_DIR: the settings page's cells of this
+# box's workspace in SPAWN_MODEL_MAP, for the spool_agent_model calls after it
+# (spec 184 7.1.2 step 2, SPL-7771). Run it once per start, outside $(...).
+# The hub is asked only for a lane proven ours (_spool_lane_ours) and with
+# SPAWN_MODEL and SPAWN_MODEL_MAP both empty: `timeout 5 spool agent-models
+# map` on the token burn's push.env (SPOOL_AGENT_MODEL_HUB_ENV names another;
+# a test reads only that one), as the owner of the desk's keys when this user
+# cannot read them. Any answer but exit 0 with one SPOOL_MODEL_MAP_RX line is
+# one WARN and the cnf decides. Never eval-ed, never exported: an agent must
+# not hand our cells to a lane it spawns. Test: tests/test-spool-agent-model.sh
+spool_agent_model_map_load() {  # BRIEF LANE_DIR
+  local f="${SPOOL_AGENT_MODEL_HUB_ENV:-}" k v line rc=0 bin="" ten="" kdir="" u
+  local -a hub=() as=()
+  export -n SPAWN_MODEL_MAP
+  [ -z "${SPAWN_MODEL:-}${SPAWN_MODEL_MAP:-}" ] || return 0
+  SPAWN_MODEL_MAP="SPAWN_MODEL_MAP="  # asked: a launcher given this asks no second time
+  if [ -z "$f" ]; then
+    [ "${SPOOL_TEST:-0}" != 1 ] || return 0
+    # shellcheck source=../../../../../lib/bash/funcs/spl-run-paths.func.sh
+    f="$(. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../../lib/bash/funcs/spl-run-paths.func.sh" &&
+      spl_run_paths >/dev/null 2>&1; printf '%s' "${TOKEN_BURN_STATE_DIR:-${SPL_VAR_APP_DIR:-}/token-burn}/push.env")"
+  fi
+  while IFS='=' read -r k v; do
+    case "$k" in SPOOL_ROOT|SPOOL_KEYS_DIR|SPOOL_BOX_ID|SPOOL_HUB_URL|SPOOL_TENANT) hub+=("$k=$v") ;; esac
+    case "$k" in SPOOL_KEYS_DIR) kdir="$v" ;; SPOOL_TENANT) ten="$v" ;; SPL_SPOOL) bin="$v" ;; esac
+  done < <(cat "$f" 2>/dev/null)
+  if [ -z "$ten" ] || [ -z "$bin" ]; then
+    echo "spool-env: WARN the settings' models are unread (no hub env in ${f}): the cnf model decides" >&2; return 0
+  fi
+  _spool_lane_ours "$ten" "${1:-}" "${2:-}" || return 0
+  if ! { [ -r "$kdir" ] && [ -x "$bin" ]; }; then
+    u="$(stat -c %U "$kdir" 2>/dev/null || stat -c %U "$f")"; as=(sudo -n -u "$u")
+  fi
+  line="$("${as[@]}" env "${hub[@]}" timeout -k 1 5 "$bin" agent-models map </dev/null 2>/dev/null)" || rc=$?
+  if [ "$rc" = 0 ] && [[ "$line" =~ $SPOOL_MODEL_MAP_RX ]]; then SPAWN_MODEL_MAP="$line"; return 0; fi
+  echo "spool-env: WARN the settings' models are unread (spool agent-models map: exit ${rc}): the cnf model decides" >&2
+}
+
 # The model a new, rotated or restarted agent starts with (spec 184 7.1.2).
 # Prints one model or nothing (= the CLI's own default), exit 0; exit 2 for an
 # unknown vendor; exit 3 when the winning model fails SPOOL_MODEL_RX. First
 # non-empty wins: 1 env SPAWN_MODEL; 2 SPAWN_MODEL_MAP (the line of
 # do_spl_agent_model_show, "<vendor>:<kind>=<model>,...", a leading
-# "SPAWN_MODEL_MAP=" tolerated), (vendor, kind) then (vendor, *); 3 cnf
+# "SPAWN_MODEL_MAP=" tolerated; spool_agent_model_map_load fills it from the
+# hub, this function never asks: no load = the cnf), (vendor, kind) then (vendor, *); 3 cnf
 # env.box.agent_model.by_kind.<kind>.<vendor>; 4 cnf
 # env.box.agent_model.default.<vendor>; 5 empty. TASK_KIND defaults to
 # SPAWN_TASK_KIND. The cnf is SPOOL_AGENT_MODEL_CNF, else this checkout's

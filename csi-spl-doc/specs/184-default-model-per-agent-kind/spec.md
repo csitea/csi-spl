@@ -368,6 +368,12 @@ A model must match `^[A-Za-z0-9._:/-]{1,80}$`; anything else is refused
 Env: `SPAWN_TASK_KIND` (the brief's `Kind:`, lower case, exported by
 `spawn-window.sh`), `SPAWN_MODEL`, `SPAWN_MODEL_MAP`.
 
+With `SPAWN_MODEL` and `SPAWN_MODEL_MAP` both empty, a launcher fills step 2
+from the hub once per start with `spool_agent_model_map_load BRIEF LANE_DIR`
+(`timeout 5 spool agent-models map`, SPL-7771), and only for a lane that its
+brief or its spool dir proves to be of the box token's workspace: with no
+load, no proof or any other answer, steps 3 and 4 decide.
+
 #### 7.1.3 Words per vendor (row L1; M0 fills the UNVERIFIED rows)
 
 `spool_model_args VENDOR MODEL` prints the words to add; nothing for an

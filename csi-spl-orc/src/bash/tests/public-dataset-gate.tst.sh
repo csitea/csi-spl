@@ -44,6 +44,11 @@
 #        each one and passes; the cnf listing only one of them fails C1
 #    15. the catalog read names every table of schema personal; a NEW one
 #        on the allow-list fails the action (spec 4.2, SPL-5789)
+#   The cost (SPL-10288), counted in process starts, never seconds: one gitleaks
+#   start is 0.6 to 0.9 s of set-up, whatever it scans. A case that plants a secret
+#   runs the real one; any other runs on a recorder that answers "nothing found"
+#   and keeps the arguments and the scanned cells; 7r then gives every kept file to the real gitleaks, which
+#   must find nothing in any, so each answer was the true one. 7c and 16 count.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -68,6 +73,17 @@ else
   chmod +x "$T/bin/gitleaks"; GL="$T/bin/gitleaks"
   echo "INFO: no gitleaks on this runner: a stub stands in, the gitleaks-only plant is not checked"
 fi
+# the real gitleaks, counted; and the recorder (the header says why)
+printf '#!/bin/sh\necho x >>%q\nexec %q "$@"\n' "$T/gl.starts" "$GL" >"$T/bin/gl-real"
+cat >"$T/bin/gl-rec" <<EOF
+#!/bin/bash
+# gl-rec <gitleaks args> --report-path <report> ... <cells>
+p=""; args=()
+for a; do if [[ "\$p" == --report-path ]]; then rep="\$a"; args+=(REPORT); else args+=("\$a"); fi; p="\$a"; done
+d="\$(mktemp -d "$T/scans/\$GL_CASE.XXXXXX")" && cp "\$p" "\$d/cells.txt" || exit 9
+printf '%s\n' "\${args[@]::\${#args[@]}-1}" >"\$d/args" && echo '[]' >"\$rep"
+EOF
+chmod +x "$T/bin/gl-real" "$T/bin/gl-rec"; mkdir "$T/scans"; : >"$T/gl.starts"
 for f in "$FUNC" "$CORE" "$PROJ_ROOT/src/bash/run/spl-public-dataset-names.func.sh"; do
   [[ -s "$f" ]] && pass "the gate code file $(basename "$f") exists" || fail "the gate code file $f is missing"
 done
@@ -160,13 +176,15 @@ open(out, "w").write("\n".join(lines))
 PY
 }
 
-# gate <name> [extra core args]: the core on $T/<name>.sql; rc in $T/<name>.rc
+# gate <name> [extra core args]: the core on $T/<name>.sql; rc in $T/<name>.rc.
+# GLR="$T/bin/gl-real" = a case that plants a secret (7r names one that gitleaks
+# has a hit in and that runs on the recorder)
 gate() {
   local name="$1"; shift
   [[ -s "$T/$name.reread.json" ]] || reread_of "$T/$name.sql" "$T/$name.reread.json"
-  python3 "${CORE_RUN:-$CORE}" --file "$T/$name.sql" --allow-list "${ALLOW:-$T/allow.json}" --catalog "${CATALOG:-$T/catalog.json}" \
+  GL_CASE="$name" python3 "${CORE_RUN:-$CORE}" --file "$T/$name.sql" --allow-list "${ALLOW:-$T/allow.json}" --catalog "${CATALOG:-$T/catalog.json}" \
     --reread "$T/$name.reread.json" --names "$FIX/names.tsv" --customer-list "${CUST:-$T/customer.txt}" --workspace "${WSL:-$WS}" --out "$T/$name.out.sql" \
-    --report "$T/$name.report.json" --drop-cap-pct 1 --size-tol-pct 50 --gitleaks "$GL" \
+    --report "$T/$name.report.json" --drop-cap-pct 1 --size-tol-pct 50 --gitleaks "${GLR:-$T/bin/gl-rec}" \
     --gitleaks-config "$APP_ROOT/.gitleaks.toml" "$@" >"$T/$name.log" 2>&1
   echo $? >"$T/$name.rc"
 }
@@ -199,9 +217,9 @@ gate clean
 # --- 2. C4 outside a body: FATAL ----------------------------------------------------
 mk email 'set:channels:1:description:P(email)'; gate email
 fatal "2. an e-mail in a channel description is FATAL" email 'FATAL C4 channels channel_id=dev-talk: column description: email hit'
-mk jwt 'set:tenants:1:display_name:P(jwt)'; gate jwt
+mk jwt 'set:tenants:1:display_name:P(jwt)'; GLR="$T/bin/gl-real" gate jwt
 fatal "2. a JWT in the workspace's display name is FATAL" jwt 'FATAL C4 tenants tenant_id=ws-pub: column display_name: jwt hit'
-mk pem 'set:channels:2:name:P(pem)'; gate pem
+mk pem 'set:channels:2:name:P(pem)'; GLR="$T/bin/gl-real" gate pem
 fatal "2. a PEM block in a channel name is FATAL" pem 'FATAL C4 channels channel_id=lobby: column name: pem hit'
 mk nameb 'set:channels:1:description:P(name)'; gate nameb
 fatal "2. another workspace's name in a non-body column is FATAL" nameb 'column description: other-workspace hit'
@@ -211,13 +229,14 @@ fatal "2. a hit IN the key column names the row number, not the key" namek 'FATA
 # --- 3. C4 in a body: drop, count, re-scan ---------------------------------------------
 for k in email jwt pem aws slack github sa ipv4 ipv6 name; do
   cls=$k; case $k in aws) cls=cloud-token ;; slack) cls=slack-token ;; github) cls=github-token ;; sa) cls=service-account ;; name) cls=other-workspace ;; esac
-  mk "b-$k" "body:5:P($k)"; gate "b-$k"
+  glr=""; [[ "$k" != @(jwt|pem|aws|slack|github|sa) ]] || glr="$T/bin/gl-real"
+  mk "b-$k" "body:5:P($k)"; GLR="$glr" gate "b-$k"
   dropped "3. a $k in a message body drops that message, counted as $cls" "b-$k" "$cls" 1
 done
 grep -q '^DROP C4 email messages msg_id=00000000-0000-4000-8000-000000000005: a body hit' "$T/b-email.log" &&
   ! grep -q 'second scan' "$T/b-email.log" && pass "3. the drop names the class and the msg_id; the second scan is clean" || fail "3. drop line: $(cat "$T/b-email.log")"
 if [[ "$GL" != "$T/bin/gitleaks" ]]; then
-  mk b-stripe 'body:7:P(stripe)'; gate b-stripe
+  mk b-stripe 'body:7:P(stripe)'; GLR="$T/bin/gl-real" gate b-stripe
   dropped "3. a secret only gitleaks (the repo's config) knows drops its message, class gitleaks" b-stripe gitleaks 1
 fi
 mk word 'body:3:seen Quokkavilles and the quokkaville-ish tool'; gate word
@@ -324,7 +343,7 @@ for pt in "${PERS[@]}"; do
   grep -q -- "FATAL C3 $pt personal data, never exported (spec 4.2)" "$T/p-copy-$pt.log" && [[ "$(rc_of "p-copy-$pt")" == 1 && ! -e "$T/p-copy-$pt.out.sql" ]] || { np=$((np + 1)); fail "4p. a COPY into $pt: $(cat "$T/p-copy-$pt.log")"; }
   jq --arg t "$pt" '.tables[$t] = {public: ["x"], withheld: []} | .never -= [$t]' "$T/allow.json" >"$T/allow-p.json"
   jq --arg t "$pt" '.[$t] = ["x"]' "$T/catalog.json" >"$T/catalog-p.json"
-  mk "p-allow-$pt" "line:COPY $pt (x) FROM stdin;" 'line:x' 'line:\.'; ALLOW="$T/allow-p.json" CATALOG="$T/catalog-p.json" gate "p-allow-$pt"
+  cp "$T/p-copy-$pt.sql" "$T/p-allow-$pt.sql"; cp "$T/p-copy-$pt.reread.json" "$T/p-allow-$pt.reread.json"; ALLOW="$T/allow-p.json" CATALOG="$T/catalog-p.json" gate "p-allow-$pt"
   grep -q -- "FATAL C3 $pt personal data, never exported (spec 4.2)" "$T/p-allow-$pt.log" && [[ "$(rc_of "p-allow-$pt")" == 1 ]] || { np=$((np + 1)); fail "4p. $pt on the allow-list: $(cat "$T/p-allow-$pt.log")"; }
 done
 (( np == 0 )) && pass "4p. each of the ${#PERS[@]} personal tables is FATAL C3 in the file, and also when the allow-list lists it"
@@ -405,6 +424,22 @@ done < <(sort -u "$T/plants"; echo "Plantina Example"; echo "MSG-CANARY"; echo p
 [[ -z "$leaked" && "$(sort -u "$T/plants" | wc -l)" -ge 10 ]] \
   && pass "7. no planted string ($(sort -u "$T/plants" | wc -l) kinds) appears in any gate output or report" || fail "7. leaked into the output: ${leaked:-<too few plants>}"
 
+# --- 7r. the real gitleaks on every recorded scan; 7c. its starts -------------------------------------
+# called with the core's own argument list (one for all); `control` is a planted scan it must find
+mapfile -t scans < <(find "$T/scans" -name cells.txt); gargs=(no-scan-recorded)
+[[ "${#scans[@]}" == 0 ]] || mapfile -t gargs <"${scans[0]%/*}/args"
+nargs="$(for s in "${scans[@]}"; do cksum <"${s%/*}/args"; done | sort -u | wc -l)"
+for i in "${!gargs[@]}"; do [[ "${gargs[i]}" != REPORT ]] || gargs[i]="$T/scans.json"; done
+find "$T/scans" -name args -delete; want=""
+if [[ "$GL" != "$T/bin/gitleaks" ]]; then want=control; mkdir "$T/scans/control.0"; cp "$T/b-stripe.sql" "$T/scans/control.0/cells.txt"; fi
+"$T/bin/gl-real" "${gargs[@]}" "$T/scans" >/dev/null 2>&1; rc=$?
+found="$(jq -r '.[].File | split("/")[-2] | split(".")[0]' "$T/scans.json" 2>/dev/null | sort -u | paste -sd' ')"
+[[ "$rc" == 0 && "$nargs" == 1 && "${#scans[@]}" -ge 40 && "$found" == "$want" ]] \
+  && pass "7r. the real gitleaks finds nothing in the ${#scans[@]} recorded scans, and the planted one" \
+  || fail "7r. rc=$rc, $nargs argument lists, ${#scans[@]} scans, hits in: ${found:-none} (want ${want:-none}); a case hit here needs GLR=gl-real"
+n="$(wc -l <"$T/gl.starts")"
+(( n <= 20 )) && pass "7c. part 1 started the real gitleaks $n times (<= 20)" || fail "7c. part 1 started the real gitleaks $n times, over 20: does each case start its own again?"
+
 # --- part 2: a real Postgres, the action --------------------------------------------------------------
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"
 if ! command -v docker >/dev/null || ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1 || ! command -v psql >/dev/null; then
@@ -424,7 +459,8 @@ fi
 PG_CTR="spl-pdg-pg-$$"
 trap 'docker rm -fv "$PG_CTR" >/dev/null 2>&1; rm -rf "$T"' EXIT
 docker run -d --rm --pull never --name "$PG_CTR" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
-  -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
+  -e POSTGRES_DB=spool_hub -e POSTGRES_INITDB_ARGS=--no-sync -p 127.0.0.1::5432 "$PG_IMAGE" \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null  # no case crashes the server: no disk flush per commit
 # shellcheck source=pg-throwaway.inc.sh
 source "$TEST_DIR/pg-throwaway.inc.sh"
 PGPORT="$(pg_throwaway_port "$PG_CTR")" || exit 1
@@ -480,21 +516,24 @@ for t, s in a["tables"].items():
 print(json.dumps(a))' "$T/allow.json" >"$T/proj/cnf/public-dataset/allow-list.v1.yaml" &&
   [[ "$(yq -r '.["version"]' "$T/proj/cnf/public-dataset/allow-list.v1.yaml")" == 1 ]] || { fail "write the test allow-list"; exit 1; }
 printf 'env:\n  public_dataset:\n    workspace_ids: [%s]\n    body_drop_cap_pct: 1\n    size_tolerance_pct: 50\n    allow_list_version: 1\n' "$WS" >"$T/cnf.yaml"
-# act <name> <dsn>: the ACTION on $T/<name>.sql as the given login
+# act <name> <dsn>: the ACTION on $T/<name>.sql as the given login. It sources
+# the lib files and the one run file the action reaches, not all 883 (1 s each
+# time); a function that file set lacks is named by case 16
 act() {
   env PROJ_PATH="$T/proj" APP_PATH="$APP_ROOT" PATH="$T/bin:$PATH" ENV=dev SPL_CNF_STUB="$T/cnf.yaml" SPL_PRIVATE_CNF="${OVERLAY:-$T/overlay.yaml}" \
     PD_GATE_FILE="$T/$1.sql" PD_GATE_OUT="$T/$1.act.sql" PD_GATE_REPORT="$T/$1.act.json" PD_NAMES_FILE="$FIX/names.tsv" \
-    PD_EXPORT_DSN="$2" bash -c '
+    PD_EXPORT_DSN="$2" ACT_RUN="${ACT_RUN-spl-public-dataset-gate}" MISSING="$T/act.missing" SOURCED="$T/act.sourced" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/$ACT_RUN.func.sh; do echo x >>"$SOURCED"; source "$f"; done
     do_spl_cloud_cnf() { SPL_CNF="$SPL_CNF_STUB"; }
     do_spl_public_dataset_gate' >"$T/$1.act.log" 2>&1 </dev/null
   echo $? >"$T/$1.act.rc"
 }
 printf 'customer_strings:\n  - key:QZX\n' >"$T/overlay.yaml"
 printf 'workspaces:\n' >"$T/overlay-none.yaml"
-cp "$FIX/clean.sql" "$T/d-clean.sql"; act d-clean "$EXPORT_DSN"
+cp "$FIX/clean.sql" "$T/d-clean.sql"; act d-clean "$EXPORT_DSN"; nsrc="$(wc -l <"$T/act.sourced")"
 [[ "$(cat "$T/d-clean.act.rc")" == 0 ]] && grep -q '^OK public dataset gate (dev)' "$T/d-clean.act.log" && cmp -s "$T/d-clean.act.sql" "$FIX/clean.sql" \
   && pass "8. the action passes the clean candidate as spool_public_export (live catalog, RLS re-read)" || fail "8. action clean: $(cat "$T/d-clean.act.log")"
 psql -X -q -c "ALTER TABLE messages ADD COLUMN planted_col text" "$OWNER_DSN" >/dev/null
@@ -582,6 +621,11 @@ cp "$FIX/clean.sql" "$T/d-pers.sql"; act d-pers "$EXPORT_DSN"
 cp "$T/allow-v1.keep" "$T/proj/cnf/public-dataset/allow-list.v1.yaml"
 [[ "$(cat "$T/d-pers.act.rc")" == 1 && ! -e "$T/d-pers.act.sql" ]] && grep -q 'FATAL C3 planted_journal personal data, never exported (spec 4.2)' "$T/d-pers.act.log" \
   && pass "15. a NEW table of schema personal on the allow-list fails the action with C3" || fail "15. new personal table: $(cat "$T/d-pers.act.log")"
+
+# 16. the cost of one action run, in files sourced (SPL-10288)
+nlib="$(find "$PROJ_ROOT/lib/bash/funcs" -name '*.func.sh' | wc -l)"
+(( nsrc <= nlib + 3 )) && pass "16. one action run sources $nsrc files ($nlib lib files, at most 3 run files)" || fail "16. one action run sources $nsrc files, over $nlib + 3: are all run files sourced again?"
+[[ ! -s "$T/act.missing" ]] && pass "16. the action found every function it called" || fail "16. act must also source the run file of: $(sort -u "$T/act.missing" | xargs)"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s)"; exit 1

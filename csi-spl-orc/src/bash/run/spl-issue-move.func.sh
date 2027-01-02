@@ -45,7 +45,7 @@ sim_main() {
   sim_to_epic_check || return 1
   IFS=, read -r -a keys <<<"${ISSUE_KEY//[[:space:]]/}"
   (( ${#keys[@]} )) || { do_log "FATAL ISSUE_KEY is empty"; return 1; }
-  for k in "${keys[@]}"; do
+  for k in "${keys[@]^^}"; do
     if [[ ! "$k" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*$ ]]; then
       do_log "FATAL refused: '$k' is not an issue key like SPL-12"; failed=1; continue
     fi

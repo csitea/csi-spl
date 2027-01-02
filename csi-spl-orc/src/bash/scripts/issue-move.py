@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The JSON side of do_spl_issue_move (SPL-10083 part 2, the complete read;
-csi-spl-orc/src/bash/run/spl-issue-move*.func.sh).
+csi-spl-orc/src/bash/run/spl-issue-move*.func.sh). SPL_RSP_AGENT: the responder's id.
 
-  issue OUT          stdin: a `spool issue get` answer -> the issue to OUT; rc 1: none
+  issue OUT KEY      stdin: a `spool issue get` answer -> the issue to OUT; rc 1: it is not KEY
   comments TAIL OUT  hub-tail NDJSON -> the posts, oldest first, to OUT
   field ISSUE NAME   one field ("" when absent)
   count FILE         how many posts
@@ -15,6 +15,7 @@ csi-spl-orc/src/bash/run/spl-issue-move*.func.sh).
 
 import collections
 import json
+import os
 import sys
 
 DOD = ("dod_ac", "dod_review", "dod_go", "dod_checks", "dod_trace", "dod_deploy")
@@ -30,7 +31,7 @@ def counted(f):
     # a responder (agentid.IsResponder)
     return (
         bool(f)
-        and f not in ("ALL-0", "c-684")
+        and f not in ("ALL-0", os.environ["SPL_RSP_AGENT"])
         and not f.startswith(("HUM-", "GST-", "RSP-"))
     )
 
@@ -40,9 +41,9 @@ def load(path):
         return json.load(f)
 
 
-def cmd_issue(out):
+def cmd_issue(out, key):
     i = ((last_json(sys.stdin.read()).get("result") or {}).get("issue")) or {}
-    if not i.get("key"):
+    if i.get("key") != key:
         return 1
     with open(out, "w", encoding="utf-8") as f:
         json.dump(i, f)

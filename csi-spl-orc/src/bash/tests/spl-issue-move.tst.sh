@@ -19,10 +19,13 @@ printf '%s\n' LEASE_MASTER=c-002 LEASE_ENV=dev LEASE_TENANT=t1 >"$S/dispatch/lea
 printf 'acme\tdev\tacme-site\t%s/wsrepo\t-\thttps://site.example.com\tc-900\tbox-a\n' "$T" >"$S/workspace-repos.tsv"
 p() { printf '{"msg_id":"%s","from":"%s","ts":"2026-12-02T%s:00:00Z","body":"%s"}\n' "$@"; }
 printf '%s\n' '{"key":"SPL-2","title":"Sample child","status":"done","kind":"issue","epic":"SPL-1","task_id":"task-2","priority":2,"dod_ac":"ac met","dod_review":"r","dod_go":"g","dod_checks":"c","dod_trace":"t","dod_deploy":"d","description":"Child text."}' >"$H/t1/SPL-2.json"
-printf '%s\n' '{"key":"SPL-3","title":"No discussion","status":"diss","archived":true,"kind":"issue","task_id":""}' >"$H/t1/SPL-3.json"
+printf '%s\n' '{"key":"SPL-3","title":"Archived","status":"diss","archived":true,"kind":"issue","task_id":"task-3"}' >"$H/t1/SPL-3.json"
 printf '%s\n' '{"key":"SPL-4","title":"Empty or shut","status":"wip","kind":"issue","task_id":"task-4"}' >"$H/t1/SPL-4.json"
 { p b2 c-233 10 second; p b1 c-002 09 first; p b3 HUM-10 11 third; } | tee "$H/hub/task-2" >"$H/box/task-2"
 : >"$H/hub/task-4"; : >"$H/box/task-4"
+p d1 c-002 09 only | tee "$H/hub/task-3" >"$H/box/task-3"
+printf '%s\n' '{"key":"SPL-6","title":"No discussion","status":"wip","kind":"issue","task_id":""}' >"$H/t1/SPL-6.json"
+printf '%s\n' '{"key":"SPL-8","title":"Another issue","status":"wip","kind":"issue","task_id":"task-3"}' >"$H/t1/SPL-7.json"
 # task-5: one post of each sender the hub does not count (ws.go onTailCount), and two agent posts.
 printf '%s\n' '{"key":"SPL-5","title":"Mixed senders","status":"wip","kind":"issue","task_id":"task-5"}' >"$H/t1/SPL-5.json"
 p e1 c-002 08 first e2 c-684 09 answer e3 RSP-01 10 "old answer" e4 GST-7 11 guest e5 ALL-0 12 all e6 HUM-10 13 human e7 c-233 14 last | tee "$H/hub/task-5" >"$H/box/task-5"
@@ -52,8 +55,16 @@ run ISSUE_KEY=SPL-2,SPL-3
   grep -qP '^SPL-2\tdone\tissue\tepic SPL-1\t3 posts \(2 agent, the hub.s count; 1 human/guest/responder post\(s\) read, not in the hub.s count, unproven: HUM-10 x1\)\tdod 6/6\tfields description,dod_ac,dod_checks,dod_deploy,dod_go,dod_review,dod_trace,epic,key,kind,priority,status,task_id,title\tSample child$' "$T/o" &&
   cmp -s <(jq -S . "$H/t1/SPL-2.json") <(jq -S . "$H/seen/SPL-2.json") &&
   [[ "$(grep -P '^SPL-2\tpost' "$T/o" | cut -f2,3 | paste -sd'|')" == "post 1	c-002|post 2	c-233|post 3	HUM-10" ]] &&
-  grep -qP '^SPL-3\tdiss, archived\tissue\tepic -\t0 posts' "$T/o" &&
-  pass "1. plan per key: every field, dod 6/6, posts in order with authors, humans named; no discussion and archived planned; nothing written" || fail "1. (rc=$rc): $(cat "$T/o")"
+  grep -qP '^SPL-3\tdiss, archived\tissue\tepic -\t1 posts' "$T/o" &&
+  pass "1. plan per key: every field, dod 6/6, posts in order with authors, humans named; an archived issue planned; nothing written" || fail "1. (rc=$rc): $(cat "$T/o")"
+
+# 1b. An answer that names no discussion, or that is another issue, is refused; a key in lower case is the same key.
+run ISSUE_KEY=SPL-6
+[[ $rc -ne 0 ]] && grep -q '^FATAL refused: SPL-6: the answer of t1 names no discussion' "$T/o" && ! grep -qP '^SPL-6\t' "$T/o" && pass "1b. an empty task_id: refused, not planned with 0 posts" || fail "1b. task_id (rc=$rc): $(cat "$T/o")"
+run ISSUE_KEY=SPL-7
+[[ $rc -ne 0 ]] && grep -q '^FATAL refused: SPL-7: the answer of t1 is not the issue SPL-7' "$T/o" && ! grep -qP '^SPL-[78]\t' "$T/o" && pass "1b. the answer is another issue: refused" || fail "1b. key (rc=$rc): $(cat "$T/o")"
+run ISSUE_KEY=spl-3
+[[ $rc -eq 0 ]] && grep -qP '^SPL-3\t' "$T/o" && pass "1b. spl-3 is SPL-3" || fail "1b. lower case (rc=$rc): $(cat "$T/o")"
 
 # 2. 0 posts read, count 0, on an issue with a discussion: refused, unless ISSUE_MOVE_EMPTY_OK names it.
 run ISSUE_KEY=SPL-4
@@ -75,6 +86,8 @@ U='5 human/guest/responder post(s) read, not in the hub.s count, unproven: ALL-0
 run ISSUE_KEY=SPL-5
 [[ $rc -eq 0 ]] && grep -q "^SPL-5.wip.issue.epic -.7 posts (2 agent, the hub.s count; $U)" "$T/o" &&
   pass "3. responder, guest, ALL-0 and human posts, all read: planned, 2 agent posts counted" || fail "3. mixed (rc=$rc): $(cat "$T/o")"
+CALL='SPL_RSP_AGENT=c-999; do_spl_issue_move' run ISSUE_KEY=SPL-5
+[[ $rc -ne 0 ]] && grep -q 'the hub holds 2 agent post(s) of its discussion task-5, the t1 desk of box box-a reads 3 ' "$T/o" && pass "3. the responder is SPL_RSP_AGENT, not a fixed id" || fail "3. responder (rc=$rc): $(cat "$T/o")"
 sed -i '/"from":"c-233"/d' "$H/box/task-5"
 run ISSUE_KEY=SPL-5
 [[ $rc -ne 0 ]] && grep -q "^FATAL refused: SPL-5: the hub holds 2 agent post(s) of its discussion task-5, the t1 desk of box box-a reads 1 ($U)" "$T/o" && ! grep -qP '^SPL-5\t' "$T/o" &&

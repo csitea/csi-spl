@@ -507,10 +507,14 @@ one line until part 3 (the copy) lands.
   from the count; 0 posts read with a count of 0 on an issue that has a
   discussion, because a closed count door answers 0 too
   (`onTailCount`, `tail_count_door.go`), unless `ISSUE_MOVE_EMPTY_OK` names
-  that key. An issue with no discussion has nothing to count.
+  that key. Also refused: an answer that is another issue than the key asked
+  for, and one that names no discussion (an empty `task_id`).
 - **Human, guest and responder posts are not in the hub's count**, so they
-  cannot be proven complete: the plan line and every FATAL line name how
-  many were read and by whom, marked unproven.
+  cannot be proven complete: the plan line and the FATAL lines of a count
+  that is unreadable or differs name how many were read and by whom, marked
+  unproven. The other FATAL lines come before a post was read, or with 0
+  posts read, so they have none to name. The responder is `SPL_RSP_AGENT`
+  (`csi-spl-orc/lib/bash/funcs/spl-desk-agents.func.sh`).
 - **`TO_EPIC`** is read in `TO_TENANT` first: no such issue, not an epic or
   a feature, or closed (`done`, `diss`, archived): refused, no issue read.
 - `TO_TENANT` needs a box-map row (section 5); `FROM_TENANT` uses its row,

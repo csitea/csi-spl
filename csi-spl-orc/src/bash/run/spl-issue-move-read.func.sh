@@ -5,16 +5,18 @@
 # csi-spl-orc/src/bash/scripts/issue-move.py.
 
 # sim_py ARGS: the JSON helper.
-sim_py() { python3 "$SIM_PY" "$@"; }
+sim_py() { SPL_RSP_AGENT="$SPL_RSP_AGENT" python3 "$SIM_PY" "$@"; }
 
 # sim_read KEY: $SIM_TMP/KEY.json (every field) and KEY.comments (every post
 # of its discussion, oldest first), proven complete; rc 1 + one FATAL line.
 sim_read() {
   local k="$1" out task
-  out="$(sim_hub FROM get --ref "$k" 2>&1)" && sim_py issue "$SIM_TMP/$k.json" <<<"$out" ||
+  out="$(sim_hub FROM get --ref "$k" 2>&1)" ||
     { do_log "FATAL refused: $k could not be read in $SIM_FROM_TENANT (no such issue, or the hub did not answer): $(tail -1 <<<"$out" | cut -c1-200)"; return 1; }
+  sim_py issue "$SIM_TMP/$k.json" "$k" <<<"$out" ||
+    { do_log "FATAL refused: $k: the answer of $SIM_FROM_TENANT is not the issue $k"; return 1; }
   task="$(sim_py field "$SIM_TMP/$k.json" task_id)"
-  if [[ -z "$task" ]]; then printf '[]' >"$SIM_TMP/$k.comments"; return 0; fi
+  [[ -n "$task" ]] || { do_log "FATAL refused: $k: the answer of $SIM_FROM_TENANT names no discussion (empty task_id), so its comments cannot be read"; return 1; }
   sim_tail FROM "$task" >"$SIM_TMP/$k.tail" 2>/dev/null && sim_py comments "$SIM_TMP/$k.tail" "$SIM_TMP/$k.comments" ||
     { do_log "FATAL refused: the discussion $task of $k could not be read in $SIM_FROM_TENANT"; return 1; }
   sim_complete "$k" "$task"

@@ -2809,9 +2809,12 @@ select.issues-pctl { appearance: auto; }
   .app-frame[data-mobile-bars-hidden="1"] .issues-detail__h > .topic-head__bar::after { inset-block-start: calc(-4px - env(safe-area-inset-top, 0px)); }
   .issues-key--bar { font-size: 0.8125rem; }
   .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add, .issues-talk__tab { min-height: var(--tap, 44px); }
-  /* room for the order icon beside the two tabs; a longer language ends in an ellipsis */
+  /* room for the order icon beside the two tabs: the gaps shrink from 390 px to 360 px wide;
+     a longer language ends in an ellipsis */
   .issues-talk__h { gap: 4px; }
-  .issues-talk__tab { padding-inline: 0.375rem; }
+  .issues-talk__tab { padding-inline: clamp(0.25rem, calc(6.7vw - 20px), 0.375rem); }
+  .issues-talk__actions { padding-inline-start: 4px; }
+  .issues-talk__actions > .issues-comment-order + .card-clip-ctl { margin-inline-start: clamp(8px, calc(36vw - 122px), 0.5cm); }
   /* drawn as high as the size controls, tapped on 44 x 44 px, as they are */
   .issues-comment-order { width: 37px; height: 32px; font-size: 0.875rem; }
   .issues-comment-order::before { content: ''; position: absolute; inset: 50% auto auto 50%; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); }
@@ -2867,11 +2870,5 @@ select.issues-pctl { appearance: auto; }
   .issues-sheet .issues-status-tip { display: inline; position: static; transform: none; border: 0; box-shadow: none; padding: 0; background: none; color: var(--color-muted); white-space: normal; }
   .issues-menu__add input, .issues-menu__add .btn { min-height: var(--tap, 44px); }
   .issues-talk textarea { font-size: 1rem; }
-}
-/* SPL-10413: a 360 px phone: both tabs' words whole beside the order icon */
-@media (max-width: 389px) {
-  .issues-talk__tab { padding-inline: 0.25rem; }
-  .issues-talk__actions { padding-inline-start: 4px; }
-  .issues-talk__actions > .issues-comment-order + .card-clip-ctl { margin-inline-start: 8px; }
 }
 </style>

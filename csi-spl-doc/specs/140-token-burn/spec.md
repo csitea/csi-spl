@@ -904,7 +904,8 @@ non-intelligence alert to warn when the weekly limit approaches 90% , 95% and
   pick at 100% only (SPL-7780), so its line still names the % but below 100%
   ends `No weekly hold on new <kind> lanes
   (env.box.quota.vendor_no_weekly_limit)` (SPL-7587), and from 100% on says
-  `New <kind> lanes are held on this box at 100%` (SPL-7783). A jump
+  `New <kind> lanes are held on this box at 100%` (SPL-7783); when the check
+  of the hold fails it says that it is not known whether they are held. A jump
   over two thresholds posts one line, for the higher.
 - **Once per threshold per kind per box per reset week**: the state file
   (`$XDG_STATE_HOME/csi-spl/weekly-limit-alert.tsv`, default

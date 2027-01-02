@@ -120,17 +120,22 @@ spl_weekly_alert_kind() {  # VENDOR THRESHOLD
 # The one #alerts line. A kind with no weekly limit (spl_box_quota_unlimited,
 # SPL-7137: grok) still names its %, but the box pick holds it at 100 % only
 # (spl_box_quota_held, SPL-7780), so the line ends "no weekly hold" below that
-# and "held" from there (SPL-7783), never the skip mark (SPL-7587). With no SPL_CNF
+# and "held" from there (SPL-7783), never the skip mark (SPL-7587). Only exit 1
+# of that check means "not held": any other code (an unreadable PCT, no jq) says
+# that it is not known. With no SPL_CNF
 # (a box in local lane mode) it reads the cnf the box pick reads, for the hold
 # line and for the skip mark and its key alike (spl_box_quota_cnf).
 spl_weekly_alert_text() {  # KIND PCT THRESHOLD RESET_EPOCH
-  local when="reset time unknown" cnf tail
+  local when="reset time unknown" cnf tail held=0
   [[ "$4" =~ ^[0-9]+$ ]] && when="resets $(date -u -d "@$4" +%Y-%m-%dT%H:%MZ)"
   cnf="$(spl_box_quota_cnf)"
   if spl_box_quota_unlimited "$cnf" "$1"; then
-    tail="No weekly hold on new $1 lanes (env.box.quota.vendor_no_weekly_limit)."
-    ! spl_box_quota_held "$cnf" "$1" "$2" ||
-      tail="New $1 lanes are held on this box at 100%: its limit is hit (env.box.quota.vendor_no_weekly_limit lifts the hold below 100% only)."
+    spl_box_quota_held "$cnf" "$1" "$2" 2>/dev/null || held=$?
+    case "$held" in
+      0) tail="New $1 lanes are held on this box at 100%: its limit is hit (env.box.quota.vendor_no_weekly_limit lifts the hold below 100% only)." ;;
+      1) tail="No weekly hold on new $1 lanes (env.box.quota.vendor_no_weekly_limit)." ;;
+      *) tail="It is not known whether new $1 lanes are held on this box: the check of the hold failed." ;;
+    esac
     printf '**WEEKLY LIMIT** %s on %s: %s%% of its weekly limit used (crossed %s%%), %s. %s' \
       "$1" "$LANE_BOX" "$2" "$3" "$when" "$tail"
     return 0

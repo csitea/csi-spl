@@ -23,7 +23,8 @@
 #      in vendor_no_weekly_limit (grok) posts neither alarm, claude still does
 #  13. (SPL-7587) a kind in vendor_no_weekly_limit (grok) ends "no weekly hold",
 #      never "skip a box"; a limited kind keeps the skip line; (SPL-7783) at
-#      100 % and above it says its new lanes are held, as the box pick does
+#      100 % and above it says its new lanes are held, as the box pick does; a
+#      check of the hold that fails ("?", no jq) says it is not known
 #  14. (SPL-7587) with no SPL_CNF the skip line names the mark of the cnf the
 #      box pick reads (spl_box_quota_cnf), not weekly_max_pct
 #  15. (SPL-9500) the lapse line of a kind with its own weekly mark says what the
@@ -293,6 +294,18 @@ for p in 99 99.6; do
 done
 [[ "$(tail13 grok 100.0)" == *"$held13" ]] && pass "13. RED grok at 100.0 -> held" || fail "13. grok 100.0: $(tail13 grok 100.0)"
 [[ "$(tail13 claude 100)" == *". New claude lanes skip a box at "* ]] && pass "13. CONTROL an unlisted kind at 100 keeps the skip line" || fail "13. claude 100: $(tail13 claude 100)"
+# only exit 1 of the check is "not held": an unreadable reading and a jq that
+# does not start say "not known", whole line, no jq error text, also under set -e
+unk13() { SNIPPET="$2 set -e; o=\"\$(spl_weekly_alert_text grok '$1' 99 '')\"; echo \"\$o\"" in_orc LANE_BOX=box-a SPL_CNF="$T/cnf12u.yaml" 2>&1; }
+line13() { echo "**WEEKLY LIMIT** grok on box-a: $1% of its weekly limit used (crossed 99%), reset time unknown. $2"; }
+none13="No weekly hold on new grok lanes (env.box.quota.vendor_no_weekly_limit)."
+unk="It is not known whether new grok lanes are held on this box: the check of the hold failed."
+nojq='jq() { echo "jq: boom" >&2; return 127; };'
+[ "$(unk13 '?' '')" = "$(line13 '?' "$unk")" ] && pass "13. RED (No weekly hold before) an unreadable reading -> not known" || fail "13. '?': $(unk13 '?' '')"
+for p in 99 100; do
+  [ "$(unk13 $p "$nojq")" = "$(line13 $p "$unk")" ] && pass "13. RED (No weekly hold before) jq does not start, grok at $p -> not known" || fail "13. no jq $p: $(unk13 $p "$nojq")"
+done
+[ "$(unk13 99 '')" = "$(line13 99 "$none13")" ] && [ "$(unk13 '' '')" = "$(line13 '' "$none13")" ] && pass "13. CONTROL 99 and no reading under set -e -> no weekly hold, as the pick's rule" || fail "13. set -e: $(unk13 99 ''; unk13 '' '')"
 
 # 14. (SPL-7587) no SPL_CNF (a box in local lane mode): the skip line names the
 # mark of the cnf the box pick reads, <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml

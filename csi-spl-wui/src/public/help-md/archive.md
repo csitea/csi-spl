@@ -50,8 +50,10 @@ menu, when there is a level to go back to.
 
 In the topic view, a swipe left on the topic's opening message archives the
 topic. A swipe left on a reply, or on a comment of an open issue, hides it for
-you, on this device only — see
-[Message Interactions](./message-actions-and-formatting.md).
+you only, in this browser — see
+[Message Interactions](./message-actions-and-formatting.md). Archiving the topic
+or the issue removes what this browser kept about its hidden messages, so after
+an unarchive they all show again. **Undo** keeps them hidden.
 
 ---
 

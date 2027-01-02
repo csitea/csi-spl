@@ -85,6 +85,7 @@
 <script setup lang="ts">
 import type { IssueDiscussion } from '~/utils/issue-discussions.mjs'
 import { discussionErrorKey, discussionPath, discussionRef, foreignDiscussionHref, normalizeDiscussions, shortTopic } from '~/utils/issue-discussions.mjs'
+import { tellArchived } from '~/utils/hidden-cards.mjs'
 import { noteTitles } from '~/utils/id-link-gate.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 
@@ -131,6 +132,8 @@ function labelOf(d: IssueDiscussion): string {
 
 /* SPL-10408: an address of one of them in the issue's text reads by its title */
 watch(linked, noteTitles)
+/* SPL-10430: an archived one ends the hides of its messages */
+watch(linked, (rows) => tellArchived(rows.filter((d) => d.state === 'archived').map((d) => ({ task_id: d.task_id, archived_at: 'archived' }))))
 
 let seq = 0
 async function load() {

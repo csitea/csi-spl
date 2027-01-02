@@ -49,6 +49,7 @@ const SPECS = {
   '~/utils/session-recover.mjs': fileUrl('src/utils/session-recover.mjs'),
   '~/utils/chunk-reload': chunkReloadUrl,
   '~/utils/calendar-reminder-timer': stubUrl('createReminderTimer'),
+  '~/utils/hidden-cards-sweep': stubUrl('startHiddenCardsSweep'),
   '~/utils/event-log.mjs': fileUrl('src/utils/event-log.mjs'),
   '~/utils/perf-rum.mjs': stubUrl('startPerfRum'),
   '~/utils/commit-link-hook.mjs': fileUrl('src/utils/commit-link-hook.mjs'),
@@ -89,6 +90,8 @@ beforeEach(() => {
     timers: [],
     rum: [],
     docs: [],
+    sweeps: 0,
+    startHiddenCardsSweep: () => { bg.sweeps += 1 },
     shell: [],
     useSessionStore: () => session,
     useSpoolApi: () => api,
@@ -226,6 +229,12 @@ describe('background-late: each part still does its work', () => {
     m.startBackground(nuxtApp)
     await settle()
     assert.equal(bg.docs.filter((a) => a === nuxtApp).length, 1)
+  })
+
+  it('hide marks (SPL-10430): their clean-up starts, once', async () => {
+    ;(await loadLate()).startBackground(fakeNuxtApp())
+    await settle()
+    assert.equal(bg.sweeps, 1)
   })
 
   it('commit links: a hash links once the chunk is in, and the render that came first re-runs', async () => {

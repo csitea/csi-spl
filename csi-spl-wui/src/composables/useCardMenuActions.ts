@@ -12,7 +12,7 @@ import { useViewPrefs } from '~/composables/useViewPrefs'
 import { useSpoolApi } from '~/composables/useSpoolApi'
 import { useTopicStore } from '~/stores/topic'
 import { cardTitle } from '~/utils/card-clip.mjs'
-import { readHiddenCards } from '~/utils/hidden-cards.mjs'
+import { useHiddenCards } from '~/composables/useHiddenCards'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { CardMenu } from '~/composables/useCardReactions'
 import type { SpoolMessage } from '~/types/spool'
@@ -151,15 +151,15 @@ export function useCardExportPdf(props: MenuProps, title: Ref<string>) {
 export function useCardExportTopicPdf(props: MenuProps, title: Ref<string>) {
   const appContext = getCurrentInstance()?.appContext ?? null
   const api = useSpoolApi()
+  const { isHidden } = useHiddenCards()
   let busy = false
   return async function onExportTopicPdf() {
     if (busy) return
     busy = true
     try {
       const { topicExportRows } = await import('~/utils/msg-print')
-      const hidden = new Set(readHiddenCards())
       const getTopic = (id: string, o: { order: 'desc', limit: number, before?: string }) => withSessionRetry(api, () => api.getTopic(id, o))
-      const rows = await topicExportRows<SpoolMessage>({ taskId: String(props.msg.task_id || ''), held: [props.msg], getTopic, newestLast: true, isHidden: (id) => hidden.has(id) })
+      const rows = await topicExportRows<SpoolMessage>({ taskId: String(props.msg.task_id || ''), held: [props.msg], getTopic, newestLast: true, isHidden })
       const { printMessages } = await import('~/utils/msg-print-run')
       await printMessages({ rows, title: title.value, appContext, api })
     } finally {

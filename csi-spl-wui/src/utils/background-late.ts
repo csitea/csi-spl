@@ -26,6 +26,8 @@
 // - issue links (HUM-10, t1 0f2ed820): an issue key links to the issue
 //   (utils/issue-links-install.ts). Both hooks hold their provider in a ref,
 //   so a body rendered before this chunk re-renders once it links.
+// - the clean-up of the hide marks of archived discussions (SPL-10430,
+//   utils/hidden-cards-sweep.ts).
 //
 // Not here, on purpose: what repairs a broken page never waits for a late
 // chunk that may not arrive. Session recover (plugins/session-recover.client.ts),
@@ -43,6 +45,7 @@ import { perfWhenIdle } from '~/utils/perf-idle.mjs'
 import { quietChunk } from '~/utils/chunk-reload'
 import { setCommitLinkProvider } from '~/utils/commit-link-hook.mjs'
 import { setIssueLinkProvider, type IssueLinker } from '~/utils/issue-link-hook.mjs'
+import { startHiddenCardsSweep } from '~/utils/hidden-cards-sweep'
 import type { ReminderTimer } from '~/utils/calendar-reminder-timer'
 
 type Session = ReturnType<typeof useSessionStore>
@@ -125,6 +128,7 @@ function startPart(name: string, start: () => void): void {
 export function startBackground(nuxtApp: NuxtApp) {
   const pub = () => useRuntimeConfig().public as Pub
   startPart('doc-path-links', () => void quietChunk(import('~/utils/doc-path-install')).then((m) => m?.bootDocPaths?.(nuxtApp)))
+  startPart('hidden-cards', startHiddenCardsSweep)
   startPart('commit-links', () => startCommitLinks(pub()))
   startPart('issue-links', () => startIssueLinks(nuxtApp))
   startPart('event-log', () => startEventLog(useSessionStore()))

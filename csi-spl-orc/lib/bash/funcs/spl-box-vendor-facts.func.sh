@@ -15,6 +15,11 @@
 #     limit alert and the BOX-0 wk= refresh them every 5 min), with their own
 #     read time; a row whose reset passed is left out. They are the agent
 #     user's: the transcripts and panes they come from are its.
+#   - agy (SPL-10426): the weekly % and reset from the agy quota probe's file
+#     <probe dir>/agy-quota.tsv (SPAWN_PLACE_PROBE_DIR, else
+#     $SPOOL_ROOT/dispatch/vendor-probe), its gemini-weekly bucket, read at
+#     the file's write time; only when the kept readings hold no agy row.
+#     No expiry: agy's login renews itself.
 # The OS users are the box's agent user (SPOOL_AGENT_USER, box.env) and the
 # caller. Never a token, a key or an account email.
 # Seams (tests): VENDOR_FACTS_USERS (space-separated), VENDOR_FACTS_HOME_ROOT
@@ -37,7 +42,7 @@ spl_box_vendor_facts() {
   while IFS='|' read -r kind pct rst seen; do
     [[ "$kind" =~ ^[a-z]+$ && "$pct" =~ ^[0-9]+$ ]] || continue
     rows+="$(spl_bvf_row "$kind" "$agent" "" "$pct" "$rst" "$seen" "$now")"$'\n'
-  done < <(spl_bvf_kept "$now")
+  done < <(spl_bvf_kept "$now"; spl_bvf_agy "$now")
   printf '%s' "$rows" | jq -s -c 'group_by([.kind, .os_user]) | map(add + {read_at: (map(.read_at) | min)})' 2>/dev/null || echo '[]'
 }
 
@@ -83,6 +88,24 @@ spl_bvf_kept() {
   f="$(spl_box_quota_keep_file)"
   [[ -n "$f" && -r "$f" ]] || return 0
   awk -F'\t' -v OFS='|' -v now="$1" '$1 ~ /^[a-z]+$/ && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && ($3 == "" || $3 + 0 > now) { print $1, $2, $3, $4 }' "$f"
+}
+
+# spl_bvf_agy NOW: agy's weekly reading as agy|pct|reset|read at, from the
+# probe's file only (no probe, no vendor call), else nothing. The file holds
+# the fraction LEFT; the % used is rounded down, so 100 (limited) only at 0
+# left. A reset "-" is no reset; a reset that passed: left out. None when the
+# kept readings already hold agy: never two weekly figures for one row.
+spl_bvf_agy() {
+  local f at fr rst
+  f="${SPAWN_PLACE_PROBE_DIR:-${SPOOL_ROOT:-/nonexistent}/dispatch/vendor-probe}/agy-quota.tsv"
+  [[ -r "$f" && -s "$f" ]] || return 0
+  spl_bvf_kept "$1" | grep '^agy|' >/dev/null && return 0
+  at="$(stat -c %Y -- "$f" 2>/dev/null)" && [[ "$at" =~ ^[0-9]+$ ]] || return 0
+  IFS=$'\t' read -r fr rst < <(awk -F'\t' '$1 == "gemini-weekly" && $2 ~ /^[0-9]*\.?[0-9]+$/ && $2 + 0 <= 1 { print $2 "\t" ($3 == "" ? "-" : $3); exit }' "$f" 2>/dev/null) || return 0
+  [[ -n "$fr" ]] || return 0
+  if [[ "$rst" == - ]]; then rst=""
+  else rst="$(date -u -d "$rst" +%s 2>/dev/null)" && (( rst > $1 )) || return 0; fi
+  printf 'agy|%s|%s|%s\n' "$(awk -v f="$fr" 'BEGIN { p = int((1 - f) * 100 + 1e-9); print (p > 100 ? 100 : p) }')" "$rst" "$at"
 }
 
 # spl_bvf_row KIND USER EXPIRY PCT RESET READ_AT NOW: one row as JSON; the

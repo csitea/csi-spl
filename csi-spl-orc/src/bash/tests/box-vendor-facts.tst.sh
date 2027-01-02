@@ -11,6 +11,11 @@
 #   2. an unreadable or missing credentials file, a file with no expiresAt:
 #      no expiry row, never a guess; no readings and no file: "[]".
 #   3. the agent user comes from SPOOL_AGENT_USER; a bad user name is skipped.
+#   4. agy (SPL-10426): the probe's agy-quota.tsv gives one agy row for the
+#      agent user: % used of gemini-weekly rounded down (0 left = 100,
+#      limited), its reset, read_at the file's write time; reset "-" keeps
+#      the %; a passed reset, no gemini-weekly, no number, an empty or
+#      missing file: no agy row; a kept agy reading wins over the file.
 #   RED CONTROLS: read accessToken in place of expiresAt -> case 1's row
 #   check fails (the numeric guard drops the token: no row gets it); drop
 #   the reset filter -> the qwen row shows and case 1 fails.
@@ -33,7 +38,7 @@ echo '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-SECRET"}}' >"$T/h/agent-c/.c
 printf 'claude\t96\t1800003600\t1799990000\tacct\nqwen\t3\t1700000000\t1699999000\ngrok\t100\t\t1799999500\n' >"$T/q.tsv"
 
 facts() {
-  env SPOOL_AGENT_USER=agent-a VENDOR_FACTS_HOME_ROOT="$T/h" VENDOR_FACTS_NOW="$NOW" LANE_QUOTA_STATE="$T/q.tsv" "$@" \
+  env SPOOL_AGENT_USER=agent-a SPAWN_PLACE_PROBE_DIR="$T/noprobe" VENDOR_FACTS_HOME_ROOT="$T/h" VENDOR_FACTS_NOW="$NOW" LANE_QUOTA_STATE="$T/q.tsv" "$@" \
     bash -c 'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-vendor-facts.func.sh"
       spl_box_quota_keep_file() { printf "%s" "${LANE_QUOTA_STATE:-}"; }
       spl_box_vendor_facts'
@@ -61,6 +66,35 @@ else [[ "$out" == "[]" ]] && pass "an unreadable credentials file (under the tes
 out="$(facts VENDOR_FACTS_USERS="agent-b" SPOOL_AGENT_USER=agent-b)"
 [[ "$(jq -r '[.[] | select(.kind == "grok") | .os_user] | join(",")' <<<"$out")" == agent-b ]] &&
   pass "the readings go to SPOOL_AGENT_USER" || fail "agent user: $out"
+
+# 4. agy from the quota probe's file
+mkdir -p "$T/p"
+agy() {  # TSV -> the agy row of the facts, "null" when none
+  printf '%b' "$1" >"$T/p/agy-quota.tsv"
+  touch -d @$((NOW - 600)) "$T/p/agy-quota.tsv"
+  facts VENDOR_FACTS_USERS="agent-x" SPAWN_PLACE_PROBE_DIR="$T/p" "${@:2}" | jq -c '[.[] | select(.kind == "agy")] | .[0]'
+}
+out="$(agy 'gemini-weekly\t0.975391\t2027-01-20T00:00:00Z\ngemini-5h\t0.5\t-\n3p-weekly\t1.000000\t-\n' LANE_QUOTA_STATE="$T/none.tsv")"
+[[ "$out" == '{"kind":"agy","os_user":"agent-a","weekly_pct":2,"limited":false,"weekly_reset":"2027-01-20T00:00:00Z","read_at":"2027-01-15T07:33:20Z"}' ]] &&
+  pass "agy row: 2 % used of gemini-weekly, its reset, read at the file's write time, as the agent user" || fail "agy row: $out"
+out="$(agy 'gemini-weekly\t0\t2027-01-20T00:00:00Z\n' LANE_QUOTA_STATE="$T/none.tsv")"
+[[ "$(jq -c '[.weekly_pct, .limited]' <<<"$out")" == '[100,true]' ]] && pass "agy 0 left: 100 %, limited" || fail "agy 0: $out"
+out="$(agy 'gemini-weekly\t0.004\t-\n' LANE_QUOTA_STATE="$T/none.tsv")"
+[[ "$(jq -c '[.weekly_pct, .limited, has("weekly_reset")]' <<<"$out")" == '[99,false,false]' ]] &&
+  pass "agy 0.004 left: 99 %, not limited; reset - gives none" || fail "agy 0.004: $out"
+out="$(agy 'gemini-weekly\t1.000000\t-\n' LANE_QUOTA_STATE="$T/none.tsv")"
+[[ "$(jq -c '.weekly_pct' <<<"$out")" == 0 ]] && pass "agy 1 left: 0 %" || fail "agy 1: $out"
+bad=""
+for q in 'gemini-weekly\t0.5\t2027-01-01T00:00:00Z\n' 'gemini-5h\t0.5\t-\n' 'gemini-weekly\tx\t-\n' 'gemini-weekly\t\t-\n' ''; do
+  out="$(agy "$q" LANE_QUOTA_STATE="$T/none.tsv")"; [[ "$out" == null ]] || bad+=" [$q]=$out"
+done
+rm -f "$T/p/agy-quota.tsv"
+out="$(facts VENDOR_FACTS_USERS="agent-x" SPAWN_PLACE_PROBE_DIR="$T/p" LANE_QUOTA_STATE="$T/none.tsv")"
+[[ "$out" == "[]" ]] || bad+=" missing=$out"
+[[ -z "$bad" ]] && pass "agy: a passed reset, no gemini-weekly, no number, an empty or missing file: no agy row" || fail "agy none:$bad"
+printf 'agy\t40\t1800003600\t1799990000\n' >"$T/qa.tsv"
+out="$(agy 'gemini-weekly\t0.975391\t2027-01-20T00:00:00Z\n' LANE_QUOTA_STATE="$T/qa.tsv")"
+[[ "$(jq -c '.weekly_pct' <<<"$out")" == 40 ]] && pass "a kept agy reading wins: one weekly figure per row" || fail "agy kept: $out"
 
 [[ $fails -eq 0 ]] && { echo "box-vendor-facts: all passed"; exit 0; }
 echo "box-vendor-facts: $fails failure(s)"

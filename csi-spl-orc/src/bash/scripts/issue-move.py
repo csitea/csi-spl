@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The JSON side of do_spl_issue_move (SPL-10083 part 2, the complete read;
+"""The JSON side of do_spl_issue_move (SPL-10083, the complete read and the copy;
 csi-spl-orc/src/bash/run/spl-issue-move*.func.sh). SPL_RSP_AGENT: the responder's id.
 
   issue OUT KEY      stdin: a `spool issue get` answer -> the issue to OUT; rc 1: it is not KEY
@@ -11,14 +11,26 @@ csi-spl-orc/src/bash/run/spl-issue-move*.func.sh). SPL_RSP_AGENT: the responder'
   agent-count        stdin: `hub-tail --agent-count` -> its count; rc 1: no count in it
   target-epic KEY    stdin: a get answer -> rc 0 an open epic or feature; rc 1 prints why not
   plan ISSUE COMMENTS TO TO_EPIC   the dry run's lines: the issue, then one per post
+  topics ISSUE       the topic ids the issue names, its own discussion left out
+  desc ISSUE FROM OUT              the copy's description: where it came from, then the old text
+  create-args ISSUE full|bare EPIC the create's flags, NUL-separated; bare: no people, no labels
+  newkey             stdin: a create answer -> its key; rc 1: none
+  copy-of FROM KEY   stdin: a list answer -> the key of KEY's copy, "" for none; rc 1: no whole list
+  comment COMMENTS I KEY OUT       post I as the copy carries it
+  copied TAIL KEY    hub-tail NDJSON of the copy -> how many of KEY's comments it holds
 """
 
 import collections
 import json
 import os
+import re
 import sys
 
 DOD = ("dod_ac", "dod_review", "dod_go", "dod_checks", "dod_trace", "dod_deploy")
+# not named in the copy's head: on the copy as they are, or the hub's own
+CARRIED = "title description priority kind attrs level number channel".split()
+LIMIT = 19500  # head + text; the hub takes 20000 (issueCommentMax, IssueDescriptionMax)
+UNSET = "to be defined"  # the hub's IssueAttrDefault
 
 
 def last_json(text):
@@ -166,6 +178,91 @@ def cmd_plan(path, comments, to, to_epic):
     return 0
 
 
+def put(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return 0
+
+
+def fit(head, text, key):
+    room = LIMIT - len(head)
+    cut = "\n\n[cut: the full text is on %s]" % key if len(text) > room else ""
+    return head + text[:room] + cut
+
+
+def moved_head(src, key):
+    return "Moved from workspace %s as %s. " % (src, key)
+
+
+def cmd_topics(path):
+    i = load(path)
+    u = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    found = dict.fromkeys(re.findall(u, json.dumps(i).lower()))
+    found.pop(i["task_id"].lower(), None)
+    print("\n".join(found))
+    return 0
+
+
+def cmd_desc(path, src, out):
+    i, there = load(path), []
+    for k, v in sorted(i.items()):
+        if v and k not in CARRIED and not k.startswith(("attr_", "dod_")):
+            vs = v if isinstance(v, list) else [v]
+            vs = [x.get("task_id") or "-" if isinstance(x, dict) else x for x in vs]
+            there.append(k + " " + ", ".join(map(str, vs)))
+    head = moved_head(src, i["key"]) + "There: " + "; ".join(there)
+    head += ". Posts in other discussions that name it stay there.\n\n"
+    return put(out, fit(head, i.get("description") or "", i["key"]))
+
+
+def cmd_create_args(path, mode, epic):
+    i = load(path)
+    i["labels"] = ",".join(i.get("labels") or [])
+    names = ["title", "priority", "deadline"]
+    names += ["assignee", "reviewer", "labels"] if mode == "full" else []
+    args = {k: i.get(k) for k in names}
+    args.update(status="todo", epic=epic)
+    for k, v in i.items():
+        if k.startswith(("attr_", "dod_")) and v.strip().lower() != UNSET:
+            args[k.replace("attr_", "").replace("_", "-")] = v
+    for k, v in args.items():
+        if v:
+            sys.stdout.write("--%s\0%s\0" % (k, v))
+    return 0
+
+
+def cmd_newkey():
+    print(last_json(sys.stdin.read())["result"]["issue"]["key"])
+    return 0
+
+
+def cmd_copy_of(src, key):
+    r = last_json(sys.stdin.read()).get("result")
+    if not isinstance(r, dict) or "issues" not in r or r.get("next_cursor"):
+        return 1
+    head = moved_head(src, key)
+    hit = [i for i in r["issues"] if (i.get("description") or "").startswith(head)]
+    print(hit[0]["key"] if hit else "")
+    return 0
+
+
+def cmd_comment(path, idx, key, out):
+    m, src = load(path)[int(idx)], key
+    if m.get("files"):
+        src += "; its %d file(s) stay there" % len(m["files"])
+    head = "**%s** at %s " % (m.get("from") or "-", m.get("ts") or "-")
+    head += "(comment %d, copied from %s):\n\n" % (int(idx) + 1, src)
+    return put(out, fit(head, m.get("body") or "", key))
+
+
+def cmd_copied(tail, key):
+    rx = r"\*\*\S+\*\* at \S+ \(comment (\d+), copied from " + key + "[;)]"
+    cmd_comments(tail, tail + ".json")
+    hits = [re.match(rx, m.get("body") or "") for m in load(tail + ".json")]
+    print(max([int(h.group(1)) for h in hits if h] or [0]))
+    return 0
+
+
 CMDS = {
     "issue": cmd_issue,
     "comments": cmd_comments,
@@ -176,6 +273,13 @@ CMDS = {
     "agent-count": cmd_agent_count,
     "target-epic": cmd_target_epic,
     "plan": cmd_plan,
+    "topics": cmd_topics,
+    "desc": cmd_desc,
+    "create-args": cmd_create_args,
+    "newkey": cmd_newkey,
+    "copy-of": cmd_copy_of,
+    "comment": cmd_comment,
+    "copied": cmd_copied,
 }
 
 if __name__ == "__main__":

@@ -113,6 +113,32 @@ try {
   const closed = await p.waitForSelector('[data-testid=search-panel]', { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
   ok('8 the X closes the search list', closed)
 
+  /* SPL-10399: Enter while the preview's own address write is still under way.
+     The write is held back on purpose: a router guard keeps every navigation
+     that adds ?q= waiting until the test lets it go */
+  await p.goto(server.base + '/search?q=' + Q, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await p.waitForSelector(ENTRY, { visible: true, timeout: NAV_TIMEOUT })
+  await p.evaluate(() => {
+    const router = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router
+    const letGo = new Promise((r) => { window.__letGo = r })
+    router.beforeResolve(async (to, from) => {
+      if (!to.query.q || from.query.q) return
+      window.__held = (window.__held || 0) + 1
+      await letGo
+    })
+  })
+  await p.$eval(LIST, (el) => el.focus())
+  await p.keyboard.press('ArrowDown')
+  const held = await p.waitForFunction(() => window.__held > 0, { timeout: 10000 }).then(() => true).catch(() => false)
+  await p.keyboard.press('Enter')
+  await p.keyboard.press('Enter')
+  const shut = await p.waitForSelector('[data-testid=search-panel]', { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
+  await p.evaluate(() => window.__letGo())
+  const shown = await p.waitForSelector(`aside.live-pane [data-msg-id="${ids[1]}"], .feed-body .msg[data-msg-id="${ids[1]}"]`, { visible: true, timeout: 10000 }).then(() => true).catch(() => false)
+  /* a panel that comes back does so with the write's own landing */
+  const again = await p.waitForSelector('[data-testid=search-panel]', { visible: true, timeout: 1500 }).then(() => true).catch(() => false)
+  ok('8b Enter while the preview still writes its address: the panel closes and stays closed, the hit shown', held && shut && !again && shown && inPlace(p.url()) && !new URL(p.url()).searchParams.has('q'), { held, shut, again, shown, url: p.url() })
+
   /* ---- phone 390 ---- */
   const m = await browser.newPage()
   m.on('pageerror', (e) => errors.push(String(e && e.message)))

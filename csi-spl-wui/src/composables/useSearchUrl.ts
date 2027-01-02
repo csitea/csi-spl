@@ -17,6 +17,8 @@ import { pageOwnsQ, queryWithSearch, searchOfQuery, searchUrlStep } from '~/util
 /* the last write, for a caller that navigates right after it closed the
    panel: its push would cancel a replace still under way */
 let writing: Promise<unknown> = Promise.resolve()
+/* that write while it is still under way, else null */
+let underWay: Promise<unknown> | null = null
 
 /** Settles once the address has followed the panel. */
 export function searchUrlWritten(): Promise<unknown> {
@@ -37,9 +39,14 @@ export function installSearchUrl({ router, mock }: { router: Router, mock: boole
        and a replace here would cancel it; the navigation's end writes */
     if (router.resolve(router.options.history.location).fullPath !== cur.fullPath) return
     const query = queryWithSearch(cur.query, search.panelOpen ? now() : null)
-    if (sameQuery(query, cur.query)) return
+    /* SPL-10399: the address is right already, but an older write still under
+       way would land after this and change it: Enter right after a preview
+       closed the panel, the late ?q= opened it again. A replace to the same
+       address cancels that write. */
+    if (sameQuery(query, cur.query) && !underWay) return
     /* safe: a navigation that throws leaves the address as it was, and the next change of the search writes again */
-    writing = router.replace({ query, hash: cur.hash }).catch(() => {})
+    const mine = writing = underWay = router.replace({ query, hash: cur.hash }).catch(() => {})
+    void mine.then(() => { if (underWay === mine) underWay = null })
   }
 
   function follow(to: RouteLocationNormalized, from: RouteLocationNormalized | null, pop: boolean) {

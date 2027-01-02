@@ -483,7 +483,11 @@ func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating 
 	if err != nil {
 		return nil, err
 	}
-	conn.SetReadLimit(maxFrameBytes)
+	limit := int64(maxFrameBytes)
+	if comp != websocket.CompressionDisabled {
+		limit = maxCompressedFrameBytes
+	}
+	conn.SetReadLimit(limit)
 	wel, err := c.handshake(dctx, conn, role, box, priv, host)
 	if err != nil {
 		conn.CloseNow() //nolint:errcheck
@@ -516,8 +520,12 @@ func (c *Client) dialAs(ctx context.Context, role string, retries int, rotating 
 	return s, nil
 }
 
-// maxFrameBytes caps one frame read from the hub socket.
-const maxFrameBytes = 1 << 20
+// maxFrameBytes caps one frame read from the hub socket; maxCompressedFrameBytes
+// caps a compressed list session (DialCompressed, SPL-10312).
+const (
+	maxFrameBytes           = 1 << 20
+	maxCompressedFrameBytes = 8 << 20
+)
 
 // ErrFrameTooLarge is a hub answer larger than maxFrameBytes: the client
 // cut the read and closed the socket. The hub answered, so it is no outage

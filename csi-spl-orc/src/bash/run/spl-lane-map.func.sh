@@ -81,6 +81,7 @@ declare -F spl_box_cordon_active >/dev/null ||
 
 do_spl_lane_map() {
   local rows hub_json="" fmt="${LANE_FORMAT:-table}" rc=0 live_here load hosts
+  local g="${LANE_DONE_GRACE_S:-900}" bmax="${LANE_BOX_ROW_MAX_S:-3600}" cut clis=null active win gone
   [[ "$fmt" =~ ^(table|json)$ ]] || { do_log "FATAL LANE_FORMAT must be table or json"; return 1; }
   spl_lane_init || return 1
   [[ -z "${LANE_ARCHIVED_TOPICS:-}" ]] || { spl_lane_topics_archived "$LANE_ARCHIVED_TOPICS"; return; }
@@ -97,14 +98,20 @@ do_spl_lane_map() {
   fi
   live_here="$(spl_lane_live_here)"
   rows="$(spl_lane_merge "${hub_json:-{\"lanes\":[]\}}" "$(spl_lane_local_rows)" "$live_here")" || { do_log "FATAL cannot merge the lane rows"; return 1; }
-  load="$(spl_lane_load "$rows" "$live_here" "$(spl_lane_clis_here)")"
-  rows="$(spl_lane_window_rows "$rows" "$load")"
-  spl_lane_box_report "$rows" "$live_here" "$load"
+  [[ "$g" =~ ^[0-9]+$ ]] || g=900; [[ "$bmax" =~ ^[0-9]+$ ]] || bmax=3600
+  cut=$(( g > bmax ? g : bmax ))
+  [[ "$fmt" == json && -z "${LANE_CHECK:-}" ]] && clis="$(spl_lane_clis_here)"
+  active="$(jq -c --argjson cut "$cut" '[.[] | select(.state != "done" or (.age_s >= 0 and .age_s < $cut))]' <<<"$rows")"
+  load="$(spl_lane_load "$active" "$live_here" "$clis")"
+  win="$(spl_lane_window_rows "$active" "$load" | jq -c '[.[] | select(.src == "window")]')"
+  _LANE_CLIS_LAZY=$([[ "$clis" == null ]] && echo 1 || echo 0) spl_lane_box_report "$active" "$live_here" "$load"
+  hosts="$(spl_lane_hosts "$active")"
+  gone="$(spl_lane_seat_gone "$active" "$load" | jq -c '[.[] | select(.state == "gone") | "\(.agent_id)@\(.agent_box)"]')"
   # the box rows feed the load and the hosts only: they are no lane
-  hosts="$(spl_lane_hosts "$rows")"
-  rows="$(jq -c --arg b "$LANE_BOX_ROW_ID" '[.[] | select(.agent_id != $b)]' <<<"$rows")"
-  rows="$(spl_lane_seat_gone "$rows" "$load")"
-  [[ "${LANE_ALL:-0}" == 1 ]] || rows="$(jq -c --arg d "${LANE_DONE:-0}" '[.[] | select(.state == "live" or ($d == "1" and .state == "done"))]' <<<"$rows")"
+  rows="$(jq -c --arg b "$LANE_BOX_ROW_ID" --argjson win "$win" --argjson gone "$gone" --arg all "${LANE_ALL:-0}" --arg d "${LANE_DONE:-0}" '
+    [.[] | select(.agent_id != $b)
+     | . as $r | if .state == "live" and ($gone | index("\($r.agent_id)@\($r.agent_box)")) != null then .state = "gone" else . end
+     | select($all == "1" or .state == "live" or ($d == "1" and .state == "done"))] + $win' <<<"$rows")"
 
   if [[ "$fmt" == json ]]; then
     jq -c --arg f "${LANE_FLEET:-}" --arg h "$LANE_HUB_STATE" --argjson t "${LANE_HUB_TRIED:-0}" --argjson load "$load" --argjson hosts "${hosts:-[]}" \
@@ -162,8 +169,8 @@ spl_lane_init() {
   [[ "$LANE_TENANT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { do_log "FATAL LANE_TENANT is not set (env, or LEASE_TENANT in lease.conf)"; return 1; }
   [[ "$LANE_ENV" =~ ^(dev|prd|self)$ ]] || { do_log "FATAL LANE_ENV must be dev, prd or self (env, or LEASE_ENV in lease.conf)"; return 1; }
   ENV="$LANE_ENV" do_spl_desk_cnf || return 1
-  spl_host_spool || return 1
   spl_lane_desk_at && return 0
+  spl_host_spool || return 1
   LANE_DESK_DIR="$(spl_desk_dir "$LANE_TENANT" "$LANE_DESK_BOX")" || [[ $? -eq 1 ]] || return 1
   [[ -s "$LANE_DESK_DIR/pinned" ]] ||
     { do_log "FATAL $LANE_DESK_BOX is not pinned in $LANE_TENANT ($LANE_DESK_DIR): seat a desk there first (do_spl_desk_up)"; return 1; }
@@ -1096,14 +1103,16 @@ spl_lane_box_report() {  # ROWS LIVE_HERE LOAD
   declare -F ws_lane_report >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/ws-lane-user.inc.sh"
   ws="$(ws_lane_report 2>/dev/null)"
   # pn= / px= / pw= (SPL-9519): the CLI processes, for do_spl_live_agents on the other boxes
+  local clis_lazy=null
+  [[ "${_LANE_CLIS_LAZY:-0}" == 1 ]] && clis_lazy="$(spl_lane_clis_here)"
   pt="$(spl_lane_proc_scope "$2" "$(spl_lane_procs_here)")"
   # noid=<vendor>:<name>:<w|n>,... (SPL-9721): the agents with no id, w = in a
   # tmux window, for the hub's Lanes view (spec 153 3.41.4); left out when none
   noid="$(spl_lane_idless_here | jq -r 'if . == null or length == 0 then "" else
     " noid=" + (map("\(.vendor):\(.name):\(if .window then "w" else "n" end)") | join(",")) end')"
-  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg gw "$gw" --arg pt " ws=${ws:-?}$pt$noid" \
-    '.[] | select(.box == $b) | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(if $gw == "" then "" else " gw=\($gw)" end)\(
-      if .clis == null then "" elif (.clis | length) == 0 then " cli=-" else " cli=\(.clis | join(","))" end)\(
+  scope="$(jq -r --arg b "$LANE_BOX" --argjson ids "$2" --argjson clis_lazy "${clis_lazy:-null}" --arg ci "$ci" --arg wk "$wk" --arg wkr "$wkr" --arg wka "$wka" --arg cordon "$cordon" --arg lm "$lm" --arg hw "$hw" --arg gw "$gw" --arg pt " ws=${ws:-?}$pt$noid" \
+    '.[] | select(.box == $b) | (if $clis_lazy != null then $clis_lazy else .clis end) as $cl | "mem_kb=\(.mem_kb // "?")\(if $ci == "0" then "" else " ci=\($ci)" end)\(if $gw == "" then "" else " gw=\($gw)" end)\(
+      if $cl == null then "" elif ($cl | length) == 0 then " cli=-" else " cli=\($cl | join(","))" end)\(
       if $wk == "" then "" else " wk=\($wk)" end)\(if $wk == "" or $wkr == "" then "" else " wkr=\($wkr)" end)\(
       if $wka == "" then "" else " wka=\($wka)" end)\(if $cordon == "" then "" else " cordon=\($cordon)" end)\($lm)\($pt)\($hw) live=\($ids | join(","))"' <<<"$3")"
   scope="${scope:0:500}"

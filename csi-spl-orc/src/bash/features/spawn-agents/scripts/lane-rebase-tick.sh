@@ -28,6 +28,9 @@
 #        in a live agent's tree (holder ruling, send-back r8), so it writes
 #        there no more. Behind the trunk it gets a line `BEHIND <lane> <branch>
 #        behind=<n> why=<ready | why it may not be moved now>` (live_why).
+#        With cnf env.box.lane_rebase_live 1 (default 0) a `ready` one is
+#        replayed as below and checked again under its index.lock (live_move,
+#        SPL-9520; the move itself is the next part).
 #      - its agent is gone: replayed in a throwaway worktree of the same
 #        repository (detached at its HEAD, hooks off; under
 #        LANE_REBASE_TMPDIR, named lane-rebase.<tick pid>.*, removed with
@@ -355,7 +358,8 @@ closed() {
 }
 
 # busy_why RUNDIR ID [live] -> why a rebase must wait this tick; rc 1 = free.
-# live (SPL-9520): it writes nothing, and what cannot be read is a reason too.
+# live (SPL-9520): it writes nothing, and what cannot be read is a reason too;
+# locked: live, and the index.lock there is the tick's own.
 busy_why() {
   local d="$1" id="$2" live="${3:-}" gd pid start cur lk line st
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
@@ -377,6 +381,7 @@ busy_why() {
     if [ -e "$lk" ] && lock_held "$lk" "$live"; then echo "its land push runs"; return 0; fi
   done
   for lk in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD index.lock ${live:+sequencer BISECT_LOG}; do
+    [ "$lk.$live" != index.lock.locked ] || continue
     [ ! -e "$gd/$lk" ] || { echo "$lk in progress"; return 0; }
   done
   git -C "$d" symbolic-ref -q HEAD >/dev/null || { echo "detached HEAD"; return 0; }
@@ -387,13 +392,14 @@ busy_why() {
   return 1
 }
 
-# live_snap: what live_why reads once per tick, at the first live lane behind.
+# live_snap [again]: what live_why reads once per tick, at the first live lane behind.
 idle_s=""; ps_all=""; slots=""; panes_bad=""; declare -A cwds=()
 live_snap() {
   local f l dir="${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}"
-  [ -z "$idle_s" ] || return 0
-  idle_s="$(cnf_box lane_rebase_idle_s)"
-  [[ "$idle_s" =~ ^[0-9]+$ ]] || { echo "WARN env.box.lane_rebase_idle_s is '$idle_s', not whole seconds: 120 is used" >&2; idle_s=120; }
+  [ -z "$idle_s" ] || [ -n "${1:-}" ] || return 0
+  if [ -n "${1:-}" ]; then cwds=(); slots=""; panes_bad=""; panes_all="$(panes_now)"
+  else idle_s="$(cnf_box lane_rebase_idle_s)"
+  [[ "$idle_s" =~ ^[0-9]+$ ]] || { echo "WARN env.box.lane_rebase_idle_s is '$idle_s', not whole seconds: 120 is used" >&2; idle_s=120; }; fi
   ps_all="$(ps -eo pid=,ppid=,comm= 2>/dev/null)" || ps_all=""
   # no pid 1: /proc hides the other users' processes (hidepid), a gate's too
   [[ $'\n'"$ps_all" =~ $'\n'\ *1\  ]] || ps_all=""
@@ -431,12 +437,13 @@ live_tool() {
       } }'
 }
 
-# live_why ID RUNDIR: why = the first reason why a live agent's folder may not be
+# live_why ID RUNDIR [locked]: why = the first reason why a live agent's folder may not be
 # moved now, else "ready" (SPL-9520). Read only; in the tick's shell (its caches).
+# locked: everything is read anew, under the index.lock the tick holds.
 live_why() {
   local id="$1" d="$2" rd users u o x="" pid st ag lab vendor="" pane="" t=0 h
-  live_snap
-  why="$(busy_why "$d" "$id" live)" && return 0
+  live_snap "${3:-}"
+  why="$(busy_why "$d" "$id" "${3:-live}")" && return 0
   rd="$(realpath "$d")" && o="$(stat -c %U "$d")" && users="$(printf '%s\n' "$me" "$o" "${SPOOL_AGENT_USER:-}" | awk 'NF && !s[$0]++')" ||
     { why="its folder could not be read"; return 0; }
   while read -r pid st _ ag _ lab; do
@@ -567,6 +574,48 @@ move_lane() {
   return 2
 }
 
+# live_at RUNDIR: lk, its index.lock.
+live_at() { lk="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)/index.lock" || return 1; }
+
+# live_undo: the lock on folder d goes.
+live_undo() { as_owner "$d" rm -f "$lk"; }
+
+# live_stale ID RUNDIR: removes the lock of a tick killed outright (no trap ran).
+live_stale() {
+  local id="$1" d="$2" lk x="" p st
+  live_at "$d" || return 0
+  [ -f "$lk" ] && { read -r x p st _ <"$lk"; } 2>/dev/null || true
+  [ "$x" = lane-rebase-tick ] && [ "$(_tree_busy_start "$p")" != "$st" ] || return 0
+  live_undo
+  echo "WARN $id a killed tick's index.lock is removed"
+}
+
+# live_move ID RUNDIR OLD REF NEW BEHIND: may a live agent's folder go from OLD
+# to NEW, asked under its index.lock (O_EXCL, as git takes it: its own git
+# refuses meanwhile). Nothing is moved yet. Runs in a $(...), so its EXIT
+# trap drops the lock whatever happens, a signal too. rc 2 skipped, 4 PERM.
+live_move() {
+  id="$1" d="$2" old="$3" ref="$4" new="$5"; local x p="$BASHPID"
+  live_at "$d"
+  # every commit is in NEW by its patch id; git cherry does not list a merge
+  if ! x="$(git -C "$d" cherry "$new" "$old" 2>&1 && git -C "$d" rev-list --merges "$new..$old" 2>&1)" || grep -q '^[^-]' <<<"$x"; then
+    echo "SKIP $id the replay does not keep every commit as it was (not moved, nothing written)"; return 2
+  fi
+  # shellcheck disable=SC2016 # the owner's shell expands them
+  if ! as_owner "$d" bash -c 'set -C; exec 3>"$1" || exit 1; echo "$2" >&3 || { rm -f "$1"; exit 1; }' _ "$lk" \
+      "lane-rebase-tick $p $(_tree_busy_start "$p") $old $new $ref" 2>/dev/null; then
+    echo "SKIP $id its index.lock could not be taken: its git runs, or the disk is full (not moved, nothing written)"; return 2
+  fi
+  trap live_undo EXIT
+  live_why "$id" "$d" locked
+  [ "$why" = ready ] || { echo "SKIP $id $why, read again under its index.lock (not moved, nothing written)"; return 2; }
+  [ "$(git -C "$d" rev-parse HEAD) $(git -C "$d" symbolic-ref -q HEAD)" = "$old $ref" ] ||
+    { echo "SKIP $id its HEAD moved while the tick ran (not moved, nothing written)"; return 2; }
+  if x="$(in_way "$d" "$new")"; then echo "SKIP $id an ignored file is in the way at $x (not moved, nothing written)"; return 2; fi
+  if x="$(unwritable "$d" "$new")"; then echo "PERM $id move as $(stat -c %U "$d"): $x is not writable (not moved, nothing written)"; return 4; fi
+  echo "SKIP $id ready under its index.lock for ${old:0:10}..${new:0:10} behind=$6 (the move is not built yet, nothing written)"; return 2
+}
+
 # tw_entries COMMONDIR BASE [GITDIR]: the worktree entries of the
 # repository at COMMONDIR, each alone: the one whose gitdir is GITDIR, else
 # every one under BASE/lane-rebase.<pid>.* whose tick (that pid) is gone.
@@ -628,8 +677,10 @@ sweep_tw() {
   done <<<"$1"
 }
 
-# conflict_note ID OLD STEP BEHIND: one REBASE-CONFLICT note per HEAD.
+# conflict_note ID OLD STEP BEHIND: one REBASE-CONFLICT note per HEAD; none
+# yet to a live seat whose folder the tick would move (SPL-9520 part 3).
 conflict_note() {
+  [ -z "${seat:-}" ] || return 0
   local stamp="$R/$1/lifetime/rebase-conflict"
   [ "$(cat "$stamp" 2>/dev/null)" != "$2" ] || return 0
   send_note "$1" "REBASE-CONFLICT: the box's $3 ($4 behind origin/$br) hit a conflict, in a throwaway worktree; your branch and folder are unchanged at ${2:0:10}. Stop, do not resolve it: post BLOCKED BY rebase conflict with origin/$br IN <your topic>, BECAUSE <files> and send the same line to the orchestrator (owner msg 4fd9909e, SPL-8237)." &&
@@ -669,13 +720,15 @@ replay_failed() {
   return 3
 }
 
-# rebase_lane ID RUNDIR BEHIND UP-AHEAD: a lane whose agent is gone, replayed
+# rebase_lane ID RUNDIR BEHIND UP-AHEAD [live]: a lane whose agent is gone (live:
+# alive, and live_why said ready), replayed
 # in a throwaway worktree (its upstream, then the trunk) as the worktree's
-# owner; the lane's folder is written only by move_lane. rc 0 rebased, 2
+# owner; the lane's folder is written only by move_lane (live_move). rc 0 rebased, 2
 # skipped, 3 conflict, 4 refused by a permission (PERM).
 rebase_lane() {
-  local id="$1" d="$2" why old ref cn ce key step="" err="" u new="" rc=0 up="$4" line
-  if why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
+  local id="$1" d="$2" why old ref cn ce key step="" err="" u new="" rc=0 up="$4" line seat="${5:-}" mover=move_lane
+  if [ -n "$seat" ]; then mover=live_move
+  elif why="$(busy_why "$d" "$id")"; then echo "SKIP $id $why"; return 2; fi
   if [ "$dry" = 1 ]; then echo "WOULD-REBASE $id behind=$3 upstream_ahead=$4"; return 0; fi
   old="$(git -C "$d" rev-parse HEAD)"; ref="$(git -C "$d" symbolic-ref -q HEAD)"
   key="$old $(git -C "$d" rev-parse -q --verify "origin/$br") $(git -C "$d" rev-parse -q --verify "${ref#refs/heads/}@{u}" 2>/dev/null || true)"
@@ -705,7 +758,7 @@ rebase_lane() {
   # the throwaway worktree goes, whatever happened in it
   drop_tw
   if [ -z "$step" ]; then
-    line="$(move_lane "$id" "$d" "$old" "$ref" "$new" "$3")" || rc=$?
+    line="$("$mover" "$id" "$d" "$old" "$ref" "$new" "$3")" || rc=$?
     echo "$line"
     case "$rc" in
       5) rc=4 ;;
@@ -837,18 +890,25 @@ trap drop_tw EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 panes_all="$(panes_now)"
+live_on="$(cnf_box lane_rebase_live)"
 lanes="$(live_lanes)"
 [ "$dry" = 1 ] || { fetch_repos "$(cut -f1,2 <<<"$lanes")"; sweep_tw "$(cut -f1,2 <<<"$lanes")"; }
 live="$(live_ids "$lanes")"
 n=0; reb=0; skp=0; cfl=0; prm=0; ovl=0; bs=""
 while IFS=$'\t' read -r id rundir alive; do
   [ -n "$id" ] || continue
+  [ "$dry" = 1 ] || live_stale "$id" "$rundir"
   m="$(behind "$rundir")" || continue
   read -r a b up <<<"$m"
   [ "$a" -gt 0 ] || continue
   n=$((n + 1)); bs+="$b"$'\n'
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
-    if [ "$alive" = 1 ]; then
+    if [ "$alive$live_on" = 11 ] && [ "$b" -gt 0 ]; then
+      rc=2; live_why "$id" "$rundir"
+      if [ "$why" = ready ]; then rebase_lane "$id" "$rundir" "$b" "$up" live || rc=$?
+      else echo "SKIP $id its agent is alive and its folder may not be moved now: $why"; fi
+      case "$rc" in 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+    elif [ "$alive" = 1 ]; then
       echo "SKIP $id its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; skp=$((skp + 1))
       if [ "$b" -gt 0 ]; then
         live_why "$id" "$rundir"

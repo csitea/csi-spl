@@ -74,9 +74,11 @@ SELECT c.oid::regclass AS rel, c.relpages, a.attname AS col, p.pk,
 -- Every row with a hit: all its hit columns, its key, the whole old row and the
 -- new values of the columns to change. No row lock: put.sql writes a row only
 -- where it still holds what the scan read.
+-- OFFSET 0 keeps h.cols one value per row: without it the planner copies the
+-- whole search into every CASE below and repeats it for each column.
 CREATE TEMP TABLE nr_row (rel text, cols text[], pk jsonb, old jsonb, new jsonb, i bigserial, b int, done boolean NOT NULL DEFAULT false);
 SELECT format('INSERT INTO nr_row (rel, cols, pk, old, new) SELECT %1$L, h.cols, jsonb_build_object(%2$s), to_jsonb(t), ''{}''::jsonb%3$s FROM %1$s t, '
-              'LATERAL (SELECT array_remove(ARRAY[%4$s]::text[], NULL) AS cols) h WHERE t.tenant_id = %5$L AND cardinality(h.cols) > 0%6$s%7$s',
+              'LATERAL (SELECT array_remove(ARRAY[%4$s]::text[], NULL) AS cols OFFSET 0) h WHERE t.tenant_id = %5$L AND cardinality(h.cols) > 0%6$s%7$s',
          rel, (SELECT string_agg(format('%1$L, t.%1$I', k), ', ') FROM unnest(pk) k),
          string_agg(format(' || CASE WHEN %1$L = ANY (h.cols) THEN jsonb_build_object(%1$L, pg_temp.%2$I(t.%1$I)) ELSE ''{}'' END', col,
                            CASE WHEN rel::text || '.' || col IN ('fleet_asks.placement', 'fleet_lanes.branch', 'fleet_lanes.repo') THEN 'nr_slug' ELSE 'nr' END), '') FILTER (WHERE why = ''),

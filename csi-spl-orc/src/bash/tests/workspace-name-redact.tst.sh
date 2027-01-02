@@ -68,10 +68,14 @@ INSERT INTO topic_tags (tenant_id, tag_id, slug, created_by) VALUES ('t2', '$TX'
 PSQL
 TABLES="messages message_revisions message_reactions deliveries issues issue_events fleet_asks fleet_lanes topic_tags topic_heads topic_head_parts"
 snap() { # <tenant>: every row of the tables above, the ids of the rows that hold the name too
-  local t; for t in $TABLES; do q -c "SELECT '$t', to_jsonb(x)::text FROM $t x WHERE tenant_id = '$1' ORDER BY 2"; done
+  local t c=(); for t in $TABLES; do c+=(-c "SELECT '$t', to_jsonb(x)::text FROM $t x WHERE tenant_id = '$1' ORDER BY 2"); done; q "${c[@]}"
 }
 hits() { grep -v "^messages.*$A2" "$1" | grep -i norcorp-x | cut -d'|' -f1 | sort -u | xargs; } # A2 only looks like one
 snap t2 >"$T/before"; snap t3 >"$T/before3"
+psql() { echo start >>"$T/psqls"; command psql "$@"; }
+snap t2 | cmp -s - "$T/before" && [[ "$(wc -l <"$T/psqls")" == 1 && "$(cut -d'|' -f1 "$T/before" | sort -u | wc -l)" -ge 9 ]] \
+  && pass "cost: one snapshot of every table starts one psql" || fail "cost: a snapshot started $(wc -l <"$T/psqls") psql, want 1"
+unset -f psql
 same() { snap t2 | cmp -s - "$T/before" && snap t3 | cmp -s - "$T/before3"; }
 
 run() { # <dry> <expect> <del> [replacement]
@@ -192,7 +196,22 @@ q -c "INSERT INTO messages (tenant_id, msg_id, task_id, ts, received_at, from_bo
   SELECT tenant_id, gen_random_uuid(), task_id, ts, received_at + g * interval '1 ms', from_box, from_id, to_box, to_id, kind, body, msg, env_sig, env, expires_at, 0
   FROM messages, generate_series(1, 3000) g WHERE msg_id = '$A1'" >/dev/null
 count() { run 1 0 ""; sed -n 's/.*dev\/t2: \([0-9]*\) row(s) to change.*/\1/p' "$T/out"; }
+# The cost check: the scan looks for the name once per text column and row, not
+# again for each column it writes (27 times, SPL-10288). During this one dry run
+# the login finds a counting strpos before the built-in one.
+q >/dev/null <<'PSQL' || fail "the counting strpos"
+CREATE SCHEMA shim; CREATE SEQUENCE shim.calls;
+CREATE FUNCTION shim.strpos(a text, b text) RETURNS int LANGUAGE plpgsql STABLE SECURITY DEFINER AS
+$$ BEGIN PERFORM nextval('shim.calls'); RETURN pg_catalog.strpos(a, b); END $$;
+GRANT USAGE ON SCHEMA shim TO spool_rt;
+ALTER ROLE spool_rt SET search_path = shim, pg_catalog, public;
+PSQL
 N=$(count); snap t2 >"$T/before"
+q -c "ALTER ROLE spool_rt RESET search_path" >/dev/null
+IFS='|' read -r calls cells < <(q -c "SELECT (SELECT last_value FROM shim.calls), (SELECT count(*) FROM messages WHERE tenant_id = 't2')
+  * (SELECT count(*) FROM pg_attribute WHERE attrelid = 'messages'::regclass AND attnum > 0 AND format_type(atttypid, NULL) IN ('text', 'text[]', 'jsonb', 'bytea'))")
+(( N > 3000 && calls > 3000 && calls < 2 * cells )) && pass "cost: the scan looks once per text column and row ($calls looks, $cells message cells)" \
+  || fail "cost: $calls looks for the name in $cells message cells of $N rows, want less than twice the cells"
 hold "SELECT 1 FROM messages WHERE msg_id = '$A1' FOR SHARE;"
 run 0 "$N" ""; rc=$?; unhold; J="$T/j/r$RUNS.undo.tsv"; cp "$T/out" "$T/out.half"
 [[ $rc -ne 0 ]] && has "row(s) left: changed, gone or held" && grep -qE "the write took [0-9.]+ s, [0-9]+ of [0-9]+ batch" "$T/out" \

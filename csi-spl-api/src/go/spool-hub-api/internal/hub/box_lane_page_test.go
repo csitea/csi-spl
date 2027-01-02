@@ -17,6 +17,7 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hub"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/hubclient"
 	"github.com/csitea/csi-spl/spool-hub-api/internal/store"
+	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
 // TestBoxFleetLaneListPages (SPL-9286): a list of every lane row of prd
@@ -64,7 +65,12 @@ func TestBoxFleetLaneListPages(t *testing.T) {
 		}
 		return got
 	}
+	// Default PageBytes (4 MiB) fetches ~1.4 MB in one list frame (SPL-10312).
 	if got := ids(laneCall(t, home, action.LaneArgs{Fleet: "main"})); !slices.Equal(got, want) {
+		t.Fatalf("every row (1-page), in store order:\n got %v\nwant %v", got, want)
+	}
+	// Multi-page still works in store order when capped at 256 KiB.
+	if got := ids(laneCall(t, home, action.LaneArgs{Fleet: "main", PageBytes: 256 << 10})); !slices.Equal(got, want) {
 		t.Fatalf("every row, in store order:\n got %v\nwant %v", got, want)
 	}
 	if got := laneCall(t, home, action.LaneArgs{Fleet: "main", ListState: "done"}); len(got.Lanes) != 81 {
@@ -90,6 +96,21 @@ func TestBoxFleetLaneListPages(t *testing.T) {
 	if !errors.Is(err, hubclient.ErrFrameTooLarge) || errors.Is(err, hubclient.ErrUnreachable) ||
 		!strings.Contains(err.Error(), "over the frame limit") {
 		t.Fatalf("one unpaged frame over the limit: %v, want ErrFrameTooLarge", err)
+	}
+	sess, err := home.c.DialCompressed(ctx, wire.RoleCLI)
+	if err != nil {
+		t.Fatalf("DialCompressed: %v", err)
+	}
+	rawOne, err := sess.Lane(ctx, "list", "main", json.RawMessage(`{"page":true,"page_bytes":4194304}`))
+	sess.Close()
+	var onePage struct{ Lanes []hub.LaneRow; Next string }
+	if err != nil || json.Unmarshal(rawOne, &onePage) != nil || len(onePage.Lanes) != 90 || onePage.Next != "" {
+		t.Fatalf("page_bytes 4 MiB must answer 90 rows in 1 page: err=%v len=%d next=%q", err, len(onePage.Lanes), onePage.Next)
+	}
+	rawOld, err := home.c.Lane(ctx, "list", "main", json.RawMessage(`{"page":true}`))
+	var oldPage struct{ Next string }
+	if err != nil || json.Unmarshal(rawOld, &oldPage) != nil || oldPage.Next == "" {
+		t.Fatalf("older client without page_bytes must still page: err=%v next=%q", err, oldPage.Next)
 	}
 	for _, after := range []string{"no-box", "a@b@c"} {
 		row, _ := json.Marshal(map[string]any{"page": true, "after": after})

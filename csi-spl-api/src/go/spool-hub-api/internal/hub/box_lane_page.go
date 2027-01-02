@@ -15,14 +15,19 @@ import (
 // lanePageBytes of rows, in key order (agent_id, then agent_box), and names
 // the next page; the CLI reads every page (action.laneList).
 
-// lanePageBytes bounds one page's rows, far below the CLI's 1 MiB frame limit.
-const lanePageBytes = 256 << 10
+// lanePageBytes bounds one page's rows for older clients (1 MiB limit);
+// maxLanePageBytes caps page_bytes requested by a compressed list session (SPL-10312).
+const (
+	lanePageBytes    = 256 << 10
+	maxLanePageBytes = 4 << 20
+)
 
 // laneListReq is a list frame's lane object.
 type laneListReq struct {
-	State string `json:"state"`
-	Page  bool   `json:"page"`  // answer one page, Next names the rest
-	After string `json:"after"` // page: the Next of the page before
+	State     string `json:"state"`
+	Page      bool   `json:"page"`       // answer one page, Next names the rest
+	After     string `json:"after"`      // page: the Next of the page before
+	PageBytes int    `json:"page_bytes"` // optional cap from a compressed client
 }
 
 // laneKey is a row's page cursor, "<agent_id>@<agent_box>": both are slugs
@@ -38,7 +43,31 @@ func laneKeyCmp(a, b LaneRow) int {
 // lanePageBytes, and the cursor of the next page ("" when none is left).
 // A row opened after the read began may be missed; every row of the read's
 // start is answered once.
-func lanePage(rows []LaneRow, after string) ([]LaneRow, string, *issueErr) {
+func laneFitsPage(rows []LaneRow, limit int) (bool, *issueErr) {
+	size := 0
+	for i, r := range rows {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return false, &issueErr{http.StatusInternalServerError, "internal", "reply does not encode"}
+		}
+		if i > 0 && size+len(raw) > limit {
+			return false, nil
+		}
+		size += len(raw) + 1
+	}
+	return true, nil
+}
+
+func lanePage(rows []LaneRow, after string, pageBytes int) ([]LaneRow, string, *issueErr) {
+	limit := lanePageBytes
+	if pageBytes > 0 {
+		limit = min(max(pageBytes, lanePageBytes), maxLanePageBytes)
+	}
+	if after == "" {
+		if fits, ae := laneFitsPage(rows, limit); ae != nil || fits {
+			return rows, "", ae
+		}
+	}
 	var cur LaneRow
 	if after != "" {
 		id, box, ok := strings.Cut(after, "@")
@@ -58,7 +87,7 @@ func lanePage(rows []LaneRow, after string) ([]LaneRow, string, *issueErr) {
 		if err != nil {
 			return nil, "", &issueErr{http.StatusInternalServerError, "internal", "reply does not encode"}
 		}
-		if len(out) > 0 && size+len(raw) > lanePageBytes {
+		if len(out) > 0 && size+len(raw) > limit {
 			return out, laneKey(out[len(out)-1]), nil
 		}
 		out, size = append(out, r), size+len(raw)+1

@@ -11,8 +11,12 @@ import (
 	"github.com/csitea/csi-spl/spool-hub-api/internal/wire"
 )
 
-// laneListPages caps the pages one list reads: 4000 x 256 KiB is ~1 GB.
-const laneListPages = 4000
+// laneListPages caps the pages one list reads; laneListPageBytes asks a newer
+// hub for a larger page over the compressed list socket (SPL-10312).
+const (
+	laneListPages     = 4000
+	laneListPageBytes = 4 << 20
+)
 
 // laneListAll is a lane list read page by page (SPL-9286): every row of
 // fleet main in one frame (2005 done rows, ~1.18 MB on prd) crossed the
@@ -41,19 +45,18 @@ func laneListAll(ctx context.Context, hc *hubclient.Client, fleet string, req ma
 		if err != nil {
 			return nil, err
 		}
-		var page map[string]json.RawMessage
 		var got struct {
 			Lanes []laneListRow `json:"lanes"`
 			Next  string        `json:"next"`
 		}
-		if json.Unmarshal(raw, &page) != nil || json.Unmarshal(raw, &got) != nil {
+		if json.Unmarshal(raw, &got) != nil {
 			return nil, fmt.Errorf("lane list: the hub's lanes do not decode")
-		}
-		if head == nil {
-			head = page
 		}
 		if n == 0 && got.Next == "" {
 			return raw, nil // one page, or a hub without paging: its answer as is
+		}
+		if head == nil && json.Unmarshal(raw, &head) != nil {
+			return nil, fmt.Errorf("lane list: the hub's lanes do not decode")
 		}
 		rows = append(rows, got.Lanes...)
 		if got.Next == "" {

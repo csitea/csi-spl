@@ -136,6 +136,8 @@ We give no uptime figure and never say "without interruption": nobody measured o
    `https://spool-hub.ai`, and topics such as `ai-agents`, `mcp`, `self-hosted`. *Why:* a, the
    README is right and the settings are not. *Size:* small. *Touches:* repository settings.
    *Measure:* the `gh repo view` of a. *Owner go:* yes.
+   *Built (SPL-10488):* `cd csi-spl-iac && ./run -a do_gh_repo_meta` (dry run by default; `DRY_RUN=0`
+   applies `env.github` and `env.dns.BASE_DOMAIN` from `csi-spl-cnf/csi-spl/all.env.yaml`).
 2. **Put the help text into the HTML of `/help`.** *What:* prerender the pages; until then list
    `/help-md/` in the sitemap. *Why:* a, search may index these pages and they are empty. *Size:*
    middle. *Touches:* `csi-spl-wui`. *Measure:* visible characters of `/help/connect-an-agent` by

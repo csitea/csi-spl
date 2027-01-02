@@ -39,6 +39,10 @@
 #  18. SPL-5030: a run killed before its last role seat has its dir is finished
 #      by the next tick, with the seats that run named; never in a workspace
 #      barred or unpinned since, and a seat removed after a whole run stays out
+#  19. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files in DFS_RUN, and none it needs is missing.
+#      CONTROLS: a seat with every run file is counted; a limits reader that is
+#      not loaded looks like "limits do not read" but is logged as missing
 # A sandbox state dir under $T, a fake spool binary (keygen, fleet-workspaces,
 # fleet-enrol; anything else fails), no hub, no tmux. Synthetic slugs only.
 #------------------------------------------------------------------------------
@@ -79,6 +83,22 @@ esac
 EOF_FAKE
 chmod +x "$FAKE"
 
+# DFS_RUN (SPL-10288): the run files the seat path reaches. All 884 cost about 0.5
+# to 1.5 s in each of some 45 shells below. DFS_RUN="" = every run file. A function
+# no sourced file has goes to $DFS_T/missing, a run file's dirname start to
+# $T/dirname (19). DFS_NO_READER=1 plays a limits reader that is not loaded (19).
+DFS_RUN="spl-desk-fleet-seat spl-desk-pin spl-desk-up"
+mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/bin/dirname"
+chmod +x "$T/bin/dirname"
+cat >"$T/load.sh" <<'EOF_LOAD'
+command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$DFS_T/missing"; echo "$1: command not found" >&2; return 127; }
+dfs_runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+[[ -z "$DFS_RUN" ]] || { read -ra dfs_runs <<<"$DFS_RUN"; dfs_runs=("${dfs_runs[@]/#/$PROJ_PATH/src/bash/run/}"); dfs_runs=("${dfs_runs[@]/%/.func.sh}"); }
+for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${dfs_runs[@]}"; do source "$f" || exit 97; done
+[[ -z "${DFS_NO_READER:-}" ]] || spl_box_limits() { command_not_found_handle spl_box_limits; }
+EOF_LOAD
+DFS=(PATH="$T/bin:$PATH" DFS_RUN="$DFS_RUN" DFS_T="$T")
+
 # the operator workspace's pinned desk on this box (it signs the list)
 mkdir -p "$OPD/keys" "$OPD/spool"
 python3 -c 'import os,base64; print(base64.b64encode(os.urandom(64)).decode())' >"$OPD/keys/box-box-desk.key"
@@ -94,11 +114,11 @@ seat() {
       SPL_ORG_APP="$(basename "$PROJ_ROOT" | sed 's/-orc$//')" FAKE="$FAKE" CALLS="$CALLS" WAITS="$T/waits" \
       SPOOL_AGENT_USER="$(id -un)" SPOOL_BOX_USER="$(id -un)" \
       LEASE_ORCH=c-001 LEASE_MASTER=c-002 LEASE_FAILOVER=c-003 LEASE_CONF=/dev/null \
-      ENV=prd TENANT_ID=t1 DESK_BOX=box-desk DESK_NOTIFY_CMD=off DESK_WAIT_SECS=0 DRY_RUN=0 "$@" bash -c '
+      ENV=prd TENANT_ID=t1 DESK_BOX=box-desk DESK_NOTIFY_CMD=off DESK_WAIT_SECS=0 DRY_RUN=0 "${DFS[@]}" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$DFS_T/load.sh"
     source "$PROJ_PATH/src/bash/features/spawn-agents/lib/spool-env.inc.sh"
     do_spl_desk_cnf() { SPL_HUB_URL=https://hub.example.com SPL_WUI_URL=https://example.com; return 0; }
     spl_host_spool() { SPL_SPOOL="$FAKE"; return 0; }
@@ -203,9 +223,9 @@ reset
 KJ="$T/rk.json"; (umask 077; echo '{"root_private_key":"x"}' >"$KJ")
 out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$ST" SPL_CNF=/dev/null SPOOL_TEST=1 \
     SPL_ORG_APP="$(basename "$PROJ_ROOT" | sed 's/-orc$//')" FAKE="$FAKE" CALLS="$CALLS" SPOOL_AGENT_USER="$(id -un)" SPOOL_BOX_USER="$(id -un)" \
-    ENV=prd bash -c '
+    ENV=prd "${DFS[@]}" bash -c '
   do_log() { echo "$*"; }
-  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+  source "$DFS_T/load.sh"
   SPL_SPOOL="$FAKE"
   DESK_FLEET_OP_TENANT=t1 DESK_PIN_MODE=fleet spl_desk_pin "$1/desk/ws-new/box-desk" box-desk ws-new https://hub.example.com "$2"; echo "rc1=$?"
   DESK_PIN_MODE=bogus spl_desk_pin "$1/desk/ws-new/box-desk" box-desk ws-new https://hub.example.com ""; echo "rc2=$?"
@@ -304,9 +324,9 @@ out="$(PROJ_PATH="$PROJ_ROOT" bash -c 'source "$PROJ_PATH/lib/bash/funcs/spl-des
   spl_desk_never_pairs box-a')"
 [[ "$out" == "* box-a" ]] && pass "13. pairs jq only half wrote are dropped whole" || fail "13. half written pairs: $out"
 reset; limits '{box-desk: {never_workspaces: [ws-x]}}'
-out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" SPL_STATE_DIR="$ST" SPOOL_TEST=1 FAKE="$FAKE" CALLS="$CALLS" ENV=prd BOX_PICK_CNF="$T/limits.yaml" bash -c '
+out=$( ( cd "$T" && env PROJ_PATH="$PROJ_ROOT" SPL_STATE_DIR="$ST" SPOOL_TEST=1 FAKE="$FAKE" CALLS="$CALLS" ENV=prd BOX_PICK_CNF="$T/limits.yaml" "${DFS[@]}" bash -c '
   do_log() { echo "$*"; }
-  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+  source "$DFS_T/load.sh"
   SPL_SPOOL="$FAKE"
   DESK_FLEET_OP_TENANT=t1 DESK_PIN_MODE=fleet spl_desk_pin "$1/desk/ws-x/box-desk" box-desk ws-x https://hub.example.com ""; echo "rc=$?"
 ' _ "$ST" 2>&1 ) )
@@ -419,5 +439,19 @@ fleet_ln=$(grep -n 'run -a do_spl_desk_fleet_seat' "$CRON" | sed -n '1s/:.*//p')
 tick_ln=$(grep -n 'run -a do_spl_dispatch_tick' "$CRON" | sed -n '1s/:.*//p')
 [[ -n "$fleet_ln" && -n "$tick_ln" && "$fleet_ln" -lt "$tick_ln" ]] &&
   pass "…before the dispatch tick, so the tick subscribes the new seats in the same run" || fail "cron order: fleet $fleet_ln, tick $tick_ln"
+
+# --- 19. the cost (SPL-10288) -----------------------------------------------------
+# other_runs -> how many dirname starts came from a run file not in DFS_RUN
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" | grep -cvE "/(${DFS_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "19. no run file is missing from DFS_RUN" || fail "19. add to DFS_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "19. no shell sourced another run file" || fail "19. $n dirname starts from other run files, want 0: are all run files sourced again?"
+reset; out=$(seat DFS_RUN= FAKE_LIST='ws-new\n' LIVE=c-001); rc=$?; n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 && -s "$ND/pinned" ]] && pass "19. CONTROL: one seat with every run file: $n such starts, same result" || fail "19. CONTROL: rc=$rc, every run file sourced and $n counted: $out"
+reset; limits '{box-desk: {never_workspaces: [ws-x]}}'; mkdir -p "$T/c19"; cp "$T/load.sh" "$T/c19/"
+out=$(seat "${LX[@]}" LIVE=c-001 DFS_NO_READER=1 DFS_T="$T/c19"); rc=$?
+[[ $rc -eq 1 && "$out" == *"limits of box-desk do not read"* && "$out" != *"ws-x never runs on box-desk"* && "$(cat "$T/c19/missing")" == *spl_box_limits* ]] &&
+  pass "19. CONTROL a limits reader not loaded looks like unread limits, lacks the barred reason and is logged as missing" ||
+  fail "19. CONTROL no reader (rc=$rc, missing: $(cat "$T/c19/missing" 2>&1)): $out"
 
 exit $(( fails > 0 ))

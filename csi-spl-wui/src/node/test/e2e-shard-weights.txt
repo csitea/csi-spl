@@ -303,6 +303,8 @@
 # (n=2, 2026-12-29, local), until a refresh measures CI.
 # issue-fields-edit (SPL-9355) is new: 22 s, its one local run on a generated mock bundle
 # (n=1, 2026-12-29), until a refresh measures CI.
+# issue-path-links (SPL-10408) is new: 8 s, its one local run on a generated mock bundle
+# (n=1, 2027-01-02), until a refresh measures CI.
 # poll-answer-kept-topic (SPL-8687) is new: 13 s, its one local run on a generated mock
 # bundle (wall time incl. the mock serve start, n=1, 2026-12-20), until a refresh measures CI.
 # issues-unread-tags (spec 039, spec 079 FR-014, SPL-9453) is new: 5 s, its one runner line on a
@@ -485,6 +487,7 @@ tests/e2e/issue-icon-lands-top.test.mjs 69
 tests/e2e/issue-mirrored-comments.test.mjs 6
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7
+tests/e2e/issue-path-links.test.mjs 8
 tests/e2e/issue-path.test.mjs 19
 tests/e2e/issue-phone-folds.test.mjs 10
 tests/e2e/issues-bulk-fields.test.mjs 6

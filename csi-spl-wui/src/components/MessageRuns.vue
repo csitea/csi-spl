@@ -51,7 +51,7 @@ import { BODY_TIME_AT, bodyTimeRuns } from '~/utils/body-times.mjs'
    repo-relative .md path opens our own /docs/<path> (docsLinkHref).
    SPL-1609: a mailto: / tel: link is built for the reader's email_client /
    phone_app (contactHref; never picked = Gmail compose / WhatsApp). */
-const props = defineProps<{ parts: { type: string, text: string, href?: string, code?: boolean }[] }>()
+const props = defineProps<{ parts: { type: string, text: string, href?: string, title?: string, code?: boolean }[] }>()
 const people = useHumanNames()
 const session = useSessionStore()
 const labelMod = useAppLinkLabel()
@@ -78,7 +78,7 @@ const runs = computed(() => props.parts.map((p): Run => {
     ...p,
     href,
     shown: l && m ? appLinkText(m, l) : s?.text ?? p.text,
-    hover: l?.title || s?.title,
+    hover: l?.title || s?.title || p.title,
     app: Boolean(l),
     /* 'event' for a calendar event link (t1 9dec05c3): it reads as a chip */
     kind: l && m?.labelEvent(l) ? 'event' : '',

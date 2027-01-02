@@ -11,6 +11,7 @@ import { useChannelStore } from '~/stores/channel'
 import { useFlowStore } from '~/stores/flow'
 import { useLiveFeed } from '~/stores/live'
 import { useSearchStore } from '~/stores/search'
+import { useSessionStore } from '~/stores/session'
 import { useViewerStore } from '~/stores/viewer'
 import { useLive } from '~/composables/useLive'
 
@@ -21,7 +22,12 @@ function read<T>(fn: () => T, fallback: T): T {
   try { return fn() } catch { return fallback }
 }
 
+/* one array, so the cached index below is kept while the claims name no workspace */
+const NONE: unknown[] = []
+
 type IdLabels = {
+  discussion: string
+  message: string
   topic: string
   'channel-message': string
   'direct-message': string
@@ -58,11 +64,14 @@ export function installIdCatalog(opts: {
     const found = read(() => useSearchStore().result, null)
     const access = read(() => useAccessStore().me, null)
     const who = read(() => useLive().identity.value, '')
+    const workspaces = read(() => (useSessionStore().claims as { tenants?: unknown[] } | null)?.tenants, null) || NONE
     self = String((access && access.humanId) || who || '')
     const labels = read((): IdLabels | null => {
       const tr = i18n && i18n.t
       if (typeof tr !== 'function') return null
       return {
+        discussion: tr('issues.discussion'),
+        message: tr('open_message.title'),
         topic: tr('topic.title'),
         'channel-message': tr('id_link.channel_message'),
         'direct-message': tr('search.in_dm'),
@@ -72,7 +81,7 @@ export function installIdCatalog(opts: {
     const refs: unknown[] = [
       channel, topics, viewed, main, pane, flowEntries, found, self,
       labels && labels.topic, labels && labels['channel-message'],
-      labels && labels['direct-message'], labels && labels.archived, lookup.version,
+      labels && labels['direct-message'], labels && labels.archived, labels && labels.discussion, workspaces, lookup.version,
     ]
     if (cache && cache.refs.length === refs.length && cache.refs.every((r, i) => r === refs[i])) return cache.index
     const hits: unknown[] = []
@@ -81,6 +90,7 @@ export function installIdCatalog(opts: {
     const index = indexCatalog({
       topics: [...topics, ...asked.topics],
       messages: [...channel, ...viewed, ...main, ...pane, ...flowEntries, ...hits, ...asked.messages],
+      workspaces,
       self,
       pathFor,
       labels: labels || undefined,

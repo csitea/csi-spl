@@ -85,6 +85,7 @@
 <script setup lang="ts">
 import type { IssueDiscussion } from '~/utils/issue-discussions.mjs'
 import { discussionErrorKey, discussionPath, discussionRef, foreignDiscussionHref, normalizeDiscussions, shortTopic } from '~/utils/issue-discussions.mjs'
+import { noteTitles } from '~/utils/id-link-gate.mjs'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 
 const props = defineProps<{
@@ -127,6 +128,9 @@ function labelOf(d: IssueDiscussion): string {
   if (draft.value && d.task_id === props.defaultDiscussion) return t('issue_discussions.default')
   return d.title || t('issue_discussions.untitled', { id: shortTopic(d.task_id) })
 }
+
+/* SPL-10408: an address of one of them in the issue's text reads by its title */
+watch(linked, noteTitles)
 
 let seq = 0
 async function load() {

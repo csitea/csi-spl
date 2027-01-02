@@ -2320,6 +2320,7 @@ declare module '~/utils/id-links.mjs' {
   export function indexCatalog(input: {
     topics?: readonly unknown[]
     messages?: readonly unknown[]
+    workspaces?: readonly unknown[]
     self?: string
     pathFor?: (path: string) => string
     labels?: Readonly<Record<string, string>>

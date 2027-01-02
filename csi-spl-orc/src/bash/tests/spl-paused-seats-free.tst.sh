@@ -797,4 +797,10 @@ out="$(verdict17 c-972)"
 out="$(verdict17 c-971 'spl_paused_seat_spawned() { local t; t="$(awk -F"\t" -v a="$2" '"'"'$1 == a { t = $5 } END { print t }'"'"' "$1/registry.tsv")"; [[ "$t" =~ ^([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z$ ]] && date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s; }; ')"
 [[ "$out" == skip*"spawned after the pause"* ]] && pass "17c RED CONTROL: the last registry row reads the restart as a placement (skipped)" || fail "17c: $out"
 
+# 18 (SPL-10393): the role seat check cannot be loaded: nothing is judged or
+# closed. RED CONTROL: without the call in the action the hub is read and c-001 judged.
+: >"$LOG"
+out="$(SNIPPET='unset -f spl_is_role_seat; spl_archived_seats_role_check() { do_log "FATAL no role seat check"; return 1; }; do_spl_paused_seats_free' run DRY_RUN=0)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FATAL no role seat check"* && ! -s "$LOG" ]] && pass "18 no role seat check: FATAL, rc 1, nothing read or closed" || fail "18 rc $rc: $out // $(cat "$LOG")"
+
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

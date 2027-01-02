@@ -110,6 +110,7 @@ do_spl_archived_seats_free() {
     { do_log "FATAL ARCHIVED_SEATS_SETTLE_SEC must be 0..86400 seconds, got ${ARCHIVED_SEATS_SETTLE_SEC:-}"; return 1; }
   spl_lane_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet (LEASE_FLEET unset): no lane map, nothing to free"; return 0; }
+  spl_archived_seats_role_check || return 1
   json="$(spl_lane_hub --fleet "$LANE_FLEET" --archived --box "$LANE_BOX" 2>&1)"
   if ! jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$json"; then
     do_log "FATAL the hub did not answer the archived-lanes read of $LANE_BOX (a spool binary older than SPL-3983 has no --archived): nothing freed. $(head -c 300 <<<"$json")"
@@ -143,6 +144,15 @@ do_spl_archived_seats_free() {
   spl_archived_seats_blocker "$kept" "$dry"
   verdict="freed"; ((dry)) && verdict="to free (dry run)"
   do_log "OK $LANE_BOX: $n_free lane(s) $verdict, $(grep -c . <<<"$kept") kept"
+}
+
+# spl_archived_seats_role_check: 0 once spl_is_role_seat is there, loaded here
+# when no other file did; else FATAL and 1: a missing check answers 127, which an
+# `if` reads as "no role seat", so c-001 to c-003 would be closed (SPL-10393).
+spl_archived_seats_role_check() {
+  # shellcheck source=../features/spawn-agents/lib/spool-env.inc.sh
+  declare -F spl_is_role_seat >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../features/spawn-agents/lib/spool-env.inc.sh" || true
+  declare -F spl_is_role_seat >/dev/null || { do_log "FATAL the role seat check (spl_is_role_seat, spool-env.inc.sh) could not be loaded: no lane is judged or freed"; return 1; }
 }
 
 # spl_archived_seats_ask -> a script of its own: this run's hub call, as

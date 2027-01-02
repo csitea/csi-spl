@@ -53,6 +53,8 @@
 # ddb3dc2a39 18a, 18b, 18d, 18g and 18h fail (the lanes are freed), 18k (no read).
 # SPL-10288 (case 19): the cost, counted in processes: a run loads only the run
 # files of IN_ORC_RUN and none it needs is missing. CONTROL: every run file (RED).
+# SPL-10393 (case 20): the action loads the role seat check itself, and frees
+# nothing without it. RED CONTROL: on origin/master 20a and 20c close c-001.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -634,6 +636,29 @@ cost() { : >"$T/starts"; out="$(run DRY_RUN=1 PATH="$T/shim:$PATH")"; rc=$?; n="
 cost; ((rc == 0 && n <= 10)) && pass "19b one run starts $n dirname (at most 10)" || fail "19b rc $rc, $n dirname (at most 10): are all run files loaded again? $out"
 IN_ORC_RUN="" cost
 ((rc == 0 && n > 10)) && pass "19c CONTROL: every run file loaded -> $n dirname (red)" || fail "19c CONTROL rc $rc, $n dirname: $out"
+
+# 20. SPL-10393: only the action's own run files, none of which loads spl_is_role_seat
+own() { : >"$LOG"; IN_ORC_RUN="spl-archived-seats-free spl-lane-map spl-archived-queue-park" run DRY_RUN=0; }
+brief c-770 $'# Lane\n\nTask: dispatch-aaaaaaaa'
+printf '%s\n' c-001 c-770 | tee "$T/archived.ids" >"$T/windows"
+out="$(own)"; rc=$?
+[[ $rc -eq 0 && "$(closed c-001)" == 0 && "$(closed c-770)" == 1 && "$out" == *"INFO c-001: a role seat"* ]] &&
+  pass "20a only its own run files: c-001 skipped, the lane c-770 freed" || fail "20a rc $rc: $out // $(cat "$LOG")"
+out="$(SNIPPET="spl_archived_seats_role_check; for i in g-001 c-003@box-a CLE-001; do spl_archived_seat_verdict '$SP' \$i $ARCH $AT \"[\\\"\$i\\\"]\"; done" own)"
+[[ "$(grep -c $'^skip\ta role seat' <<<"$out")" == 3 ]] && pass "20b g-001, c-003@box-a and CLE-001 are role seats too" || fail "20b: $out"
+# a copy of the action beside a lib it cannot read (as root: an empty one)
+mkdir -p "$T/x/run" "$T/x/features/spawn-agents/lib"
+cp "$PROJ_ROOT/src/bash/run/spl-archived-seats-free.func.sh" "$T/x/run/"
+: >"$T/x/features/spawn-agents/lib/spool-env.inc.sh"; chmod 000 "$T/x/features/spawn-agents/lib/spool-env.inc.sh"
+printf '%s\n' c-001 c-770 | tee "$T/archived.ids" >"$T/windows"
+copy="source '$T/x/run/spl-archived-seats-free.func.sh'; do_spl_archived_seats_free"
+out="$(SNIPPET="$copy" own)"; rc=$?
+[[ $rc -eq 1 && "$(grep -c '^FATAL the role seat check' <<<"$out")" == 1 ]] && ! grep -qE '^(close|issue|send) ' "$LOG" &&
+  pass "20c the lib unreadable: one FATAL, rc 1, nothing closed" || fail "20c rc $rc: $out // $(cat "$LOG")"
+printf '%s\n' c-001 c-770 | tee "$T/archived.ids" >"$T/windows"
+out="$(SNIPPET="spl_is_role_seat() { [[ \$1 == c-001 ]]; }; $copy" own)"; rc=$?
+[[ $rc -eq 0 && "$(closed c-001)" == 0 && "$(closed c-770)" == 1 ]] &&
+  pass "20d the check already loaded: the lib is not read again" || fail "20d rc $rc: $out // $(cat "$LOG")"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

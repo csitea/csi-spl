@@ -89,6 +89,7 @@ do_spl_paused_seats_free() {
   fi
   spl_lane_init || return 1
   [[ "$LANE_MODE" == hub ]] || { do_log "INFO no fleet (LEASE_FLEET unset): no lane map, nothing to free"; return 0; }
+  spl_archived_seats_role_check || return 1 # SPL-10393
   json="$(spl_lane_hub --fleet "$LANE_FLEET" --paused --box "$LANE_BOX" 2>&1)"
   if ! jq -e '.lanes | type == "array"' >/dev/null 2>&1 <<<"$json"; then
     do_log "FATAL the hub did not answer the paused-lanes read of $LANE_BOX (a spool binary older than spec 179 B2 has no --paused): nothing freed, nothing resumed. $(head -c 300 <<<"$json")"

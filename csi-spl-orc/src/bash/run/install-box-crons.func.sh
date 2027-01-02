@@ -36,6 +36,9 @@
 # @description `zone` field, spec 207 rule 5): its line ticks every hour and
 # @description cron-zone-gate.sh runs the job at that time of the zone, on a box in
 # @description any zone. Such a row with no zone, or an unknown one, is refused.
+# @description A tagged line paused by hand, `#PAUSED-<who>-<when> <line>`
+# @description (SPL-8471), is kept as it is by install, check and remove, one
+# @description PAUSED line each; install adds no active line of its tag.
 # @description Dry run unless DRY_RUN=0 (prints the crontab diff).
 # @param BOX_CRONS_ACTION (optional) - install (default) | check (fails 1 when any manifest row has no crontab line) | remove (drops the
 # @param   tagged lines only; it never puts an engine line back)
@@ -74,6 +77,7 @@ do_install_box_crons() {
   local man="${BOX_CRONS_MANIFEST:-$PROJ_PATH/cnf/box-crons/box-crons.manifest}"
   local -a names=() scheds=() scripts=() logs=() repls=() ases=() roles=() zones=() sel=() oos=() bsel=() dsel=()
   local i missing="" du dct
+  local -A paused=()
   [[ "$dry" == 0 || "$dry" == 1 ]] || { do_log "FATAL DRY_RUN must be 0 or 1, got: '$dry'"; return 1; }
   case "$act" in install|check|remove) ;; *) do_log "FATAL BOX_CRONS_ACTION must be install, check or remove, got: '$act'"; return 1 ;; esac
   if [[ -z "$state" ]]; then
@@ -101,8 +105,10 @@ do_install_box_crons() {
   fi
   du="$(box_crons_desk_user)" || return 1
   bsel=("${sel[@]}")
+  box_crons_paused_scan "$($ct -l 2>/dev/null)"
   if [[ -n "$du" ]]; then
     dct="${BOX_CRONS_DESK_CRONTAB:-sudo -n crontab -u $du}"
+    box_crons_paused_scan "$($dct -l 2>/dev/null)"
     box_crons_split "$du" "$dct" || return 1
     # the desk user's first: refused, the box user's still holds every row
     box_crons_apply "$dct" " ($du)" "${dsel[@]}" || return 1
@@ -110,6 +116,23 @@ do_install_box_crons() {
   box_crons_apply "$ct" "${du:+ ($(id -un))}" "${bsel[@]}" || return 1
   [[ "$dry" == 1 ]] && { do_log "OK DRY_RUN nothing was touched. Re-run with DRY_RUN=0."; return 0; }
   do_log "OK the box crons are $([[ "$act" == install ]] && echo "installed (${#sel[@]} row(s)${du:+, ${#dsel[@]} as $du})" || echo removed)"
+}
+
+# box_crons_paused <line> - true for a tagged line paused by hand (SPL-8471):
+# `#PAUSED-<who>-<when> <line>`, leading blanks allowed. BASH_REMATCH[1] is
+# the prefix, [2] the tag. A local regex: the file stays lazy
+box_crons_paused() {
+  local re='^[[:space:]]*(#PAUSED-[^[:space:]]*)[[:space:]].* # csi-spl:box-cron:([a-z0-9-]+)$'
+  [[ "$1" =~ $re ]]
+}
+
+# box_crons_paused_scan <crontab text> - adds each paused tag to the caller's
+# paused (tag -> its first prefix), over both crontabs: install adds no line of it
+box_crons_paused_scan() {
+  local line
+  while IFS= read -r line; do
+    box_crons_paused "$line" && : "${paused[${BASH_REMATCH[2]}]:=${BASH_REMATCH[1]}}"
+  done <<<"$1"
 }
 
 # box_crons_box_roles - this box's roles, one per line (spl_box_roles)
@@ -135,9 +158,9 @@ box_crons_skips() {
 # (rc 1) when any selected manifest row has no active `# csi-spl:box-cron:<name>`
 # line in either the running user's or the desk user's crontab.
 box_crons_check() {
-  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0 n_skip=0 skip_note="" t
+  local c="$1" du dct tab="" dtab="" line i miss="" n_miss=0 n_skip=0 n_pause=0 skip_note="" t
   local tag_re=' # csi-spl:box-cron:([a-z0-9-]+)$'
-  local -A have=() skip=()
+  local -A have=() skip=() paused=()
   for t in $(box_crons_skips); do skip[$t]=1; done
   du="$(box_crons_desk_user)" || return 1
   tab="$($c -l 2>/dev/null || true)"
@@ -149,8 +172,13 @@ box_crons_check() {
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     [[ "$line" =~ $tag_re ]] && have[${BASH_REMATCH[1]}]=1
   done < <(printf '%s\n%s\n' "$tab" "$dtab")
+  box_crons_paused_scan "$(printf '%s\n%s\n' "$tab" "$dtab")"
   for i in "${sel[@]}"; do
     [[ -n "${have[${names[$i]}]:-}" ]] && continue
+    if [[ -n "${paused[${names[$i]}]:-}" ]]; then
+      echo "PAUSED box-cron:${names[$i]} (${paused[${names[$i]}]}): paused by hand, not missing"
+      n_pause=$((n_pause + 1)); continue
+    fi
     if [[ -n "${skip[${names[$i]}]:-}" ]]; then
       echo "SKIP box-cron:${names[$i]} (BOX_CRONS_SKIP)"
       n_skip=$((n_skip + 1)); continue
@@ -164,7 +192,8 @@ box_crons_check() {
     return 1
   fi
   (( n_skip > 0 )) && skip_note=" ($n_skip skipped by BOX_CRONS_SKIP)"
-  do_log "OK box-crons check: all $((${#sel[@]} - n_skip)) required manifest row(s) installed${skip_note}"
+  (( n_pause > 0 )) && skip_note+=" ($n_pause paused by hand)"
+  do_log "OK box-crons check: all $((${#sel[@]} - n_skip - n_pause)) required manifest row(s) installed${skip_note}"
   return 0
 }
 
@@ -253,7 +282,13 @@ box_crons_apply() {
     : >"$before"
   fi
   box_crons_filter "${want[@]}" <"$before" >"$after"
-  for l in "${want[@]}"; do grep -qxF -- "$l" "$after" || printf '%s\n' "$l" >>"$after"; done
+  while IFS= read -r l; do
+    box_crons_paused "$l" && echo "PAUSED box-cron:${BASH_REMATCH[2]} (${BASH_REMATCH[1]}) cron$lbl: kept as it is, no active line added; take the prefix away to end the pause"
+  done <"$before"
+  for l in "${want[@]}"; do
+    [[ "$l" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ && -n "${paused[${BASH_REMATCH[1]}]:-}" ]] && continue
+    grep -qxF -- "$l" "$after" || printf '%s\n' "$l" >>"$after"
+  done
   spl_cron_lines_fit "$after" || { rm -f "$before" "$after"; return 1; }
   if cmp -s "$before" "$after"; then
     echo "OK cron$lbl: nothing to change"; rm -f "$before" "$after"; return 0
@@ -377,7 +412,8 @@ box_crons_select() {
 # box_crons_filter [wanted line...] - stdin crontab -> stdout without the lines
 # this run owns: the tagged lines of the selected rows (every tagged line when
 # no ONLY), and on install the engine lines the selected rows replace. The
-# first copy of a wanted line stays where it is
+# first copy of a wanted line stays where it is; a line paused by hand
+# (box_crons_paused) is never this run's: it stays, on remove too
 box_crons_filter() {
   local line tag i p
   local -a drop=() parts=()
@@ -388,6 +424,7 @@ box_crons_filter() {
     for p in "${parts[@]}"; do box_crons_trim p; [[ -n "$p" ]] && drop+=("ysg-box/$p"); done
   done
   while IFS= read -r line || [[ -n "$line" ]]; do
+    box_crons_paused "$line" && { printf '%s\n' "$line"; continue; }
     if [[ "$line" =~ \ \#\ csi-spl:box-cron:([a-z0-9-]+)$ ]]; then
       tag="${BASH_REMATCH[1]}"
       for p in "$@"; do

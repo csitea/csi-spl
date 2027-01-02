@@ -466,6 +466,8 @@ Order: Y9 (the probe, so sat is measured), then Y1, Y4, Y5 (live agent paths),
 then Y2+Y3 together (boot), Y6, Y10, Y7, Y8. Y4 and Y5 both edit `install.sh`: run
 them in sequence, not in parallel; so do Y6, Y7 and Y10, which also edit it.
 
+Pause a box cron by hand (SPL-8471): put `#PAUSED-<who>-<when> ` before its tagged line; `do_install_box_crons` keeps that line as it is on install, check and remove, adds no active line of its tag and prints one `PAUSED` line for it. Take the prefix away to end the pause.
+
 ## 5. Out of scope
 
 the owner-utility creds backup cron, the four other-project crontab lines,

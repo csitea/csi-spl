@@ -38,6 +38,7 @@
 #  17. SPL-9918: the 5-minute rows start spread over minutes 0..4, at most
 #      SPREAD_MAX per minute; each still runs 12 times an hour
 #  19. SPL-10288: what one install costs, counted in processes, never seconds
+#  20. SPL-8471: a line paused by hand (#PAUSED-) is kept; its tag gets no active line
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -823,6 +824,44 @@ read -r _ subs19 <<<"$(cost19 'box_crons_trim() { local v; for v in "$@"; do pri
   && pass "19b. red control: every action sourced ($load19) and a subshell per trimmed field ($subs19) are over the caps" \
   || fail "19b. red control not caught ($load19 dirname calls to load, $subs19 subshells): $(tail -n 1 "$T/out19")"
 rm -f "$T/stub/dirname"
+
+# 20. SPL-8471: a tagged line paused by hand (`#PAUSED-<who>-<when> <line>`,
+# leading blanks allowed) stays as it is on install, check and remove, and no
+# active line of its tag is added while it is there; one PAUSED line each.
+# The red control takes the rule out (box_crons_paused false): 20a..20e fail.
+P1="#PAUSED-ops-20270102 * * * * * /bin/bash '/x/gc-cron.sh' >> '/x/cron.log' 2>&1 # csi-spl:box-cron:gc"
+P2="  #PAUSED-old-1 */5 * * * * /bin/bash '/x/gc-old.sh' # csi-spl:box-cron:gc"
+P3="#PAUSED-x-1 * * * * * /bin/bash '/x/gone.sh' # csi-spl:box-cron:not-in-manifest"
+P4="#PAUSED-fin-1 43 5 * * 3 /bin/bash '/x/tax-sync-cron.sh' # csi-spl:box-cron:tax-sync"
+C5="# a note on the job # csi-spl:box-cron:uplink-probe"
+seed20() { cp "$T/crontab.kept" "$CT"; printf '%s\n' "$P1" "$P2" "$P3" "$P4" "$C5" >>"$CT"; }
+kept20() { grep -qxF -- "$P1" "$CT" && grep -qxF -- "$P2" "$CT" && grep -qxF -- "$P3" "$CT" && grep -qxF -- "$P4" "$CT"; }
+case20() { # case20 <snippet before the install> -> the failed case ids
+  local pre="$1" b="" o
+  i20() { SNIPPET="$pre PROJ_PATH=$O; do_install_box_crons" in_orc BOX_CRONS_CRONTAB="$T/fake-crontab" BOX_CRONS_STATE_DIR="$T/state" "$@" 2>&1; }
+  seed20; o="$(i20 BOX_CRONS_ROLES=home)"
+  { [ "$(grep -c '^PAUSED box-cron:gc (#PAUSED-\(ops-20270102\|old-1\)) cron: kept as it is' <<<"$o")" = 2 ] \
+    && grep -q '^PAUSED box-cron:not-in-manifest (#PAUSED-x-1)' <<<"$o" && grep -q '^PAUSED box-cron:tax-sync (#PAUSED-fin-1)' <<<"$o" \
+    && ! grep -qE '^  [-+].* # csi-spl:box-cron:gc$' <<<"$o" && ! grep -q '^  -.*#PAUSED-' <<<"$o" \
+    && ! grep -q '^PAUSED box-cron:uplink-probe' <<<"$o" && grep -q '^  +.* # csi-spl:box-cron:uplink-probe$' <<<"$o"; } || b+=" 20a"
+  o="$(i20 BOX_CRONS_ROLES=home DRY_RUN=0)"
+  { kept20 && [ "$(grep -c ' # csi-spl:box-cron:gc$' "$CT")" = 2 ] && ! grep -qxF -- "$C5" "$CT" \
+    && o="$(i20 BOX_CRONS_ROLES=home)" && grep -q '^OK cron: nothing to change' <<<"$o" && [ "$(grep -c '^PAUSED ' <<<"$o")" = 4 ]; } || b+=" 20b"
+  seed20; o="$(i20 BOX_CRONS_ONLY=gc DRY_RUN=0)"
+  { kept20 && [ "$(grep -c ' # csi-spl:box-cron:gc$' "$CT")" = 2 ] && grep -q '^PAUSED box-cron:gc' <<<"$o"; } || b+=" 20c"
+  o="$(i20 BOX_CRONS_ONLY=gc,uplink-probe BOX_CRONS_ACTION=check)"
+  { [ $? -eq 1 ] && grep -qx 'PAUSED box-cron:gc (#PAUSED-ops-20270102): paused by hand, not missing' <<<"$o" \
+    && grep -qx 'MISSING box-cron:uplink-probe' <<<"$o"; } || b+=" 20d"
+  o="$(i20 BOX_CRONS_ONLY=gc BOX_CRONS_ACTION=check)"
+  { [ $? -eq 0 ] && grep -q '(1 paused by hand)' <<<"$o"; } || b+=" 20d2"
+  o="$(i20 BOX_CRONS_ACTION=remove DRY_RUN=0)"
+  { kept20 && ! grep -qE '^[^#]* # csi-spl:box-cron:[a-z0-9-]+$' "$CT" && grep -q '^PAUSED box-cron:gc' <<<"$o"; } || b+=" 20e"
+  echo "$b"
+}
+bad="$(case20 '')"
+[ -z "$bad" ] && pass "20a..e. a line paused by hand is kept on install (dry, real, ONLY, roles), check and remove; its tag gets no active line" || fail "20.$bad"
+bad="$(case20 'box_crons_paused() { return 1; };')"
+[ "$bad" = " 20a 20b 20c 20d 20d2 20e" ] && pass "20f. red control: without the pause rule 20a..e fail" || fail "20f. red control caught only:$bad"
 
 echo "install-box-crons: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

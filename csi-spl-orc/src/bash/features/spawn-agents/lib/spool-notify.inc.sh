@@ -870,10 +870,46 @@ spool_notify_leave_history() {  # PANE
   return 1
 }
 
-# The poke's step 3: rc 0 (and the refusal printed) when TO's PANE holds
-# unsent text, rc 1 when the composer is free.
+# PANE's screen into SCRVAR, the name of the tmux mode it stands in into
+# MODEVAR ("" = none) and the number of clients looking at its window into
+# LOOKVAR ("" = this tmux does not say). One tmux call: the fields are the last
+# line after the screen. A tmux without pane_in_mode reads as no mode.
+spool_notify_read_pane_var() {  # SCRVAR MODEVAR LOOKVAR PANE
+  local __out __last __mode="" __look="" __rx='^spool-pane:([0-9]*):([^:]*):([0-9]*)$'
+  __out="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$4" \; \
+    display-message -p -t "$4" 'spool-pane:#{pane_in_mode}:#{pane_mode}:#{window_active_clients}' 2>/dev/null || true)"
+  __last="${__out##*$'\n'}"
+  if [[ "$__last" =~ $__rx ]]; then
+    __out="${__out%"$__last"}"
+    __look="${BASH_REMATCH[3]}"
+    case "${BASH_REMATCH[1]}" in ''|0) ;; *) __mode="${BASH_REMATCH[2]:-a tmux mode}" ;; esac
+  fi
+  printf -v "$1" '%s' "$__out"; printf -v "$2" '%s' "$__mode"; printf -v "$3" '%s' "$__look"
+}
+
+# The poke's step 3: rc 0 (and the refusal printed) when TO's PANE stands in a
+# tmux mode that is not ours to leave, or holds unsent text; rc 1 when the
+# composer is free.
 spool_notify_refuse_unsent() {  # TO PANE
-  local to="$1" pane="$2" last last_raw
+  local to="$1" pane="$2" last last_raw scr mode look was
+  spool_notify_read_pane_var scr mode look "$pane"
+  # In a mode (the window list, copy mode) tmux takes the keys itself and the
+  # agent gets none (SPL-10429: 24 min of rings lost, each reported as rung).
+  # Nobody looks at the window: leave the mode, `copy-mode -q` leaves every
+  # kind. Somebody does, or it cannot be left: the message waits.
+  if [ -n "$mode" ] && [ "$look" = 0 ]; then
+    was="$mode"
+    "${SPOOL_TM[@]}" copy-mode -q -t "$pane" 2>/dev/null || :
+    spool_notify_read_pane_var scr mode look "$pane"
+    if [ -n "$mode" ]; then
+      echo "poke: REFUSED - ${to} pane ${pane} stands in ${mode} and did not leave it; the message waits in its inbox"
+      return 0
+    fi
+    echo "poke: ${pane} stood in ${was} with nobody looking: left it"
+  elif [ -n "$mode" ]; then
+    echo "poke: REFUSED - ${to} pane ${pane} stands in ${mode} and somebody may be looking at it; the message waits in its inbox"
+    return 0
+  fi
   # Never type over a human's (or the agent's) unsent input: send-keys appends
   # to the input line and submits it, so the poke would carry that text with
   # it. But the TUI's own greyed-out AUTOSUGGEST is not input -- it is drawn dim
@@ -882,8 +918,7 @@ spool_notify_refuse_unsent() {  # TO PANE
   # doorbell we type simply replaces the suggestion; Enter submits the doorbell,
   # never the suggestion. (Old ESC[2m-only strip missed ESC[0;2m and refused
   # every poke to an idle Claude pane -- SPL-1253 harness fix.)
-  last_raw="$("${SPOOL_TM[@]}" capture-pane -p -e -t "$pane" 2>/dev/null \
-    | grep -E '❯|^> ' | tail -1 || true)"
+  last_raw="$(printf '%s\n' "$scr" | grep -E '❯|^> ' | tail -1 || true)"
   last="$(spool_notify_strip_ghost "$last_raw")"
   if spool_notify_has_unsent "$last" && ! spool_notify_leave_history "$pane"; then
     echo "poke: REFUSED - ${to} pane ${pane} holds unsent text; the message waits in its inbox"
@@ -984,8 +1019,9 @@ spool_notify_poke_ring() {  # TO LINE [BODY] [FROM]
   SPOOL_POKE_LINE="$line"
 
   # Check, type and Enter under the pane's lock (SPL-7370): rc 6 = unsent
-  # text in the composer, or the lock stayed busy; either way the message
-  # waits in the inbox and the caller queues the line for a retry.
+  # text in the composer, a tmux mode somebody looks at, no keystroke taken, or
+  # the lock stayed busy; either way the message waits in the inbox and the
+  # caller queues the line for a retry.
   spool_notify_ring_locked "$to" "$pane" "$line" || return 6
 
   echo "poke: ${pane} (${to})${SPOOL_POKE_LONG:+ - long post (${SPOOL_POKE_LONG} chars): the poke line, read in full with spool recv}"
@@ -1054,9 +1090,9 @@ spool_notify_record_last_poke() {  # TO PANE LINE MODE
   return 0
 }
 
-# rc 0 when LINE was typed and entered (a keystroke tmux refused is not
-# checked, as before), 1 when nothing was typed: the composer held unsent
-# text (that refusal printed) or the pane's lock was not had (HELD printed).
+# rc 0 when LINE was typed (a refused Enter is not checked, as before), 1 when
+# nothing was typed: a tmux mode, unsent text or a pane that took no keystroke
+# (that refusal printed), or the pane's lock was not had (HELD printed).
 spool_notify_ring_locked() {  # TO PANE LINE
   local to="$1" pane="$2" line="$3" f rc
   spool_notify_pane_lock_var f "$pane"
@@ -1066,15 +1102,17 @@ spool_notify_ring_locked() {  # TO PANE LINE
   fi
   ( flock -w "${SPOOL_NOTIFY_LOCK_WAIT:-5}" 9 || exit 8
     spool_notify_refuse_unsent "$to" "$pane" && exit 6
-    spool_notify_type_line "$to" "$pane" "$line"
-    exit 0
+    spool_notify_type_line "$to" "$pane" "$line" && exit 0
+    echo "poke: REFUSED - ${to} pane ${pane} took no keystroke (closed?); the message waits in its inbox"
+    exit 6
   ) 9>>"$f"
   rc=$?
   [ "$rc" = 8 ] && echo "poke: HELD - ${to} pane ${pane}: another poke held its lock past ${SPOOL_NOTIFY_LOCK_WAIT:-5}s; nothing typed, the message waits in its inbox"
   [ "$rc" = 0 ]
 }
 
-# Type LINE into TO's PANE and Enter it. Called only under the pane's lock.
+# Type LINE into TO's PANE and Enter it; rc 1 when tmux refused the line, so
+# nothing was typed. Called only under the pane's lock.
 spool_notify_type_line() {  # TO PANE LINE
   local to="$1" pane="$2" line="$3"
   spool_notify_one_line_var line "$line"
@@ -1098,6 +1136,8 @@ spool_notify_type_line() {  # TO PANE LINE
       spool_notify_trace notify_visible \
         && spool_notify_wait_composer "$pane" "$line" \
         && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
+    else
+      return 1
     fi
   else
     if "${SPOOL_TM[@]}" send-keys -t "$pane" -l "$line"; then
@@ -1105,6 +1145,8 @@ spool_notify_type_line() {  # TO PANE LINE
       spool_notify_trace notify_visible \
         && sleep "${SPOOL_NOTIFY_ENTER_DELAY:-0.3}" \
         && "${SPOOL_TM[@]}" send-keys -t "$pane" Enter
+    else
+      return 1
     fi
   fi
   return 0

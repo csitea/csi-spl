@@ -7,6 +7,8 @@ owner then moved the box to its own project **csi-spl-all** (12:56Z, msg
 4fdd67bc), which overrides R2 below (section 7). Nothing is created in GCP
 without the owner's go for that call.
 
+The temporary second box (step 063, 2027-01-02): [temp-box.md](temp-box.md).
+
 Owner topic: t1 `f35d82fc-6110-41cb-8b1b-c66420311583` (2026-10-01).
 
 ## 1. What the owner asked for (verbatim, in order)

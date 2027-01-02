@@ -350,6 +350,10 @@ placer's own box when it is not full (`spl_spawn_place_pin_full`), else it
 holds, queued and out of the tick's line, its reset in `.place.wait`. The
 judged box is the launch's `SPAWN_BOX`.
 
+The box pick run on its own (`BOX_PICK_KIND=agy`, SPL-7782) leaves out a box
+whose agy is at its quota limit until the reset, by the queue's own reader
+(`spl_spawn_place_agy_state`); the placer's own picks do not, it judges agy row by row.
+
 ## 6. "Failed try": what counts, and where it is read
 
 A **try** is one lane id spawned for a `task_id` with a kind and a vendor.

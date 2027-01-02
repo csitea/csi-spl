@@ -4,7 +4,7 @@ SPL-10416, epic SPL-2398. A plan: nothing here is built. HUM-10, 2027-01-02 (t1,
 
 **In short.** The renewal happens by itself, about every 8 hours. When it fails, nothing tells HUM-10 today, and the page with the sign-in button does not work for the shared machines: main and sat show "re-join needed" and have no button. The page itself is fine on a phone. Three small jobs (J1 to J3) and one trial close the gap; section 6 asks three questions.
 
-**Words.** *Main machine*: renews the Claude login for all (`csi-spl-cnf/csi-spl/prd.env.yaml:291`). *Trusted machines*: main, sat, the third box, the member's PC (`:292`). *Token*: the one-time key inside a login that renews it. *Our page*: Settings, AI vendors (`/tenant-settings/ai-vendors`). *Relay*: one sign-in started from our page. *Auth Replicator*: sends a new login from one trusted machine to the others through the hub.
+**Words.** *Main machine*: renews the Claude login for all (`csi-spl-cnf/csi-spl/prd.env.yaml:291`). *Trusted machines*: main, sat, the third box, the member's PC (`:291-292`). *Token*: the one-time key inside a login that renews it. *Our page*: Settings, AI vendors (`/tenant-settings/ai-vendors`). *Relay*: one sign-in started from our page. *Auth Replicator*: sends a new login from one trusted machine to the others through the hub.
 
 Code lines are of master `47372aa027`: `HUB` = `csi-spl-api/src/go/spool-hub-api/internal/hub`, `RUN` = `csi-spl-orc/src/bash/run`, `LC` = `RUN/spl-agent-login-check.func.sh`, `WSR` = `RUN/spl-ws-signin-relay.func.sh`, `ALL` = `csi-spl-cnf/csi-spl/all.env.yaml`, `AR` = [auth-replicator.md](../058-multi-machine-fleet/auth-replicator.md), `SB` = [login-standby-plan.md](../058-multi-machine-fleet/login-standby-plan.md). `DB` = read-only queries on prd, 2027-01-02. `LOG` = the third box's own login-check logs, 2026-12-30 to 2027-01-02. "By code" = read, not tried.
 
@@ -16,9 +16,9 @@ Code lines are of master `47372aa027`: `HUB` = `csi-spl-api/src/go/spool-hub-api
 | Machine switch on? | in the cnf yes, but it works only where the desk start hands the relay command to the machine's hub connection | `ALL:1931`, `RUN/spl-desk-up.func.sh:582`, `:612` |
 | ... on the third box? | **no**: its hub connection is started by another script, which sets no relay command; none of its running connections has one | `csi-spl-iac/cnf/box-os/hub-own.sh:26`; the processes' setting names |
 | ... on main, sat, the member's PC? | **not read** (no access from here) | |
-| Which machines are listed? | every machine with a live key in the workspace: 9 | `DB`, `HUB/vendor_logins.go:265` |
+| Which machines are listed? | every machine with a live key in the workspace: 9 | `DB`, `HUB/vendor_logins.go:109-122` |
 | Which can be signed in from there? | only the 3 that gave a sealing key when they joined: the third box, the member's PC and one more. **Main and sat did not** (a shared machine's join sends none), so they read "re-join needed", without a button | `DB`; `internal/action/join.go:179-182`; `csi-spl-wui/src/utils/vendor-logins.mjs:108` |
-| Which OS user? | the one in the machine's `SPOOL_AGENT_USER`, and its main login: **the login the fleet's agents use**. On a machine claimed by one workspace, that workspace's own user instead | `WSR:120-144` |
+| Which OS user? | the one in the machine's `SPOOL_AGENT_USER`, and its main login: **the login the fleet's agents use**. On a machine claimed by one workspace, that workspace's own user instead | `WSR:94-144` |
 | Was it ever used on prd? | no: 0 rows in its audit table | `DB` |
 
 Three more faults, by code:
@@ -28,7 +28,7 @@ Three more faults, by code:
 
 ## 2. After a sign-in: does it spread, and who holds the token?
 
-**It spreads by itself.** The machine sends its changed login to the hub within 5 minutes, and the others fetch it within 5 minutes (`csi-spl-orc/cnf/box-crons/box-crons.manifest:143-144`; `AR` 2.5). The page's own copy is not needed for this: it works over ssh, only from a machine that names peers (`prd.env.yaml:283`: only main, and only sat), and for each machine it did not reach it opens **one more sign-in** (`HUB/vendor_logins.go:725-755`). So: one machine's own "Log in", not "Log in on every box".
+**It spreads by itself.** The machine sends its changed login to the hub within 5 minutes, and the others fetch it within 5 minutes (`csi-spl-orc/cnf/box-crons/box-crons.manifest:143-144`; `AR` 2.5). The page's own copy is not needed for this: it works over ssh, only from a machine that names peers (`prd.env.yaml:276-283`: only main, and only sat), and for each machine it did not reach it opens **one more sign-in** (`HUB/vendor_logins.go:725-753`). So: one machine's own "Log in", not "Log in on every box".
 
 **The token is on one machine only if he signs in on main.** The places where two could renew:
 
@@ -36,7 +36,7 @@ Three more faults, by code:
 |---|---|---|
 | he signs in on sat, the third box or the member's PC while main is on | the vendor's program writes the token there; the hub does not give a machine its own copy back (`HUB/auth_replica.go:389-390`), so it stays until the next renewal, up to 8 hours, and main gets it too | sign in on main; else `SB` J3 |
 | a trusted machine without `SPOOL_LOGIN_RENEW=0` | the default is 1: it keeps the token of each copy (`ALL:1656`; `AR` table at `SPL-8436`). The third box has 0; **the others: not read** | one read per machine, before the trial |
-| main's renewal job and an agent on main | both may renew near the end | the vendor's own lock (`csi-spl-orc/src/bash/scripts/agent-login-cred.sh:39-42`) |
+| main's renewal job and an agent on main | both may renew near the end | the vendor's own lock (`csi-spl-orc/src/bash/scripts/agent-login-cred.sh:27-32`, `:475-481`) |
 | "Log in on every box" | opens separate sign-ins; the newest one wins on the hub | J5 |
 
 ## 3. From a phone
@@ -58,7 +58,7 @@ Tried on 2027-01-02 on a generated bundle with the mock hub, Chrome at 390 x 844
 
 | exists | tells HUM-10? |
 |---|---|
-| Login check, each minute on each machine: warns under 60 minutes (`LC:530-547`), and when main's renewal, 20 minutes before the end, fails (`LC:488-520`) | **no**: one message to the agent that holds dispatch (`LC:694`). On the third box it also warns before normal renewals: the new login came 16 to 19 minutes before the end at 8 of 11 changes since 12-30 17:03Z (`LOG`) |
+| Login check, each minute on each machine: warns under 60 minutes (`LC:530-547`), and when main's renewal, 20 minutes before the end, fails (`LC:487-518`) | **no**: one message to the agent that holds dispatch (`LC:694`). On the third box it also warns before normal renewals: the new login came 16 to 19 minutes before the end at 8 of 11 changes since 12-30 17:03Z (`LOG`) |
 | Hub: a post in #alerts with no agent (`HUB/fleet_tokens.go:408`); mail to a workspace's admins (`HUB/vendor_keys.go:346`); mail is on for prd (`prd.env.yaml:508`). Also a machine's own script (`RUN/spl-bench-page.func.sh`), which needs that machine on | not for a login |
 | Message to a phone with the app closed (web push) | does not exist; so the mail is what reaches him |
 

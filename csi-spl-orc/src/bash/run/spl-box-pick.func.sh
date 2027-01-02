@@ -336,6 +336,8 @@ spl_box_pick_run() {  # DIR
 # BOX_PICK_REVIEW_SEAT=1 bypasses the cap. Only the lanes that build count
 # (spec 206 F4, row R14a): a row whose phase (rdb 0374) is wait-review,
 # wait-go or wait-land waits and gives its place back; no phase reads build.
+# wait-gate (rdb 0415, SPL-8958: its gate waits for a box gate slot) counts as
+# build, as it did before the phase was written: no placement number moves.
 # landed (rdb 0400, SPL-8319: its pushed sha is on master, it waits for its
 # ACCEPTED) gives it back too; so does any phase but build, in "now" as well.
 # BOX_PICK_COUNT_PHASE (build | all) overrides cnf env.box.lane_cap_counts
@@ -370,7 +372,7 @@ spl_box_pick_lane_cap() {
   [[ "$cnt" =~ ^(build|all)$ ]] || { do_log "FATAL BOX_PICK_COUNT_PHASE / env.box.lane_cap_counts must be build or all, got '$cnt'" >&2; return 1; }
   counts="$(jq -c --arg id "$LANE_BOX_ROW_ID" --arg role "$role_rx" --argjson max "${LANE_RECENT_S:-7200}" --arg cnt "$cnt" '
     [(.lanes // [])[]
-      | select($cnt == "all" or (.phase // "build") == "build")
+      | select($cnt == "all" or ((.phase // "build") | . == "build" or . == "wait-gate"))
       | select(.agent_id != $id and .state == "live" and (.agent_id // "") != "" and (.agent_box // "") != ""
         and ((.agent_id | test($role)) | not)
         and (((.scope // "") | test("^(role |seat |seat brief:)"; "i")) | not)
@@ -386,7 +388,7 @@ spl_box_pick_lane_cap() {
       | . as $rep | [$l[] | select(.agent_box == $rep.agent_box and .agent_id != $id)] as $rows
       | [$rows[] | select(.age_s < $rep.age_s)] as $since
       | [$rows[] | select((.scope // "") | test("^(role |seat |seat brief:)"; "i")) | .agent_id] as $standing
-      | [$rows[] | select($cnt == "build" and .state == "live" and (.phase // "build") != "build") | .agent_id] as $waits
+      | [$rows[] | select($cnt == "build" and .state == "live" and ((.phase // "build") | . != "build" and . != "wait-gate")) | .agent_id] as $waits
       | ($rep.scope // "") as $sc | (($sc | length) >= 500 and ($sc | test(" clean=") | not)) as $cut
       | ([$sc | capture("(^| )live=(?<v>[^ ]*)")][0].v // (if $cut then "" else null end)) as $live | select($live != null)
       | ($live | split(",") | if $cut then .[:-1] else . end | map(select(length > 0)) | unique) as $ids

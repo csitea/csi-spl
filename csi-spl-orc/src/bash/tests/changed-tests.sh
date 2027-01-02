@@ -49,6 +49,10 @@
 # run-loader-convention 17 s, desk-agent-ids 28 s, qto-private-index 12 s,
 # check-qto-doc-drift 13 s, check-fleet-rules-drift 112 s (the pre-push
 # hygiene part runs the drift check itself).
+# A deleted *.tst.sh (a rename counts as its old path deleted) that
+# orc-shard-weights.txt names selects orc-jobs-derivation.tst.sh, which fails
+# on a stale name in that list (SPL-10402); one the list does not name is
+# ignored.
 # A test that reaches the changed file only through another file is NOT
 # selected: CI and the default mode still run the whole suite.
 # ORC_TEST_FN_SCOPE=1 (the pre-push fast tier) narrows a changed shared lib
@@ -127,7 +131,7 @@ if [[ -n "${ORC_TEST_FILES:-}" ]]; then
   changed=$(tr ' ' '\n' <<<"$ORC_TEST_FILES" | sort -u)   # a given change set (repo paths)
 else
   changed=$( {
-    git -C "$top" diff --name-only "$base"
+    git -C "$top" diff --name-only --no-renames "$base"   # a rename = its old path deleted + the new one
     git -C "$top" ls-files --others --exclude-standard
   } | sort -u)
 fi
@@ -232,6 +236,9 @@ if [[ -f "$dir/$keys_t" ]]; then
   base_keys=$(git -C "$top" grep -hE -e "$key_rx" "$base" -- "${orc}src/bash/run" "${orc}lib" | box_keys)
 fi
 
+# a deleted or renamed test the weights list names leaves a stale line there,
+# which this test fails on (SPL-10402)
+weights_t="orc-jobs-derivation.tst.sh"
 declare -A why=()
 add() { [[ -n "${why[$1]:-}" ]] || why[$1]="$2"; }
 kf=$(mktemp); trap 'rm -f "$kf"' EXIT
@@ -240,7 +247,10 @@ while IFS= read -r f; do
   t="${f#"$tests_rel"}"
   [[ "$f" == "$orc"* && "$shared" == *" ${f#"$orc"} "* ]] && full "$f is shared by every action"
   if [[ "$f" == "$tests_rel"* && "$t" == *.tst.sh && "$t" != */* ]]; then
-    if [[ -f "$dir/$t" ]]; then add "$t" "changed itself"; else printf 'ignore\t%s\t%s\n' "$f" "deleted test"; fi
+    if [[ -f "$dir/$t" ]]; then add "$t" "changed itself"
+    elif [[ -f "$dir/$weights_t" ]] && awk -v t="$t" '$1 == t { f = 1 } END { exit !f }' "$dir/orc-shard-weights.txt" 2>/dev/null; then
+      add "$weights_t" "deleted test $f is in orc-shard-weights.txt"
+    else printf 'ignore\t%s\t%s\n' "$f" "deleted test"; fi
     continue
   fi
   if [[ -n "${key_rx:-}" && -f "$top/$f" && ( "$f" == "$orc"src/bash/run/* || "$f" == "$orc"lib/* ) ]]; then

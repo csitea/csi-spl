@@ -462,6 +462,11 @@ out="$(inst BOX_CRONS_MANIFEST="$T/bad12.manifest")"; rc=$?
 WAKE_TASK=3a2fc7b5-c6c7-5e41-928a-5b767bf02287
 WAKE_TAIL="deadline passed; check for an answer, move to diss (FAILED) or answered"
 MAN="$PROJ_ROOT/cnf/box-crons/box-crons.manifest" WL="$PROJ_ROOT/cnf/box-crons/seat-wakes.list"
+# the four one-shot rows, past since 2026-12-27, left the list (SPL-10402); the
+# one-shot cases keep them here as their fixture
+WL1="$T/seat-wakes-oneshot.list"
+for w in '2026-12-22T18:55Z|CSI-229' '2026-12-24T15:53Z|CSI-230' '2026-12-26T12:15Z|CSI-226 CSI-227 CSI-228' '2026-12-27T06:37Z|CSI-225'; do
+  printf '%s | c-115 | %s | WAKE %s: %s\n' "${w%%|*}" "$WAKE_TASK" "${w#*|}" "$WAKE_TAIL"; done >"$WL1"
 rows13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); if ($1 ~ /^seat-wake-/ && $1 !~ /^seat-wake-daily-/) print $1 "|" $2 "|" $3 "|" $4 "|" $7 "|" $8}' "$MAN")"
 want13="seat-wake-3a2fc7b5-csi229|55 18-20 22 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC
 seat-wake-3a2fc7b5-csi230|53 15-17 24 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC
@@ -469,7 +474,7 @@ seat-wake-3a2fc7b5-csi226-228|15 12-14 26 12 *|src/bash/scripts/seat-wake-cron.s
 seat-wake-3a2fc7b5-csi225|37 6-8 27 12 *|src/bash/scripts/seat-wake-cron.sh|seat-wake/cron.log|home|UTC"
 [ "$rows13" = "$want13" ] && [ -x "$PROJ_ROOT/src/bash/scripts/seat-wake-cron.sh" ] \
   && pass "13a. the four seat-wake rows: the schedules, the script, role home only" || fail "13a. rows (got: $rows13)"
-ats13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ && $1 !~ /^[[:space:]]*daily/ {gsub(/[[:space:]]/, "", $1); print $1}' "$WL")"
+ats13="$(awk -F'|' '!/^[[:space:]]*(#|$)/ && $1 !~ /^[[:space:]]*daily/ {gsub(/[[:space:]]/, "", $1); print $1}' "$WL1")"
 bad=""; n=0
 while IFS='|' read -r _ sched _; do
   n=$((n + 1)); at="$(sed -n "${n}p" <<<"$ats13")"
@@ -478,12 +483,12 @@ while IFS='|' read -r _ sched _; do
   [ "$lm $lh $ld $lmo" = "$m ${h%-*} $dom $mon" ] || bad+=" $at"
 done <<<"$rows13"
 [ "$n" = 4 ] && [ -z "$bad" ] && pass "13b. each row's first UTC hour is its list wake's instant (case 18: on any box clock)" || fail "13b. schedule misses:$bad (n=$n)"
-[ "$(grep -c "| c-115 | $WAKE_TASK | WAKE CSI-2[0-9 CSI-]*: $WAKE_TAIL\$" "$WL")" = 4 ] \
-  && pass "13c. the list holds the four wakes to c-115 on task 3a2fc7b5" || fail "13c. list ($(cat "$WL"))"
+[ "$(grep -c "| c-115 | $WAKE_TASK |" "$WL")" = 0 ] \
+  && pass "13c. the list holds none of the four past wakes to c-115" || fail "13c. list ($(cat "$WL"))"
 
 SB="$T/wake13"; mkdir -p "$SB/spool/dispatch"
 # the one-shot cases run on the list's one-shot rows only (the daily row: 13n..)
-grep -v '^[[:space:]]*daily' "$WL" >"$SB/oneshot.list"
+cp "$WL1" "$SB/oneshot.list"
 printf 'LEASE_ORCH=c-001\n' >"$SB/spool/dispatch/lease.conf"
 printf 'SPOOL_BOX_TAG=box-a # box-local\n' >"$SB/box.env"
 printf '#!/bin/bash\necho call >>%q\nprintf "%%s\\n" "$@" >>%q\nexit "${SEND_RC:-0}"\n' "$SB/calls" "$SB/args" >"$SB/send"

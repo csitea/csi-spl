@@ -16,13 +16,7 @@
 #   task - the spool task id the wake is sent on
 #   body - the message, no `|`
 #
-# Owner HUM-10, csitea bd1eb943, msg 5ee0d47d: the gig replies CSI-225..230
-# turn FAILED when they pass 10 days unanswered (their seat's task 3a2fc7b5).
 # at                | to    | task                                 | body
-2026-12-22T18:55Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-229: deadline passed; check for an answer, move to diss (FAILED) or answered
-2026-12-24T15:53Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-230: deadline passed; check for an answer, move to diss (FAILED) or answered
-2026-12-26T12:15Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-226 CSI-227 CSI-228: deadline passed; check for an answer, move to diss (FAILED) or answered
-2026-12-27T06:37Z   | c-115 | 3a2fc7b5-c6c7-5e41-928a-5b767bf02287 | WAKE CSI-225: deadline passed; check for an answer, move to diss (FAILED) or answered
 # SPL-9397 (owner's gig check, seat c-856, SPL-9207): every 4 hours from 08:00 to 20:00 Helsinki time.
 # A new or rotated seat id: whoever moves the check to the new seat edits `to` here (no lookup).
 daily@Europe/Helsinki 08:00 12:00 16:00 20:00 | c-856 | 4e841f17-78b9-59eb-bdd0-54bdbcc48eb1 | WAKE gig check: run your 4-hourly check now (SPL-9207)

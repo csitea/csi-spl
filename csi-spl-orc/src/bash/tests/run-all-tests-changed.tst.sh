@@ -68,6 +68,10 @@
 #      comment (its case 7 counts both); CONTROLS: a known key, a moved or a
 #      removed read and a file under scripts/ do not. The pattern comes from the
 #      real case 7; `full` when it is not found there
+#  19. (SPL-10402) a deleted or renamed test that orc-shard-weights.txt names
+#      selects orc-jobs-derivation.tst.sh, which fails on a stale name; so
+#      does a rename that also edits the list; CONTROLS: a deleted test the
+#      list does not name, and a deleted feature test, select no such check
 #------------------------------------------------------------------------------
 set -uo pipefail
 # the map reads these: a caller's (the pre-push orc part, rc01) must not steer the cases
@@ -337,6 +341,24 @@ g mv "$r18/spl-key-b.func.sh" "$r18/spl-key-new.func.sh"; is18 no "CONTROL a mov
 : >"$R/$r18/spl-key-a.func.sh"; is18 no "CONTROL a removed read" "$r18/spl-key-a.func.sh" ''
 sed -i 's/grep -rhoE/grep -rohE/' "$D/$k18"; p18=$(plan)
 [ "$p18" = "full"$'\t'"no box.env key pattern in $k18" ] && pass "18 a case 7 the map cannot read is full" || fail "18 unreadable" "$p18"
+g reset -q --hard master; g clean -qfd
+# 19
+wj=orc-jobs-derivation.tst.sh; dt=csi-spl-orc/src/bash/tests
+printf '# reads orc-shard-weights.txt\n' >"$D/$wj"; printf '* 30\nweighted.tst.sh 12\n' >"$D/orc-shard-weights.txt"
+printf 'echo w\n' >"$D/weighted.tst.sh"; printf 'echo u\n' >"$D/unweighted.tst.sh"; mkdir -p "$O/src/bash/features/f19/tests"
+printf 'echo f\n' >"$O/src/bash/features/f19/tests/weighted.tst.sh"; g add -A; g commit -qm 'weights, their check, two tests'
+plan19() { (cd "$R" && ORC_TEST_BASE=HEAD ORC_TEST_ALWAYS='' bash "$D/changed-tests.sh"); }
+sel19="run"$'\t'"$wj"$'\t'"deleted test $dt/weighted.tst.sh is in orc-shard-weights.txt"
+g rm -q "$D/weighted.tst.sh"; p19=$(plan19)
+grep -qx "$sel19" <<<"$p19" && pass "19 a deleted weighted test selects $wj" || fail "19 deleted" "$p19"; g reset -q --hard
+g mv "$D/weighted.tst.sh" "$D/moved.tst.sh"; p19=$(plan19)
+grep -qx "$sel19" <<<"$p19" && pass "19 a renamed weighted test selects $wj" || fail "19 renamed" "$p19"
+sed -i 's/^weighted/moved/' "$D/orc-shard-weights.txt"; p19=$(plan19)
+grep -q "^run"$'\t'"$wj"$'\t' <<<"$p19" && pass "19 a rename that also changes the list selects $wj" || fail "19 rename + list" "$p19"; g reset -q --hard
+g rm -q "$D/unweighted.tst.sh"; p19=$(plan19)
+[ "$p19" = "ignore"$'\t'"$dt/unweighted.tst.sh"$'\t'"deleted test" ] && pass "19 CONTROL a deleted test the weights do not name is ignored" || fail "19 control unweighted" "$p19"; g reset -q --hard
+g rm -q "$O/src/bash/features/f19/tests/weighted.tst.sh"; p19=$(plan19)
+grep -q "$wj" <<<"$p19" && fail "19 control feature" "$p19" || pass "19 CONTROL a deleted feature test of a weighted name does not select $wj"
 g reset -q --hard master; g clean -qfd
 # 8
 printf 'do_foo() { echo foo4; }\n' >"$O/lib/bash/funcs/foo.func.sh"

@@ -141,7 +141,11 @@ function onFocus() {
    reader presses somewhere else first. Not after a tap: a phone has no keys.
    SPL-2904: on a slow page that line comes after the old 2 s window (6x CPU:
    3.4 s), so the keep lasts up to KEEP_MS and ends KEEP_AFTER_LINE_MS after
-   the line's own focus has been handed back. */
+   the line's own focus has been handed back.
+   SPL-10409: the line in the feed takes the focus first, the one in the
+   thread pane later (5x CPU: over 600 ms), so only the pane's line ends the
+   keep. Each is handed back within its own focusin: a timer left 50-140 ms in
+   which Enter went to the message, or its composer, and the panel stayed. */
 const KEEP_MS = 8000
 const KEEP_AFTER_LINE_MS = 600
 let releaseKeep: (() => void) | null = null
@@ -157,13 +161,13 @@ function keepFocus() {
     if (document.querySelector('.kind-picker')) return
     const a = document.activeElement
     if (!a || a === document.body || !list.contains(a)) {
-      if (a instanceof HTMLElement && a.matches('[data-msg-id]')) until = Math.min(until, Date.now() + KEEP_AFTER_LINE_MS)
+      if (a instanceof HTMLElement && a.closest('aside.live-pane') && a.matches('[data-msg-id]')) until = Math.min(until, Date.now() + KEEP_AFTER_LINE_MS)
       list.focus({ preventScroll: true })
     }
   }
   const onIn = (ev: FocusEvent) => {
     if (ev.target instanceof Node && list.contains(ev.target)) return
-    setTimeout(back, 0)
+    back()
   }
   const timers = [0, 150, 400, 900, 1600, 3000, 5000].map((ms) => setTimeout(back, ms))
   const release = () => {

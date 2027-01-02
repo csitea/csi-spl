@@ -27,7 +27,8 @@ topic ea3ea4a3, msgs 6b9a0898 and 03ddd1e7, poll c3e059ea.
    list while a message hit's place focuses its own line, so `Enter` right
    after an arrow opens the hit just previewed. The panel stays closed
    then, also when the preview's own address was still being written
-   (SPL-10399).
+   (SPL-10399), or the message's line was just taking the focus
+   (SPL-10409).
 5. **Open**: `Enter`, `Shift+O`, a double-click or the row's **Open** opens
    the hit for real: the panel closes and the section's own left pane is
    back. A calendar entry opens its dialog with the months strip beside it.

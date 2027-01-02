@@ -139,6 +139,45 @@ try {
   const again = await p.waitForSelector('[data-testid=search-panel]', { visible: true, timeout: 1500 }).then(() => true).catch(() => false)
   ok('8b Enter while the preview still writes its address: the panel closes and stays closed, the hit shown', held && shut && !again && shown && inPlace(p.url()) && !new URL(p.url()).searchParams.has('q'), { held, shut, again, shown, url: p.url() })
 
+  /* SPL-10409: the previewed line takes the focus, first in the feed, then in
+     the thread pane (held back 1 s here, as on a slow machine). Enter is
+     pressed in the microtask after that focus, before any timer: wherever the
+     focus is then, that element gets the key */
+  for (const place of ['.spool-main', 'aside.live-pane']) {
+    await p.goto(server.base + '/search?q=' + Q, { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+    await p.waitForSelector(ENTRY, { visible: true, timeout: NAV_TIMEOUT })
+    await p.evaluate((where) => {
+      const line = (el) => el instanceof HTMLElement && el.matches('.msg[data-msg-id]')
+      const focus = HTMLElement.prototype.focus
+      HTMLElement.prototype.focus = function (o) {
+        if (line(this) && this.closest('aside.live-pane')) setTimeout(() => focus.call(this, o), 1000)
+        else focus.call(this, o)
+      }
+      document.addEventListener('focusin', (ev) => {
+        if (window.__enterAt || !line(ev.target) || !ev.target.closest(where)) return
+        window.__enterAt = 'pending'
+        queueMicrotask(() => {
+          const at = document.activeElement
+          window.__enterAt = at.getAttribute('data-testid') || at.className
+          at.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        })
+      }, true)
+    }, place)
+    await p.$eval(LIST, (el) => el.focus())
+    await p.keyboard.press('ArrowDown')
+    const at = await p.waitForFunction(() => window.__enterAt, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => '')
+    const off = await p.waitForSelector('[data-testid=search-panel]', { hidden: true, timeout: 5000 }).then(() => true).catch(() => false)
+    const hit = await p.waitForSelector(`aside.live-pane [data-msg-id="${ids[1]}"], .feed-body .msg[data-msg-id="${ids[1]}"]`, { visible: true, timeout: 10000 }).then(() => true).catch(() => false)
+    const reopened = await p.waitForSelector('[data-testid=search-panel]', { visible: true, timeout: 1500 }).then(() => true).catch(() => false)
+    ok(`8c Enter as the previewed line in ${place} takes the focus: the list gets the key, the panel closes and stays closed, the hit shown`, at === 'left-list' && off && !reopened && hit && inPlace(p.url()), { at, off, reopened, hit, url: p.url() })
+  }
+  let list = false
+  for (let i = 0; !list && i < 3; i++) {
+    await p.goBack({ waitUntil: 'networkidle2' }).catch(() => null)
+    list = await p.waitForSelector(ENTRY, { visible: true, timeout: 4000 }).then(() => true).catch(() => false)
+  }
+  ok('8d Back after that Enter opens the list again', list, p.url())
+
   /* ---- phone 390 ---- */
   const m = await browser.newPage()
   m.on('pageerror', (e) => errors.push(String(e && e.message)))

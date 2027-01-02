@@ -905,9 +905,9 @@ while IFS=$'\t' read -r id rundir alive; do
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
     if [ "$alive$live_on" = 11 ] && [ "$b" -gt 0 ]; then
       rc=2; live_why "$id" "$rundir"
-      if [ "$why" = ready ]; then rebase_lane "$id" "$rundir" "$b" "$up" live || rc=$?
+      if [ "$why" = ready ]; then rc=0; rebase_lane "$id" "$rundir" "$b" "$up" live || rc=$?
       else echo "SKIP $id its agent is alive and its folder may not be moved now: $why"; fi
-      case "$rc" in 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
+      case "$rc" in 0) reb=$((reb + 1)) ;; 2) skp=$((skp + 1)) ;; 4) prm=$((prm + 1)) ;; *) cfl=$((cfl + 1)) ;; esac
     elif [ "$alive" = 1 ]; then
       echo "SKIP $id its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; skp=$((skp + 1))
       if [ "$b" -gt 0 ]; then

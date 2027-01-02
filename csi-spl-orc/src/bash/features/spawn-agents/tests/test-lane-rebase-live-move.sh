@@ -35,7 +35,7 @@ lane() {  # NAME [STEP COMMAND]: a live idle lane; COMMAND runs in it right befo
   [ -z "${2:-}" ] || printf '%s\n%s\n' "$2" "$3" >"$EV/$1"
 }
 base() { for d in "$W"/*; do h0[${d##*/}]="$(git -C "$d" rev-parse HEAD)"; p0[${d##*/}]="$(pids "$d")"; done; }
-tick() { NOW=$((NOW + 300)); echo "env: {box: {lane_rebase_idle_s: 120, lane_rebase_live: $1}}" >"$T_TMP/cnf/all.env.yaml"; out="$(LANE_REBASE_NOW="$NOW" PATH="$B:$PATH" setsid -w "$BASH" "$R" 2>&1)"; }
+tick() { NOW=$((NOW + 300)); echo "env: {box: {lane_rebase_idle_s: 120, lane_rebase_live: $1}}" >"$T_TMP/cnf/all.env.yaml"; out="$(LANE_REBASE_NOW="$NOW" PATH="$B:$PATH" setsid -w "$BASH" "$R" "${@:2}" 2>&1)"; }
 says() { has "$1: $2" "$2" "$(grep -E "^[A-Z]+ $1\.fx " <<<"$out")"; }
 head_is() { eq "$1: HEAD $2" "$3" "$(git -C "$W/$1" rev-parse HEAD)"; }
 
@@ -58,6 +58,10 @@ git -C "$T_TMP/seed" push -q origin master; trunk="$(git -C "$O" rev-parse maste
 tick 0  # the switch is off
 says good "its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; says good "behind=4 why=ready"; hasnt "off: no lock is asked for" index.lock "$out"
 for n in "${!h0[@]}"; do head_is "$n" "unchanged while off" "${h0[$n]}"; done
+
+tick 1 --dry-run  # a lane that would be rebased counts as rebased, and nothing is written
+has "dry run: good would be rebased" "WOULD-REBASE good.fx behind=4" "$out"; has "dry run: the summary counts all but busy" " rebased=15 skipped=1 conflicts=0 " "$out"
+for n in "${!h0[@]}"; do head_is "$n" "unchanged by the dry run" "${h0[$n]}"; done
 
 tick 1
 for n in good gitadd; do says $n "ready under its index.lock for ${h0[$n]:0:10}.."; done; has "the summary counts them" " rebased=0 skipped=14 conflicts=1 " "$out"

@@ -185,6 +185,7 @@
       <span id="sidebar-help-dm-tip" class="sidebar-help__tip" role="tooltip">{{ t('sidebar.help.direct_messages') }}</span>
     </h2>
     </div>
+    <SidebarFilterField v-model="dmFilter" :list="t(dmLabelKey)" :total="peers.length" :none="!dmHits.size && !selfHit" @first="openFirst('/dm/', [...dmHits][0]?.label)" />
     <!-- SPL-9899: a swipe over the list closes the title's help, open since a tap -->
     <div class="sidebar-scroll" @touchmove.passive="dmTitle?.blur()">
     <!-- the reader's own row. A signed-in human is the one peer
@@ -193,6 +194,7 @@
          there is no DM with yourself, and the row exists to show presence. -->
     <div
       v-if="roster.self"
+      v-show="selfHit"
       class="nav-item self-row"
       data-testid="people-self"
       :data-key="roster.self.label"
@@ -227,12 +229,13 @@
     </div>
     <div
       v-for="(p, peerIndex) in peers"
+      v-show="dmHits.has(p)"
       :key="p.label"
       class="nav-row"
       :data-order="p.label"
       v-swell-up="unreadOf('dm:' + p.label)"
       :class="{ 'nav-row--muted': mutedPeers[p.label], 'nav-row--blocked': blockedPeers[p.label], 'nav-row--pinned': pinnedPeers.includes(p.label), 'nav-row--drag': dragging('peers', p.label), 'nav-row--drop': dropping('peers', p.label, peerIndex), 'nav-row--drop-after': droppingAfter('peers', peerIndex, peers.length) }"
-      @pointerdown="rowPointerDown($event, 'peers', p.label)"
+      @pointerdown="dmFilter || rowPointerDown($event, 'peers', p.label)"
       @contextmenu.prevent="openChannelMenu('dm:' + p.label)"
       @click.capture="swallowDragClick"
     >
@@ -341,6 +344,7 @@
         @click="openCreate"
       />
     </div>
+    <SidebarFilterField v-if="channelsSub === 'channels'" v-model="channelFilter" :list="t('sidebar.channels')" :total="channelRows.length" :none="!channelHits.size" @first="openFirst('/channel/', [...channelHits][0]?.channel_id)" />
     <div
       v-show="channelsSub === 'channels'"
       id="channels-subpanel-channels"
@@ -350,6 +354,7 @@
     >
     <div
       v-for="(c, channelIndex) in channelRows"
+      v-show="channelHits.has(c)"
       :key="c.channel_id"
       class="nav-row"
       :data-order="c.channel_id"
@@ -359,7 +364,7 @@
       :data-move-id="c.channel_id"
       :data-move-ok="mover.drag.value ? String(moveTarget(c.channel_id)) : undefined"
       :data-move-denied-label="moveDenied('channels', c.channel_id) ? t('feed.move.not_allowed') : undefined"
-      @pointerdown="rowPointerDown($event, 'channels', c.channel_id)"
+      @pointerdown="channelFilter || rowPointerDown($event, 'channels', c.channel_id)"
       @contextmenu.prevent="openChannelMenu('ch:' + c.channel_id)"
       @click.capture="swallowDragClick"
     >
@@ -764,6 +769,7 @@ import { useSidebarRailTabKeys } from '~/composables/useSidebarRailTabKeys'
 import { useSidebarRailNav } from '~/composables/useSidebarRailNav'
 import { useFlowMemberRoute } from '~/composables/useFlowMemberRoute'
 import { useSidebarVersion } from '~/composables/useSidebarVersion'
+import { nameHolds, rowsHolding } from '~/utils/sidebar-filter'
 import type { UiIconName } from '~/utils/uiIcons'
 
 type SideTab = 'dm' | 'channels' | 'views' | 'flow' | 'issues' | 'archive' | 'users' | 'people' | 'calendar' | 'monitoring' | 'reporting' | 'notes' | 'expenses'
@@ -1073,6 +1079,17 @@ const channelRows = computed(() => unreadOrder.order(pinRows(
   channelOrder.value,
   (c) => String(c.channel_id || ''),
 ), (c) => unreadOf('ch:' + c.channel_id)))
+
+/* SPL-10439: the filter field above each list hides the other rows (v-show), so
+   badges and sums still read the whole list; no drag while a text is typed */
+const channelFilter = ref('')
+const channelHits = computed(() => rowsHolding(channelRows.value, channelFilter.value, (c) => String(c.name || '')))
+const dmFilter = ref('')
+const dmHits = computed(() => rowsHolding(peers.value, dmFilter.value, (p) => peerName(p.id, p.box)))
+const selfHit = computed(() => !roster.self || nameHolds(peerName(roster.self.id, roster.self.box), dmFilter.value))
+function openFirst(base: string, key?: string) {
+  if (key) void navigateTo(localePath(base + encodeURIComponent(key)))
+}
 
 /* a held row re-orders its list (useSidebarRowDrag) */
 const { dragging, dropping, droppingAfter, rowPointerDown, swallowDragClick } = useSidebarRowDrag(pinnedPeers, channelOrder, setChannelOrder)

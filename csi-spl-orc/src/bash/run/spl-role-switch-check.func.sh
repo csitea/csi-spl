@@ -9,9 +9,8 @@
 # @example ./run -a do_spl_role_switch_check
 #------------------------------------------------------------------------------
 do_spl_role_switch_check() {
-  local r="${SPOOL_ROOT:-/var/spool-hub}" u n l old new out bad=0
+  local r="${SPOOL_ROOT:-/var/spool-hub}" u n l old new out bad=0 as=()
   local sw="$PROJ_PATH/src/bash/features/spawn-agents/scripts/role-seat-switch.sh"
-  local -a as=()
   [[ -e "$r/dispatch/fleet.run" ]] || { do_log "INFO no fleet lease loop on this box: no role seat is switched here"; return 0; }
   u="$(stat -c %U "$r/dispatch/fleet.run")"
   if [[ "$u" != "$(id -un)" ]]; then

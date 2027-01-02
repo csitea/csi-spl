@@ -18,11 +18,9 @@ run; ok "1. no lease loop: 0, no seat is looked at" test "$rc" = 0 -a -z "${out#
 run; ok "2. two seats that can switch: 0" test "$rc" = 0
 ok "2. a Claude seat goes to grok" has "OK the switch c-001 -> g-001 would work"
 ok "2. a grok seat goes back" has "OK the switch g-003 -> c-003 would work"
-ok "2. a seat that is not here is skipped" test "$(grep -c 'the switch' <<<"$out")" = 2
-ok "2. nothing moved" test "$before" = "$(find "$T" | sort)"
+ok "2. a seat that is not here is skipped, nothing moved" test "$(grep -c 'the switch' <<<"$out") $before" = "2 $(find "$T" | sort)"
 chmod 000 "$DESK_STATE_ROOT/prd/desk"
-run; ok "3. a closed desk folder: 1" test "$rc" = 1
-ok "3. the FAIL line names it" has "$DESK_STATE_ROOT/prd/desk cannot be entered"
+run; ok "3. a closed desk folder: 1, the FAIL line names it" test "$rc" = 1 -a -z "${out##*"$DESK_STATE_ROOT/prd/desk cannot be entered"*}"
 chmod 700 "$DESK_STATE_ROOT/prd/desk"
 printf '#!/bin/bash\necho "$1" >>"%s/as"; shift; exec "$@"\n' "$T" >"$T/as-user"; chmod +x "$T/as-user"
 me="$(id -un)"

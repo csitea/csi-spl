@@ -176,8 +176,7 @@ modes() { peek find "$RD" -mindepth 1 -type d -printf '%m\n' | sort | uniq -c | 
 fresh; full "$R/c-001"; V="$RD/dev/desk/t1/box-a/spool"; full "$D/c-001"; full "$V/c-001"; want="$(files "$D/c-001")"; chmod 000 "$RD"
 before="$(modes)"; : >"$T_TMP/as.log"
 out="$(sw8 c-001 g-001)"; rc=$?
-eq "8a. the plan over a closed desk root exits 0" 0 "$rc"
-has "8a. ...plans the desk move" "PLAN move      $D/c-001 -> $D/g-001" "$out"
+has "8a. the plan over a closed desk root: exit 0, the desk move" "0 PLAN move      $D/c-001 -> $D/g-001" "$rc $(grep "move .*$D" <<<"$out")"
 eq "8a. ...as the folder's owner" "$ME" "$(sort -u "$T_TMP/as.log")"
 check "8a. ...and moved nothing" peek test -d "$D/c-001" -a -d "$V/c-001" -a -d "$R/c-001"
 out="$(AS8=false sw8 --apply c-001 g-001)"; rc=$?
@@ -187,18 +186,14 @@ peek sh -c "mkdir '$D/g-001'; echo z >'$D/g-001/handoff.md'"
 out="$(sw8 --apply c-001 g-001)"; rc=$?
 has "8c. a clash inside the closed root: exit 1, the file is named" "1 FAIL     $D: $D/g-001/handoff.md is also in" "$rc $out"
 check "8c. ...and nothing moved" peek test -d "$V/c-001" -a -d "$R/c-001"
-peek rm -rf "$D/g-001"
-out="$(sw8 --apply c-001 g-001)"; rc=$?
-eq "8d. the switch exits 0" 0 "$rc"
-check "8d. spool, dev and prd are g-001" peek test -d "$R/g-001" -a -d "$V/g-001" -a -d "$D/g-001" -a ! -e "$D/c-001"
+peek rm -rf "$D/g-001"; out="$(sw8 --apply c-001 g-001)"; rc=$?
+check "8d. the switch: exit 0, spool, dev and prd are g-001" peek test "$rc" = 0 -a -d "$R/g-001" -a -d "$V/g-001" -a -d "$D/g-001" -a ! -e "$D/c-001"
 eq "8d. every desk file came along" "$want" "$(peek files "$D/g-001")"
 eq "8d. the rights of the root and inside it are the same" "0 $before" "$(stat -c %a "$RD") $(modes)"
-peek mv "$D/g-001" "$D/c-001"
-out="$(sw8 --apply c-001 g-001)"; rc=$?
+peek mv "$D/g-001" "$D/c-001"; out="$(sw8 --apply c-001 g-001)"; rc=$?
 check "8e. a stop between dev and prd: the next run ends it" peek test "$rc" = 0 -a -d "$D/g-001" -a ! -e "$D/c-001"
 out="$(sw8 --apply g-001 c-001)"; rc=$?
 check "8f. back to claude: all three are c-001" peek test "$rc" = 0 -a -d "$R/c-001" -a -d "$V/c-001" -a -d "$D/c-001"
-chmod 700 "$RD"; rm -rf "$RD"
-out="$(AS8=false sw8 --apply c-001 g-001)"; rc=$?
+chmod 700 "$RD"; rm -rf "$RD"; out="$(AS8=false sw8 --apply c-001 g-001)"; rc=$?
 eq "8g. no desk root at all: no hop, exit 0" 0 "$rc"
 t_done

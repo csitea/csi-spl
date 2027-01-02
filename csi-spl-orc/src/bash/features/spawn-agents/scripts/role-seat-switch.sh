@@ -34,7 +34,6 @@
 #
 # Usage:
 #   role-seat-switch.sh [--apply] [--desk-envs "dev prd"] OLD NEW
-#   (--desks-only check|switch: the desk steps alone, its own call as the desk root's user)
 # Env: SPOOL_ROOT, SPOOL_DESK_BOX, DESK_STATE_ROOT (default
 # spool_desk_root: the desk user's state root, else $HOME's).
 # Exit 0 switched (or planned, or already switched), 1 failed, 2 usage.
@@ -211,7 +210,7 @@ _desk_user() {
   case "$u" in root | UNKNOWN | "$(id -un)") ;; *) echo "$u" ;; esac
 }
 
-# _desks_as USER check|switch: the desk steps of this same call, as USER.
+# _desks_as USER check|switch: this same call as USER, the desk steps alone.
 _desks_as() {
   local as flag=()
   read -r -a as <<<"${SPL_DESK_AS_CMD:-sudo -n -u}"

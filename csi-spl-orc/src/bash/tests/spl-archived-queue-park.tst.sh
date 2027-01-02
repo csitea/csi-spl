@@ -59,6 +59,7 @@
 #      SPL-7234 reads the row's own topic only and keeps it queued.
 #  13. SPL-10315: a parked row whose issue is done (own) or diss (shared) is
 #      not restored, its line ends finished; CONTROLS: todo, shared open.
+#  14. SPL-10288: the cost, the topic and issue reads started per run.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -149,6 +150,7 @@ chmod +x "$T/bin/hub"
 # brief's Topic: line with (SPL-9039, spl_spawn_q_discussion_of).
 cat >"$T/bin/archived" <<'STUB'
 #!/usr/bin/env bash
+echo topic >>"$ARCH_DIR/starts"
 grep -qx "$1" "$ARCH_DIR/unreadable.txt" 2>/dev/null && { echo "dial tcp: i/o timeout"; exit 1; }
 full="$1"; [[ "$1" =~ ^[0-9a-f]{8}$ ]] && full="$1-0000-4000-8000-000000009080"
 case "$1" in d[0-9]d[0-9]d[0-9]d[0-9]) full="$1-0000-4000-8000-000000007085" ;; esac  # the W5 rows' own discussions, as the hub names them (SPL-9316)
@@ -162,6 +164,7 @@ printf '#!/usr/bin/env bash\ncase "$1" in ????????) echo "{\\"lanes\\":[],\\"top
 # TENANT_ID is logged to $T/ws.log.
 cat >"$T/bin/istatus" <<'STUB'
 #!/usr/bin/env bash
+echo issue >>"$ARCH_DIR/starts"
 grep -qx "$1" "$ARCH_DIR/badkeys.txt" 2>/dev/null && { echo "dial tcp: i/o timeout"; exit 0; }
 printf '%s %s\n' "$1" "${TENANT_ID:-lease}" >>"$ARCH_DIR/ws.log"
 f="$ARCH_DIR/issues.tsv"; [ -n "${TENANT_ID:-}" ] && f="$ARCH_DIR/issues.$TENANT_ID.tsv"
@@ -199,6 +202,7 @@ done
 on() {  # <machine> <code> [env...]
   local m="$1" a="$2" box=box-desk; shift 2
   [[ "$m" == sat ]] && box=sat
+  echo run >>"$T/starts"
   # shellcheck disable=SC2016 # the code runs in the child shell
   env SPOOL_ROOT="$T/$m/spool" SPOOL_BOX_ENV="$T/$m/spool/box.env" SPOOL_DESK_BOX="$box" ASKS_HUB_CMD="$T/bin/hub" HUB_DIR="$T/hub" \
     SPOOL_ORCHESTRATOR_ID=c-001 SPOOL_FLEET_RELAY=0 ASKS_HOLDER=c-001@box-desk SPAWN_QUEUE_SEND="$T/bin/send" ASKS_SEND="$T/bin/send" \
@@ -229,6 +233,9 @@ put() {  # ID TOPIC SLUG KEY [CLASS] [DISCUSSION] [FLAG] [FLAG_MSG]
   HUB_DIR="$T/hub" "$T/bin/hub" ask queue --fleet main --id "$1" --by c-001@box-desk --class "${5:-feature}" --placement "claude:$3" \
     ${7:+--flag "$7"} ${8:+--flag-msg "$8"} >/dev/null
 }
+# No row, no journal line and no live lane left of the cases before: every run
+# reads each of them again, about 60 process starts a row (SPL-10288, case 14)
+fresh() { rm -f "$T/hub/main.json" "$T/pc/spool/asks/.parked.jsonl"; : >"$T/panes.txt"; }
 pos() { HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main | jq -r --arg i "$1" '.asks[] | select(.ask_id == $i) | .position'; }
 drop() { on pc 'spl_asks_init && spl_spawn_place_drop_archived c-001@box-desk "$(spl_spawn_q_rows | jq -c ".[] | select(.ask_id == \"'"$1"'\")")"; echo "rc=$?"' "${@:2}" 2>&1; }
 A1=a1a1a1a1-0000-4000-8000-000000007085 A2=a2a2a2a2-0000-4000-8000-000000007085
@@ -291,6 +298,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
   pass "RESTORE: the issue put back -> its row is queued again" || fail "restore issue: $out | $(jline "$A2")"
 
 # 3. LANES ---------------------------------------------------------------------
+fresh
 R="$T/pc/spool"
 # a 300 s wait in the runs below, so a slow runner cannot age c-809's archive past it; the RED CONTROL runs on the default 30 s
 OLD="$(date -u -d '-10 min' +%Y-%m-%dT%H:%M:%SZ)" YOUNG="$(date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ)"
@@ -330,6 +338,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
 out="$(park pc DRY_RUN=0 ARCHIVED_PARK_SETTLE_SEC=x 2>&1)"; rc=$?
 [[ $rc -ne 0 ]] && grep -q 'FATAL ARCHIVED_PARK_SETTLE_SEC must be' <<<"$out" && pass "LANES: a bad wait is refused, not read as 0" || fail "bad wait rc $rc: $out"
 # SPL-9613: a standing seat by each marker of spl_seat_standing; c-834's brief only names one, it is a lane
+fresh
 lane c-831 SPL-70; touch "$R/c-831/lifetime/standing"
 lane c-832 SPL-70 '# Seat brief: the alerts reader'
 lane c-833 SPL-70 '# Brief: alerts\n\nYou are a STANDING seat, stay up.'
@@ -345,6 +354,7 @@ for id in c-831:lifetime/standing c-832:seat-brief-title c-833:marker-in-body; d
 done
 [[ "$(closed c-834)" == 1 ]] && pass "STANDING CONTROL: a lane whose title only names a standing seat is closed" || fail "c-834: $out"
 # unsaved work: c-821 is saved, then closed; c-822 holds a planted secret
+fresh
 gr() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
 git init -q --bare -b master "$T/origin.git"; git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
 : >"$T/repo/.gitleaks.toml"; gr "$T/repo" add .gitleaks.toml; gr "$T/repo" commit -qm base; gr "$T/repo" push -q origin HEAD:master
@@ -373,6 +383,7 @@ out="$(park pc DRY_RUN=0 SEC_SCAN_GITLEAKS_BIN="$T/bin/gitleaks" 2>&1)"; rm "$T/
 grep -q -- '- c-824, issue SPL-70: tmux-close-window.sh --agent c-824 --retire failed' "$T/send.log" &&
   pass "LANES: a failed close is named" || fail "failed close: $out | $(cat "$T/send.log")"
 # the issue changes while the lane's work is saved (the scan stub runs during.<id>): saved, not closed
+fresh
 race() { lane "$1" "$2"; wt "$1"; echo work >"$T/wt/$1/w.txt"; printf '%s\twip\tarchived\t%s\n' "$2" "$OLD" >>"$T/issues.tsv"; echo "$3" >"$T/during.$1"; }
 race c-841 SPL-77 'sed -i "s/^SPL-77.*/SPL-77\twip/" "$ARCH_DIR/issues.tsv"'
 race c-842 SPL-78 'echo SPL-70 >"$SPOOL_ROOT/c-842/lifetime/issue"'
@@ -425,6 +436,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
 rm "$T/lanes.json"; : >"$T/panes.txt"
 
 # 4. the placer's head decline journals the row parked ------------------------
+fresh
 A5=a5a5a5a5-0000-4000-8000-000000007085
 put "$A5" eeeeeeee row-e SPL-71
 echo eeeeeeee >"$T/archived.txt"
@@ -440,6 +452,7 @@ grep -q "f.reason LIKE 'discussion archived%' AND f.reason NOT LIKE '%parked (SP
   pass "FOLLOWUP: its row query leaves a parked row to the put-back" || fail "followup query carries parked rows"
 
 # 6. W1: the placer parks an archived-ISSUE head row ---------------------------
+fresh
 printf 'SPL-90\twip\tarchived\nSPL-91\twip\nSPL-92\twip\n' >"$T/issues.tsv"
 : >"$T/archived.txt"; : >"$T/unreadable.txt"
 A6=a6a6a6a6-0000-4000-8000-000000007085
@@ -466,6 +479,7 @@ chmod u+w "$T/pc/spool/asks/.parked.jsonl"
   fail "W1 journal first: $out | $(hubrow "$A6b")"
 
 # 7. W2: failed issue reads ----------------------------------------------------
+fresh
 A7=a7a7a7a7-0000-4000-8000-000000007085
 put "$A7" 77777777 row-7 SPL-91
 echo SPL-91 >"$T/badkeys.txt"
@@ -475,6 +489,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
 out="$(drop "$A7")"
 [[ "$(jq -r .state <<<"$(hubrow "$A7")")" == queued ]] && grep -q 'rc=1' <<<"$out" && pass "W2 PLACER: a failed issue read declines nothing" || fail "W2 placer read: $out"
 : >"$T/badkeys.txt"
+fresh
 A8=a8a8a8a8-0000-4000-8000-000000007085
 put "$A8" 88888888 row-8 SPL-92
 echo 88888888 >"$T/archived.txt"
@@ -488,6 +503,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
 out="$(park pc DRY_RUN=0 2>&1)"
 [[ "$(jq -r .state <<<"$(jline "$A8")")" == restored ]] && pass "W2 RESTORE: once the key reads live it is restored" || fail "W2 restore after: $out | $(jline "$A8")"
 
+fresh
 A7k=a7c7a7c7-0000-4000-8000-000000007085
 printf 'SPL-93\twip\tarchived\n' >>"$T/issues.tsv"
 put "$A7k" 7c7c7c7c row-7k SPL-93
@@ -500,6 +516,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
 : >"$T/badkeys.txt"
 
 # 8. W3: the placer parked it first --------------------------------------------
+fresh
 A9=a9a9a9a9-0000-4000-8000-000000007085
 put "$A9" 99999999 row-9 SPL-91
 echo 99999999 >"$T/archived.txt"
@@ -513,6 +530,7 @@ out="$(on pc 'spl_asks_init && spl_park_one c-001@box-desk '"'$stale'"' "why" "t
 park pc DRY_RUN=0 >/dev/null 2>&1
 
 # 9. W5: flag kept, back of its own band ---------------------------------------
+fresh
 # a row's own discussion is its topic for the archive read: the parked rows
 # each have one (DX in band 2, DU and DB in band 3)
 D2=d2d2d2d2-0000-4000-8000-000000007085 D3=d3d3d3d3-0000-4000-8000-000000007085
@@ -556,6 +574,7 @@ cron() { env CRON_LOG="$T/cron.log" ARCHIVED_SEATS_LOCK="$T/cron.lock" "$@" bash
 [[ "$rc" == 1 ]] && pass "W4 CRON: a failed park fails the cron (exit 1)" || fail "W4 cron fail: rc=$rc"
 
 # 11. SPL-7212: a key is read in its workspace ----------------------------------
+fresh
 printf 'csitea\tprd\tcsitea-web\t%s/clone\t-\thttps://example.com\tc-002\tbox-desk\n' "$T" >"$T/ws-map.tsv"
 : >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/badkeys.txt"; : >"$T/send.log"
 # t1 answers by number: its own 152 and 148 are done + archived; csitea's are live
@@ -590,6 +609,7 @@ out="$(drop "$C1")"
 [[ "$(jq -r .state <<<"$(hubrow "$C1")")" == queued ]] && grep -q 'rc=1' <<<"$out" &&
   pass "SPL-7212 PLACER: its head check reads CSI-152 in csitea and declines nothing" || fail "SPL-7212 placer: $out | $(hubrow "$C1")"
 # a row today's code parked by issue:CSI-n (the a21d9f16 case), with and without Workspace:
+fresh
 C5=c5c5c5c5-0000-4000-8000-000000007212 C6=c6c6c6c6-0000-4000-8000-000000007212
 putws "$C5" c5555555 row-csi152b CSI-152 csitea
 putws "$C6" c6666666 row-csi148b CSI-148 ""
@@ -609,7 +629,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
 [[ "$(jq -r .state <<<"$(jline "$C6")")" == parked ]] && grep -q "ask ${C6:0:8}: the hub state of issue:CSI-148 could not be read: stays parked" <<<"$out" &&
   pass "SPL-7212 RESTORE: with no workspace to read it in, it stays parked (one WARN), never restored by a t1 read" || fail "SPL-7212 no-ws restore: $out | $(jline "$C6")"
 # lanes: a csitea lane's issue reads in csitea; the same lane with no issue-tenant reads nothing
-R="$T/pc/spool"
+R="$T/pc/spool"; fresh
 mkdir -p "$R/c-811/lifetime" "$R/c-812/lifetime"
 echo CSI-152 >"$R/c-811/lifetime/issue"; printf 'csitea\tprd\n' >"$R/c-811/lifetime/issue-tenant"
 echo CSI-148 >"$R/c-812/lifetime/issue"
@@ -619,6 +639,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
   pass "SPL-7212 LANES: a csitea lane's key is read in csitea and it is not closed; one with no workspace is not read in t1" || fail "SPL-7212 lanes: $out | $(cat "$T/send.log") | $(cat "$T/ws.log")"
 
 # 12. SPL-7234: the brief's hub topics are read too ------------------------------
+fresh
 ARCB=e1e1e1e1-d2e7-4e9a-85b1-9b765c75ca9d
 : >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/send.log"; : >"$T/panes.txt"
 printf 'SPL-180\twip\nSPL-181\twip\n' >>"$T/issues.tsv"
@@ -641,6 +662,7 @@ out="$(park pc DRY_RUN=0 2>&1)"
   pass "SPL-7234 RESTORE: the brief's topic put back -> the row is queued again" || fail "SPL-7234 restore: $out | $(jline "$D1")"
 
 # 13. SPL-10315: a finished job is not restored --------------------------------
+fresh
 : >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/panes.txt"
 F1=f1f1f1f1-0000-4000-8000-000000010315 F2=f2f2f2f2-0000-4000-8000-000000010315
 F3=f3f3f3f3-0000-4000-8000-000000010315 F4=f4f4f4f4-0000-4000-8000-000000010315
@@ -671,7 +693,7 @@ park pc DRY_RUN=0 >/dev/null 2>&1
   pass "SPL-10315: its sender is told once; a re-run asks and tells nothing again" || fail "SPL-10315 told: $(cat "$T/send.log")"
 
 # SPL-9351: the hub parks the restore's new ask (its discussion is archived) -----
-AP=abababab-0000-4000-8000-000000009351 W="its discussion is archived: parked until it is unarchived"
+AP=abababab-0000-4000-8000-000000009351 W="its discussion is archived: parked until it is unarchived"; fresh
 put "$AP" abababab row-p SPL-51; echo abababab >"$T/archived.txt"; park pc DRY_RUN=0 >/dev/null 2>&1; : >"$T/archived.txt"
 [[ "$(jq -r .state <<<"$(jline "$AP")")" == parked ]] || fail "SPL-9351 fixture: $(jline "$AP")"
 out="$(park pc DRY_RUN=0 HUB_PARKS="$W" 2>&1)"; new="$(jq -r .new_ask <<<"$(jline "$AP")")"
@@ -682,6 +704,12 @@ out="$(park pc DRY_RUN=0 HUB_PARKS="$W" 2>&1)"; new="$(jq -r .new_ask <<<"$(jlin
 n="$(jq length "$T/hub/main.json")"; : >"$T/send.log"; out="$(park pc DRY_RUN=0 2>&1)"
 [[ "$(jq length "$T/hub/main.json")" == "$n" && "$(jq -r .state <<<"$(hubrow "$new")")" == paused && ! -s "$T/send.log" ]] &&
   pass "SPL-9351: the next run enqueues it no second time" || fail "SPL-9351 re-run: $out"
+
+# 14. SPL-10288: the cost, counted in processes: a run reads its own case's rows
+# and lanes, not the leftovers of the cases before it (19 a run before, now 5)
+runs="$(grep -c run "$T/starts")" reads="$(grep -cv run "$T/starts")"
+(( reads > 0 && reads <= 8 * runs )) && pass "COST: $runs runs start $reads topic and issue reads (at most 8 a run)" ||
+  fail "COST: $runs runs start $reads topic and issue reads (at most 8 a run): are rows or lanes of earlier cases left in the queue (fresh)?"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

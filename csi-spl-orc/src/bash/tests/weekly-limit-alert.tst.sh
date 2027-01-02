@@ -22,7 +22,8 @@
 #      mark to that mark, a kind with none to weekly_max_pct; (SPL-7666) a kind
 #      in vendor_no_weekly_limit (grok) posts neither alarm, claude still does
 #  13. (SPL-7587) a kind in vendor_no_weekly_limit (grok) ends "no weekly hold",
-#      never "skip a box"; a limited kind keeps the skip line
+#      never "skip a box"; a limited kind keeps the skip line; (SPL-7783) at
+#      100 % and above it says its new lanes are held, as the box pick does
 #  14. (SPL-7587) with no SPL_CNF the skip line names the mark of the cnf the
 #      box pick reads (spl_box_quota_cnf), not weekly_max_pct
 #  15. (SPL-9500) the lapse line of a kind with its own weekly mark says what the
@@ -276,6 +277,22 @@ tick "claude:95@$FUT" WEEKLY_ALERT_KINDS=claude >/dev/null
 tick "grok:95" WEEKLY_ALERT_KINDS=grok SPL_CNF="$T/cnf13.yaml" >/dev/null
 [ "$(n)" = 1 ] && grep -qF '. New grok lanes skip a box at ' "$T/posts" && ! grep -q 'no weekly hold' "$T/posts" &&
   pass "13. RED CONTROL a cnf that does not list grok -> grok keeps the skip line (SPL_CNF wins)" || fail "13. unlisted grok ($(n): $(cat "$T/posts"))"
+
+# 13. (SPL-7783) at 100 % the pick holds that kind on this box all the same
+# (SPL-7780, weekly_held): the line says held at 100 and above, not at 99.
+tail13() { SNIPPET="spl_weekly_alert_text $1 $2 99 ''" in_orc LANE_BOX=box-a SPL_CNF="$T/cnf12u.yaml" 2>&1; }
+held13=", reset time unknown. New grok lanes are held on this box at 100%: its limit is hit (env.box.quota.vendor_no_weekly_limit lifts the hold below 100% only)."
+for p in 100 104; do
+  : >"$T/posts"; rm -f "$T/st.tsv"
+  tick "grok:$p" WEEKLY_ALERT_KINDS=grok SPL_CNF="$T/cnf12u.yaml" >/dev/null
+  [ "$(n)" = 1 ] && grep -qF "grok on box-a: $p% of its weekly limit used (crossed 99%)$held13" "$T/posts" && ! grep -q 'No weekly hold' "$T/posts" &&
+    pass "13. RED (No weekly hold before SPL-7783) grok at $p -> new lanes held on this box" || fail "13. grok $p ($(n): $(cat "$T/posts"))"
+done
+for p in 99 99.6; do
+  [[ "$(tail13 grok $p)" == *"No weekly hold on new grok lanes (env.box.quota.vendor_no_weekly_limit)." ]] && pass "13. CONTROL grok at $p -> no weekly hold" || fail "13. grok $p: $(tail13 grok $p)"
+done
+[[ "$(tail13 grok 100.0)" == *"$held13" ]] && pass "13. RED grok at 100.0 -> held" || fail "13. grok 100.0: $(tail13 grok 100.0)"
+[[ "$(tail13 claude 100)" == *". New claude lanes skip a box at "* ]] && pass "13. CONTROL an unlisted kind at 100 keeps the skip line" || fail "13. claude 100: $(tail13 claude 100)"
 
 # 14. (SPL-7587) no SPL_CNF (a box in local lane mode): the skip line names the
 # mark of the cnf the box pick reads, <APP_PATH>/csi-spl-cnf/csi-spl/all.env.yaml

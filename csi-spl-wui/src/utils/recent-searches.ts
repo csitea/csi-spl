@@ -9,7 +9,7 @@
 import { storageGetJson, storageSetJson } from '~/utils/prefs.mjs'
 
 export const RECENT_SEARCHES_KEY = 'spool.recent-searches'
-export const RECENT_SEARCHES_MAX = 5
+const RECENT_SEARCHES_MAX = 5
 /** the hub refuses a longer query (search-v1, MaxQueryUnits), so a row of it could never run */
 export const RECENT_SEARCH_MAX_LEN = 512
 

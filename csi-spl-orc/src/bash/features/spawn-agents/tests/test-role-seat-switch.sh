@@ -126,6 +126,11 @@ check "6a. no other dir is left" test ! -e "$R/c-001" -a ! -e "$R/m-001"
 before="$(files "$R")"; out="$(sw6 --apply c-001 g-001)"; rc=$?
 eq "6a. already switched: exit 0, nothing done" "0 $before" "$rc $(files "$R")"
 
+# 6a2. SPL-10486: two live folders of one seat, each with its own poke ledger
+fresh; full "$R/c-001"; mkdir -p "$R/g-001/lifetime"; echo row1 >"$R/c-001/lifetime/poke-ledger.tsv"; echo row2 >"$R/g-001/lifetime/poke-ledger.tsv"
+out="$(sw6 --apply c-001 g-001)"; rc=$?
+eq "6a2. exit 0, the ledger holds the rows of both" "0 row1 row2" "$rc $(xargs <"$R/g-001/lifetime/poke-ledger.tsv")"
+
 # 6b. a fresh empty OLD beside a full NEW: the full one is the live one
 fresh; full "$R/g-001"; mkdir -p "$R/c-001"/{inbox,outbox,archive}; want="$(files "$R/g-001")"; ino="$(stat -c %i "$R/g-001")"
 out="$(sw6 --apply c-001 g-001)"; rc=$?

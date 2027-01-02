@@ -89,7 +89,8 @@ _same() {
 }
 
 # _merge check|plan|move FROM INTO: everything in FROM into INTO, a sub-dir in both
-# the same way. A copy INTO already has is dropped, a .pokes log appended.
+# the same way. A copy INTO already has is dropped, a .pokes log or a
+# poke ledger (append-only rows, each with its time) appended.
 # check names every other name in both, and each folder that cannot be read or
 # written (rc 1); plan names every file that moves; move does it and removes
 # the empty FROM. A stopped move goes on when it is run again.
@@ -110,7 +111,7 @@ _merge() {
       _merge "$1" "$f" "$t" || { bad=1; [ "$1" = check ] || return 1; }
     elif _same "$f" "$t"; then
       [ "$1" != move ] || rm -f "$f" || return 1
-    elif [[ "$f" == */.pokes/* ]] && [ -f "$f" ] && [ -f "$t" ] && [ ! -L "$f" ] && [ ! -L "$t" ]; then
+    elif [[ "$f" == */.pokes/* || "$f" == */lifetime/poke-ledger.tsv* ]] && [ -f "$f" ] && [ -f "$t" ] && [ ! -L "$f" ] && [ ! -L "$t" ]; then
       case "$1" in
         plan) step append "$f -> $t" ;;
         move) { cat "$f" >>"$t" && rm -f "$f"; } || return 1 ;;

@@ -18,6 +18,8 @@
 #      claimed or launched and no box is blamed; cordoned right before the
 #      launch: no start here. Also with a hub that says nothing. A launch that
 #      names no box on a cordoned one: test-spawn-placement.sh case 16
+#   7. SPL-10288, the cost: the wait for a launcher naps 0.01 s first, rising to
+#      0.2 s; counted in naps (processes), never in seconds
 # RED control: copy this file into another tree's csi-spl-orc/src/bash/tests.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -231,6 +233,15 @@ for w in "" 1; do
   else is "6 CONTROL a cordon that ended: it starts here as before" "r1@box-a"; fi
 done
 reset; boxes box-a; q "$(row r1 2)"; run SILENT=1; is "6 CONTROL this box open, the hub silent: the row starts here as before" "r1@box-a"
+
+# 7. the wait for a launcher (SPL-10288) ------------------------------------------------------
+naps() {  # ENDS_AFTER: the launcher ends during nap N; prints every nap taken
+  T="$T" bash -c 'source "$1"; spool_asks_dir() { echo "$T"; }; n=0 e="$2"
+    sleep() { n=$((n + 1)); printf "%s " "$1"; ((n < e)) || echo 0 >"$T/fl/rc"; }
+    rm -rf "$T/fl"; mkdir -p "$T/fl"; echo $$ >"$T/fl/pid"; : >"$T/fl/err"; spl_spawn_place_flight_left "$T/fl" r1' _ "$PROJ_ROOT/src/bash/run/spl-spawn-place-flight.func.sh" "$1"
+}
+eq "7 a launcher that ends at once costs one short nap, not a whole 0.2 s" "$(naps 1)" "0.01 "
+eq "7 CONTROL a slow one: the naps rise to 0.2 s and stay there" "$(naps 7)" "0.01 0.02 0.05 0.1 0.2 0.2 0.2 "
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

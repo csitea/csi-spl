@@ -27,15 +27,19 @@ spl_spawn_place_flight_fds() {
 }
 
 # Waits for the launcher of flight DIR: 0 = its request goes to another box,
-# the start is in flight and counts as one of this run; 1 = it ended.
+# the start is in flight and counts as one of this run; 1 = it ended. The naps
+# rise 0.01 0.02 0.05 0.1, then 0.2 s: a launcher that ends or names its box at
+# once is seen at once, not after a whole 0.2 s (SPL-10288: 69 of them were 14 s
+# of spl-spawn-place-failed.tst.sh).
 spl_spawn_place_flight_left() {  # DIR ASK_ID
-  local box="" d pid; d="$(spool_asks_dir)"; pid="$(<"$1/pid")"
+  local box="" d pid nap=0.01; d="$(spool_asks_dir)"; pid="$(<"$1/pid")"
   declare -p SPAWN_PLACE_FILL_CNF >/dev/null 2>&1 || declare -gA SPAWN_PLACE_FILL_CNF=()  # a launch outside a run has none
   until [[ -s "$1/rc" ]] || ! kill -0 "$pid" 2>/dev/null; do
     [[ "${SPAWN_PLACE_FILL_CNF[in_flight_per_box]:-3}" == 0 ]] ||
       box="$(sed -n 's/^spawn-window: placing .* on \([a-z0-9][a-z0-9-]*\) (.*/\1/p' "$1/err" | sed -n 1p)"
     [[ -z "$box" ]] || break
-    sleep 0.2
+    sleep "$nap"
+    case "$nap" in 0.01) nap=0.02 ;; 0.02) nap=0.05 ;; 0.05) nap=0.1 ;; *) nap=0.2 ;; esac
   done
   [[ -n "$box" ]] || return 1
   echo "$(stat -c %Y "$d/.place.last" 2>/dev/null || echo 0) ${prev:-0} $(stat -c %Y "$d/.place.agent" 2>/dev/null || echo 0) $(head -1 "$d/.place.agent" 2>/dev/null)" >"$1/stamp"  # prev: spl_spawn_place_take's

@@ -2772,6 +2772,111 @@
         ]
       }
     },
+    "/v1/boxes/{box}/agent-split": {
+      "get": {
+        "operationId": "getBoxAgentSplit",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kinds": {
+                      "items": {
+                        "properties": {
+                          "backup": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "set": {
+                            "description": "false when the workspace saved no row for the kind",
+                            "type": "boolean"
+                          },
+                          "weights": {
+                            "additionalProperties": {
+                              "maximum": 100,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "description": "vendor -> share, whole numbers summing to 100",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "weights",
+                          "backup",
+                          "set"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "kinds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: every task kind; set false = no saved row, the spec 115 section 2 default"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden: box_mismatch ({box} is not the token's box), box_only (a WUI token), tenant_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal: the agent split could not be read"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "unsupported: this hub's store keeps no agent split per kind"
+          }
+        },
+        "summary": "the vendor split per task kind of the box token's own workspace, read-only (SPL-10431, spec 115 section 14); kind, weights, backup and set only",
+        "tags": [
+          "tenant"
+        ]
+      }
+    },
     "/v1/boxes/{box}/lock": {
       "delete": {
         "operationId": "deleteBoxesByBoxLock",

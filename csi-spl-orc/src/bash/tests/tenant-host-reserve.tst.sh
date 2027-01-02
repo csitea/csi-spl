@@ -35,6 +35,9 @@
 #      ticks on a held login start no gcloud, a new row is reserved in the SAME
 #      tick, a failed login is read once more and retried, no value is printed
 #  12. SPL-9691 review: where the login is held, and what must not get or load it
+#  13. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files the reserve needs, and none it needs is
+#      missing. CONTROL: a shell that sources every run file is counted
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -95,16 +98,26 @@ in=$(cat); echo "psql $ENV" >>"$T_DIR/psql.log"
 [[ "${PGPASSWORD:-}" == "$(cat "$T_DIR/pw")" ]] || { echo "psql: FATAL: password authentication failed (zq-leak)" >&2; exit 2; }
 if [[ "$in" == *"FROM tenant_hosts h"* ]]; then v="STUB_ROWS_$ENV"; printf '%s\n' "${!v:-}"; else echo "MARK $ENV" >>"$ORDER_LOG"; echo "prev pending 1"; fi
 S
-chmod +x "$T/bin/gcloud" "$T/bin/psql"; echo pw-one >"$T/pw"
+# dirname: a run file that forks it as it loads is counted in $T/dirname (13)
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/bin/dirname"
+chmod +x "$T/bin/gcloud" "$T/bin/psql" "$T/bin/dirname"; echo pw-one >"$T/pw"
 
-# run SNIPPET with every orc function loaded and the cloud / DB edges stubbed;
+# The run files the reserve's functions live in; all 883 of them cost about 1 s in
+# each of some 90 shells below (SPL-10288). THR_RUN="" = every run file. A function
+# that no sourced file has goes to $T/missing (13).
+THR_RUN="spl-tenant-host-reserve spl-tenant-host-provision spl-tenant-host-reconcile"
+
+# run SNIPPET with the reserve's functions loaded and the cloud / DB edges stubbed;
 # STUB_ROWS_<env>: `row <tenant> <status> <billing> <on|off> <age s>` lines
 in_orc() {
   env PATH="$T/bin:$PATH" PROJ_PATH="$FAKE/csi-spl-orc" APP_PATH="$FAKE" SPOOL_DESK_BOX=sat \
-    HOME="$T/home" SPOOL_CLOUD_PROVIDER=gcp SPL_PRIVATE_CNF= RESERVE_STATE_DIR="$T/state" RESERVE_SHM_DIR="$T/shm" RESERVE_GH_REPO=example-org/example-repo TENANT_VISIBLE=0 "$@" bash -c '
+    HOME="$T/home" SPOOL_CLOUD_PROVIDER=gcp SPL_PRIVATE_CNF= RESERVE_STATE_DIR="$T/state" RESERVE_SHM_DIR="$T/shm" RESERVE_GH_REPO=example-org/example-repo TENANT_VISIBLE=0 THR_RUN="$THR_RUN" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in '"$PROJ_ROOT"'/lib/bash/funcs/*.func.sh '"$PROJ_ROOT"'/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do|gh_box|cr)_* ]] || echo "$1" >>"$T_DIR/missing"; echo "$1: command not found" >&2; return 127; }
+    root='"$PROJ_ROOT"'; runs=("$root"/src/bash/run/*.func.sh)
+    [[ -z "$THR_RUN" ]] || { read -ra runs <<<"$THR_RUN"; runs=("${runs[@]/#/$root/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+    for f in "$root"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done
     do_spl_cloud_cnf() { SPL_ORG_APP=csi-spl SPL_CNF=/dev/null SPL_PROJECT="csi-spl-$ENV" SPL_DSN_SECRET=dsn-secret; }
     do_gcp_pin_account() { GCP_ACCOUNT=sa@example.iam.gserviceaccount.com; }
     do_require_bin() { :; }
@@ -372,6 +385,16 @@ for kind in symlink 755; do
   reset; mkdir -m 755 "$HELD"; [[ $kind == symlink ]] && { chmod 700 "$HELD"; mv "$HELD" "$T/shm/other"; ln -s other "$HELD"; }
   is "$(reads 0) $(reads 0) $(where)" "1 1 " "12. a login directory that is $kind: nothing held, each tick reads"
 done
+
+# --- 13. the cost (SPL-10288) -----------------------------------------------------
+# other_runs -> how many dirname starts came from a run file not in THR_RUN
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" | grep -cvE "/(${THR_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "13. no run file is missing from THR_RUN" || fail "13. add to THR_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "13. no shell sourced another run file" || fail "13. $n dirname starts from other run files, want 0: are all run files sourced again?"
+SNIPPET=: in_orc THR_RUN=; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "13. CONTROL: one shell with every run file: $n such starts" || fail "13. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 [[ $fails == 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

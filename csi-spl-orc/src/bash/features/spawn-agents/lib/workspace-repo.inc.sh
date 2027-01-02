@@ -57,6 +57,23 @@ wr_tenant_of_brief() {
   printf '%s\n' "$t"
 }
 
+# wr_ws_line_unreadable BRIEF: rc 0 when a `Workspace:` line outside a code
+# fence does not read as one (capitals, quotes, no name) or two name different
+# workspaces: wr_tenant_of_brief then answers nothing or the first. rc 1 else,
+# also for no such line (SPL-10382: such an agy lane is held, not ours).
+wr_ws_line_unreadable() {
+  local l t="" fence=0 head='^[-*_ >]*Workspace[*_ ]*:' fen='^[[:space:]]*(```|~~~)'
+  local re="${head}[*_\` ]*(${WR_TENANT_RE})[*_\` ]*([[:space:]].*)?\$"
+  [ -r "${1:-}" ] || return 1
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    [[ "$l" =~ $fen ]] && { fence=$((1 - fence)); continue; }
+    (( fence == 0 )) && [[ "$l" =~ $head ]] || continue
+    [[ "$l" =~ $re && ( -z "$t" || "$t" == "${BASH_REMATCH[1]}" ) ]] || return 0
+    t="${BASH_REMATCH[1]}"
+  done <"$1"
+  return 1
+}
+
 # wr_row TENANT -> the map row's fields after the tenant, TAB-separated:
 # env, repo, clone, trunk, live_url, desk_agent, desk_box. rc 1: no map or no
 # row; rc 2: a malformed row, one FATAL line on stderr.

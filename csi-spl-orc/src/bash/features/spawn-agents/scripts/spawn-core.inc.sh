@@ -1276,6 +1276,7 @@ spawn_launch_session() {
 # sign-in or not at all (lib/ws-lane-user.inc.sh, SPL-10374).
 _spawn_ws_lane() {
   local why
+  [ "$SPAWN_KIND" != agy ] || ! wr_ws_line_unreadable "$BRIEF" || _sp_fail "its Workspace: line cannot be read"
   why="$(ws_lane_refusal "$SPAWN_KIND" "$(wr_tenant_of_brief "$BRIEF")")" || _sp_fail "$why"
   [ -z "$_SP_WS_HOME" ] || [ -n "$SPAWN_BIN" ] || _sp_fail "'$SPOOL_AGENT_USER' has no agy CLI on this box"
 }

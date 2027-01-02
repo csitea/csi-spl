@@ -1174,6 +1174,21 @@ LOAD23="$(map23 '{}' "$Y")" tick box-b "${E23[@]}" >/dev/null 2>&1; went23 "d ..
 run23 agy a-row ws-x "$(map23 '{}' '{}')"; went23 "e CONTROL no box hosts it: our own workspace, placed as before" "box-a - agy $T a-row"
 run23 agy a-row "" "$(map23 '{}' null)"; went23 "e CONTROL no Workspace line: placed as before" "box-a - agy $T a-row"
 run23 claude a-row ws-x "$(map23 '{}' "$Y")"; went23 "e CONTROL another vendor: placed as before" "box-a - claude $T a-row"
+# 23f. a Workspace: line that does not read is no reason to start on our sign-in
+bad23() {  # NAME: held with the one line, the value nowhere in the logs; a start by hand refused alike
+  [[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-a "workspace agy: its Workspace: line cannot be read")" &&
+     "$out$(cat "$T/box-a/spool/asks/.place.wait")" != *[Ss]ome-[Nn]ame* && "$(look23 agy box-a)" == "rc=1 " ]] &&
+    pass "23f$1" || fail "23f$1: $out | $(cat "$T/launch.log") | $(waits15 box-a "") | $(look23 agy box-a)"
+}
+M23="$(map23 '{}' '{}')"
+run23 agy a-row Some-Name "$M23" SPAWN_PLACE_WINDOWS_CMD=false; bad23 " capitals: held"
+run23 agy a-row '"some-name"' "$M23" SPAWN_PLACE_WINDOWS_CMD=false; bad23 " quotes: held"
+run23 agy a-row 'ws-x\nWorkspace: some-name' "$M23" SPAWN_PLACE_WINDOWS_CMD=false; bad23 " two different lines: held"
+run23 agy a-row 'ws-x\nWorkspace: ws-x' "$M23"; went23 "f CONTROL the same line twice: placed as before" "box-a - agy $T a-row"
+run23 claude a-row Some-Name "$M23"; went23 "f CONTROL another vendor: placed as before" "box-a - claude $T a-row"
+run23 agy a-row t1 "$M23"; went23 "f CONTROL t1: placed as before" "box-a - agy $T a-row"
+fresh15; queue15 box-a "$G1" agy a-row; sed -i '1i the Workspace: Some-Name in a text line\n```\nWorkspace: Some-Name\n```\n  **Workspace:** `ws-x`' "$T/box-a/briefs/a-row.md"
+out="$(LOAD23="$M23" tick box-a "${E23[@]}" 2>&1)"; went23 "f CONTROL the word in a text line or a code block, stars round the slug: placed as before" "box-a - agy $T a-row"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

@@ -10,11 +10,13 @@
 # Sourced by spl-spawn-place.func.sh.
 #------------------------------------------------------------------------------
 
-# The workspace of BRIEF as the launcher reads it; nothing for none or t1.
+# The workspace of BRIEF as the launcher reads it; nothing for none or t1;
+# "!" = its Workspace: line does not read (wr_ws_line_unreadable): held.
 spl_spawn_place_ws_of() {  # BRIEF
-  declare -F wr_tenant_of_brief >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/workspace-repo.inc.sh"
-  wr_tenant_of_brief "$1" || :
+  declare -F wr_ws_line_unreadable >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/workspace-repo.inc.sh"
+  if wr_ws_line_unreadable "$1"; then echo '!'; else wr_tenant_of_brief "$1" || :; fi
 }
+SPL_PLACE_WS_UNREAD="wait its Workspace: line cannot be read"
 
 # Where an agy lane of workspace W starts: "box <box>"; "ours" = no box hosts W
 # and every box said so; "wait <why>" = nowhere now. The boxes: each with a
@@ -52,6 +54,7 @@ spl_spawn_place_ws_hold() {  # MARKED ROWS
     spl_spawn_place_brief_r "$slug"
     w="$(spl_spawn_place_ws_of "$REPLY")"
     [[ -n "$w" ]] && { [[ "$vendor" == agy ]] || [[ "$(spl_spawn_place_swap mistral "$REPLY" | cut -f1)" == agy ]]; } || continue
+    [[ "$w" != '!' ]] || seen[$w]="$SPL_PLACE_WS_UNREAD"
     [[ -v "seen[$w]" ]] || seen[$w]="$(spl_spawn_place_ws_box "$w")"
     got="${seen[$w]}" why=""
     [[ "$got" != ours ]] || continue
@@ -85,7 +88,7 @@ spl_spawn_place_ws_launch() {  # HOLDER ASK_ID VENDOR BRIEF BOX
   local w got why WLU_WB="" WLU_FB=""
   REPLY=""
   [[ "$3" == agy ]] && w="$(spl_spawn_place_ws_of "$4")" && [[ -n "$w" ]] || return 0
-  got="$(spl_spawn_place_ws_box "$w")"
+  if [[ "$w" == '!' ]]; then got="$SPL_PLACE_WS_UNREAD"; else got="$(spl_spawn_place_ws_box "$w")"; fi
   [[ "$got" != ours ]] || return 0
   declare -F _wlu_bases >/dev/null || source "$PROJ_PATH/src/bash/features/spawn-agents/lib/ws-lane-user.inc.sh"
   if [[ "$got" == "wait "* ]]; then why="${got#wait }"

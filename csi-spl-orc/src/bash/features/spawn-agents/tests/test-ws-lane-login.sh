@@ -63,7 +63,7 @@ chmod +x "$FX/bin/"*
 export PATH="$FX/bin:$PATH" AGY_BIN="$FX/bin/agy"
 LOGIN_A="user=usra home=$HA login=$HA/$TOK" LOGIN_B="user=usrb home=$HB login=$HB/$TOK" LOGIN_F="user=fleetusr home=$HF login=$HF/$TOK"
 
-brief() { printf '# Lane\n%s\nwork\n' "${1:+Workspace: $1}" > "$T_TMP/brief.md"; }
+brief() { printf '# Lane\n%b\nwork\n' "${1:+Workspace: $1}" > "$T_TMP/brief.md"; }
 run_as() { # USER CMD: the launch, as the launcher runs it
   # shellcheck disable=SC2034  # read by spool_agent_exec
   (SPOOL_AGENT_USER="$1"; . "$T_FEAT/lib/spool-env.inc.sh"; spool_agent_exec "$2" </dev/null) >"$T_TMP/run.out" 2>&1
@@ -112,6 +112,13 @@ lane usrb wsa; refused "2 wsa's lane as wsb's user" "never as 'usrb'"
 users "$HF"; lane usra wsa; refused "2 wsa's user with the fleet's HOME" "does not have the home of workspace 'wsa'"
 users; lane usra ""; refused "2 a fleet lane as wsa's user" "'usra' is the OS user of workspace 'wsa'"
 lane usra wsz; refused "2 a lane of a workspace not hosted here as wsa's user" "a lane of 'wsz' never runs"
+
+# ---- 2b. a Workspace: line that does not read (SPL-10382) ---------------------
+for w in Wsa '"wsa"' 'wsa\nWorkspace: wsb'; do
+  lane fleetusr "$w"; refused "2b Workspace: ${w:0:3}..." "its Workspace: line cannot be read"; eq "2b ... one line, which prints nothing of the brief" "ERROR: its Workspace: line cannot be read" "$(grep ^ERROR <<<"$OUT")"
+done
+lane fleetusr Wsa claude; eq "2b CONTROL another kind is not judged" 0 "$RC"
+lane fleetusr 'wsz\nthe Workspace: Wsa in a text line\n```\nWorkspace: Wsa\n```'; eq "2b CONTROL the word in a text line or a code block: as before" "$LOGIN_F" "$RAN"
 
 # ---- 3. no login, logged out ----------------------------------------------------
 rm -f "$HA/$TOK"

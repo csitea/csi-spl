@@ -328,7 +328,11 @@ it could not be read, that box is away or takes no lane, two boxes claim `<W>`,
 the row is pinned to another box, or no box claims `<W>` and one did not say
 what it hosts. The reason is the row's wait line, `workspace agy: ...`; no
 line names `<W>`. No box hosts `<W>` and every box said so: our own workspace,
-placed as before. Code: `csi-spl-orc/src/bash/run/spl-spawn-place-ws.func.sh`;
+placed as before. A `Workspace:` line outside a code block that does not read
+as a workspace (capitals, quotes, no name), or two that name different ones,
+holds an agy row with `workspace agy: its Workspace: line cannot be read`, and
+the launcher refuses such an agy start with the same line (`wr_ws_line_unreadable`).
+Code: `csi-spl-orc/src/bash/run/spl-spawn-place-ws.func.sh`;
 test: case 23 of `csi-spl-orc/src/bash/tests/spl-spawn-place-cross-box.tst.sh`.
 
 Not built yet: the placer does not name a checkout of `<W>`. The restart that `<W>`'s own desk runs after a sign-in
@@ -865,5 +869,7 @@ owners decide:
   comes back after a restart of the box, or waits for the sign-in.
 - v0.3 + the agy lane's box (2027-01-02, c-439, SPL-10382): 5.3, a workspace a
   box hosts never runs on our login, and the placer's agy rule; 12.3 follows.
+- v0.3 + the unreadable Workspace: line (2027-01-02, c-183, SPL-10382): 5.3,
+  such an agy row is held and its start refused, never placed on our sign-in.
 
 <!-- version: 0.3.0 · updated: 2026-11-21 · last-edit: 2026-11-21T03:00:00Z -->

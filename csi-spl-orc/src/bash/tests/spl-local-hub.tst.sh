@@ -24,6 +24,8 @@
 #  10. lde_compose appends LDE_COMPOSE_EXTRA_FILES and the project override
 #  11. _update fast-forwards then runs the tree's own up; a diverged tree is
 #      refused and left as it was
+#  12. the cost, counted in processes (SPL-10288, run-loader.inc.sh): in_orc
+#      sources only the run files in rl_init, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -35,6 +37,9 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 skip() { echo "SKIP: $1"; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 command -v yq >/dev/null || { skip "no yq"; exit 0; }
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-local-hub-up spl-local-hub-down spl-local-hub-status spl-local-hub-update gen-docker-env"
 
 ME=$(id -un)
 H="$T/home"; mkdir -p "$H/.config/csi-spl"; chmod 700 "$H"
@@ -42,12 +47,12 @@ CNF="$H/.config/csi-spl/local-hub.env"
 write_cnf() { (umask 077; printf '%s\n' "$@" >"$CNF"); }
 write_cnf 'LOCAL_HUB_TENANT=e2e-abc123'
 
-# in_orc <VAR=val...> -- source every orc function, then eval $SNIPPET
+# in_orc <VAR=val...> -- source the orc lib and the run files of rl_init, then eval $SNIPPET
 in_orc() {
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     eval "$SNIPPET"' 2>&1
 }
 
@@ -224,6 +229,8 @@ before=$(git -C "$G/tree" rev-parse HEAD)
 out=$(SNIPPET='do_spl_local_hub_update; echo "rc=$?"' in_orc LOCAL_HUB_USER="$ME" LOCAL_HUB_TREE="$G/tree")
 [[ "$out" == *rc=1* && "$out" == *"cannot fast-forward"* && "$(git -C "$G/tree" rev-parse HEAD)" == "$before" && "$out" != *UP-FROM* ]] \
   && pass "_update: a diverged tree is refused and left as it was" || fail "diverged: $out"
+
+rl_check "12. the cost (SPL-10288)"
 
 echo
 (( fails == 0 )) && { echo "ALL PASS"; exit 0; } || { echo "$fails FAIL"; exit 1; }

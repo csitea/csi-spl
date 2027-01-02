@@ -21,12 +21,17 @@
 #      stays out of the log line, a field off its format prints "?", a
 #      non-object item or a second JSON document is refused before any OK line;
 #      the answer is never a file: curl writes it to a pipe (SPL-10062)
+#  10. the cost, counted in processes (SPL-10288, run-loader.inc.sh): the run()
+#      shells source only the run files in rl_init, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
 fails=0
+rl_init "spl-hub-fleet-paid"
 
 run() {
   : >"$T/calls"
@@ -34,7 +39,7 @@ run() {
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { :; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     do_spl_cloud_cnf() { SPL_CNF=/dev/null SPL_PROJECT=csi-spl-dev; }
     spl_hub_operator_url() { SPL_HUB_URL=https://hub.invalid; }
     do_gcp_pin_account() { GCP_ACCOUNT=sa@example.iam.gserviceaccount.com; }
@@ -135,6 +140,9 @@ run PAID_CMD=update PAID_ID=$ID DRY_RUN=0; rc=$?
 [[ $rc -ne 0 && ! -s "$T/calls" ]] && grep -q 'FATAL update needs at least one field' "$T/o" && pass "7. update with no field refused, no call" || fail "7. no field: rc=$rc $(cat "$T/calls" "$T/o")"
 run "${UPD[@]}" DRY_RUN=0 STUB_CODE=404 STUB_BODY='{"error":"not_found"}'; rc=$?
 [[ $rc -eq 1 ]] && grep -q 'answered 404' "$T/o" && pass "7. a 404 on update fails" || fail "7. 404: rc=$rc $(cat "$T/o")"
+
+# the loader's cost case, before 8: the real ./run below sources every run file
+rl_check "10. the cost (SPL-10288)"
 
 # --- 8. index (SPL-4843): no figure on stdout, stderr or in any file the run wrote ---
 # Through the real ./run (its stdout / stderr tees, do_log's day log, the state

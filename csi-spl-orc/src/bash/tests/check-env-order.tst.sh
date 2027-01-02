@@ -30,12 +30,17 @@
 #      or unknown -> no note; it exits the action's code
 #   8. the cron installer on a fixture crontab: dry run writes nothing, one
 #      tagged daily line, idempotent, check, worktree refused, remove
+#   9. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
 fails=0
+rl_init "check-env-order check-deploy-lag check-container-dns check-env-order-install-cron"
 ACTION_FILE="$PROJ_ROOT/src/bash/run/check-env-order.func.sh"
 [[ -f "$ACTION_FILE" ]] || { echo "FAIL: no $ACTION_FILE"; exit 1; }
 
@@ -79,7 +84,7 @@ check() {
         ENV_ORDER_PRD_HUB_URL="$(fixture "$C2" ph)" ENV_ORDER_PRD_WUI_URL="$(fixture "$C2" pw)" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*" >&2; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     do_check_env_order' 2>"$T/err"); rc=$?
   if [[ $rc -eq $want ]] && grep -qE "$re" <<<"$out"; then pass "$label (rc $rc)"
   else fail "$label: rc=$rc want $want, out='$out' err='$(tail -2 "$T/err")'"; fi
@@ -251,5 +256,7 @@ out="$(inst DESK_CRON_SRC=/opt/x-wt/c-1)"; rc=$?
 [[ $rc -eq 1 ]] && pass "8. an agent worktree is refused" || fail "8. worktree (rc=$rc): $out"
 inst DRY_RUN=0 ENV_ORDER_CRON_ACTION=remove >/dev/null
 cmp -s "$T/crontab" "$T/crontab.orig" && pass "8. remove restores the crontab byte for byte" || fail "8. remove: $(cat "$T/crontab")"
+
+rl_check "9. the cost (SPL-10288)"
 
 [[ $fails -eq 0 ]] && echo "PASS: all check-env-order assertions" || { echo "FAILED: $fails"; exit 1; }

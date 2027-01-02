@@ -1824,6 +1824,7 @@
     "title": "Probleme",
     "new": "Problem nou",
     "empty": "Niciun problem nu se potrivește.",
+    "none_yet": "Încă nu există probleme.",
     "loading": "Se încarcă problemele…",
     "signed_out": "Autentifică-te ca să vezi problemele.",
     "load_failed": "Problemele nu au putut fi citite.",

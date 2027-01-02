@@ -37,6 +37,9 @@ export type IssueFiltersOpts = {
   signedIn: () => boolean
   meId: () => string
   labelText: (id: string) => string
+  loading: Ref<boolean>
+  loadError: Ref<string>
+  nextCursor: Ref<string>
 }
 
 /* owner, topics e65c0f60 + e00da93b + 3a589b54: one flat list, sorted by a
@@ -281,6 +284,9 @@ export function useIssueFilters(o: IssueFiltersOpts) {
     dueF.value = ''
   }
   const rows = useIssueRows(o, { unreadF, perEpicMode, sheetSort: sort.sheetSort, serverFilter })
+  /* SPL-10440: no issue at all, as opposed to no match; an epic narrows the list too */
+  const listRead = () => o.signedIn() && !o.loading.value && !o.loadError.value && !o.nextCursor.value
+  const noIssuesYet = computed(() => listRead() && !filtersActive.value && !epicF.value && !rows.rowCount.value)
   const assignee = useAssigneeChoices(o, assigneeF)
   const { setEpic: pickEpic } = useIssueListUrl({
     route: o.route, router: o.router, known: o.storedKnown, meId: o.meId,
@@ -295,6 +301,6 @@ export function useIssueFilters(o: IssueFiltersOpts) {
   return {
     ...sort, ...epic, ...assignee, ...rows, pickEpic, forgetUnknown, perEpicMode, keepArchived,
     unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
-    filtersOpen, filterRefs, filtersActive, serverFilter, pickStatus, clearFilters,
+    filtersOpen, filterRefs, filtersActive, noIssuesYet, serverFilter, pickStatus, clearFilters,
   }
 }

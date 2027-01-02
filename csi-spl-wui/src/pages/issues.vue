@@ -67,7 +67,7 @@
         <!-- owner HUM-10 (t1 27b3ab77 msg de869df4): "an option in the filter to
              filter by unread issues" - exactly the rows the Issues tab counts -->
         <button v-if="!phone" type="button" class="btn ghost issues-head__clear" data-test="issues-filter-unread" :aria-pressed="unreadF ? 'true' : 'false'" :title="t('issues.filter_unread_hint')" @click="unreadF = !unreadF">{{ t('issues.filter_unread') }}</button>
-        <button v-if="!phone" type="button" class="btn ghost issues-head__clear" data-test="issues-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
+        <button v-if="!phone && !noIssuesYet" type="button" class="btn ghost issues-head__clear" data-test="issues-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
         <!-- SPL-8734: a moved column order comes back to the sheet's own -->
         <button v-if="!phone && !colOrderDefault" type="button" class="btn ghost issues-head__clear" data-test="issues-col-order-reset" @click="resetColOrder">{{ t('issues_view.col_order_reset') }}</button>
         <!-- SPL-6646 (owner HUM-10, t1 11d7836d: "make the selection for the
@@ -362,9 +362,9 @@
           <tbody v-if="(loading && !issues.length) || loadError || !rowCount">
             <tr>
               <td colspan="11" class="issues-note">
-                <p v-if="loading && !issues.length" class="muted" data-test="issues-loading">{{ t('issues.loading') }}</p>
+                <p v-if="loading && !rowCount" class="muted" data-test="issues-loading">{{ t('issues.loading') }}</p>
                 <p v-else-if="loadError" class="issues-error" role="alert" data-test="issues-error">{{ t(loadError) }}</p>
-                <p v-else class="muted" data-test="issues-empty">{{ t('issues.empty') }}</p>
+                <IssuesEmpty v-else :none="noIssuesYet" :creating="creating" @create="startCreate()" />
               </td>
             </tr>
           </tbody>
@@ -566,9 +566,9 @@
         <!-- SPL-992: the phone's list - one card per issue, a tap opens it full screen -->
         <ul v-else class="issues-cards" :class="{ 'issues-cards--selecting': bulkOn }" data-test="issues-cards" :data-selecting="bulkOn ? 'true' : undefined">
           <li v-if="(loading && !issues.length) || loadError || !rowCount" class="issues-note">
-            <p v-if="loading && !issues.length" class="muted" data-test="issues-loading">{{ t('issues.loading') }}</p>
+            <p v-if="loading && !rowCount" class="muted" data-test="issues-loading">{{ t('issues.loading') }}</p>
             <p v-else-if="loadError" class="issues-error" role="alert" data-test="issues-error">{{ t(loadError) }}</p>
-            <p v-else class="muted" data-test="issues-empty">{{ t('issues.empty') }}</p>
+            <IssuesEmpty v-else :none="noIssuesYet" :creating="creating" @create="startCreate()" />
           </li>
           <li v-for="issue in (rowCount ? flat : [])" :key="issue.key" class="issues-card-li" :data-checked="selSet.has(issue.key) ? 'true' : undefined">
             <!-- HUM-10 (Gmail): the card's box, a full tap target at its start.
@@ -713,7 +713,7 @@
           <IssueFilterDeadline v-model="dueF" />
         </div>
         <div class="issues-sheet__foot">
-          <button type="button" class="btn ghost" data-test="issues-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
+          <button v-if="!noIssuesYet" type="button" class="btn ghost" data-test="issues-filter-clear" @click="clearFilters">{{ t('issues.filter_clear') }}</button>
           <button type="button" class="btn" data-test="issues-filter-sheet-done" @click="filtersOpen = false">{{ t('picker.done') }}</button>
         </div>
       </section>
@@ -1475,11 +1475,11 @@ const {
   sheetSort, sortOpen, sheetColumns, serverOrder, toggleSort, sortChoices, sortValue, sortWords, pickSort, assigneeOptions, assigneeTitle, reviewerOptions,
   epicF, epicTitle, selectedEpic, epicLabel, epicTitleOf, pickEpic, viewBy, pickView, folded, toggleFold, rowCount, shownGroups, flat,
   perEpicMode, keepArchived, unreadF, statusF, statusOpen, priorityF, levelF, assigneeF, reviewerF, labelF, dueF,
-  filtersOpen, filterRefs, filtersActive, serverFilter, pickStatus, clearFilters, forgetUnknown,
+  filtersOpen, filterRefs, filtersActive, noIssuesYet, serverFilter, pickStatus, clearFilters, forgetUnknown,
 } = useIssueFilters({
   route, router, t, storedSort: () => session.claims?.issues_sort, people: () => roster.people, person, epics, reload: () => { void load() },
   peopleKnown: () => Object.keys(roster.roster).length > 0, storedKnown: () => session.state === 'in',
-  issues, phone, signedIn: () => session.state === 'in', meId, labelText,
+  issues, phone, signedIn: () => session.state === 'in', meId, labelText, loading, loadError, nextCursor,
 })
 /* the issue form's inputs and the new-issue draft: composables/useIssueDetailForm */
 const {
@@ -1571,7 +1571,7 @@ async function load() {
   } catch (e) {
     loadError.value = errorKey(e as { status?: number, token?: string }, 'list')
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false /* not when a newer read replaced it */
   }
 }
 

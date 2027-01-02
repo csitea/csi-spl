@@ -1824,6 +1824,7 @@
     "title": "Issues",
     "new": "New issue",
     "empty": "No issues match.",
+    "none_yet": "No issues yet.",
     "loading": "Loading issues…",
     "signed_out": "Sign in to see issues.",
     "load_failed": "Issues could not be read.",

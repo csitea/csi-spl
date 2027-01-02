@@ -1824,6 +1824,7 @@
     "title": "Problemos",
     "new": "Nauja problema",
     "empty": "Nė viena problema neatitinka.",
+    "none_yet": "Problemų dar nėra.",
     "loading": "Įkeliamos problemos…",
     "signed_out": "Prisijunkite, kad matytumėte problemas.",
     "load_failed": "Problemų nepavyko perskaityti.",

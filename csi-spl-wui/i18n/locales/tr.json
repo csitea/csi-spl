@@ -1824,6 +1824,7 @@
     "title": "Konular",
     "new": "Yeni konu",
     "empty": "Eşleşen konu yok.",
+    "none_yet": "Henüz konu yok.",
     "loading": "Konular yükleniyor…",
     "signed_out": "Konuları görmek için oturum açın.",
     "load_failed": "Konular okunamadı.",

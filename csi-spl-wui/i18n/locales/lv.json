@@ -1824,6 +1824,7 @@
     "title": "Problēmas",
     "new": "Jauna problēma",
     "empty": "Neviena problēma neatbilst.",
+    "none_yet": "Problēmu vēl nav.",
     "loading": "Ielādē problēmas…",
     "signed_out": "Pierakstieties, lai redzētu problēmas.",
     "load_failed": "Problēmas neizdevās nolasīt.",

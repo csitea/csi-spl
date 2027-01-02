@@ -1824,6 +1824,7 @@
     "title": "Zgłoszenia",
     "new": "Nowe zgłoszenie",
     "empty": "Żadne zgłoszenie nie pasuje.",
+    "none_yet": "Nie ma jeszcze zgłoszeń.",
     "loading": "Wczytywanie zgłoszeń…",
     "signed_out": "Zaloguj się, aby zobaczyć zgłoszenia.",
     "load_failed": "Nie udało się odczytać zgłoszeń.",

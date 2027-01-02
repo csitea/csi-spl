@@ -331,6 +331,10 @@ spool-hub."
   (`src/node/landing/llms-blocks.mjs`), so the two cannot differ. To change the
   text, edit that file only; each statement in it rests on the code or a public
   page. It makes no hub call (C7) and is its own chunk (C4).
+- **Who it is for** (SPL-10406) stands right after the opening quote: the
+  owner, HUM-10, 2027-01-02, msg 76b757d4: "we need to add the target
+  audience - the spool hub is aimed for organisations which want to become
+  vendor independent in their ai stack e2e with full iac".
 - **Found by crawlers:** robots.txt allows `/llms.txt`, Hosting sends it
   `index, follow` on an indexable build, and the head of `/login` links it
   (`rel="alternate"`, `type="text/plain"`).

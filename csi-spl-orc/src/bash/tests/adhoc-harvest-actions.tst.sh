@@ -13,6 +13,9 @@
 #   4. do_tf_sweep_steps / do_tf_deprovision_steps drive make only: DRY_RUN
 #      plans / lists; the gate stops on a destroy; a destroy needs STEPS and
 #      proves the state empty afterwards
+#   5. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files these actions need, and none they need is
+#      missing. CONTROL: a shell that sources every run file is counted
 # gcloud, psql, spool and make are stubbed and record every call (CONTROL: an
 # absent call means "not made", not "not recorded").
 #------------------------------------------------------------------------------
@@ -89,17 +92,29 @@ case "$tgt" in
   *) cat "$MK/$tgt-$ENV-$STEP" 2>/dev/null || echo "No changes. Your infrastructure matches the configuration." ;;
 esac
 EOF
+# dirname: a run file that forks it as it loads is counted in $T/dirname (5)
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/stub/dirname"
 chmod +x "$T/stub/"*
+
+# The run files the actions below live in; all 884 of them cost about 1 s in each
+# of some 90 shells (SPL-10288). HARVEST_RUN="" = every run file. A function that
+# no sourced file has goes to $T/missing (5).
+HARVEST_RUN="spl-db-query spl-hub-invite spl-hub-invite-revoke spl-tenant-member-role spl-tenant-display-name"
+HARVEST_RUN+=" spl-tenant-sort-order spl-box-join-switch spl-box-join-report spl-tenant-responders"
+HARVEST_RUN+=" spl-channel-fallback spl-channel-ai-agents tf-sweep-steps tf-deprovision-steps"
 
 in_orc() {
   local snip="$1"; shift
   : >"$T/calls.log"; : >"$T/stdin"
   env -u CLOUDSDK_CONFIG -u ACCOUNT -u GCP_ACCOUNT -u ORDERED_BY -u ORDERED_VIA HOME="$T/home" PATH="$T/stub:$PATH" STUB_LOG="$T/calls.log" T_STDIN="$T/stdin" \
     MK="$T/mk" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state" SPOOL_ROOT="$T/spool" TF_SWEEP_MAKE="$T/stub/make" \
-    TF_SWEEP_LOG_DIR="$T/sweep" ENV=dev SNIPPET="$snip" "$@" bash -c '
+    TF_SWEEP_LOG_DIR="$T/sweep" ENV=dev SNIPPET="$snip" MISSING="$T/missing" HARVEST_RUN="$HARVEST_RUN" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|_do|do|_tf|tf)_* ]] || echo "$1" >>"$MISSING"; echo "$1: command not found" >&2; return 127; }
+    runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+    [[ -z "$HARVEST_RUN" ]] || { read -ra runs <<<"$HARVEST_RUN"; runs=("${runs[@]/#/$PROJ_PATH/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     spl_host_spool() { SPL_SPOOL=$(command -v spool); }
@@ -345,6 +360,16 @@ in_orc 'do_tf_deprovision_steps' STEPS=050-gcs-files ENVS=dev DRY_RUN=0; rc=$?
 rm -f "$T/mk/gone-"*; touch "$T/mk/stuck"
 in_orc 'do_tf_deprovision_steps' STEPS=050-gcs-files DRY_RUN=0; rc=$?
 [[ $rc -ne 0 ]] && ! grep -q 'prd' "$T/calls.log" && pass "4. a state that is not empty after the destroy STOPS the sweep" || fail "4. stuck state: rc=$rc"
+
+# --- 5. the cost (SPL-10288) --------------------------------------------------------------
+# other_runs -> how many dirname starts came from a run file not in HARVEST_RUN
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" | grep -cvE "/(${HARVEST_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "5. no run file is missing from HARVEST_RUN" || fail "5. add to HARVEST_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "5. no shell sourced another run file" || fail "5. $n dirname starts from other run files, want 0: are all run files sourced again?"
+in_orc : HARVEST_RUN=; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "5. CONTROL: one shell with every run file: $n such starts" || fail "5. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

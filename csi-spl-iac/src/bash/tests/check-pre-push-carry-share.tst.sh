@@ -38,6 +38,7 @@ BARE="$ROOT/origin.git"
 forget() { git -C "$R" for-each-ref --format='%(refname)' $NS | while read -r r; do git -C "$R" update-ref -d "$r"; done; }
 boxed() {  # <box> <review|land> [env...]
   local b="$1" m="$2"; shift 2
+  # shellcheck disable=SC2034 # gate() of the .inc.sh reads it
   local CACHE="$ROOT/box-$b.green"
   if [ "$m" = review ]; then set -- PRE_PUSH_REF=review PRE_PUSH_REVIEW_PARTS="orc" "$@"; else set -- PRE_PUSH_REF=master "$@"; fi
   gate PRE_PUSH_CARRY_SHARE=1 PRE_PUSH_CARRY_BOX="$b" "$@"
@@ -46,6 +47,21 @@ start() {  # a fresh repo and remote, two boxes with no cache
   fresh; rm -rf "$BARE" "$ROOT"/box-*.green*; git init -q --bare "$BARE"; git -C "$R" remote add origin "$BARE"
 }
 refs() { git -C "$BARE" for-each-ref $NS | grep -c .; }
+# Cases 10 and 13 start from one reviewed lane each: it is built and reviewed
+# once, and every later call gets a copy of the repo, the remote and the caches
+# as they were right after that review. tree.pass goes too: a kept lane has the
+# same commits again, and an earlier case's pass must not stand in for this run.
+keep() { mkdir "$ROOT/kept-$1"; cp -a "$R" "$BARE" "$ROOT"/box-*.green* "$ROOT/kept-$1/"; }
+kept() {  # <name>; rc 1 = nothing kept under it yet
+  rm -f "$ROOT/tree.pass"; [ -d "$ROOT/kept-$1" ] || return 1
+  rm -rf "$R" "$BARE" "$ROOT"/box-*.green*; cp -a "$ROOT/kept-$1/." "$ROOT/"
+}
+# A gate run that selects wui asks pnpm for its version 4 times, 0.74 s each
+# (80 of this file's 150 s): the real one is asked once, a stand-in repeats it.
+if v="$(pnpm -v 2>/dev/null)"; then
+  mkdir "$ROOT/tools"; printf '#!/bin/sh\necho %s\n' "$v" >"$ROOT/tools/pnpm"; chmod +x "$ROOT/tools/pnpm"
+  PATH="$ROOT/tools:$PATH"
+fi
 
 # 1. across boxes
 start; boxed a review; eq "1. review on box a passes" 0 "$?"
@@ -117,11 +133,12 @@ own_fn "check_it"; eq "8. a function master's new test defines is no shared inpu
 own_fn ". ./carry-far.tst.sh"; eq "8. CONTROL: the lane's test sources that file -> orc runs" 1 "$(runs)"
 
 # 10. the server and the web page tests
-api_new() {  # <trunk path> [review env...]: the lane changes the api and the web page
-  local p="$1"; shift; start; mkdir -p "$R/csi-spl-api" "$R/csi-spl-wui/src"
-  echo x >"$R/csi-spl-api/a.go"; echo x >"$R/csi-spl-wui/src/a.vue"
-  git -C "$R" add -A; git -C "$R" commit -qm "lane: api and wui"
-  boxed a review PRE_PUSH_REVIEW_PARTS="api wui wui-e2e" E2E_STUB=1 "$@"; trunk "$p" x; forget; : >"$RUNS"; }
+api_new() {  # <trunk path>: the lane changes the api and the web page
+  kept api || { start; mkdir -p "$R/csi-spl-api" "$R/csi-spl-wui/src"
+    echo x >"$R/csi-spl-api/a.go"; echo x >"$R/csi-spl-wui/src/a.vue"
+    git -C "$R" add -A; git -C "$R" commit -qm "lane: api and wui"
+    boxed a review PRE_PUSH_REVIEW_PARTS="api wui wui-e2e" E2E_STUB=1; keep api; }
+  trunk "$1" x; forget; : >"$RUNS"; }
 api_new csi-spl-doc/b.md; boxed b land
 eq "10. master touches no api input: carried" yes "$(carried api)"
 eq "10. ... api did not run" 0 "$(runs api)"
@@ -273,9 +290,10 @@ EOF
 
 # 13. the Postgres tests: the lane changes the store, so the diff selects api-pg
 pg_new() {  # <trunk path> [text]: review runs api-pg green, then master gains <trunk path>
-  start; mkdir -p "$R/$HUB/internal/store"; echo x >"$R/$HUB/internal/store/a.go"
-  git -C "$R" add -A; git -C "$R" commit -qm "lane: store"
-  boxed a review PRE_PUSH_REVIEW_PARTS="api api-pg"; trunk "$1" "${2:-x}"; forget; : >"$RUNS"; }
+  kept pg || { start; mkdir -p "$R/$HUB/internal/store"; echo x >"$R/$HUB/internal/store/a.go"
+    git -C "$R" add -A; git -C "$R" commit -qm "lane: store"
+    boxed a review PRE_PUSH_REVIEW_PARTS="api api-pg"; keep pg; }
+  trunk "$1" "${2:-x}"; forget; : >"$RUNS"; }
 pg_new csi-spl-doc/b.md; boxed b land
 eq "13. master touches no api-pg input: carried" yes "$(carried api-pg)"
 eq "13. ... api-pg did not run" 0 "$(runs api-pg)"
@@ -292,5 +310,6 @@ eq "13. CONTROL: api-pg out of PRE_PUSH_CARRY_PARTS: it runs" 1 "$(runs api-pg)"
 # shellcheck source=/dev/null
 eq "13. api-pg reads api's outside inputs" "$( . "$FUNC"; _pp_carry_ext api)" "$( . "$FUNC"; _pp_carry_ext api-pg)"
 
+# shellcheck disable=SC2154 # the .inc.sh sets it
 echo "-- check-pre-push-carry-share.tst.sh: $fails failed"
 [ "$fails" -eq 0 ]

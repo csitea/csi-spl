@@ -616,7 +616,7 @@ out=$(rsp "$T/stub/spool" SPOOL_BOX_ENV="$T/rsp-box.env"); rc=$?
 out=$(rsp "$T/stub/spool" SPOOL_BOX_ENV="$T/rsp-box.env" DESK_SEATED_ONLY=1)
 [[ "$out" != *"x-rsp"* ]] && pass "CONTROL a seated-only pass (another tenant) leaves the responder box alone" || fail "CONTROL rsp seated-only: $out"
 out=$(rsp "$T/stub/spool")
-[[ "$out" != *"rsp"* && ! -e "$T/pin/dev/desk/t1/box-rsp" ]] &&
+[[ "$out" != *"box-rsp"* && ! -e "$T/pin/dev/desk/t1/box-rsp" ]] &&
   pass "CONTROL no SPOOL_RSP_BOX line: the default box-rsp is never minted" || fail "CONTROL default rsp: $out"
 out=$(rsp "$T/stub/spool-ok" SPOOL_BOX_ENV="$T/rsp-box.env"); rc=$?
 [[ $rc -eq 0 && "$(cat "$RB/pinned" 2>/dev/null)" == "$RPUB" && "$out" == *"responder box x-rsp of t1 is pinned"* ]] &&

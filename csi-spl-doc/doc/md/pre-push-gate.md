@@ -1289,7 +1289,25 @@ CI workflow 10 still runs the mapped orc tests and the feature tests on the
 landed sha. Tests: `csi-spl-iac/src/bash/tests/check-pre-push-carry.tst.sh`,
 `csi-spl-iac/src/bash/tests/check-pre-push-carry-share.tst.sh`.
 
-<a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
+<a id="ws-doc-8ebe19f4-bd3c-41be-89da-ccbaccfb8f59"></a>
+### 1.6 The Qto push check
+
+The `hygiene` part compares each exported file that the push changes, and
+only those, with its Qto doc on the hub (SPL-10442). The map check beside it
+reads only the map and the generated-from lines, so it does not see a line
+changed by hand.
+
+| result | when |
+|---|---|
+| FAIL | the file is not the export of its doc: a hand edit, or a newer doc not exported yet. It names the file, the doc id and the two commands: edit the doc, export it |
+| WARN | the file differs and is listed in `qto-docs-drift-known.tsv` |
+| WARN `NOT RUN` | the hub or the box's desk gave no answer within `QTO_DRIFT_TIMEOUT` (60 s for all files), or there is no base to compare with |
+| OK | the file equals the export, or no exported file changed (then the hub is not asked) |
+
+It prints no text of a doc. A deleted file is left to the map check. CI
+cannot reach the docs, so it does not run this check. Code: `_qdd_push` in
+`csi-spl-orc/src/bash/run/check-qto-doc-drift.func.sh`; test:
+`check-qto-doc-drift.tst.sh` case 12.
 
 <a id="ws-doc-2a614fe9-783d-4d85-bc3f-8d6843822bcf"></a>
 ## 2. Lint parts

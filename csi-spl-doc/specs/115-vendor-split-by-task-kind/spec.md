@@ -789,6 +789,6 @@ next one before it starts:
 or unknown workspace, so the row holds on that box only and another box's
 placer places it: [the brief blob, section 2.1](../157-dispatch-automation/queued-row-brief-blob.md).
 
-Tests: `spl-spawn-queue.tst.sh` 42c (RED on origin/master 7d19071cb: the
+Tests: `spl-spawn-queue-holds.tst.sh` 42c (RED on origin/master 7d19071cb: the
 seat holds), 42d (pinned seats and the box of a seat moved to agy), 42 (the heir of an agy author and of a secret review is grok), 42e (the fall-through row; RED on origin/master a7aa33766e: none written); `spl-review-go.tst.sh` 72 (the row lets the claude pair through; RED on a7aa33766e: rc 2; a row older than the seat holds rc 2, RED on 56cc1f892b: GO); `test-y14-agy-exit-rule.sh`
 1c (the agy rule part).

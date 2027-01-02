@@ -4,7 +4,7 @@
 #          enqueued with SPAWN_AFTER=<issue key | row slug> is held by the
 #          placer until the prerequisite has landed on origin/master, then
 #          for SPAWN_AFTER_DELAY minutes, then placed once. The hub is the
-#          stub of spl-spawn-queue.tst.sh; origin/master is a real bare repo
+#          stub of spl-spawn-queue-fixture.inc.sh; origin/master is a real bare repo
 #          the placer fetches; the hub's issue read is LI_HUB_STATUS_CMD.
 #   1. enqueue SPAWN_AFTER=SPL-9001: queued, `After: SPL-9001` in the brief,
 #      the sender told it waits on SPL-9001

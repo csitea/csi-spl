@@ -32,7 +32,7 @@
 #      -> queued, INFO line; a Head: sha not in this checkout or no Head: line
 #      -> no block is let through with an INFO line, a bad block is refused;
 #      a -tests-r7 slug is an R7 seat; a non-review slug -> not read.
-#      The call from the enqueue itself: spl-spawn-queue.tst.sh case 51
+#      The call from the enqueue itself: spl-spawn-queue-holds.tst.sh case 51
 #  RED on master: spl-author-summary-check.func.sh does not exist, and
 #  do_spl_review_ready runs (rc 0) with no summary.
 #------------------------------------------------------------------------------

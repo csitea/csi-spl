@@ -25,8 +25,8 @@ import (
 //
 // RED on origin/master: no route (C102-C104 answer 404), no op (C122: the
 // default branch refuses "holds" as an unknown ask_op). C103's red control
-// is the bash half (csi-spl-orc/src/bash/tests/spl-spawn-queue.tst.sh case
-// 23): a planted class filter makes the route and spl_spawn_q_rows differ.
+// is the bash half (csi-spl-orc/src/bash/tests/spl-spawn-queue-holds.tst.sh
+// case 23): a planted class filter makes the route and spl_spawn_q_rows differ.
 
 const fleetQueuePath = "/v1/operator/fleet-queue"
 
@@ -165,7 +165,7 @@ type c103Golden struct {
 
 // C103: the route's rows, order and count, are the line spl_spawn_q_rows
 // reads from the same hub list: here the route is pinned to the golden, and
-// the bash half (spl-spawn-queue.tst.sh case 23) pins spl_spawn_q_rows on
+// the bash half (spl-spawn-queue-holds.tst.sh case 23) pins spl_spawn_q_rows on
 // the golden's list to the same ids.
 func TestFleetQueueMatchesTheQueue(t *testing.T) {
 	r := newOrderRig(t)

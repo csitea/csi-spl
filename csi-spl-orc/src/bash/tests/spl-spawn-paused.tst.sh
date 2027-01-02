@@ -2,7 +2,7 @@
 #------------------------------------------------------------------------------
 # Purpose: spec 179 row B4 (5.2 rows 4-5): a paused discussion gets no new
 #          lane and loses none of its queued ones. The hub is the stub of
-#          spl-spawn-queue.tst.sh (`spool ask`, rdb 0180 positions); the pause
+#          spl-spawn-queue-fixture.inc.sh (`spool ask`, rdb 0180 positions); the pause
 #          read (`spool lane --paused --topic`, row B2) is a stub that answers
 #          paused for the topics in PAUSED (8-hex prefixes).
 #   1. enqueue: an ask whose topic (dispatch-<topic8>), ASK_DISCUSSION or

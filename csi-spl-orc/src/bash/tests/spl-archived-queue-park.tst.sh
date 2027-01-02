@@ -76,7 +76,7 @@ export SPOOL_TEST=1
 : >"$T/no-push.txt"; export WIP_NO_PUSH_FILE="$T/no-push.txt" # SPL-7844: this box's no-push list, empty
 
 # The hub stub: `spool ask` put, list, decline, queue (positions: priority,
-# then class, then time in line), as spl-spawn-queue.tst.sh's.
+# then class, then time in line), as spl-spawn-queue-fixture.inc.sh's.
 cat >"$T/bin/hub" <<'STUB'
 #!/usr/bin/env python3
 import json, os, sys, time

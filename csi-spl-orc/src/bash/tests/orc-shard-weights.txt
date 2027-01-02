@@ -32,6 +32,7 @@
 # workspace-docs-migration.
 # The first file of a part that builds the spool binary pays the cold Go build
 # (about 110 s), so such a file's number moves when it changes part.
+# spl-spawn-queue was cut in two (SPL-10288): its 569 s by the two parts' seconds alone, 281 and 256 (n=1).
 * 10
 adhoc-harvest-actions.tst.sh 16
 agent-caps-set.tst.sh 32
@@ -848,10 +849,11 @@ spl-spawn-queue-cron.tst.sh 110
 spl-spawn-queue-dark.tst.sh 78
 spl-spawn-queue-gap.tst.sh 51
 spl-spawn-queue-graph.tst.sh 10
+spl-spawn-queue-holds.tst.sh 271
 spl-spawn-queue-issue.tst.sh 57
 spl-spawn-queue-pin.tst.sh 116
 spl-spawn-queue-ui-swap.tst.sh 100
-spl-spawn-queue.tst.sh 569
+spl-spawn-queue.tst.sh 298
 spl-spawn-review-notify.tst.sh 24
 spl-spawn-share.tst.sh 9
 spl-spawn-supply-enqueue.tst.sh 6

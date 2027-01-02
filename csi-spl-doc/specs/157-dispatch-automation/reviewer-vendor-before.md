@@ -69,5 +69,5 @@ secret-class work, and get the record.
 Limit: the note goes to the lease holder of that moment. If the lease has
 moved to a third box by the time of the PASS, the pair is held rc 2 as before.
 
-Tests: `spl-spawn-queue.tst.sh` 42e, 42f; `spl-spawn-queue-ui-swap.tst.sh`
+Tests: `spl-spawn-queue-holds.tst.sh` 42e, 42f; `spl-spawn-queue-ui-swap.tst.sh`
 (SPL-10219 lines); `spl-review-go.tst.sh` 72.

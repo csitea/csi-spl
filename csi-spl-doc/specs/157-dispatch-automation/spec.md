@@ -1321,7 +1321,7 @@ A review seat pinned to a box (`hand-<box>-`) leaves it only when that box is pa
 | it may run the job's workspace | the launcher (`spawn-window.sh`, `never_workspaces`), not the placer's fall-over | nothing starts, the row goes back in line |
 
 - **The grok login (SPL-7935)**: on 2026-12-14 a grok seat pinned to one box was started on another that had the program and no login, because grok counted by its program alone. It now counts only when its login file (cnf `env.box.agent_split.auth_marker.grok`) is there and not empty. So a box without it takes no grok lane of any kind, by hand neither (exit 13). A login that is there but no longer valid is not seen. claude, qwen and mistral still count by their program alone.
-- **Tests**: `spl-spawn-queue.tst.sh` cases 41h to 41s; the workspace: `test-spawn-window-never-ws.sh` case 3a.
+- **Tests**: `spl-spawn-queue.tst.sh` cases 41h to 41r, `spl-spawn-queue-holds.tst.sh` case 41s; the workspace: `test-spawn-window-never-ws.sh` case 3a.
 
 ## 5. Boundary Matrix: Deterministic Script vs. Model Intelligence
 

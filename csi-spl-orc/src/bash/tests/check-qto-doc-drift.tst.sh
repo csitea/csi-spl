@@ -39,7 +39,8 @@
 #      id and both commands, and no text of the doc; also red: a newer doc;
 #      green: an export with its new map row, only the changed file is read;
 #      no exported file changed or a deleted one: no hub call; a listed drift
-#      is a WARN; a silent hub, a hung one and no base ref are a WARN NOT RUN
+#      is a WARN; a silent hub, a hung one, no readable desk seat
+#      (no hub call) and no base ref are a WARN NOT RUN
 #   Nothing outside the throwaway trees is written.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -335,7 +336,7 @@ calls "12g and makes no hub call" ""
 mk_push_tree; rm "$E/a.md"; commit
 push "12h a deleted file is the map check's" 1 "FAIL a.md: mapped to qto doc $A, but the file does not exist"
 calls "12i and makes no hub call" ""
-mk_push_tree; g update-ref refs/remotes/origin/master "$(git -C "$E" commit-tree -m e "$(git -C "$E" mktree </dev/null)")"; g reset -q --soft origin/master; commit
+mk_push_tree; g update-ref refs/remotes/origin/master "$(git -C "$E" -c user.name=t -c user.email=t@t.invalid commit-tree -m e "$(git -C "$E" mktree </dev/null)")"; g reset -q --soft origin/master; commit
 push "12j new exports with their map rows pass" 0 "OK sub/b.md equals the export of qto doc $B"
 mk_push_tree; echo >>"$E/a.md"; commit; cp "$HUB/$A.export" "$T/keep"; sed -i 's/hello A/newer/' "$HUB/$A.export"
 push "12k a doc newer than the file fails" 1 "FAIL a.md is not the export of its qto doc $A"
@@ -344,6 +345,9 @@ mk_push_tree; hand a.md A; commit
 push "12l a silent hub is a WARN NOT RUN" 0 "WARN qto push check NOT RUN for a.md" HUB_DOWN=1
 push "12m a hung hub is cut and is a WARN NOT RUN" 0 "(exit 124, time limit)" HUB_HANG=1 QTO_DRIFT_TIMEOUT=1
 push "12n no base ref is a WARN NOT RUN" 0 "WARN qto push check NOT RUN: no list" PRE_PUSH_BASE=origin/none
+: >"$T/calls"
+push "12o no readable desk seat is a WARN NOT RUN" 0 "WARN qto push check NOT RUN for a.md (qto doc $A): no desk seat could be read" QTO_DRIFT_SEAT=
+calls "12p and makes no hub call" ""
 
 echo "check-qto-doc-drift: $passes passed, $fails failed"
 (( fails == 0 ))

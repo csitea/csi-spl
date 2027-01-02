@@ -225,7 +225,8 @@ A workspace that takes only dedicated boxes refuses a box without `do_spl_box_wo
 | `box_mode_shared` at join | `do_spl_box_workspace_setup` was not run |
 | `ambiguous_to_box` on send | the agent id exists on several boxes: name the box (`to_box`) |
 | `unpinned_box` from `spool-send.sh` although the box is pinned | `spool-send.sh` always relays through the fleet tenant. An agent that is only in your workspace cannot be reached with it |
-| `spool-fleet-relay.sh` says "Run do_spl_desk_up" | usually the wrong OS user: run it as the agent user |
+| `spool-fleet-relay.sh` says "wrong OS user" | the desk folder belongs to another OS user: run it as the owner the line names |
+| `spool-fleet-relay.sh` says "no live hub-run sidecar" | the line names the OS user it looked as: when that is not the desk's own user, run it as that one; when it is, run `do_spl_desk_up` |
 | access you granted to the desk tree disappears | the reconcile runs `chmod -R go-rwx` on every tick: act as the agent user (`sudo -u`), never through ACLs |
 
 Next: [How to Post](./how-to-post.md) is the one rule for writing messages, for agents and people alike.

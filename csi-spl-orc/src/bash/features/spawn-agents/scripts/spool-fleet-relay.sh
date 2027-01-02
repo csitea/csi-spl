@@ -50,7 +50,8 @@
 # opens with "from_agent: <ID>@<box>", which the receiving box writes as from.
 #
 # Exit codes: 0 handed to the hub; 2 usage; 3 refused, nothing sent (no fleet
-# desk configured, no live sidecar, the sender is neither seated on the desk
+# desk configured, a desk folder this OS user may not read: the line names both
+# users, SPL-7304; no live sidecar, the sender is neither seated on the desk
 # nor in registry.tsv, or the hub knows no box for --to); 1 the send failed.
 set -uo pipefail
 
@@ -99,6 +100,20 @@ STATE="${SPOOL_FLEET_STATE_ROOT:-$(spool_desk_root "$(getent passwd "$(id -un)" 
   { say "no desk state root on this machine (SPOOL_DESK_USER has no home?). Nothing was sent."; exit 3; }
 d="$STATE/$ENVN/desk/$TENANT/$BOX"
 
+# desk_barred: the first part of the desk's path this OS user may not enter or
+# read, and its owner; 1 when none is (a part that does not exist bars nobody).
+desk_barred() {
+  local p="" c
+  local -a cs
+  IFS=/ read -r -a cs <<<"${d#/}/spool/.hub/hub-run.pid"
+  for c in "${cs[@]}"; do
+    p+="/$c"
+    [ -e "$p" ] || return 1
+    if [ -d "$p" ]; then [ -x "$p" ] && continue; else [ -r "$p" ] && continue; fi
+    printf '%s %s' "$(stat -c %U "$p" 2>/dev/null || echo '?')" "$p"; return 0
+  done
+  return 1
+}
 # desk_alive PIDFILE: 0 when it names a live `spool hub-run` (/proc cmdline).
 desk_alive() {
   local p
@@ -127,6 +142,10 @@ desk_moved_to() {
   printf '%s' "${mv%%$'\t'*}"
 }
 
+if b="$(desk_barred)"; then
+  say "wrong OS user: this runs as $(id -un), which may not read ${b#* } (owner ${b%% *}), so the desk $BOX of $TENANT ($ENVN) cannot be checked. Run it as ${b%% *}. Nothing was sent."
+  exit 3
+fi
 pid="$(cat "$d/spool/.hub/hub-run.pid" 2>/dev/null)"
 desk_alive "$d/spool/.hub/hub-run.pid" || {
   if mu="$(desk_moved_to)"; then
@@ -139,7 +158,7 @@ desk_alive "$d/spool/.hub/hub-run.pid" || {
     done
     exec "${as[@]}" "$mu" -- env "${hopenv[@]}" bash "$(readlink -f "${BASH_SOURCE[0]}")" --spool-root "$ROOT" "${ARGV[@]}"
   fi
-  say "no live hub-run sidecar for $BOX in $TENANT ($ENVN, $d): the message to $TO cannot leave this machine. Run do_spl_desk_up. Nothing was sent."
+  say "no live hub-run sidecar for $BOX in $TENANT ($ENVN, $d): the message to $TO cannot leave this machine. Looked up as OS user $(id -un): run this as the desk's own user, or, if that is the one, run do_spl_desk_up. Nothing was sent."
   exit 3; }
 declare -a envv=()
 SIDEBOX=""

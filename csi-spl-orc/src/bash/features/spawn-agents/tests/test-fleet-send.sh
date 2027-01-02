@@ -377,4 +377,25 @@ eq "8. spool_fleet_has_seats: the root arg beats SPOOL_ROOT (off)" 1 "$(hs "$A" 
 eq "8. one copy: spool-fleet.inc.sh parses peer/seats once" 1 "$(grep -cE 'awk.*\[acgmq\]' "$T_SCRIPTS/../lib/spool-fleet.inc.sh")"
 check "8. one copy: spool_fleet_peers_on calls spool_fleet_has_seats" bash -c "sed -n '/^spool_fleet_peers_on()/,/^}/p' \"\$0\" | grep -qE '^[^#]*spool_fleet_has_seats'" "$T_SCRIPTS/../lib/spool-fleet.inc.sh"
 
+# ---- 9. SPL-7304 (a): the relay names the OS user that may not read the desk folder ------
+# The desk folder is 0700 under its own user; here the folder itself is shut.
+rs() { SPOOL_ROOT="$B" SPOOL_BOX_ENV="$T_TMP/nine.env" SPOOL_FLEET_STATE_ROOT="$ST" SPOOL_FLEET_PROC_ROOT="$T_TMP/proc" SPOOL_FLEET_BIN="$T_TMP/bin/spool" "$@" 2>&1; }
+printf 'SPOOL_DESK_BOX=box-desk-sat\nSPOOL_FLEET_ENV=dev\nSPOOL_FLEET_TENANT=t1\n' >"$T_TMP/nine.env"
+me="$(id -un)"
+if [ "$(id -u)" -eq 0 ]; then echo "skip - 9. root reads every folder"; else
+  for shut in "$D" "$D/spool/.hub/hub-run.pid"; do
+    m="$(stat -c %a "$shut")"; chmod 000 "$shut"; rm -f "$T_TMP/stub.args"
+    out="$(rs bash "$R" --from CLE-100004 --to CLE-001 --kind note --body x)"; rc=$?
+    chmod "$m" "$shut"
+    eq "9. ${shut##*/} may not be read: exit 3" 3 "$rc"
+    has "9. ... names the user it runs as, the path and its owner" "runs as $me, which may not read $shut (owner $me)" "$out"
+    hasnt "9. ... and not do_spl_desk_up" "do_spl_desk_up" "$out"
+    check "9. ... nothing was sent" test ! -e "$T_TMP/stub.args"
+  done
+fi
+out="$(rs bash "$R" --from CLE-100004 --to CLE-001 --kind note --body x --tenant nodesk)"; rc=$?
+eq "9. no desk folder under this user: exit 3" 3 "$rc"
+has "9. ... names the user it looked as" "Looked up as OS user $me" "$out"
+rs bash "$R" --from CLE-100004 --to CLE-001 --kind note --body x >/dev/null; eq "9. CONTROL the folder reads: exit 0" 0 "$?"
+
 t_done

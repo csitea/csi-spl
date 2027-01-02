@@ -688,7 +688,9 @@ signal=<SIG> part=<part>` for the run; stdout gets the two part lines as
 `PART <part> INTERRUPTED (signal <SIG>)` and `PART <part> SKIP-interrupted
 (signal <SIG>)` (the tree line is log-only); then the summary, `FATAL
 pre-push: INTERRUPTED (signal <SIG>) in part <part> ...`, and rc 128 + the
-signal (130, 143, 129). Such a run is no verdict on the tree: re-run it. A
+signal (130, 143, 129). The gate waits up to `PRE_PUSH_ORPHAN_GRACE` seconds
+for these last lines to reach its output before it exits; a second signal does
+not cut that short (SPL-10288). Such a run is no verdict on the tree: re-run it. A
 part that fails with no signal still gets its own verdict, the remaining
 parts that take no gate slot still run (SPL-9449), and the run ends with one overall verdict line. Test:
 `csi-spl-iac/src/bash/tests/check-pre-push-interrupt.tst.sh`.

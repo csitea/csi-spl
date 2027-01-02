@@ -17,6 +17,12 @@
 #     3. no signal, orc red on the tree and green on the base -> PART orc FAIL,
 #        PART api NOT-RUN (a gate slot part after a FAIL, SPL-9449), the
 #        summary, one FATAL verdict, rc 1, no INTERRUPTED line
+#     4. a slow tee (it writes only once its input has ended, and then waits)
+#        and a second signal meanwhile: the gate ends after tee, rc 143, its
+#        last lines are in the output (SPL-10288; red once in CI, n=1)
+#     5. an orphan of the part holds the output pipe: the gate still ends, by
+#        PRE_PUSH_ORPHAN_GRACE, while the orphan runs
+#     6. TERM before the part itself runs (no tee yet): rc 143, the same line
 #   Red control: PP_FUNC_FROM=<check-pre-push.func.sh before SPL-6213> runs the
 #   cases on that file: 1 and 2 FAIL (no line after the suite's own). Before
 #   SPL-9449 (origin/master 1e8031883) case 3 FAILs: the api part runs.
@@ -34,8 +40,8 @@ fail() { echo "FAIL: $1 -- ${2:-}"; fails=$((fails + 1)); }
 has() { grep -qE -- "$2" "$3" && pass "$1" || fail "$1" "no /$2/ in $(basename "$3"): $(cat "$3")"; }
 hasnt() { grep -qE -- "$2" "$3" && fail "$1" "/$2/ in $(basename "$3")" || pass "$1"; }
 
-T=$(mktemp -d); gp=""
-cleanup() { [[ -n "$gp" ]] && kill -KILL "$gp" 2>/dev/null; rm -rf "$T"; }
+T=$(mktemp -d); gp="" op=""
+cleanup() { [[ -n "$gp" ]] && kill -KILL "$gp" 2>/dev/null; [[ -n "$op" ]] && kill "$op" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 # the red control: the old gate file, with the run dir it sources around it
 if [[ -n "${PP_FUNC_FROM:-}" ]]; then
@@ -47,7 +53,9 @@ fi
 # `red`, which makes it fail b.tst.sh. The runner waits for $STUB_GO.
 R="$T/repo"; mkdir -p "$R/csi-spl-orc/src/bash/tests" "$R/csi-spl-iac/src/bash/tests"
 cat >"$R/csi-spl-orc/src/bash/tests/run-all-tests.sh" <<'E2'
-echo "orc stub: start"; : >"$STUB_STARTED"
+echo "orc stub: start"
+[[ -z "${STUB_ORPHAN:-}" ]] || { setsid sleep 120 & echo $! >"$STUB_ORPHAN"; }
+: >"$STUB_STARTED"
 i=0; while [[ ! -e "$STUB_GO" && $i -lt 300 ]]; do sleep 0.1; i=$((i + 1)); done
 [[ -e red ]] || { echo "=== 2/2 test files passed"; exit 0; }
 echo "FAILED: b.tst.sh"; echo "=== 1/2 test files passed"; echo "--- sum over 2 files: wall 3 s"; exit 1
@@ -62,25 +70,36 @@ do_log() { echo "\$*"; }
 . "$FUNC"
 _pp_plan_parts() { all="orc api"; parts="orc api"; changed=""; lint=""; }
 _pp_part_api() { echo "api stub ran"; }
-_pp_missing_tools() { :; }  # the stub parts need no go or pnpm: the gate's own run of this file has none on PATH
+_pp_missing_tools() { [[ -z "\${STUB_EARLY:-}" || -z "\${_PP_CUR:-}" ]] || kill -TERM "\$\$"; }  # the stub parts need no go or pnpm: the gate's own run of this file has none on PATH
 _pp_budgets_load() { :; }; _pp_b_default=60
 export PRE_PUSH_TREE="$R" PRE_PUSH_TIER=full PRE_PUSH_MODE=full PRE_PUSH_LINT=0 PRE_PUSH_BASE=HEAD~1
 export PRE_PUSH_LOG="$T/pre-push.log" PRE_PUSH_CACHE="$T/green" PRE_PUSH_PIDFILE="$T/pid"
 do_check_pre_push
 E3
+mkdir "$T/bin"
+cat >"$T/bin/tee" <<E4
+#!/usr/bin/env bash
+d="\$(cat)"; : >"$T/eof"; sleep 2
+printf '%s\n' "\$d" | "$(command -v tee)" "\$@"
+E4
+chmod +x "$T/bin/tee"
 export STUB_STARTED="$T/started" STUB_GO="$T/go"
 
 # One gate run; <sig> is sent once the orc stub has started ("none": not sent).
-gate() {  # <sig> -> sets rc; $T/out, $T/pre-push.log
+gate() {  # <sig> [second sig] -> sets rc; $T/out, $T/pre-push.log
   local i=0
-  rm -f "$T/started" "$T/go" "$T/pre-push.log" "$T/green"
+  rm -f "$T/started" "$T/go" "$T/eof" "$T/pre-push.log" "$T/green"
   bash "$T/run.sh" >"$T/out" 2>&1 </dev/null &
   gp=$!
-  while [[ ! -e "$T/started" && $i -lt 300 ]]; do sleep 0.1; i=$((i + 1)); done
+  while [[ ! -e "$T/started" && $i -lt 300 ]] && kill -0 "$gp" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
   # kill returns with the signal pending at the gate; bash runs its trap once
   # the orc suite (waiting on the go file) returns
   [[ "$1" != none ]] && kill -s "$1" "$gp"
   : >"$T/go"
+  if [[ -n "${2:-}" ]]; then  # the second signal, once the slow tee has all its input
+    i=0; while [[ ! -e "$T/eof" && $i -lt 300 ]]; do sleep 0.1; i=$((i + 1)); done
+    kill -s "$2" "$gp" 2>/dev/null
+  fi
   rc=0; wait "$gp" || rc=$?; gp=""
   touch "$T/pre-push.log"
 }
@@ -106,6 +125,22 @@ has "3. log PART api NOT-RUN" " PART api NOT-RUN 0s .* stopped-after-FAIL=orc$" 
 has "3. the summary is printed" "pre-push summary \(mode=full tier=full\)" "$T/out"
 has "3. one overall FATAL verdict" "^FATAL pre-push: 1 part\(s\) FAILED" "$T/out"
 hasnt "3. no INTERRUPTED line" "INTERRUPTED" "$T/pre-push.log"
+
+ended() { [[ "$rc" -eq 143 ]] && pass "$1: rc 143" || fail "$1: rc 143" "rc=$rc"; }
+PATH="$T/bin:$PATH" PRE_PUSH_ORPHAN_GRACE=30 gate TERM HUP
+ended "4. slow tee, HUP while it drains"
+has "4. slow tee: PART orc INTERRUPTED is out when the gate ends" "^PART orc INTERRUPTED \(signal TERM\)$" "$T/out"
+has "4. slow tee: so is the FATAL verdict" "^FATAL pre-push: INTERRUPTED \(signal TERM\) in part orc" "$T/out"
+
+STUB_ORPHAN="$T/orphan" PRE_PUSH_ORPHAN_GRACE=1 gate TERM; op="$(cat "$T/orphan")"
+ended "5. an orphan holds the pipe"
+kill -0 "$op" 2>/dev/null && pass "5. the gate ended before the orphan" || fail "5. the gate ended before the orphan" "pid '$op' is gone"
+has "5. PART orc INTERRUPTED" "^PART orc INTERRUPTED \(signal TERM\)$" "$T/out"
+
+STUB_EARLY=1 gate none
+ended "6. TERM before the part runs"
+has "6. PART orc INTERRUPTED" "^PART orc INTERRUPTED \(signal TERM\)$" "$T/out"
+hasnt "6. the part never ran" "orc stub: start" "$T/out"
 
 echo ""
 [[ "$fails" -eq 0 ]] && { echo "ALL PASSED"; exit 0; }

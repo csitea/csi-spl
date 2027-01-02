@@ -2426,13 +2426,26 @@ _pp_timed_out() {  # <label> <part> <secs> <note>
 # SPL-7139). The hook's own log keeps its form: the empty value is set for
 # this call only.
 _pp_capture() {  # <file> <fn> <tree>
-  local f="$1" fn="$2" rc=0 tee; shift 2
-  RUN_LOG_COMPACT='' _pp_ls_wrap "$fn" "$@" > >(tee "$f") 2>&1 || rc=$?
-  tee=$!
-  _pp_drain "$tee" || _pp_orphans_reap "$tee"
-  wait "$tee" 2>/dev/null || true
+  local f="$1" fn="$2" rc=0 _PP_TEE=""; shift 2
+  RUN_LOG_COMPACT='' _pp_capture_part "$fn" "$@" > >(tee "$f") 2>&1 || rc=$?
+  _pp_drain "$_PP_TEE" || _pp_orphans_reap "$_PP_TEE"
+  wait "$_PP_TEE" 2>/dev/null || true
   [[ -n "${_PP_CB_LANE:-}" && "${1:-}" == "$_PP_TOP" ]] && _PP_CB_TAIL="$(tail -n 20 "$f" 2>/dev/null)"
   return "$rc"
+}
+# _PP_TEE is set before the part runs: a signal's trap fires inside the call
+_pp_capture_part() { _PP_TEE=$!; _pp_ls_wrap "$@"; }
+# The trap's last lines went into the part's tee (SPL-10288): close every copy
+# of the pipe this shell holds (1, 2 and the one bash keeps for the call), then
+# give tee the grace to write them. A 2nd signal does not cut that short.
+_pp_capture_flush() {
+  local l fd
+  [[ -n "${_PP_TEE:-}" ]] || return 0
+  trap '' INT TERM HUP
+  for l in "/proc/$BASHPID/fd/"*; do
+    [[ "$l" -ef "/proc/$_PP_TEE/fd/0" ]] && { fd="${l##*/}"; exec {fd}>&-; }
+  done
+  _pp_drain "$_PP_TEE" 2>/dev/null || true
 }
 _pp_alive() {  # <pid>: running (a zombie is not)
   local s; s="$(ps -o stat= -p "$1" 2>/dev/null)" && [[ -n "$s" && "$s" != Z* ]]
@@ -2789,6 +2802,7 @@ _pp_interrupted() {  # <INT|TERM|HUP> <rc> <tree>
   _pp_pidfile_drop
   _pp_summary
   do_log "FATAL pre-push: INTERRUPTED (signal $sig)${_PP_CUR:+ in part $_PP_CUR} -- no verdict for this tree, do not push on it; re-run the gate (rc=$rc)"
+  _pp_capture_flush
   exit "$rc"
 }
 

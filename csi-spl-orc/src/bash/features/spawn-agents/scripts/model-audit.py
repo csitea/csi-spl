@@ -37,9 +37,10 @@ SEED_RX = re.compile(
 )
 # A lane restart's (spl_lane_restart_seed): the input STARTS with it, the rule
 # of _mg_seeded in lib/model-guard.inc.sh (SPL-10389). Both are tested on
-# tests/fixtures/model-guard/first-inputs.inc.sh.
+# tests/fixtures/model-guard/first-inputs.inc.sh. The path may hold a blank,
+# never a line break, nor run past the end of the first seed on the line.
 RESTART_RX = re.compile(
-    r"(?:<USER_REQUEST>\s*)?Read \S*/([acgmoqu]-[0-9]{3})\.md, then continue the task"
+    r"(?:<USER_REQUEST>\s*)?Read (?:(?!\.md, then continue)[^\n])*/([acgmoqu]-[0-9]{3})\.md, then continue the task"
 )
 # The prompt of gc-session.sh; a box with no tag writes "this box" there.
 GC_RX = re.compile(

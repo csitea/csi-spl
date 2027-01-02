@@ -88,7 +88,7 @@ _mg_seeded() {  # SEAT LOG
   head -c 65536 "$2" 2>/dev/null | grep -qF -e "/$1/lifetime/" -e "/$1.md, then continue the task" || return 1
   head -c 65536 "$2" 2>/dev/null | jq -R -r --arg s "$1" 'fromjson? | select(.type == "user" or .type == "USER_INPUT")
     | (.message.content? // .content) | if type == "array" then map(.text? // "") | join("\n") else . end | strings
-    | select(test("^(<USER_REQUEST>\\s*)?Read (and follow your (seed|restore note): \\S*/\($s)/lifetime/|\\S*/\($s)\\.md, then continue the task)"))
+    | select(test("^(<USER_REQUEST>\\s*)?Read (and follow your (seed|restore note): \\S*/\($s)/lifetime/|(?:(?!\\.md, then continue)[^\\n])*/\($s)\\.md, then continue the task)"))
     | "seeded"' 2>/dev/null | grep -c seeded >/dev/null
 }
 

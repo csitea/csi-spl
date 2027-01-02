@@ -157,7 +157,7 @@ grep -q '^gc@box-a (agy) ran m-1 x1; ' "$T/posts" && ! grep -q 'a-900' "$T/posts
 
 # 9
 . "$FX/first-inputs.inc.sh"
-first_inputs >"$T/inputs" && [ "$(wc -l <"$T/inputs")" -eq 6 ] && pass "9. six shared inputs" || fail "9. the shared inputs"
+first_inputs >"$T/inputs" && [ "$(wc -l <"$T/inputs")" -eq 9 ] && pass "9. nine shared inputs" || fail "9. the shared inputs"
 while IFS=$'\t' read -r seat text name; do
   want="$seat m-1 1"; [ "$seat" != - ] || want=""
   for v in agy claude; do

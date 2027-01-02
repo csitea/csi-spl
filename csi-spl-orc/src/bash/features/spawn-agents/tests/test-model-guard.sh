@@ -91,12 +91,14 @@ eq "3. ...a session restored with a restore note is found" "$P/restore.jsonl" "$
 
 # the first inputs model-audit.py is tested on too: the two rules stay equal
 . "$FX/first-inputs.inc.sh"
-first_inputs >"$T_TMP/inputs"; eq "3. six shared inputs" 6 "$(wc -l <"$T_TMP/inputs")"
+first_inputs >"$T_TMP/inputs"; eq "3. nine shared inputs" 9 "$(wc -l <"$T_TMP/inputs")"
 while IFS=$'\t' read -r seat text name; do
   rm -f "$P"/*.jsonl; typed "$text" >"$P/one.jsonl"
   want="$P/one.jsonl"; [ "$seat" != - ] || want=""
-  eq "3. shared: $name" "$want" "$(clog c-900 0)"
+  eq "3. shared: $name" "$want" "$(clog "${seat/#-/c-900}" 0)"
 done <"$T_TMP/inputs"
+grep "two restart seeds" "$T_TMP/inputs" | cut -f2 | { read -r t; typed "$t"; } >"$P/one.jsonl"
+eq "3. shared: ...and the second seed's c-901 is not found" "" "$(clog c-901 0)"
 
 # --- 4. the agy list, read as the agent user -------------------------------------
 . "$T_FEAT/lib/agent-models.inc.sh"

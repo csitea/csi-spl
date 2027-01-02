@@ -125,3 +125,13 @@ session at 2 %. Every other path stays closed:
 - `show` in this mode wants the two targets open, the rule in place and
   `CriticalPowerAction=HybridSleep`; anything else is RED.
 - Switching back to `off` masks the two targets again and removes the rule.
+
+### 3.3 `NO_SLEEP_LID_BATTERY=suspend`: sleep only when the lid closes on battery
+
+Owner HUM-10 (SPL-10485, go `a52a246b` to `c23cb623`, 2027-01-02): a laptop ran on with lid closed on battery to 103 °C and powered off hard. `NO_SLEEP_LID_BATTERY=suspend` (default `off`) suspends only on battery lid close:
+
+- Unmasks `sleep.target` and `suspend.target`; `hibernate.target` and `suspend-then-hibernate.target` stay masked (`hybrid-sleep.target` follows `NO_SLEEP_CRITICAL`).
+- `60-csi-spl-no-sleep.conf`: `HandleLidSwitch=suspend`; `HandleLidSwitchExternalPower`, `HandleLidSwitchDocked`, `HandleSuspendKey`, `HandleHibernateKey` and `IdleAction` = `ignore`.
+- Polkit `60-csi-spl-no-sleep.rules` blocks `org.freedesktop.login1.suspend*` to non-root (plus `hibernate*` if `hybrid`), so desktop/user suspend fails and only logind's lid switch runs `suspend.target`.
+- **Charger pulled with lid already closed:** `systemd-logind` watches `input`/`drm`/`graphics`/`vc`, not `power_supply` (`logind.c`); `button_recheck` (`logind-button.c`) only runs when logind's event loop wakes. Udev rule `60-csi-spl-no-sleep.rules` matches `SUBSYSTEM=="power_supply"` (`POWER_SUPPLY_TYPE!=Battery`, `ONLINE=0` on `change`, or `remove`) and queries `org.freedesktop.login1.Manager LidClosed` via `busctl` so `button_recheck` evaluates `HandleLidSwitch`; `udevadm control --reload-rules` reloads it.
+- GDM and desktop `gsettings` also set `sleep-inactive-battery-type='nothing'`; `show` checks all layers and `undo` removes all files without needing mode flags.

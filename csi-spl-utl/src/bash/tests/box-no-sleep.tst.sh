@@ -43,6 +43,7 @@ GKEY="$R/etc/dconf/db/gdm.d/90-csi-spl-no-sleep"
 GLOCK="$R/etc/dconf/db/gdm.d/locks/90-csi-spl-no-sleep"
 GPROF="$R/etc/dconf/profile/gdm"
 PKRULE="$R/etc/polkit-1/rules.d/60-csi-spl-no-sleep.rules"
+UDEVRULE="$R/etc/udev/rules.d/60-csi-spl-no-sleep.rules"
 mkdir -p "$R/etc/UPower"; printf '[UPower]\nCriticalPowerAction=HybridSleep\n' >"$R/etc/UPower/UPower.conf"
 
 # systemctl: is-enabled / mask / unmask on a dir of masked units; logs all.
@@ -56,26 +57,32 @@ case "$1" in
   unmask) shift; for u in "$@"; do rm -f "$ST/masked/$u"; done ;;
 esac
 STUB
-# busctl: a logind property reads LOGIND_VAL (default ignore).
+# busctl: a logind property reads LOGIND_LID (for HandleLidSwitch) or LOGIND_VAL (default ignore).
 cat >"$BIN/busctl" <<'STUB'
 #!/usr/bin/env bash
+[[ "${5:-}" == HandleLidSwitch && -n "${LOGIND_LID:-}" ]] && { echo "s \"$LOGIND_LID\""; exit 0; }
 echo "s \"${LOGIND_VAL:-ignore}\""
 STUB
-# gsettings: the greeter's key (DCONF_PROFILE=gdm) reads GS_GDM, else the user store.
+# gsettings: the greeter's keys (DCONF_PROFILE=gdm) read GS_GDM/GS_GDM_BAT, else the user store.
 cat >"$BIN/gsettings" <<'STUB'
 #!/usr/bin/env bash
 echo "gsettings DCONF_PROFILE=${DCONF_PROFILE:-} $*" >>"$CALLS"
 if [[ "${DCONF_PROFILE:-}" == gdm ]]; then
-  [[ "$3" == sleep-inactive-ac-type ]] && echo "${GS_GDM:-'nothing'}" || echo 0; exit 0
+  [[ "$3" == *ac-type ]] && echo "${GS_GDM:-'nothing'}" || { [[ "$3" == *battery-type ]] && echo "${GS_GDM_BAT:-'nothing'}" || echo 0; }; exit 0
 fi
+f="$ST/user-ac"; [[ "${3:-}" == *battery* ]] && f="$ST/user-bat"
 case "$1" in
-  get) cat "$ST/user-ac" ;;
-  set) echo "'$4'" >"$ST/user-ac" ;;
+  get) cat "$f" ;;
+  set) echo "'$4'" >"$f" ;;
 esac
 STUB
 cat >"$BIN/dconf" <<'STUB'
 #!/usr/bin/env bash
 echo "dconf $*" >>"$CALLS"
+STUB
+cat >"$BIN/udevadm" <<'STUB'
+#!/usr/bin/env bash
+echo "udevadm $*" >>"$CALLS"
 STUB
 # sudo: drop -n and -u <user>, log the user, run the rest.
 cat >"$BIN/sudo" <<'STUB'
@@ -93,7 +100,7 @@ chmod +x "$BIN"/*
 run_bns() {
   (
     export PATH="$BIN:$PATH" NO_SLEEP_ROOT="$R" NO_SLEEP_STATE_DIR="$ST/state"
-    unset DRY_RUN NO_SLEEP_CMD NO_SLEEP_LOGIND_RELOAD NO_SLEEP_CRITICAL
+    unset DRY_RUN NO_SLEEP_CMD NO_SLEEP_LOGIND_RELOAD NO_SLEEP_CRITICAL NO_SLEEP_LID_BATTERY
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck source=/dev/null
     source "$FUNC_SH" || exit 127
@@ -102,7 +109,7 @@ run_bns() {
 }
 calls() { grep -c -- "$1" "$CALLS" 2>/dev/null || true; }
 reset_calls() { : >"$CALLS"; }
-echo "'suspend'" >"$ST/user-ac"
+echo "'suspend'" >"$ST/user-ac"; echo "'suspend'" >"$ST/user-bat"
 
 # --- 1. refusals ----------------------------------------------------------------------------
 for bad in NO_SLEEP_CMD=x DRY_RUN=2; do
@@ -231,6 +238,46 @@ mv "$T/rule.bak" "$PKRULE"
 run_bns DRY_RUN=0; rc=$?
 [[ $rc -eq 0 && -e "$ST/masked/sleep.target" && -e "$ST/masked/hybrid-sleep.target" && ! -e "$PKRULE" ]] &&
   pass "10. back to off: masked again, rule removed" || fail "10. back to off: rc=$rc $(cat "$T/o")"
+
+# --- 11. NO_SLEEP_LID_BATTERY=suspend -------------------------------------------------------
+run_bns NO_SLEEP_LID_BATTERY=x; [[ $? -eq 2 ]] && pass "11. refuses NO_SLEEP_LID_BATTERY=x" || fail "11. LID=x"
+[[ ! -e "$UDEVRULE" && ! -e "$ST/state/box-no-sleep.user-battery-type" ]] && pass "11. off mode leaves lid files absent" || fail "11. off lid files"
+run_bns NO_SLEEP_LID_BATTERY=suspend; [[ $? -eq 0 ]] && grep -q 'PLAN systemctl unmask sleep.target suspend.target' "$T/o" &&
+  grep -q 'PLAN udevadm control --reload-rules' "$T/o" && pass "11. dry run plans lid-battery mode" || fail "11. dry"
+reset_calls; run_bns DRY_RUN=0 NO_SLEEP_LID_BATTERY=suspend; rc=$?
+[[ $rc -eq 0 && ! -e "$ST/masked/sleep.target" && ! -e "$ST/masked/suspend.target" && -e "$ST/masked/hibernate.target" &&
+  -e "$ST/masked/hybrid-sleep.target" && -e "$ST/masked/suspend-then-hibernate.target" ]] && pass "11. sleep+suspend open, others masked" || fail "11. targets: $rc"
+grep -qxF 'HandleLidSwitch=suspend' "$DROPIN" && grep -qxF 'HandleLidSwitchExternalPower=ignore' "$DROPIN" &&
+  grep -qxF 'HandleLidSwitchDocked=ignore' "$DROPIN" && grep -qxF 'IdleAction=ignore' "$DROPIN" && pass "11. drop-in suspends on battery lid only" || fail "11. drop-in"
+grep -qF 'org.freedesktop.login1.suspend' "$PKRULE" && ! grep -qF 'login1.hibernate' "$PKRULE" && grep -qF 'subject.user !== "root"' "$PKRULE" &&
+  pass "11. polkit blocks non-root login1 suspend" || fail "11. polkit"
+grep -qF 'SUBSYSTEM=="power_supply"' "$UDEVRULE" && grep -qF 'Manager LidClosed' "$UDEVRULE" && [[ "$(calls 'udevadm control --reload-rules')" == 1 ]] &&
+  pass "11. udev rule wakes logind + reloads once" || fail "11. udev"
+grep -qxF "sleep-inactive-battery-type='nothing'" "$GKEY" && grep -qx '/org/gnome/settings-daemon/plugins/power/sleep-inactive-battery-type' "$GLOCK" &&
+  [[ "$(cat "$ST/user-bat")" == "'nothing'" && "$(cat "$ST/state/box-no-sleep.user-battery-type")" == "'suspend'" ]] &&
+  pass "11. greeter and desktop battery idle disabled" || fail "11. battery idle"
+reset_calls; run_bns DRY_RUN=0 NO_SLEEP_LID_BATTERY=suspend
+[[ $? -eq 0 && "$(calls 'systemctl mask')" == 0 && "$(calls 'systemctl unmask')" == 0 && "$(calls dconf)" == 0 && "$(calls udevadm)" == 0 && "$(calls 'set ')" == 0 ]] &&
+  pass "11. second run changes nothing" || fail "11. idempotent"
+run_bns NO_SLEEP_CMD=show NO_SLEEP_LID_BATTERY=suspend LOGIND_LID=suspend
+[[ $? -eq 0 ]] && grep -q 'OK  logind live HandleLidSwitch=suspend' "$T/o" && grep -q "OK  udev rule $UDEVRULE" "$T/o" &&
+  pass "11. lid-battery show OK" || fail "11. show: $(cat "$T/o")"
+for bad_env in "LOGIND_LID=ignore" "GS_GDM_BAT='suspend'"; do
+  run_bns NO_SLEEP_CMD=show NO_SLEEP_LID_BATTERY=suspend LOGIND_LID=suspend "$bad_env"; [[ $? -eq 1 ]] && pass "11. CONTROL: $bad_env is RED" || fail "11. $bad_env"
+done
+mv "$UDEVRULE" "$T/udev.bak"; run_bns NO_SLEEP_CMD=show NO_SLEEP_LID_BATTERY=suspend LOGIND_LID=suspend
+[[ $? -eq 1 ]] && grep -q "RED udev rule $UDEVRULE" "$T/o" && pass "11. CONTROL: missing udev rule is RED" || fail "11. no udev"
+mv "$UDEVRULE" "$UDEVRULE" 2>/dev/null || mv "$T/udev.bak" "$UDEVRULE"
+run_bns DRY_RUN=0 NO_SLEEP_CRITICAL=hybrid NO_SLEEP_LID_BATTERY=suspend && [[ ! -e "$ST/masked/hybrid-sleep.target" && ! -e "$ST/masked/suspend.target" ]] &&
+  grep -qF 'login1.hibernate' "$PKRULE" && grep -qF 'login1.suspend' "$PKRULE" &&
+  run_bns NO_SLEEP_CMD=show NO_SLEEP_CRITICAL=hybrid NO_SLEEP_LID_BATTERY=suspend LOGIND_LID=suspend && pass "11. combined hybrid + lid-battery OK" || fail "11. combined"
+rm -f "$DROPIN"; reset_calls; run_bns DRY_RUN=0 NO_SLEEP_LID_BATTERY=suspend NO_SLEEP_LOGIND_RELOAD=1 CAN_RELOAD=no
+[[ $? -eq 0 && "$(calls 'systemctl reload')" == 0 ]] && grep -q 'NOTE this systemd-logind cannot reload' "$T/o" && pass "11. CanReload=no in lid-battery mode" || fail "11. CanReload=no"
+NO_GS_BIN="$T/nogs"; mkdir -p "$NO_GS_BIN"; for c in "$BIN"/*; do [[ "${c##*/}" == gsettings ]] || ln -sf "$c" "$NO_GS_BIN/"; done
+for c in mkdir dirname cat tee rm id sed grep touch bash env ls; do ln -sf "$(command -v "$c")" "$NO_GS_BIN/"; done
+( export PATH="$NO_GS_BIN" NO_SLEEP_ROOT="$R" NO_SLEEP_STATE_DIR="$ST/state" DRY_RUN=0 NO_SLEEP_LID_BATTERY=suspend; source "$FUNC_SH" && do_box_no_sleep ) >/dev/null 2>&1 && pass "11. no gsettings exits 0" || fail "11. no gsettings"
+run_bns NO_SLEEP_CMD=undo DRY_RUN=0; [[ $? -eq 0 && ! -e "$DROPIN" && ! -e "$PKRULE" && ! -e "$UDEVRULE" && -z "$(ls "$ST/masked")" && "$(cat "$ST/user-ac")" == "'suspend'" && "$(cat "$ST/user-bat")" == "'suspend'" ]] &&
+  pass "11. undo cleans all lid-battery files and restores both keys" || fail "11. undo"
 
 # --- 9. ./run harness -----------------------------------------------------------------------
 out_run=$(cd "$UTL_ROOT" && PATH="$BIN:$PATH" NO_SLEEP_ROOT="$R" NO_SLEEP_STATE_DIR="$ST/state" DRY_RUN=1 ./run -a do_box_no_sleep 2>&1); rc_run=$?

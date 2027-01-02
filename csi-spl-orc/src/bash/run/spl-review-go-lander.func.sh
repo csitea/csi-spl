@@ -36,7 +36,15 @@
 # (SPL-9482: c002-spl9461-lander-release-line-reviewer.md skipped a lander).
 # A row or brief of another sha counts only while its lander waits or runs
 # (_spl_lander_state, SPL-10046); unread: why=lander-state-unread:<sha or
-# brief>, nothing queued. For a change the lost check found (_spl_lander_lost set, spec
+# brief>, nothing queued. And only when it lands the SAME change (SPL-10392,
+# _spl_lander_same): the same review task (the row's 4th field, the brief's
+# `Task: <task>-land`), a task that cannot be read, or another task on the
+# same branch, the same patch-id or the same set of files (a takeover filed
+# under a new task); the why then ends in that reason (`:same-files`). Another
+# change of the issue (SPL-10288: one test file each) gets its own lander; two
+# changes that share only some files both start, the second meets the
+# conflict. A lander queued by hand writes no row: its brief counts (above).
+# For a change the lost check found (_spl_lander_lost set, spec
 # 206 section 2.18) only origin/master counts: that lander is gone; a second
 # lander row gets the slug suffix -again, and a missing Issue: or Class: is
 # read from the commit subject. A brief with no Issue:
@@ -67,7 +75,7 @@ spl_review_go_lander() {
     { _spl_lander_fail "$holder" "$mid" "$log" "$dry" "${sha:0:12} is no commit here (branch ${branch:-none} not fetched)"; return 0; }
   k="$(git -C "$repo" rev-list --count "$base..$sha")"
   pid="$(git -C "$repo" diff "$base" "$sha" | git patch-id --stable | awk 'NR == 1 {print $1}')"
-  why="$(_spl_lander_skip "$repo" "$sha" "$k" "$issue" "${pid:--}" "$log")" &&
+  why="$(_spl_lander_skip "$repo" "$sha" "$k" "$issue" "${pid:--}" "$log" "$task" "$branch")" &&
     { _spl_lander_skip_row "$mid" "$log" "$dry" "$sha" "$why"; return 0; }
   slug="${holder//-/}-$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")-land-${sha:0:8}" again=""
   grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null && again="-again" # only a lost one comes here with a row
@@ -177,27 +185,51 @@ _spl_lander_state() {
       else "unread" end' 2>/dev/null)" && [[ -n "$state" ]] || state=unread
 }
 
-# _spl_lander_skip <repo> <sha> <k> <issue> <patch-id> <log>: 0 and the why
-# on stdout when no lander may be queued (see the file header).
+# _spl_lander_same <repo> <sha> <task> <branch> <patch-id> <other sha> <its
+# task> <its patch-id> <its brief>: 0 when the lander of <other sha> lands the
+# same change as <sha> (it holds the new one back), the reason on stdout (none
+# for the same task); 1 for another change of the issue (SPL-10392).
+_spl_lander_same() {
+  local a b
+  [[ -n "$3" && -n "$7" && "$7" != - ]] || { echo task-unread; return 0; }
+  [[ "$3" != "$7" ]] || return 0
+  [[ "$(sed -nE 's/^- Branch `([^`]+)`.*/\1/p' "$9" 2>/dev/null | sed -n 1p)" != "$4" ]] || { echo same-branch; return 0; }
+  [[ "$5" == - || "$5" != "$8" ]] || { echo same-patch-id; return 0; }
+  a="$(_spl_lander_files "$1" "$2")" && b="$(_spl_lander_files "$1" "$6")" || { echo files-unread; return 0; }
+  [[ "$a" != "$b" ]] || { echo same-files; return 0; }
+  return 1
+}
+
+# _spl_lander_files <repo> <sha>: the files the sha changes since origin/master.
+_spl_lander_files() {
+  local b; git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null && b="$(git -C "$1" merge-base refs/remotes/origin/master "$2" 2>/dev/null)" &&
+    git -C "$1" diff --name-only "$b" "$2" | sort | paste -sd' '
+}
+
+# _spl_lander_skip <repo> <sha> <k> <issue> <patch-id> <log> <task> <branch>:
+# 0 and the why on stdout when no lander may be queued (see the file header).
 _spl_lander_skip() {
-  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" rs f s d key ts slug ask asks="" lanes="" state
+  local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" task="${7:-}" br="${8:-}" rs f s d key ts slug ask ot op r asks="" lanes="" state
   _spl_lander_landed "$repo" "$sha" "$k" && { echo "on-master"; return 0; }
   [[ -z "${_spl_lander_lost:-}" ]] || return 1
   if grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null; then echo "lander-row-sha"; return 0; fi
   if [[ "$pid" != - ]] && grep -qE "^LANDER ([^ ]+ ){6}$pid " "$log" 2>/dev/null; then echo "lander-row-patch-id"; return 0; fi
-  while read -r rs ts slug ask; do
-    [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 || continue
-    _spl_lander_state "$issue" "$slug" "${ask:--}" "$(date -u -d "$ts" +%s 2>/dev/null || date +%s)"
-    case "$state" in live) echo "live-lander-row:${rs:0:12}"; return 0 ;; unread) echo "lander-state-unread:${rs:0:12}"; return 0 ;; esac
-  done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6, $2, $9, $10}' "$log" 2>/dev/null)
   d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" key="$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"
+  while read -r rs ts slug ask ot op; do
+    [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 || continue
+    r="$(_spl_lander_same "$repo" "$sha" "$task" "$br" "$pid" "$rs" "$ot" "$op" "$d/$slug.md")" || continue
+    _spl_lander_state "$issue" "$slug" "${ask:--}" "$(date -u -d "$ts" +%s 2>/dev/null || date +%s)"
+    case "$state" in live) echo "live-lander-row:${rs:0:12}${r:+:$r}"; return 0 ;; unread) echo "lander-state-unread:${rs:0:12}${r:+:$r}"; return 0 ;; esac
+  done < <(awk -v i="$issue" '$1 == "LANDER" && $7 == i {print $6, $2, $9, $10, $4, $8}' "$log" 2>/dev/null)
   for f in "$d"/*"$key"-land.md "$d"/*"$key"-land-*.md; do
     [[ -f "$f" ]] && s="$(_spl_lander_brief_sha "$f")" || continue
     grep -q "$sha" "$f" && { echo "lander-brief:${f##*/}"; return 0; }
     if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1; then continue; fi
+    ot="$(sed -nE 's/^Task:[[:space:]]*([^ ]+)-land[[:space:]]*$/\1/p' "$f" | sed -n 1p)" op="$(sed -nE 's/.*Patch-id \(stable\) ([0-9a-f]+).*/\1/p' "$f" | sed -n 1p)"
+    r="$(_spl_lander_same "$repo" "$sha" "$task" "$br" "$pid" "$s" "${ot:--}" "${op:--}" "$f")" || continue
     slug="${f##*/}"
     _spl_lander_state "$issue" "${slug%.md}" - "$(stat -c %Y "$f")"
-    case "$state" in live) echo "lander-brief:$slug"; return 0 ;; unread) echo "lander-state-unread:$slug"; return 0 ;; esac
+    case "$state" in live) echo "lander-brief:$slug${r:+:$r}"; return 0 ;; unread) echo "lander-state-unread:$slug${r:+:$r}"; return 0 ;; esac
   done
   return 1
 }

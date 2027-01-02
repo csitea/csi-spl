@@ -1876,15 +1876,34 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   - the sha's commits are on origin/master (an ancestor, or each by
     patch-id or subject and files);
   - a LANDER row names the sha or its patch-id (one lander per patch-id);
-  - a LANDER row of the same issue names a sha not yet on master and its
-    lander waits or runs (SPL-10046, below);
+  - a LANDER row of the same issue names a sha not yet on master, its
+    lander waits or runs (SPL-10046, below) and it lands the same change
+    (SPL-10392, below);
   - a lander brief of the issue (`*spl<n>-land.md` or `*spl<n>-land-*.md`,
     a hand-written one too; what counts as one: section 2.18) names the sha,
-    or a sha not on master whose lander waits or runs.
+    or a sha not on master whose lander waits or runs and lands the same
+    change.
   A lander waits or runs while its ask is not done, declined or dead, or its
   lane is live in the lane map; when neither can tell, nothing is queued and
   the row says `why=lander-state-unread:<sha or brief>` (SPL-10046: one dead
   row of SPL-9355 held back 21 later landings, 2026-12-24..29).
+- **One lander for each change, side by side (SPL-10392).** A live lander
+  of the issue holds the new one back only when it lands the SAME change:
+  the same review task (the LANDER row's 4th field, the brief's
+  `Task: <task>-land` line), a task that cannot be read, or another task
+  whose change is the same by its branch (the brief's `Branch` line), its
+  patch-id or its set of files (a takeover filed under a new task), or whose
+  files cannot be read; the why then ends in the reason
+  (`live-lander-row:<sha>:same-files`, `:same-branch`, `:same-patch-id`,
+  `:task-unread`, `:files-unread`). Another change of the issue gets its own
+  lander at once, its lander's state is not read; two changes that share only
+  some files both start and the second meets the conflict, as before. Why:
+  the hold dates from SPL-8655, when landers of an issue went one at a time;
+  since SPL-9780 they land side by side. The holder's `automation.log`,
+  2026-12-21..2027-01-02T00:07Z: of 76 `live-lander-row` skips 74 were of
+  another review task and 2 of the same one; of 45 `lander-brief` skips 26
+  were another task on another sha, 14 named the same sha, 5 named no task.
+  A lander queued by hand writes no row; its brief counts as above.
 - **Holds.** An author brief with no `Issue:` or `Class:` line, no
   discussion (above), a sha that
   is no commit here, or a failed put or enqueue: one `LANDER HOLD` note to
@@ -1899,7 +1918,9 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
 - **Test.** `csi-spl-orc/src/bash/tests/spl-review-go-lander.tst.sh`: a
   PASS + GO with no lander row gives 1 row; a rerun gives 0; a live lander,
   a hand brief, a landed sha, a relanded patch or the same patch-id on a
-  second branch gives 0. Red on origin/master.
+  second branch gives 0. Red on origin/master. Section 18: a live lander of another task and other
+  files gives 1 (red before SPL-10392); the same task, an unread task, the
+  same branch, patch-id or files give 0.
 - **Undo.** `REVIEW_GO_LANDER=0` in the review-go cron's env: GOs are sent
   as before and no lander is queued.
 

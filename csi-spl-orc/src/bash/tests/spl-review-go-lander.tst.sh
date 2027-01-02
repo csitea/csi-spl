@@ -57,6 +57,10 @@
 #        holder is told PARKED, the hub's reason and what to do, never "LANDER
 #        queued"; its LANDER row is written, so a rerun queues no second one;
 #        control: a queued lander is told as queued, whatever the shell holds
+#    18. a lander holds back only the same change (SPL-10392): a live lander
+#        of another review task and other files -> 1 (a row or a brief);
+#        the same task, a task that cannot be read, another task on the
+#        same branch, patch-id or files, or whose sha is no commit -> 0
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -370,7 +374,8 @@ NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ) OLD=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M
 SL=c003-spl77-land-${S2:0:8} AK=10000000-0000-4000-8000-000000000001
 ask() { jq -nc --arg s "$1" --arg r "${2:-}" --arg u "${3:-$OLD}" --arg p "claude:${4:-$SL}" --arg a "${5:-$AK}" '{ask_id: $a, state: $s, reason: $r, updated_at: $u, placement: $p}'; }
 lane() { jq -nc --arg s "$1" --arg b "${2:-c-706-$SL}" --arg k "${3:-SPL-77}" '{agent_id: "c-706", agent_box: "sat", state: $s, branch: $b, issue_key: $k}'; }
-lrow() { echo "LANDER ${1:-$OLD} m t c-222 ${2:-$S2} SPL-77 ${3:-feed} ${4:-$SL} ${5:-$AK}" >>"$T/s/dispatch/automation.log"; }
+# the rows are of the GO'd change's own task (round 2 of one change), the 6th arg another (SPL-10392)
+lrow() { echo "LANDER ${1:-$OLD} m ${6:-dispatch-x} c-222 ${2:-$S2} SPL-77 ${3:-feed} ${4:-$SL} ${5:-$AK}" >>"$T/s/dispatch/automation.log"; }
 # c16 <asks|-> <lanes|-> <queued 0|1> <why, when 0> <case>: the GO of S6 beside what reset + lrow left; `-` = unread
 c16() {
   local n0 q w; n0=$(rows)
@@ -378,10 +383,10 @@ c16() {
   [[ "$2" == - ]] || jq -sc '{lanes: .}' <<<"$2" >"$T/s/lanes.json"
   run "$S6" review/c-222-dry
   q=$(( $(rows) - n0 )) w=$(sed -n "s/.*action=lander-skip sha=$S6 why=//p" "$T/s/dispatch/automation.log")
-  [[ "$q" == "$3" && "$(enq)" == "$3" && "$w" == "$4" ]] && pass "16. $5 -> $3" ||
-    fail "16. $5: queued=$q enq=$(enq) why=[$w], want $3 [$4]; out=$(cat "$T/out")"
+  [[ "$q" == "$3" && "$(enq)" == "$3" && "$w" == "$4" ]] && pass "${SEC:-16}. $5 -> $3" ||
+    fail "${SEC:-16}. $5: queued=$q enq=$(enq) why=[$w], want $3 [$4]; out=$(cat "$T/out")"
 }
-LIVE="live-lander-row:${S2:0:12}" UNREAD="lander-state-unread:${S2:0:12}" PL="placed: c-706@sat"
+SEC=16 LIVE="live-lander-row:${S2:0:12}" UNREAD="lander-state-unread:${S2:0:12}" PL="placed: c-706@sat"
 reset; lrow; c16 "$(ask declined)" "" 1 "" "RED CONTROL: the old lander's ask was declined"
 reset; lrow; c16 "$(ask 'done' "$PL")" "$(lane 'done')" 1 "" "RED CONTROL: the old lander was placed and its lane ended"
 reset; lrow; c16 "$(ask 'done' "$PL")" "$(lane live c-706-c002-spl90-x SPL-90)" 1 "" "its id serves another issue now"
@@ -399,9 +404,28 @@ c16 "$(ask declined '' "$OLD" c003-spl77-land-dead0000 a2; ask queued)" "" 0 "$L
 reset; lrow; printf '# Lane brief: LAND SPL-77\n\nhead %s\n' "$S2" >"$T/s/dispatch/briefs/$SL.md"
 c16 "$(ask declined)" "" 1 "" "RED CONTROL: the dead lander's brief does not stop it either"
 hand16() { reset; printf '# Lane brief: LAND SPL-77\n\nhead %s\n' "$S2" >"$T/s/dispatch/briefs/hand-boxa-$SL.md"; }
-hand16; c16 "$(ask queued)" "" 0 "lander-brief:hand-boxa-$SL.md" "control: a hand-written lander brief whose ask waits"
+hand16; c16 "$(ask queued)" "" 0 "lander-brief:hand-boxa-$SL.md:task-unread" "control: a hand-written lander brief (no Task: line) whose ask waits"
 hand16; c16 "" "$(lane 'done')" 1 "" "a hand-placed lander (no ask) whose lane ended"
-hand16; c16 "" "" 0 "lander-state-unread:hand-boxa-$SL.md" "a hand-written lander brief nobody queued yet"
+hand16; c16 "" "" 0 "lander-state-unread:hand-boxa-$SL.md:task-unread" "a hand-written lander brief nobody queued yet"
+
+# --- 18. a lander holds back only the same change (SPL-10392) ----------------------
+# 2027-01-02T00:05:24Z: 7f1a13dbcf (SPL-10288) got no lander while 7e09ffb4fe landed: other files, other review task
+SEC=18 ST=$(branch_of c-444-take f.txt "feat(orc, SPL-77): f, taken over"); "${G[@]}" -C "$T/repo" checkout -q master
+P6=$("${G[@]}" -C "$T/repo" diff "$("${G[@]}" -C "$T/repo" merge-base origin/master "$S6")" "$S6" | git patch-id --stable | awk '{print $1}')
+reset; lrow "$OLD" "$S2" feed "$SL" "$AK" dispatch-y; c16 "$(ask queued)" "" 1 "" "RED CONTROL: another change of the issue (another task, other files), its lander live"
+reset; lrow; c16 "$(ask queued)" "" 0 "$LIVE" "control: the same change in round 2 (same task)"
+reset; lrow "$OLD" "$S2" feed "$SL" "$AK" -; c16 "$(ask queued)" "" 0 "$LIVE:task-unread" "control: a row whose task cannot be read"
+reset; lrow "$OLD" "$ST" feed "c003-spl77-land-${ST:0:8}" "$AK" dispatch-y
+c16 "$(ask queued '' "$OLD" "c003-spl77-land-${ST:0:8}")" "" 0 "live-lander-row:${ST:0:12}:same-files" "control: a takeover under a new task (same files, new patch)"
+reset; lrow "$OLD" "$S2" feed "$SL" "$AK" dispatch-y; printf -- '- Branch `review/c-222-dry`, head `%s`\n' "$S2" >"$T/s/dispatch/briefs/$SL.md"
+c16 "$(ask queued)" "" 0 "$LIVE:same-branch" "control: another task on the same branch"
+reset; lrow "$OLD" "$OTHER" feed "$SL" "$AK" dispatch-y; c16 "$(ask queued)" "" 0 "live-lander-row:${OTHER:0:12}:files-unread" "control: another task, its sha no commit here"
+reset; lrow "$OLD" "$S2" feed "$SL" "$AK" dispatch-y; c16 "$(ask queued)" - 1 "" "another change: its state is not read, an unread lane map holds nothing"
+brief18() { reset; printf '# Lane brief: LAND SPL-77\n\nTask: %s-land\n- Branch `review/c-222-feat-r2`, head `%s`: 1 commit(s). Patch-id (stable) %s.\n' "$1" "$S2" "${2:-feed}" >"$T/s/dispatch/briefs/$SL.md"; }
+brief18 dispatch-y; c16 "$(ask queued)" "" 1 "" "RED CONTROL: a lander brief of another task, other files, its ask waiting"
+brief18 dispatch-x; c16 "$(ask queued)" "" 0 "lander-brief:$SL.md" "control: a lander brief of the same task"
+brief18 dispatch-y "$P6"; c16 "$(ask queued)" "" 0 "lander-brief:$SL.md:same-patch-id" "control: a lander brief of another task with the same patch-id"
+SEC=16
 
 # --- 17. a lander the hub parked (SPL-9351) ----------------------------------------
 reset

@@ -6,7 +6,8 @@
 #          definitions of the sections before it are copied from
 #          spl-spawn-queue.tst.sh; the cases themselves are unchanged.
 #          0. SPL-10288: the cost of a row, programs counted, never timed
-#          (RED: a new python per hub call, or a side job of the tick back).
+#          (RED: one python3 start, so a new python per hub call; more than 20
+#          starts in all, naps aside; a side job of the tick back; no list of starts).
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -550,10 +551,11 @@ out="$(on pc do_spl_spawn_place LAUNCH_ID=m-519 SPAWN_PLACE_CNF="$T/review-on.ya
   pass "SPL-6028: a mistral panel seat on a mistral author is handed back, nothing launched" ||
   fail "SPL-6028 refusal: $out | launch: $(cat "$T/launch.log") | $(sends) | $(hubrow "$R7")"
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$R7" --by c-001@box-desk --reason "placed: c-519@box-desk" >/dev/null
-# 0. SPL-10288: what the enqueue and the tick of docs-x start, counted, never timed
-n="$(grep -c . "$T/started")" side="$(grep -E '^spool |^sleep 0\.2$|do_spl_lane_map' "$T/started" | sort | uniq -c | tr '\n' ';')"
-(( n > 0 && n <= 40 )) && [[ -z "$side" ]] && pass "0. one row's enqueue and tick start $n of the nine counted programs (at most 40) and no side job" ||
-  fail "0. one row's enqueue and tick start $n of the nine counted programs, want 1 to 40: $(cut -d' ' -f1 "$T/started" | sort | uniq -c | tr '\n' ';') side jobs: $side"
+# 0. SPL-10288: what the enqueue and the tick of docs-x start, counted, never timed: a nap is no
+# cost here, the wait for the launcher takes more of them on a loaded box
+n="$(grep -vc '^sleep ' "$T/started")" py="$(grep -c '^python3 ' "$T/started")" side="$(grep -E '^spool |^sleep 0\.2$|do_spl_lane_map' "$T/started" | sort | uniq -c | tr '\n' ';')"
+(( n > 0 && n <= 20 && py == 0 )) && [[ -z "$side" ]] && pass "0. one row's enqueue and tick start $n of the nine counted programs, naps aside (at most 20), no python3 and no side job" ||
+  fail "0. one row's enqueue and tick start $n of the nine counted programs, naps aside, want 1 to 20, and ${py:-?} python3, want 0: $(cut -d' ' -f1 "$T/started" | sort | uniq -c | tr '\n' ';') side jobs: $side"
 a="$(HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main --all | jq -cS 'del(.asks[] | .age_s, .quiet_s)')"
 b="$(HUB_DIR="$T/hub" env "$T/bin/hub" ask list --fleet main --all | jq -cS 'del(.asks[] | .age_s, .quiet_s)')"
 [[ "$a" == "$b" && "$(jq '.asks | length' <<<"$b")" -gt 20 ]] && pass "0. the served hub stub answers what its program answers" || fail "0. served: $a | program: $b"

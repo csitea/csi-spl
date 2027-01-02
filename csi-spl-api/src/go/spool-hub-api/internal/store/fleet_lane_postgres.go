@@ -9,20 +9,26 @@ import (
 )
 
 // Postgres side of rdb 0096 (phase: rdb 0374, "" keeps the stored one;
-// work_tenant: rdb 0450, "" keeps the stored one while the topic is the same). Every statement runs in the tenant scope; the
+// work_tenant: rdb 0450, "" keeps the stored one while the topic is the same;
+// phase_since: rdb 0452, set when the phase changes, NULL on a row no put of
+// this hub has moved to a new phase yet). Every statement runs in the tenant scope; the
 // prune, the upsert and the read-back are one transaction.
 
-const laneCols = `agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, phase, writer_box, updated_at, COALESCE(work_tenant, '')`
+const laneCols = `agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, phase, writer_box, updated_at, COALESCE(work_tenant, ''), phase_since`
 
 func scanLane(row pgx.Row, fleet string, now time.Time) (FleetLane, error) {
 	l := FleetLane{Fleet: fleet}
-	if err := row.Scan(&l.AgentID, &l.AgentBox, &l.Repo, &l.Branch, &l.Scope, &l.Files, &l.Topic, &l.IssueKey, &l.OriginIssue, &l.State, &l.Phase, &l.WriterBox, &l.UpdatedAt, &l.WorkTenant); err != nil {
+	var since *time.Time
+	if err := row.Scan(&l.AgentID, &l.AgentBox, &l.Repo, &l.Branch, &l.Scope, &l.Files, &l.Topic, &l.IssueKey, &l.OriginIssue, &l.State, &l.Phase, &l.WriterBox, &l.UpdatedAt, &l.WorkTenant, &since); err != nil {
 		return l, err
 	}
 	if l.Files == nil {
 		l.Files = []string{}
 	}
 	l.UpdatedAt = l.UpdatedAt.UTC()
+	if since != nil {
+		l.PhaseSince = since.UTC()
+	}
 	l.Age = now.Sub(l.UpdatedAt)
 	return l, nil
 }
@@ -44,8 +50,8 @@ func (s *Postgres) PutFleetLane(ctx context.Context, tenant string, l FleetLane,
 		}
 		var err error
 		out, err = scanLane(tx.QueryRow(ctx, `INSERT INTO fleet_lanes
-			(tenant_id, fleet, agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, writer_box, updated_at, phase, work_tenant)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE(NULLIF($15, ''), 'build'), NULLIF($16, ''))
+			(tenant_id, fleet, agent_id, agent_box, repo, branch, scope, files, topic, issue_key, origin_issue, state, writer_box, updated_at, phase, work_tenant, phase_since)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE(NULLIF($15, ''), 'build'), NULLIF($16, ''), $14)
 			ON CONFLICT (tenant_id, fleet, agent_id, agent_box) DO UPDATE SET
 				repo = EXCLUDED.repo, branch = EXCLUDED.branch,
 				scope = EXCLUDED.scope, files = EXCLUDED.files, topic = EXCLUDED.topic, issue_key = EXCLUDED.issue_key,
@@ -53,7 +59,9 @@ func (s *Postgres) PutFleetLane(ctx context.Context, tenant string, l FleetLane,
 				state = EXCLUDED.state, writer_box = EXCLUDED.writer_box, updated_at = EXCLUDED.updated_at,
 				phase = COALESCE(NULLIF($15, ''), fleet_lanes.phase),
 				work_tenant = COALESCE(EXCLUDED.work_tenant,
-					CASE WHEN fleet_lanes.topic = EXCLUDED.topic THEN fleet_lanes.work_tenant END)
+					CASE WHEN fleet_lanes.topic = EXCLUDED.topic THEN fleet_lanes.work_tenant END),
+				phase_since = CASE WHEN COALESCE(NULLIF($15, ''), fleet_lanes.phase) = fleet_lanes.phase
+					THEN fleet_lanes.phase_since ELSE EXCLUDED.phase_since END
 			RETURNING `+laneCols,
 			tenant, l.Fleet, l.AgentID, l.AgentBox, l.Repo, l.Branch, l.Scope, files, l.Topic, l.IssueKey, l.OriginIssue, l.State, box, now, l.Phase, l.WorkTenant), l.Fleet, now)
 		return err

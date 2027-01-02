@@ -18,6 +18,8 @@
  * an open discussion over its list (SPL-9872, deskOpenPlan).
  */
 
+import { productPath } from './signed-out-redirect.mjs'
+
 /** Widest viewport that gets the one-panel shell. 821 px and up is desktop. */
 export const MOBILE_STACK_MAX_PX = 820
 export const MOBILE_STACK_QUERY = `(max-width: ${MOBILE_STACK_MAX_PX}px)`
@@ -71,16 +73,36 @@ export function isMobileFrontDoor(path) {
 }
 
 /**
+ * SPL-10434: a page whose whole content is the left panel's list (`/people`,
+ * any locale prefix). Its middle panel only asks to pick a row, so a phone
+ * shows it at level 1, never at 2. `/people/<id>` is a card: level 2. */
+export function isMobileListPage(path) {
+  return productPath(path) === '/people'
+}
+
+/**
  * The level a freshly loaded URL opens at. `/` (any locale prefix) with no
- * topic in the query is the app's front door, so it opens on the left panel;
- * any other path is a deep link to the middle panel, ?topic= / ?in= to the
- * right one.
+ * topic in the query is the app's front door, so it opens on the left panel,
+ * and so does a list page (isMobileListPage); any other path is a deep link
+ * to the middle panel, ?topic= / ?in= to the right one.
  * @returns {1|2|3}
  */
 export function mobileInitialLevel(path, query) {
   const q = query || {}
   if (q.topic || q.in) return 3
-  return isMobileFrontDoor(path) ? 1 : 2
+  return isMobileFrontDoor(path) || isMobileListPage(path) ? 1 : 2
+}
+
+/**
+ * The level a loaded document opens at: what its entry was tagged with (a
+ * reload), else mobileInitialLevel. SPL-10434: a list page's entry tagged 2
+ * (by an older build) opens on its list all the same.
+ * @param {1|2|3|null} tagged
+ * @returns {1|2|3}
+ */
+export function mobileLoadLevel(tagged, path, query) {
+  if (tagged === null || (tagged === 2 && isMobileListPage(path))) return mobileInitialLevel(path, query)
+  return tagged
 }
 
 /**

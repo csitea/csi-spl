@@ -98,6 +98,12 @@ Measured on origin/master `497ac11d0d` and with the fix, mock bundle, 1440x900, 
 
 At 820 and 390 px no entry left the app from an open discussion, before or after (9 entries each). The cold start that restores the last place (§3.3) is not built, so it has no row. Not measured: Chrome's own Back button may pass over an entry that a page added before the reader first clicked or typed in it, so on a `?topic=` link that nobody touched it can still leave at once; the test's Back does not apply that rule. The gate: `tests/e2e/discussion-back-to-list.test.mjs`.
 
+### 3.6 A link to People opens the list of people (SPL-10434)
+
+At 820 px and below `/people` opened at level 2, the middle panel, which holds one line ("Select a person to see their card."); the list itself is the People section of the left panel, level 1. Consensus item U3 (`../../doc/md/mobile-usability-consensus-20261005.md`) names it.
+
+The rule: a page whose whole content is the left panel's list has no level 2 on a phone. `/people` (any locale prefix) is level 1 with the People section selected, on a direct visit, a reload, a link inside the app, and after a person or a contact is removed. A person's card (`/people/<id>`) stays level 2, and Back from it is the list. Above 820 px nothing changes: the list stands beside the middle panel. In code: `isMobileListPage` and `mobileLoadLevel` (`src/utils/mobile-stack.mjs`), applied by `useMobileStack`. The gate: `tests/e2e/people-on-phone.test.mjs`, at 390, 700 and 1440 px.
+
 ## 4. User stories
 
 | ID | Priority | Role | Story | Benefit |
@@ -119,6 +125,7 @@ At 820 and 390 px no entry left the app from an open discussion, before or after
 | **FR-006** | Sign-out deletes the member's `spool.lastPlace` entry; a stored place that fails to load falls back to level 1 with no error notice | Planned |
 | **FR-007** | Above 820 px no restore runs; Back is unchanged except from an open discussion, where it shows the channel's list first (§3.5) | Partial (§3.5 done, SPL-9872) |
 | **FR-009** | In a discussion every in-app Back (chevron, dock, swipe) moves one level (§3.4): the topic to its topics, the topics to the channel list, never to an entry of another section; at level 1 the dock's Back and the top chevron (drawn only then, SPL-5268) are browser Back while an app entry is before it. At the top of another section opened from inside a topic, every in-app Back returns to that exact topic, as browser Back does (SPL-6356). Browser Back walks the same levels, however the discussion was entered (a deep link, a link from another section): the topic to its topics, the topics to the channel list, and only the channel list leaves Discussions (SPL-6379) | Done (SPL-5232, SPL-5268, SPL-6356, SPL-6379) |
+| **FR-010** | At 820 px and below `/people` is the list of people (level 1, section People) on a visit, a reload and a link inside the app; Back from a person returns to it (§3.6) | Done (SPL-10434) |
 | **FR-008** | Help `interface-overview.md` §8 says the app reopens where you left off on a phone, and how to start fresh (the section chooser) | Planned |
 
 ## 6. Acceptance scenarios
@@ -170,5 +177,6 @@ Restoring on a desktop. Syncing the last place across devices. Changing the 043 
 | v0.4 | §3.4 and FR-009: Back at the top of another section opened from a topic returns to that exact topic (owner t1 acfc125c, poll e70d1a05 A, SPL-6356) | c-680 |
 | v0.5 | §3.4 and FR-009: browser Back and the chevron from a channel's topics go to the channel list, the only place that leaves Discussions (owner t1 acfc125c, msgs 6d7f4f27, 64154494, d911deb2, SPL-6379) | c-087 |
 | v0.6 | §3.5 and FR-007: on a computer, Back in an open discussion shows its channel's list (SPL-9872) | c-063 |
+| v0.7 | §3.6 and FR-010: a link to People on a phone opens the list of people (SPL-10434) | c-795 |
 
-<!-- version: 0.6.0 · updated: 2026-12-28 · last-edit: 2026-12-28T15:30:00Z -->
+<!-- version: 0.7.0 · updated: 2027-01-02 · last-edit: 2027-01-02T16:45:00Z -->

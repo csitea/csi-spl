@@ -2152,7 +2152,9 @@ declare module '~/utils/mobile-stack.mjs' {
   export const MOBILE_SWIPE_EDGE_RATIO: number
   export function mobileLevelOf(s: { home: boolean, topicOpen: boolean }): MobileLevel
   export function isMobileFrontDoor(path: string): boolean
+  export function isMobileListPage(path: string): boolean
   export function mobileInitialLevel(path: string, query: Record<string, unknown> | null | undefined): MobileLevel
+  export function mobileLoadLevel(tagged: MobileLevel | null, path: string, query: Record<string, unknown> | null | undefined): MobileLevel
   export function mobileTaggedLevel(state: unknown): MobileLevel | null
   export function mobileHasBelow(state: unknown): boolean
   export function mobileBelowLevel(state: unknown): MobileLevel | null

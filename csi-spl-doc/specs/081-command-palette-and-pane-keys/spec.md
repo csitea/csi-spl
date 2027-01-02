@@ -95,7 +95,7 @@ After a navigation that is not a popstate, focus goes to the new middle pane's s
 | **FR-008** | The left list is one Tab stop with arrow keys inside; a row menu opens with `Shift+F10` / ContextMenu | Planned |
 | **FR-009** | After a non-popstate navigation, focus goes to the middle pane's selected row or heading and a live region announces the page | Planned |
 | **FR-010** | Every key from this spec keeps focus in the pane where it was pressed | Planned |
-| **FR-011** | `Shift+?` shows the five groups from one table; help §1 and §7 are generated from it and unit-tested | Planned |
+| **FR-011** | `Shift+?` lists every key that works, from the one map `csi-spl-wui/src/utils/msg-shortcuts.mjs` (SPL-10438): the message keys and the keys that work everywhere (`Ctrl+K`, drawn `⌘` on a Mac, `F6`, …), the plain keys of the Issues page (`ISSUE_PAGE_SHORTCUTS`), the issue rows and the Flow lines. `tests/unit/msg-shortcuts.test.mjs` fails while the help page names a key with no row there; `tests/e2e/msg-shortcuts.test.mjs` checks the side padding at 1440 and 390 px. Help §7 is held equal to the map; generating help §1 and the five named groups of 3.4 are not built | Partly built |
 | **FR-012** | The `keyboard_shortcuts` setting turns off the single-letter and Shift keys; `Ctrl+K`, `F6`, `Esc` and the skip link stay (they are not letters) | Planned |
 | **FR-013** | `Shift+W` on a desktop closes the rightmost open pane, the same as its X (SPL-2552, owner t1 7af14523 msg 5e6f0db8); in a right-to-left locale (he) the layout mirrors, so it closes the leftmost, the pane that opened last; nothing with no pane beyond the base view, in a text field, over a menu or dialog, or on a phone; a Shift letter, so FR-012's setting turns it off | Built |
 | **FR-014** | On a phone, where FR-001's chord is ignored, a **two-finger swipe up** opens the palette (SPL-2148, epic SPL-2130, UI suggestion 4: "useGlobalKeys disables all shortcuts on phones"). Both fingers travel up >= 64 px, at most 48 px sideways, and keep their distance within 40 px (more is the browser's pinch zoom). One finger stays the page's scroll, swipe-to-back (`isMobileBackSwipe`) and a card's swipe; no other gesture uses two fingers. Not over a menu, a dialog or a sheet; with the palette open it does nothing (Back, the X, the backdrop close it). Passive listeners, so the page still scrolls. Rule `csi-spl-wui/src/utils/phone-gestures.mjs`, listener `composables/useGlobalKeys.ts`; tests `tests/unit/phone-gestures.test.mjs`, `tests/e2e/command-palette.test.mjs` (390 px, touch) | Built |
@@ -156,5 +156,6 @@ After a navigation that is not a popstate, focus goes to the new middle pane's s
 | v0.3 | FR-016: the Kind picker's letter keys and their hints (SPL-5836) | c-194 |
 | v0.4 | FR-018 + AC12: the topic pane's arrow keys align the selected reply to the reading-order edge, the header pinned at that end (SPL-7335) | c-150 |
 | v0.5 | FR-019: `Shift+I` re-incarnates the selected discussion, from the middle pane or the topic pane (SPL-9179) | c-377 |
+| v0.6 | FR-011: the window lists `Ctrl+K`, `F6` and the Issues keys, and has side padding (SPL-10438) | c-734 |
 
-<!-- version: 0.5.0 · updated: 2026-12-29 · last-edit: 2026-12-29T10:00:00Z -->
+<!-- version: 0.6.0 · updated: 2027-01-02 · last-edit: 2027-01-02T11:58:58Z -->

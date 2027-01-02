@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FLOW_LINE_ACTIONS, FLOW_SHORTCUTS, ISSUE_SHORTCUTS, MSG_SHORTCUTS, NAV_SHORTCUTS, backJump, canReincarnate, issueShortcutFor, issueShortcutHint, issueShortcutItem, issueShortcutsSection, flowShortcutFor, flowShortcutHint, flowShortcutItem, flowShortcutsSection, inTypingOrOverlay, listRowFor, mdCell, messageShortcutsSection, offeredItems, parentJump, replyBack, shortcutFor, shortcutHint, shortcutItem, shortcutsOn,
+  FLOW_LINE_ACTIONS, FLOW_SHORTCUTS, ISSUE_PAGE_SHORTCUTS, ISSUE_SHORTCUTS, MSG_SHORTCUTS, NAV_SHORTCUTS, backJump, keyCap, canReincarnate, issueShortcutFor, issueShortcutHint, issueShortcutItem, issueShortcutsSection, flowShortcutFor, flowShortcutHint, flowShortcutItem, flowShortcutsSection, inTypingOrOverlay, listRowFor, mdCell, messageShortcutsSection, offeredItems, parentJump, replyBack, shortcutFor, shortcutHint, shortcutItem, shortcutsOn,
 } from '../../src/utils/msg-shortcuts.mjs'
 import { aiMenuItems } from '../../src/utils/msg-ai-actions.mjs'
 import { dropQtoStamp } from '../../src/node/help/sync-help.mjs'
@@ -217,7 +217,7 @@ describe('hints, the setting, the catalogue', () => {
 
   it('every label is in every locale', () => {
     const dir = join(WUI, 'i18n/locales')
-    const labels = [...MSG_SHORTCUTS, ...NAV_SHORTCUTS].map((s) => s.labelKey)
+    const labels = [...MSG_SHORTCUTS, ...NAV_SHORTCUTS, ...ISSUE_PAGE_SHORTCUTS].map((s) => s.labelKey)
       .concat(['feed.shortcuts.title', 'settings.keyboard_shortcuts.label', 'settings.keyboard_shortcuts.hint'])
     for (const f of readdirSync(dir).filter((n) => n.endsWith('.json'))) {
       const cat = JSON.parse(readFileSync(join(dir, f), 'utf8'))
@@ -316,6 +316,63 @@ describe('help page: the Message shortcuts section is this map', () => {
   })
 })
 
+
+/* SPL-10438 (spec 081 FR-011): the Shift + ? window names every key that works */
+describe('every key of the help page has a row in the window\'s map (SPL-10438)', () => {
+  /* on the help page alone; the mouse: */
+  const NOT_LISTED = ['Double-Click', 'Right-Click', 'Ctrl+click', /* the browser's: */ 'Tab', '⇧Tab',
+    /* typed text: */ '@', 'in:', '```', /* the tag field's: */ ',']
+  const CAP = { Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Cmd: 'Ctrl', Shift: '⇧' }
+  const norm = (k) => {
+    const caps = k.trim().split(/ \+ /).map((x) => CAP[x] || x)
+    return caps.length > 1 && caps[0] !== '⇧' ? caps.join('+') : caps.join('')
+  }
+  /** the keys a help page's tables name: the code spans of each row's first cell */
+  function helpKeys(md) {
+    const out = new Set()
+    for (const row of md.matchAll(/^\| (\*\*.*?) \| /gm)) {
+      for (const m of row[1].matchAll(/(?<!`)(`+)(?!`) ?(.+?) ?(?<!`)\1(?!`)/g)) for (const k of m[2].split(' / ')) out.add(norm(k))
+    }
+    return out
+  }
+  /** the keys the window draws */
+  function shown(nav = NAV_SHORTCUTS) {
+    const out = new Set([...MSG_SHORTCUTS, ...ISSUE_SHORTCUTS, ...FLOW_SHORTCUTS].map((s) => '⇧' + s.key))
+    for (const { keys } of [...nav, ...ISSUE_PAGE_SHORTCUTS]) {
+      if (keys[0] === 'Ctrl' || keys[0] === '⇧') out.add(keys.join(keys[0] === 'Ctrl' ? '+' : ''))
+      else for (const k of keys) out.add(k)
+    }
+    return out
+  }
+  const page = readFileSync(join(WUI, 'src/public/help-md/keyboard-shortcuts.md'), 'utf8')
+  const missing = (map) => [...helpKeys(page)].filter((k) => !map.has(k) && !NOT_LISTED.includes(k))
+
+  it('no key of the page is missing, and no exception is stale', () => {
+    const named = helpKeys(page)
+    for (const k of ['Ctrl+K', '/', 'Esc', '⇧W', '⇧A', 'j', 'Home', 'Space', 'Ctrl+Enter', '```']) assert.ok(named.has(k), `CONTROL: the page names ${k}`)
+    assert.deepEqual(missing(shown()), [])
+    for (const k of NOT_LISTED) assert.ok(named.has(k) && !shown().has(k), `stale exception ${k}`)
+  })
+
+  it('CONTROL: a map without the Ctrl + K row is caught', () => {
+    assert.deepEqual(missing(shown(NAV_SHORTCUTS.filter((s) => !s.keys.includes('K')))), ['Ctrl+K'])
+  })
+
+  it('F6 and the Issues page\'s plain letters are listed, each label once per list', () => {
+    assert.ok(shown().has('F6') && shown().has('⇧F6'))
+    const src = readFileSync(join(WUI, 'src/composables/useIssueKeys.ts'), 'utf8')
+    const pickers = /\(\{ (s: 'status'[^}]*) \} as Record/.exec(src)[1].match(/\b[a-z](?=:)/g)
+    const keys = ISSUE_PAGE_SHORTCUTS.flatMap((s) => s.keys)
+    for (const k of [...pickers, 'c', 'e', 'x', 'j', 'k', '/', 'Enter']) assert.ok(keys.includes(k), k)
+    for (const list of [NAV_SHORTCUTS, ISSUE_PAGE_SHORTCUTS]) assert.equal(new Set(list.map((s) => s.labelKey)).size, list.length)
+  })
+
+  it('a Mac shows Cmd for Ctrl; every other key and platform is as written', () => {
+    assert.equal(keyCap('Ctrl', 'MacIntel'), '⌘')
+    for (const p of ['Win32', 'Linux x86_64', '', undefined]) assert.equal(keyCap('Ctrl', p), 'Ctrl')
+    assert.equal(keyCap('K', 'MacIntel'), 'K')
+  })
+})
 
 describe('Topics view gone (t1 e4bfddb1): no topic-row keys', () => {
   it('Shift + A is the selected message\'s Archive only', () => {

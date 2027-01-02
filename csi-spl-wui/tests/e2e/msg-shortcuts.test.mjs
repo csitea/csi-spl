@@ -269,6 +269,25 @@ try {
   ok('the list names F Free up resources', helpF === 'Free up resources', helpF)
   const helpI = await p.$eval('[data-testid=msg-shortcuts-help-I]', (e) => e.textContent.trim()).catch(() => '')
   ok('the list names I Re-incarnate discussion', helpI === 'Re-incarnate discussion', helpI)
+  /* SPL-10438: the keys that were missing, and room at the sides, also on a narrow and a low window */
+  const rows = await p.evaluate(() => [...document.querySelectorAll('.kbd-help dt')].map((d) => d.textContent.replace(/\s+/g, '')))
+  ok('the list names Ctrl + K, F6 and the Issues keys', ['CtrlK', 'F6⇧F6lh', 'c', 's', 'p', 'a', 'l', 'e'].every((k) => rows.includes(k)), rows)
+  const was = p.viewport()
+  for (const [width, height, pad] of [[1440, 800, 24], [1440, 360, 24], [390, 844, 16]]) {
+    await p.setViewport({ ...was, width, height })
+    await sleep(200)
+    const box = await p.evaluate(() => {
+      const body = document.querySelector('[data-testid=ui-dialog-body]')
+      const b = body.getBoundingClientRect()
+      const r = [...body.querySelectorAll('dt, dd, h3')].map((e) => e.getBoundingClientRect())
+      body.scrollTop = body.scrollHeight
+      const last = [...body.querySelectorAll('dd')].at(-1).getBoundingClientRect()
+      return { start: Math.min(...r.map((x) => x.left)) - b.left, end: b.left + body.clientWidth - Math.max(...r.map((x) => x.right)), wide: body.scrollWidth - body.clientWidth, last: b.bottom - last.bottom, fits: b.bottom <= innerHeight }
+    })
+    ok(`${width}x${height}: ${pad} px at each side, no sideways scroll, the last row scrolls into view`, box.start >= pad && box.end >= pad && box.wide <= 0 && box.last >= 0 && box.fits, box)
+    await shot(p, `shortcuts-list-${width}x${height}`)
+  }
+  await p.setViewport(was)
   await p.keyboard.press('Escape')
   ok('Esc closes the list', await until(p, (s) => !document.querySelector(s), help, 4000))
 

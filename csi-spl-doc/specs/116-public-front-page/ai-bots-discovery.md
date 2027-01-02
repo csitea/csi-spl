@@ -145,6 +145,11 @@ We give no uptime figure and never say "without interruption": nobody measured o
      sends `**` to `/200.html`; let only the app's own routes do that. *Why:* a, the false `200`.
      *Size:* small in lines, but each app route must keep its `200`. *Touches:* `firebase.json`.
      *Measure:* `curl -sI` gives `404` on an unknown path and `200` on `/checkout`. *Owner go:* no.
+     *Built (SPL-10424), narrower:* a missing file under `/.well-known/`, or one that ends in `.json`,
+     `.txt`, `.xml`, `.php`, `.yaml` or `.yml`, gives `404`, also on a self-hosted server; `.md` is
+     left out because `/docs/<path>.md` is a page, `/tag/` and `/views/` keep their pages because a
+     tag may hold a dot, and any other unknown address still gets the app's page, because a static
+     host cannot know it.
    - **3b. Publish `/.well-known/security.txt`.** *What:* a file that points to the way of reporting
      in `SECURITY.md`. *Why:* d, it is missing. *Size:* small. *Touches:* `csi-spl-wui/src/public/`,
      `robots.txt`. *Measure:* `curl -sI` gives `200 text/plain`. *Owner go:* yes, it is a contact

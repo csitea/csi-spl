@@ -49,7 +49,19 @@
 		}
 		@immutable path /_nuxt/*
 		header @immutable Cache-Control "public, max-age=31536000, immutable"
-		try_files {path} {path}.html {path}/index.html /200.html
-		file_server
+		# never a page of the app, so a missing one is a 404 (SPL-10424; the
+		# same kinds as render-wui-firebase-json.sh NO_PAGE_GLOB)
+		@no_page {
+			path /.well-known/* *.json *.txt *.xml *.php *.yaml *.yml
+			not path_regexp ^/([a-z]+/)?(tag|views)/
+			not file {path}
+		}
+		handle @no_page {
+			error 404
+		}
+		handle {
+			try_files {path} {path}.html {path}/index.html /200.html
+			file_server
+		}
 	}
 }

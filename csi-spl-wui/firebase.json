@@ -105,6 +105,30 @@
         "destination": "/__missing-media-404__"
       },
       {
+        "source": "/.well-known/**",
+        "destination": "/__missing-file-404__"
+      },
+      {
+        "source": "/tag/**",
+        "destination": "/200.html"
+      },
+      {
+        "source": "/*/tag/**",
+        "destination": "/200.html"
+      },
+      {
+        "source": "/views/**",
+        "destination": "/200.html"
+      },
+      {
+        "source": "/*/views/**",
+        "destination": "/200.html"
+      },
+      {
+        "source": "**/*.@(json|txt|xml|php|yaml|yml)",
+        "destination": "/__missing-file-404__"
+      },
+      {
         "source": "**",
         "destination": "/200.html"
       }

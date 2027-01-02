@@ -60,6 +60,11 @@
 #  13. SPL-10315: a parked row whose issue is done (own) or diss (shared) is
 #      not restored, its line ends finished; CONTROLS: todo, shared open.
 #  14. SPL-10288: the cost, the topic and issue reads started per run.
+#  15. SPL-10428: 6 queued and 5 parked rows with nothing new start ONE topic
+#      and ONE issue read; a change is still acted on in the same run, as is
+#      one the first read did not show. A restore refused as the hub knows no
+#      discussion of it is not tried again each run, but at once when its brief
+#      changes, and after an hour; any other failure is tried each run.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -83,6 +88,10 @@ import json, os, sys, time
 a = sys.argv[1:]
 if a[0] == "lane":
     arch = os.environ["ARCH_DIR"]; open(arch + "/reads.log", "a").write(" ".join(a) + "\n")
+    k = next((i for i, x in enumerate(a) if x in ("--topic", "--topics")), 0)
+    if k:
+        gone = open(arch + "/archived.txt").read().split(); t = [{"topic": x, **({"topic_archived_at": "2026-12-02T17:10:00Z"} if x in gone else {})} for x in a[k + 1].split(",")]
+        print(json.dumps({"topics": t} if a[k] == "--topics" else {"lanes": [], **t[0]})); sys.exit(0)
     if os.path.exists(arch + "/lanes.json"): print(open(arch + "/lanes.json").read()); sys.exit(0)
     print("flag provided but not defined: -archived-issues\nUsage of lane:", file=sys.stderr); sys.exit(2)
 assert a[0] == "ask"; op = a[1]; kv = {}; i = 2
@@ -171,6 +180,7 @@ f="$ARCH_DIR/issues.tsv"; [ -n "${TENANT_ID:-}" ] && f="$ARCH_DIR/issues.$TENANT
 row="$(awk -F'\t' -v k="$1" '$1 == k' "$f" 2>/dev/null)"
 [ -n "$row" ] || { echo "hub refused: not_found (404): no such issue"; exit 0; }
 printf 'issue-status\t%s\n' "$row"
+for k in ${ISSUE_STATUS_MORE:-}; do awk -F'\t' -v k="$k" '$1 == k { print "issue-status\t" $0 }' "$f"; done
 STUB
 chmod +x "$T/bin/istatus"
 cat >"$T/bin/send" <<'STUB'
@@ -235,7 +245,7 @@ put() {  # ID TOPIC SLUG KEY [CLASS] [DISCUSSION] [FLAG] [FLAG_MSG]
 }
 # No row, no journal line and no live lane left of the cases before: every run
 # reads each of them again, about 60 process starts a row (SPL-10288, case 14)
-fresh() { rm -f "$T/hub/main.json" "$T/pc/spool/asks/.parked.jsonl"; : >"$T/panes.txt"; }
+fresh() { rm -f "$T/hub/main.json" "$T"/pc/spool/asks/.parked.jsonl*; : >"$T/panes.txt"; }
 pos() { HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main | jq -r --arg i "$1" '.asks[] | select(.ask_id == $i) | .position'; }
 drop() { on pc 'spl_asks_init && spl_spawn_place_drop_archived c-001@box-desk "$(spl_spawn_q_rows | jq -c ".[] | select(.ask_id == \"'"$1"'\")")"; echo "rc=$?"' "${@:2}" 2>&1; }
 A1=a1a1a1a1-0000-4000-8000-000000007085 A2=a2a2a2a2-0000-4000-8000-000000007085
@@ -710,6 +720,49 @@ n="$(jq length "$T/hub/main.json")"; : >"$T/send.log"; out="$(park pc DRY_RUN=0 
 runs="$(grep -c run "$T/starts")" reads="$(grep -cv run "$T/starts")"
 (( reads > 0 && reads <= 8 * runs )) && pass "COST: $runs runs start $reads topic and issue reads (at most 8 a run)" ||
   fail "COST: $runs runs start $reads topic and issue reads (at most 8 a run): are rows or lanes of earlier cases left in the queue (fresh)?"
+
+# 15. SPL-10428: nothing new costs one topic and one issue read, whatever the rows
+fresh; : >"$T/archived.txt"; : >"$T/unreadable.txt"; : >"$T/badkeys.txt"; rm -f "$T/lanes.json"
+U() { printf 'e%d%d%d%d%d%d%d-0000-5000-8000-000000010428' "$1" "$1" "$1" "$1" "$1" "$1" "$1"; }
+for i in 1 2 3 4 5 6 7 8 9; do put "$(U $i)" "$(U $i)" "row-cost-$i" "SPL-30$i" feature "$(U $i)"; printf 'SPL-30%s\twip\n' "$i" >>"$T/issues.tsv"; done
+bulk() { : >"$T/starts"; : >"$T/reads.log"; out="$(park pc DRY_RUN=0 SPAWN_PLACE_ARCHIVED_CMD='' 2>&1)"; }
+st() { jq -r .state <<<"$(hubrow "$(U "$1")")"; }
+# 7, 8 parked by topic, 9 by issue
+U 7 >"$T/archived.txt"; echo >>"$T/archived.txt"; U 8 >>"$T/archived.txt"; echo >>"$T/archived.txt"
+sed -i 's/^SPL-309\twip$/SPL-309\twip\tarchived/' "$T/issues.tsv"
+bulk
+[[ "$(st 7)$(st 8)$(st 9)$(st 1)" == declineddeclineddeclinedqueued ]] || fail "SPL-10428 setup: $out"
+bulk; ni="$(grep -c issue "$T/starts")" nt="$(grep -c -- --topic "$T/reads.log")"
+(( ni == 1 && nt == 1 )) && grep -q 'OK 0 queued row(s) parked' <<<"$out" && grep -q 'OK 0 parked row(s) restored' <<<"$out" &&
+  pass "SPL-10428 COST: 6 queued and 3 parked rows, nothing new: 1 issue read and 1 topic read" || fail "SPL-10428 cost: $ni issue and $nt topic reads (1 and 1): $out"
+U 1 >"$T/archived.txt"; echo >>"$T/archived.txt"; U 8 >>"$T/archived.txt"; echo >>"$T/archived.txt"
+sed -i -e 's/^SPL-302\twip$/SPL-302\twip\tarchived/' -e 's/^SPL-309\twip\tarchived$/SPL-309\twip/' "$T/issues.tsv"
+bulk
+[[ "$(st 1)$(st 2)$(st 3)" == declineddeclinedqueued ]] &&
+  pass "SPL-10428: a topic and an issue archived since the last run: both rows parked in the next one" || fail "SPL-10428 park: $(st 1) $(st 2) $(st 3): $out"
+[[ "$(for i in 7 8 9; do jq -r .state <<<"$(jline "$(U $i)")"; done | xargs)" == "restored parked restored" ]] &&
+  pass "SPL-10428: a topic and an issue put back: both rows restored in that run, the third stays parked" || fail "SPL-10428 restore: $out"
+
+jline "$(U 1)" | sed -e "s/$(U 1)/$(U 3)/g" -e 's/row-cost-1/row-cost-3/g' >"$T/line"; cat "$T/line" >>"$T/pc/spool/asks/.parked.jsonl"
+bulk
+[[ "$(jq -r .state <<<"$(jline "$(U 3)")") $(st 3)" == "in_line queued" ]] &&
+  pass "SPL-10428: a live row both parked and still in line (a crash) turns in_line" || fail "SPL-10428 in_line: $(jline "$(U 3)"): $out"
+
+fresh; R="$(U 7)"; put "$R" "$R" row-cost-7 SPL-307 feature "$R"; echo "$R" >"$T/archived.txt"; bulk; : >"$T/archived.txt"
+M="$T/pc/spool/asks/.parked.jsonl.refused.$R"; touch -d '2 hours ago' "$T/briefs/row-cost-7.md"
+tries() {  # WHY: one run with an enqueue that fails so; prints the enqueues started
+  : >"$T/tries"
+  on pc 'do_spl_spawn_enqueue() { echo try >>"$ARCH_DIR/tries"; [[ -z "${EDIT:-}" ]] || { sleep 1.1; touch "$EDIT"; }; echo "FATAL ask x not queued: $WHY"; return 1; }; do_spl_archived_queue_park' DRY_RUN=0 WHY="$1" EDIT="${2:-}" >"$T/o" 2>&1
+  wc -l <"$T/tries"
+}
+N="no live discussion: no hub discussion: y (Discussion:)"
+got="$(tries "the hub did not answer") $(tries "$N") $(tries "$N")"
+[[ "$got" == "1 1 0" && "$(jq -r .state <<<"$(jline "$R")")" == parked ]] && grep -q "ask ${R:0:8}: its restore was refused" "$T/o" &&
+  pass "SPL-10428: a restore refused for no known discussion is not run again each time, one that failed otherwise is" || fail "SPL-10428 refused: $got: $(cat "$T/o")"
+touch "$T/briefs/row-cost-7.md"; touch -d '1 minute ago' "$M"; got="$(tries "$N")"
+touch -d '2 hours ago' "$T/briefs/row-cost-7.md"; touch -d '61 minutes ago' "$M"; got+=" $(tries "$N")"
+touch -d 'tomorrow' "$M"; got+=" $(tries "$N" "$T/briefs/row-cost-7.md") $(tries "$N")"
+[[ "$got" == "1 1 1 1" ]] && pass "SPL-10428: it is tried at once when its brief changed (also during the refused try), after an hour, and when the mark's time is not valid" || fail "SPL-10428 mark: $got"
 
 echo "---"
 if (( fails )); then echo "FAILED: $fails"; exit 1; fi

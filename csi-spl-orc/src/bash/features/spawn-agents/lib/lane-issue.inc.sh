@@ -459,7 +459,7 @@ li_hub_read() {
   fi
   [ "${SPOOL_TEST:-}" != 1 ] && [ -x "$LI_ORC/run" ] || return 0
   li_desk_hop cmd
-  (cd "$LI_ORC" && timeout "${LI_HUB_TIMEOUT:-20}" "${cmd[@]}" env "${ws[@]}" ISSUE_REF="$key" ${ISSUE_STATUS_TOPIC:+ISSUE_STATUS_TOPIC=1} ${ISSUE_STATUS_LINKS:+ISSUE_STATUS_LINKS=1} \
+  (cd "$LI_ORC" && timeout "${LI_HUB_TIMEOUT:-20}" "${cmd[@]}" env "${ws[@]}" ISSUE_REF="$key" ${ISSUE_STATUS_MORE:+ISSUE_STATUS_MORE="$ISSUE_STATUS_MORE"} ${ISSUE_STATUS_TOPIC:+ISSUE_STATUS_TOPIC=1} ${ISSUE_STATUS_LINKS:+ISSUE_STATUS_LINKS=1} \
     SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}" ./run -a do_spl_issue_status 2>&1 </dev/null)
   return 0
 }

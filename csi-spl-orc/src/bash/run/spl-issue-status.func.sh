@@ -25,6 +25,7 @@
 # @param ISSUE_REF (required) - the issue key, e.g. SPL-12
 # @param ISSUE_STATUS_TOPIC (optional) - 1 adds the issue-topic line
 # @param ISSUE_STATUS_LINKS (optional) - 1 adds the issue-links and issue-link lines
+# @param ISSUE_STATUS_MORE (optional) - more keys, blank separated: the same lines for each (SPL-10428), none for a key with no status; the exit code is ISSUE_REF's
 # @param ENV TENANT_ID (optional) - default LEASE_ENV / LEASE_TENANT of <spool root>/dispatch/lease.conf
 # @param DESK_AGENT (optional) - default the lease's first seated desk on this box
 # @param DESK_BOX (optional) - default this box's desk box
@@ -34,8 +35,22 @@
 do_spl_issue_status() {
   do_require_bin jq || return 1
   spl_issue_check_ref || return 1
-  local out st arch
+  local key rc=0
   spl_lane_issue_desk "${SPOOL_ROOT:-/var/spool-hub}" 0 || return 1
+  # once here: spl_desk_issue_run runs in $(...), where its own "once" is lost,
+  # so each key would load the whole cnf again (1.3 CPU-s a key, SPL-10428)
+  [[ -z "${ISSUE_STATUS_MORE:-}" ]] || spl_desk_issue_once >&2 || return 1
+  spl_issue_status_one || rc=1
+  for key in ${ISSUE_STATUS_MORE:-}; do
+    ISSUE_REF="$key"
+    spl_issue_check_ref && spl_issue_status_one
+  done
+  return $rc
+}
+
+# The lines of ISSUE_REF, read as the desk do_spl_issue_status set.
+spl_issue_status_one() {
+  local out st arch
   out="$(spl_desk_issue_run get --ref "$ISSUE_REF")" || return 1
   st="$(tail -n 1 <<<"$out" | jq -r '(.result.issue.status // .result.status // "")' 2>/dev/null)"
   [[ "$st" =~ ^[a-z_]+$ ]] || { do_log "FATAL no status for $ISSUE_REF in the hub answer"; return 1; }

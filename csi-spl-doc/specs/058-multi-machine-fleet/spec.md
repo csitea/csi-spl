@@ -783,9 +783,9 @@ value is not printed. A value that holds a space (`FILE_STREAMS_HUBS`,
 `FILE_STREAMS_FOLDERS`, `BOX_OS_HUB_SKIP`) is written without quotes; its regex says
 `<sp>`, one plain space, so a TAB between two values is refused.
 Each key is `must`, `may` or `hand` in the schema. `hand` is a key changed by
-hand on the box (`SPOOL_BOX_GATE_SLOTS`, with the load): it lives in box.env
-only, and a box file that holds it is refused, since an apply would undo the
-hand change.
+hand on the box (`SPOOL_BOX_GATE_SLOTS`, with the load; `BOX_STATE_WORK_DIR`,
+a folder on a disk with room): it lives in box.env only, and a box file that
+holds it is refused, since an apply would undo the hand change.
 `do_spl_box_config_apply` (csi-spl-orc) finds the box's
 dir by its `SPOOL_BOX_TAG`; the overlay checkout is `SPL_BOX_OVERLAY`, of the
 environment or box.env, with no default.

@@ -42,6 +42,7 @@ SPOOL_LOGIN2_PEER        may   [a-z0-9-]+=[A-Za-z0-9@._-]+               the pee
 SPOOL_LOGIN2_SRC         may   /[A-Za-z0-9._/-]+                         the folder the second login is read from
 SPOOL_LOGIN_RENEW        may   [01]                                      0: this box never renews the login
 SPOOL_BOX_GATE_SLOTS     hand  [1-9][0-9]?                               pre-push gates at a time, changed with the load
+BOX_STATE_WORK_DIR       hand  /[A-Za-z0-9._/-]+                         the disk folder the nightly state backup works in (SPL-9639)
 SPOOL_BOX_CPU_HIGH_PCT   may   [1-9][0-9]                                the CPU guard's high mark, % of all CPUs
 SPOOL_BOX_CPU_HYSTERESIS_PCT may [0-9]{1,2}                              the CPU guard's hysteresis
 SPOOL_BOX_CPU_UNDO_AFTER may   [0-9]{1,5}                                the CPU guard's undo delay

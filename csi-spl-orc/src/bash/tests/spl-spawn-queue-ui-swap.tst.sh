@@ -5,6 +5,8 @@
 #          The preamble (fake hub, placer sandbox) and the helper
 #          definitions of the sections before it are copied from
 #          spl-spawn-queue.tst.sh; the cases themselves are unchanged.
+#          0. SPL-10288: the cost of a row, programs counted, never timed
+#          (RED: a new python per hub call, or a side job of the tick back).
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -203,15 +205,91 @@ menv() {
     "SPAWN_SHARE_BANDS={\"refactor\": [20, 30], \"bug\": [20, 30], \"feature\": [40, 100]}" "RHYTHM_NOW=2026-01-15T12:00Z" \
     "TOKEN_BURN_STATE_DIR=$T/burn" "SPAWN_PLACE_BURN_CMD=$T/bin/burn" "BURN_JSON=$T/burn.json" \
     "SPAWN_PLACE_ARCHIVED_CMD=$T/bin/archived-live" "SPAWN_PLACE_PAUSED_CMD=$T/bin/archived-live" \
-    "SPOOL_AGENT_HOME=$T/agent-home" \
+    "SPOOL_AGENT_HOME=$T/agent-home" "SPAWN_PLACE_LOAD_CMD=true" \
     "SPAWN_PLACE_BOXES=sat,box-b,lab-deb-box,bx1,bx2,bx3,bx4,bx5"  # the boxes a hand pin may name (SPL-7944): lease.conf here lists none
 }
+# SPL-10288, as in spl-spawn-after.tst.sh: the hub stub above answers from ONE python process,
+# started here, in place of a new one for each of some 250 calls: its file as it is, run with the
+# caller's args and env
+cat >"$T/hubd.py" <<'STUB'
+import contextlib, io, os, socket, sys, traceback
+stub, d = sys.argv[1:]; code = compile(open(stub).read(), stub, "exec")
+srv = socket.create_server(("127.0.0.1", 0)); srv.settimeout(5); n, test = 0, os.getppid()
+with open(d + "/port.new", "w") as f: f.write("%d\n" % srv.getsockname()[1])
+os.rename(d + "/port.new", d + "/port")
+while True:
+    try: conn, _ = srv.accept()
+    except socket.timeout:
+        if os.getppid() != test: sys.exit()  # the test was killed
+        continue
+    conn.settimeout(None); rd = conn.makefile("rb"); buf = b""
+    while buf.count(b"\0") < 1 or buf.count(b"\0") <= int(buf.split(b"\0")[0]):
+        part = rd.read1(65536)
+        if not part: break
+        buf += part
+    w = [x.decode() for x in buf.split(b"\0")[1:-1]]; n += 1; out, err, rc = io.StringIO(), io.StringIO(), 0
+    os.environ.update(HUB_DIR=w[0], SPOOL_DESK_BOX=w[1] or "box-desk"); sys.argv = [stub] + w[2:]
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try: exec(code, {"__name__": "__main__"})
+        except SystemExit as e: rc = e.code or 0
+        except BaseException: rc = 1; traceback.print_exc()
+    for k, v in (("out", out), ("err", err)):
+        with open("%s/%d.%s" % (d, n, k), "w") as f: f.write(v.getvalue())
+    conn.sendall(b"%d %d\n" % (n, rc)); rd.close(); conn.close()
+STUB
+mkdir "$T/hubd" "$T/once"; python3 "$T/hubd.py" "$T/bin/hub" "$T/hubd" >/dev/null 2>"$T/hubd.err" & HUBD=$!
+trap 'kill "$HUBD" 2>/dev/null; rm -rf "$T"' EXIT
+source "$TEST_DIR/wait-event.inc.sh"
+wait_event 60 test -s "$T/hubd/port" || { echo "FAIL: the hub stub's server did not start: $(cat "$T/hubd.err")"; exit 1; }
+# sourced by this shell and by each shell of `on`: the hub stub's path as a function that asks the
+# server; the plain forms of seven small programs and the one-line stubs with no new process (any
+# other form runs the program); yq and the specs repo asked once per question (no case rewrites
+# a yaml file or that repo)
+cat >"$T/quick.sh" <<'STUB'
+quick_hub() {
+  local fd n rc x
+  exec {fd}<>"/dev/tcp/127.0.0.1/$(<"$QUICK_DIR/hubd/port")" || return 1
+  printf '%s\0' "$(( $# + 2 ))" "$HUB_DIR" "${SPOOL_DESK_BOX:-}" "$@" >&"$fd"
+  read -r n rc <&"$fd"; exec {fd}>&-
+  IFS= read -rd '' x <"$QUICK_DIR/hubd/$n.err"; printf '%s' "$x" >&2
+  IFS= read -rd '' x <"$QUICK_DIR/hubd/$n.out"; printf '%s' "$x"
+  return "$rc"
+}
+eval "function $QUICK_DIR/bin/hub() { quick_hub \"\$@\"; }"
+for q in archived-live lanes windows pick; do eval "function $QUICK_DIR/bin/$q() ( source $QUICK_DIR/bin/$q )"; done
+dirname() { if [[ $# == 1 && "$1" == /*/*[^/] ]]; then echo "${1%/*}"; else command dirname "$@"; fi; }
+basename() { if [[ "$#:${2-}" =~ ^(1:|2:\.md)$ && "$1" == /*[^/] ]]; then set -- "${1##*/}" "${2-}"; echo "${1%"$2"}"; else command basename "$@"; fi; }
+date() {
+  case "$#:$*" in *%N*) command date "$@" ;; 1:+*) printf "%(${1:1})T\n" -1 ;; "2:-u +"*) TZ=UTC0 printf "%(${2:1})T\n" -1 ;;
+    "3:-d @"*[0-9]\ +*) printf "%(${3:1})T\n" "${2#@}" ;; *) command date "$@" ;; esac
+}
+cat() { local x; if [[ $# == 1 && -f "$1" && -r "$1" ]]; then IFS= read -rd '' x <"$1"; printf '%s' "$x"; else command cat "$@"; fi; }
+once() {  # CMD...: its answer, kept when it exits 0
+  local k="$QUICK_DIR/once/${*//\//%}" x
+  (( ${#k} < 240 )) || { command "$@"; return; }
+  if [[ -e "$k" ]]; then IFS= read -rd '' x <"$k"; else x="$(command "$@" && echo .)" || { command "$@"; return; }; x="${x%.}"; printf '%s' "$x" >"$k"; fi
+  printf '%s' "$x"
+}
+yq() {
+  if [[ "${!#}" == /*.yaml && ! -e "${!#}" ]]; then echo "Error: open ${!#}: no such file or directory" >&2; return 1; fi
+  if [[ "${!#}" == /*.yaml ]]; then once yq "$@"; else command yq "$@"; fi
+}
+git() { if [[ "$*" == "-c safe.directory=* -C $QUICK_DIR/specs "* ]]; then once git "$@"; else command git "$@"; fi; }
+rm() { [[ $# == 2 && "$1" == -@(f|rf) && ! -e "$2" && ! -L "$2" ]] || command rm "$@"; }
+mkdir() { [[ $# == 2 && "$1" == -p && -d "$2" ]] || command mkdir "$@"; }
+tr() { local x; if [[ "$*" == "[:upper:] [:lower:]" ]]; then IFS= read -rd '' x; printf '%s' "${x,,}"; else command tr "$@"; fi; }
+# no case here reads these side jobs of a launch: the sample of the real box, the 0.2 s poll on the launcher stub
+spl_box_stats_sample() { return 1; }
+sleep() { if [[ "$*" == 0.2 ]]; then command sleep 0.02; else command sleep "$@"; fi; }
+STUB
+export QUICK_DIR="$T"; source "$T/quick.sh"
 on() {  # <machine> <action> [env...]
   local m="$1" a="$2"; shift 2
   local -a e; mapfile -t e < <(menv "$m")
   # shellcheck disable=SC2016 # the action runs in the child shell
   env "${e[@]}" PROJ_PATH="$PROJ_ROOT" APP_PATH="$T" SPOOL_VENDOR_CLIS_CMD="echo claude,grok,agy,qwen,mistral" "$@" bash -c '
     set -uo pipefail
+    source "'"$T"'/quick.sh"
     do_log() { echo "$*"; }
     # DO_LOG_REAL=1: the run'"'"'s own do_log, which sets the GLOBAL msg (SPL-3762)
     [[ "${DO_LOG_REAL:-0}" != 1 ]] || source <(awk '"'"'/^(_do_log[a-z_]*|do_log)\(\) \{/,/^}/'"'"' "'"$PROJ_ROOT"'/run")
@@ -316,6 +394,8 @@ printf '# R7 reviewer of SPL-5304\nAuthor: o-208@sat (codex)\nAlso names c-989.\
 mkdir -p "$T/tmux12h"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "c-100 fix x" "boxa: o-805 codex seat" "o-806" "g-012 y" "AGY-3 z" "x-123 not an agent" "bash"\n' >"$T/tmux12h/tmux"
 chmod +x "$T/tmux12h/tmux"
+# no case here is about the supply check: its hourly run is done (it reads the whole share)
+mkdir -p "$T/pc/spool/asks"; touch -d '+1 day' "$T/pc/spool/asks/.share.refactor.last" "$T/pc/spool/asks/.share.bug.last"
 # 13. SPL-2263 (owner HUM-10, t1 b61851fb): a mistral placement whose brief
 # names csi-spl-wui/ launches claude while mistral_ui_allowed is not true
 # (APP_PATH=$T has no cnf: the default false); SPL-2942: agy for a
@@ -358,9 +438,11 @@ out="$(on pc do_spl_spawn_place LAUNCH_ID=c-508 SPAWN_PLACE_CNF="$T/coding-on-13
   grep -q "placed as mistral, launched as claude: mistral takes no UI work" <<<"$out" &&
   pass "SPL-2942 control: a Kind: complex_coding WUI brief still launches claude" || fail "ui code placement: $out | $(cat "$T/launch.log")"
 put "$U2" c-002@box-desk dispatch-b61851fb-v "SPAWN REQUEST docs"
-on pc do_spl_spawn_enqueue ASK_ID="$U2" SPAWN_CLASS=bug SPAWN_PLACE=mistral:docs-x >/dev/null 2>&1
+mkdir "$T/count"; for b in python3 dirname basename date yq git sleep spool timeout; do  # a counter in front of nine programs, read by case 0
+  printf '#!%s\necho "%s $*" >>"%s/started"\nexec %s "$@"\n' "$BASH" "$b" "$T" "$(type -P "$b" || echo false)" >"$T/count/$b"; done; chmod +x "$T/count/"*
+on pc do_spl_spawn_enqueue ASK_ID="$U2" SPAWN_CLASS=bug SPAWN_PLACE=mistral:docs-x PATH="$T/count:$PATH" >/dev/null 2>&1
 : >"$T/launch.log"
-out="$(on pc do_spl_spawn_place LAUNCH_ID=m-504 2>&1)"
+out="$(on pc do_spl_spawn_place LAUNCH_ID=m-504 PATH="$T/count:$PATH" 2>&1)"
 grep -q "^mistral auto $T $T/briefs/docs-x.md docs-x$" "$T/launch.log" &&
   pass "control: a mistral placement with a docs brief stays mistral" || fail "docs placement: $out | $(cat "$T/launch.log")"
 # SPL-3627 (ask c581963b): a data-rule brief (a "Data: secret" line, or the
@@ -468,6 +550,13 @@ out="$(on pc do_spl_spawn_place LAUNCH_ID=m-519 SPAWN_PLACE_CNF="$T/review-on.ya
   pass "SPL-6028: a mistral panel seat on a mistral author is handed back, nothing launched" ||
   fail "SPL-6028 refusal: $out | launch: $(cat "$T/launch.log") | $(sends) | $(hubrow "$R7")"
 HUB_DIR="$T/hub" "$T/bin/hub" ask "done" --fleet main --id "$R7" --by c-001@box-desk --reason "placed: c-519@box-desk" >/dev/null
+# 0. SPL-10288: what the enqueue and the tick of docs-x start, counted, never timed
+n="$(grep -c . "$T/started")" side="$(grep -E '^spool |^sleep 0\.2$|do_spl_lane_map' "$T/started" | sort | uniq -c | tr '\n' ';')"
+(( n > 0 && n <= 40 )) && [[ -z "$side" ]] && pass "0. one row's enqueue and tick start $n of the nine counted programs (at most 40) and no side job" ||
+  fail "0. one row's enqueue and tick start $n of the nine counted programs, want 1 to 40: $(cut -d' ' -f1 "$T/started" | sort | uniq -c | tr '\n' ';') side jobs: $side"
+a="$(HUB_DIR="$T/hub" "$T/bin/hub" ask list --fleet main --all | jq -cS 'del(.asks[] | .age_s, .quiet_s)')"
+b="$(HUB_DIR="$T/hub" env "$T/bin/hub" ask list --fleet main --all | jq -cS 'del(.asks[] | .age_s, .quiet_s)')"
+[[ "$a" == "$b" && "$(jq '.asks | length' <<<"$b")" -gt 20 ]] && pass "0. the served hub stub answers what its program answers" || fail "0. served: $a | program: $b"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

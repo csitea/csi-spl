@@ -55,6 +55,9 @@ declare -F spl_box_ws_claim >/dev/null ||
 # channel-rules.inc.sh is sourced on first use, never at load: a tree that
 # copies lib/bash/funcs alone (the ./run framework tests) has no features dir.
 SPL_DESK_LEASE_CR_LIB="${BASH_SOURCE[0]%/*}/../../../src/bash/features/spawn-agents/lib/channel-rules.inc.sh"
+# spool-env.inc.sh (spl_is_role_seat) is sourced by spl_role_holder_gate on
+# first use, for the same reason (SPL-10395).
+SPL_DESK_LEASE_ENV_LIB="${SPL_DESK_LEASE_CR_LIB%/*}/spool-env.inc.sh"
 
 # spl_desk_nolease_holder <lease dir> <task>: the seat picked for a topic of a
 # hub with no lease here; 1 when the lease files decide.
@@ -307,6 +310,12 @@ spl_role_holder_gate() {
   local dir="${SPOOL_ROOT:-/var/spool-hub}/dispatch" stale="${LEASE_STALE:-180}" seat mode f h at age own=lease say=""
   declare -F spl_asks_proven_id >/dev/null || # the action loads it (spl-asks-open)
     { do_log "FATAL $1 refused: spl_asks_proven_id is not loaded, the caller is unknown (SPL-9992)" >&2; return 1; }
+  # Loaded here, never assumed: a missing spl_is_role_seat answers 127, which
+  # the `||` below would read as "no role seat" and pass (SPL-10395).
+  # shellcheck source=../../../src/bash/features/spawn-agents/lib/spool-env.inc.sh
+  declare -F spl_is_role_seat >/dev/null || { [[ -r "$SPL_DESK_LEASE_ENV_LIB" ]] && source "$SPL_DESK_LEASE_ENV_LIB"; }
+  declare -F spl_is_role_seat >/dev/null ||
+    { do_log "FATAL $1 refused: spl_is_role_seat is not loaded ($SPL_DESK_LEASE_ENV_LIB), the caller's role is unknown (SPL-10395)" >&2; return 1; }
   seat="$(spl_asks_proven_id)"
   spl_is_role_seat "$seat" || return 0
   [[ -z "${3:-}" || "$(spl_desk_nolease_holder "$dir" "$3")" != "$seat" ]] || return 0

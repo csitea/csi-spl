@@ -5,7 +5,8 @@
 #          PROVEN id: a fake /proc and a tmux stub that names the window. The
 #          hub side of the enqueue is stubbed: a queued row is one QUEUED line;
 #          a take is one line of the fake desk reply. Fixed clock (LEASE_NOW).
-# Red control: without the two gate calls every "refused" case fails.
+# Red control: without the two gate calls every "refused" case fails; without
+#          the load of spool-env.inc.sh in the gate the "bare" standby fails.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -94,6 +95,32 @@ lease c-003@box-a c-001@box-b; mode off; passes "switch off: a standby passes as
 grep -q 'INFO role holder gate.*off' "$T/o" && pass "and one line says why" || fail "no line: $(cat "$T/o")"
 mode maybe; passes "a switch that is neither on nor off is off" enqueue c-002
 grep -q 'WARN role holder gate' "$T/o" && pass "with a WARN" || fail "no WARN: $(cat "$T/o")"
+
+# SPL-10395: the gate with only its own file loaded (no ./run, spool-env.inc.sh
+# not sourced) loads spl_is_role_seat itself; a lib it cannot read refuses.
+# [PRE=1] bare <seat> [lib path]: rc in $rc, output in $T/o; PRE=1 preloads a
+# spl_is_role_seat that answers "no role seat"
+bare() {
+  # shellcheck disable=SC2016 # expanded by the child bash
+  LIBF="$PROJ_ROOT/lib/bash/funcs/spl-desk-lease-gate.func.sh" SEAT="$1" ENVLIB="${2:-}" SPOOL_ROOT="$R" \
+    LEASE_NOW="$NOW" LEASE_MACHINE=box-a bash -c '
+do_log() { echo "$*"; }; spl_asks_proven_id() { echo "$SEAT"; }
+source "$LIBF"; spl_box_ws_cnf() { echo on; }
+[ -z "${PRE:-}" ] || spl_is_role_seat() { return 1; }
+[ -z "$ENVLIB" ] || SPL_DESK_LEASE_ENV_LIB="$ENVLIB"
+declare -F spl_is_role_seat >/dev/null && echo "PRELOADED"
+spl_role_holder_gate do_spl_take' >"$T/o" 2>&1
+  rc=$?
+}
+lease c-003@box-a c-001@box-b
+bare c-002; [[ $rc == 1 && "$(grep -c FATAL "$T/o")" == 1 ]] && grep -q 'c-002 does not hold its role' "$T/o" && ! grep -q PRELOADED "$T/o" \
+  && pass "bare: a standby dispatcher is refused with spl_is_role_seat not loaded" || fail "bare standby: rc $rc: $(cat "$T/o")"
+bare c-003; [[ $rc == 0 ]] && pass "bare: the holder passes" || fail "bare holder: rc $rc: $(cat "$T/o")"
+bare c-394; [[ $rc == 0 ]] && ! grep -q FATAL "$T/o" && pass "bare: a lane is not asked" || fail "bare lane: rc $rc: $(cat "$T/o")"
+bare c-394 "$T/no-such-lib"; [[ $rc == 1 && "$(grep -c FATAL "$T/o")" == 1 ]] && grep -q 'spl_is_role_seat is not loaded' "$T/o" \
+  && pass "bare: an unreadable lib refuses, one FATAL" || fail "bare no lib: rc $rc: $(cat "$T/o")"
+PRE=1 bare c-002 "$T/no-such-lib"; [[ $rc == 0 ]] && ! grep -q FATAL "$T/o" \
+  && pass "bare: a loaded spl_is_role_seat is used, no second load" || fail "bare preloaded: rc $rc: $(cat "$T/o")"
 
 (( fails == 0 )) || { echo "$fails FAILED"; exit 1; }
 echo "ALL PASS"

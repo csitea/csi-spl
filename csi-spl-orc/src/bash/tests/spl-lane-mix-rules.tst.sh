@@ -8,6 +8,8 @@
 #          The preamble (pinned cnf, fake agent home, registry, mix) and the
 #          helpers these sections call (verdict from section 5, the stub hub
 #          from section 6, simulate from section 11) are copied from there.
+#          Section 21 (SPL-10288) counts what this file costs: the functions a
+#          pick's shell carries and the processes wd_fill starts.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -71,11 +73,13 @@ mix() {
     -u LANE_FLEET -u LANE_HUB_CMD -u LANE_ENV -u ENV -u LANE_TENANT -u LANE_BOX -u LANE_DESK_BOX \
     -u LANE_MIX_INSTANCE -u LANE_MIX_REPORT -u LANE_MIX_BRIEF -u LANE_MIX_PATHS \
     MIX_SRC="$([[ "${MIX_FULL:-}" == 1 ]] && echo '*' || echo "$MIX_SRC")" \
+    MIX_LIB="$([[ "${MIX_FULL:-}" == 1 ]] && echo '*' || echo "$MIX_LIB")" \
     PROJ_PATH="${MIX_PROJ:-$PROJ_ROOT}" APP_PATH="$APP_ROOT" SPOOL_ROOT="$T" \
     LANE_MIX_REGISTRY="$T/registry.tsv" LANE_MIX_AGENT_HOME="$H" LANE_MIX_CNF="$CNF" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+    read -ra gs <<<"$MIX_LIB"
+    for g in "${gs[@]}"; do for f in "$PROJ_PATH"/lib/bash/funcs/$g.func.sh; do source "$f" || exit 3; done; done
     read -ra gs <<<"$MIX_SRC"
     for g in "${gs[@]}"; do for f in "$PROJ_PATH"/src/bash/run/$g.func.sh; do [[ -e "$f" ]] && source "$f"; done; done
     eval "${MIX_BODY:-do_spl_lane_mix}"' >"$T/out" 2>&1 </dev/null
@@ -87,6 +91,16 @@ mix() {
 # spl-lane-mix files, so it reads the same either way); section 6
 # checks that both print the same bytes.
 MIX_SRC='spl-lane-mix* spl-lane-map'
+# The lib files a pick reaches (SPL-10288): all 86 cost about 45 ms of each
+# pick. spl-lane-map sources its own. A function no loaded file has is written
+# to $MISSING (section 21), except from a $T/ctl copy: it holds no spl-lane-map.
+MIX_LIB='require-bin'
+export MISSING="$T/missing" MIX_CTL="$T/ctl"
+command_not_found_handle() {
+  [[ "$1" != @(_spl|spl|spool|do)_* || "${BASH_SOURCE[1]:-}" == "$MIX_CTL"/* ]] || echo "$1 ${BASH_SOURCE[1]:-}" >>"$MISSING"
+  echo "bash: $1: command not found" >&2; return 127
+}
+export -f command_not_found_handle
 pick() { sed -n 's/^pick=\([a-z]*\) .*/\1/p' "$T/out"; }
 kindof() { sed -n 's/^pick=[a-z]* launcher=[^ ]* kind=\([a-z0-9_]*\) .*/\1/p' "$T/out"; }
 
@@ -394,18 +408,22 @@ done
 # timeout dropped every pick. wd_fill <n>: n lanes over 3 ctx dirs, every 5th a
 # fresh limit verdict, the rest a login verdict or none.
 wd_fill() {
-  local i d
   rm -rf "$T/dispatch/wd"
-  for (( i = 1; i <= $1; i++ )); do
-    d="$T/dispatch/wd/ctx.$(( i % 3 ))/c-$(( 1000 + i ))"; mkdir -p "$d"
-    if (( i % 5 == 0 )); then echo "HIT S2 kind=limit pane: x" >"$d/out.s2"
-    elif (( i % 2 == 0 )); then echo "HIT S2 kind=login pane: x" >"$d/out.s2"
-    else : >"$d/out.s2"; fi
-    touch -d "@$(( $(date +%s) - 600 - i ))" "$d/out.s2"
-  done
+  # one process for all files: mkdir, date and touch per file were 9,000 (SPL-10288)
+  python3 -I - "$T/dispatch/wd" "$1" <<'PY'
+import os, sys, time
+for i in range(1, int(sys.argv[2]) + 1):
+    d = f"{sys.argv[1]}/ctx.{i % 3}/c-{1000 + i}"
+    os.makedirs(d)
+    kind = "limit" if i % 5 == 0 else "login" if i % 2 == 0 else ""
+    with open(f"{d}/out.s2", "w") as f:
+        f.write(f"HIT S2 kind={kind} pane: x\n" if kind else "")
+    t = int(time.time()) - 600 - i
+    os.utime(f"{d}/out.s2", (t, t))
+PY
 }
 mkdir -p "$T/shim"
-for c in grep stat awk basename dirname xargs date; do
+for c in grep stat awk basename dirname xargs date mkdir touch python3; do
   printf '#!/bin/sh\necho %s >>"$T/calls"\nexec %s "$@"\n' "$c" "$(command -v "$c")" >"$T/shim/$c"; chmod +x "$T/shim/$c"
 done
 calls() {  # calls <n>: processes one limit scan spawns over n files
@@ -584,6 +602,19 @@ mix LANE_MIX_KIND=review LANE_MIX_CNF="$REAL_CNF" LANE_MIX_INSTANCE=0
 [[ "$(pick)" != mistral ]] && grep -q 'mistral sits on no review' "$T/out" \
   && [[ "$(yq -r '.env.box.agent_split.mistral_review_allowed' "$REAL_CNF")" == false ]] \
   && pass "20. the real cnf holds mistral_review_allowed: false, and a review there picks $(pick)" || fail "20. real cnf: $(cat "$T/out")"
+
+# --- 21. the cost, counted, never timed (SPL-10288) ---------------------------
+[[ ! -s "$MISSING" ]] && pass "21. no case called a function MIX_LIB or MIX_SRC left out" \
+  || fail "21. add the file of: $(sort -u "$MISSING" | xargs)"
+nfn() { MIX_BODY='compgen -A function | grep -c .' mix; cat "$T/out"; }
+n="$(nfn)"; [[ "$n" =~ ^[0-9]+$ ]] && (( n <= 300 )) && pass "21. a pick's shell carries $n functions (at most 300)" \
+  || fail "21. a pick's shell carries $n functions (at most 300): are all lib files loaded again?"
+n="$(MIX_LIB='*' nfn)"; [[ "$n" =~ ^[0-9]+$ ]] && (( n > 300 )) && pass "21. control: every lib file loaded -> $n functions (red)" \
+  || fail "21. control: every lib file loaded -> $n functions"
+: >"$T/calls"; (export T; PATH="$T/shim:$PATH"; wd_fill 300); n="$(wc -l <"$T/calls")"
+[[ "$(find "$T/dispatch/wd" -name out.s2 | wc -l)" == 300 ]] && (( n >= 1 && n <= 3 )) \
+  && pass "21. wd_fill builds 300 verdict files with $n process(es) (at most 3)" \
+  || fail "21. wd_fill started $n processes for 300 files (at most 3): one per file again?"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

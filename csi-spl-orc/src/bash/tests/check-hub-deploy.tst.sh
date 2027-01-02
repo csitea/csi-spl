@@ -26,12 +26,17 @@
 #      `docker compose up -d --wait`, under gcp the router's FATAL.
 #   8. _spl_hub_run_describe helper, one-copy across check-hub-deploy and
 #      check-hub-image-regress, and standalone lazy-load checks (r12-01)
+#   9. the cost, counted in processes (SPL-10288, run-loader.inc.sh): in_orc
+#      and in_none source only the run files in rl_init, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "check-hub-deploy check-hub-image-regress spl-self-host-up"
 
 # nosa_home: a HOME with no ~/.gcp: no per-env SA key, while the REAL cnf
 # still carries env.gcp.gcp_account_owner_email -- the CONTROL that a missing
@@ -63,7 +68,7 @@ in_orc() {
     PATH="$T/stub:$PATH" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*" >&2; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     do_check_hub_deploy'
 }
 
@@ -205,7 +210,7 @@ in_none() { # [VAR=value ...] -- <snippet>; stdout -> $T/nout, stderr -> $T/nerr
     PS_ROW="running\thealthy\t$HUB_IMG" "${envs[@]}" SNIPPET="$1" bash -c '
     set -uo pipefail
     do_log() { echo "$*" >&2; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     eval "$SNIPPET"' >"$T/nout" 2>"$T/nerr"
 }
 ncheck() { # <label> <want rc> <want verdict word or ""> [env...]
@@ -316,4 +321,5 @@ out=$(env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state/$E
 [[ $rc -eq 1 && "$out" == *"FATAL cannot describe "* && "$out" == *"NOT_FOUND"* && "$out" != *"reports no container image"* ]] &&
   pass "8: standalone: check-hub-image-regress preserves FATAL on describe failure" || fail "8: standalone chir fail (rc=$rc out=$out)"
 
+rl_check "9. the cost (SPL-10288)"
 [[ $fails -eq 0 ]] && echo "PASS: all check-hub-deploy assertions" || { echo "FAILED: $fails"; exit 1; }

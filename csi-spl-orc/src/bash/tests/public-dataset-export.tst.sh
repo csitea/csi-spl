@@ -26,6 +26,8 @@
 #        DM channels out; archived and expired tasks out; a reply whose
 #        thread root is out, out; another workspace out), and the real gate
 #        passes the candidate they make
+#     7. the cost, counted in processes (SPL-10288, run-loader.inc.sh): the
+#        shells source only the run files in rl_init, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -39,6 +41,9 @@ for b in yq jq python3 gzip; do command -v "$b" >/dev/null || { echo "SKIP: no $
 _gc=${GIT_CONFIG_COUNT:-0}
 export "GIT_CONFIG_KEY_$_gc=safe.directory" "GIT_CONFIG_VALUE_$_gc=$APP_ROOT" GIT_CONFIG_COUNT=$((_gc + 1))
 
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-public-dataset-export spl-public-dataset-gate spl-public-export-secret-seed"
 FUNC="$PROJ_ROOT/src/bash/run/spl-public-dataset-export.func.sh"
 SQLD="$PROJ_ROOT/src/sql/public-dataset/v1"
 ALLOW_YAML="$PROJ_ROOT/cnf/public-dataset/allow-list.v1.yaml"
@@ -150,7 +155,7 @@ in_orc() {
     PD_HUB_VERSION_URL=https://hub.example.com/version FAKEPG="$T/fakepg.py" SNIPPET="$snip" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     spl_pg_env() { echo "PSQL" >>"$STUB_LOG"; shift; python3 "$FAKEPG"; }
@@ -230,6 +235,7 @@ no_content && pass "5. the output names no row content and no password" || fail 
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"
 if ! command -v docker >/dev/null || ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1 || ! command -v psql >/dev/null; then
   echo "SKIP: no cached $PG_IMAGE image or no psql; the database part is not run"
+  rl_check "7. the cost (SPL-10288)"
   [[ "$fails" -eq 0 ]] && { echo "PASS: $(basename "$0") hermetic part"; exit 0; }
   echo "FAIL: $fails assertion(s)"; exit 1
 fi
@@ -333,7 +339,7 @@ env PROJ_PATH="$T/proj" APP_PATH="$APP_ROOT" PATH="$T/stub:$PATH" ENV=dev SPL_CN
   PD_EXPORT_DSN="$EXPORT_DSN" bash -c '
   set -uo pipefail
   do_log() { echo "$*"; }
-  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+  source "$RL_LOAD"
   do_spl_cloud_cnf() { SPL_CNF="$SPL_CNF_STUB"; }
   declare -A X=([ws]=ws-pub,ws-two [topic]=ops [sql]="$PROJ_PATH/src/sql/public-dataset/v1")
   spl_pd_export_read "$PD_EXPORT_DSN" X "$H/raw" && spl_pd_export_assemble X "$H" && do_spl_public_dataset_gate' >"$T/pg.log" 2>&1 </dev/null
@@ -357,5 +363,6 @@ chs=" $(pblk channels | cut -f1,2 | tr '\t\n' ': ')"
   && pass "6. one non-member drop counted; no msg / env / env_sig / box canary and no other workspace in the file or the log" \
   || fail "6. removed $(cat "$T/pg/export.json"); leak: $(grep -nE 'canary|Zebracorp|ws-other' "$C" "$T/pg.log" | sed -n 1,3p)"
 
+rl_check "7. the cost (SPL-10288)"
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s)"; exit 1

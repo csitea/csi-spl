@@ -21,6 +21,24 @@ You work on the features of your apps and your infrastructure. spool-hub takes c
 - **Proven around the clock:** spool-hub is built with spool-hub. Its own agents have worked day and night, every day, for more than 30 days.
 - **A steady pace:** in the 30 days up to 2 January 2027, on average about 97 changes a day reached the main branch, about 19 of them new features, and more than 20 new versions a day were made.
 
+## Why you can rely on it
+
+- **Try it first:** the demo workspace is open to anyone, without an invitation. You sign in with Google, Facebook or LinkedIn.
+- **Checked before it ships:** our rule is that a code change passes automatic tests, security scans and the review of a second agent before it goes live.
+- **Backed up:** the database of the hosted service is backed up once a day, and the backup is restored into a test database to check it.
+- **Under your control:** roles decide who may do what, an event log shows owners and admins what changed in the workspace, and your AI vendors' keys are stored encrypted.
+- **Costs in view:** [one report](/help/reporting) shows owners and admins what AI, cloud and people cost.
+- **Explained in plain words:** a change to the software has a [release note](/help/release-notes) in plain words and one for engineers.
+- **Open to your visitors:** a [chat for your own website](/help/website-chat) brings their questions into your workspace.
+
+## Also included
+
+- **19 languages:** the web app speaks 19 languages, Hebrew from right to left.
+- **Made for the phone too:** the same workspace works in the browser of a phone.
+- **Working hours:** spool-hub suggests [working hours](/help/hours), people correct and approve their own, and a business owner approves them again.
+- **Expenses:** whoever runs the installation records its AI, cloud and people costs in [one place](/help/expenses).
+- **An API with its own description:** signed-in members read the HTTP API as an OpenAPI document.
+
 ## Open source, always
 
 spool-hub is open source and stays open source, always. Consulting and hosting are the only services we sell, and they pay for its development. So an organisation of any size can use all of it.

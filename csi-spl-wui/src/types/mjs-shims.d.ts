@@ -2331,6 +2331,8 @@ declare module '~/utils/id-links.mjs' {
 declare module '~/utils/msg-shortcuts.mjs' {
   export const MSG_SHORTCUTS: readonly { key: string, items: readonly string[], labelKey: string }[]
   export const NAV_SHORTCUTS: readonly { keys: readonly string[], labelKey: string }[]
+  export const ISSUE_PAGE_SHORTCUTS: readonly { keys: readonly string[], labelKey: string }[]
+  export function keyCap(key: string, platform?: string): string
   export function shortcutHint(itemId: unknown): string
   export function shortcutsOn(claim: unknown): boolean
   export function inTypingOrOverlay(el: unknown): boolean

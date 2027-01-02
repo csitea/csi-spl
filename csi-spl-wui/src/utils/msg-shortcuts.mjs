@@ -80,15 +80,48 @@ export const MSG_SHORTCUTS = Object.freeze([
   { key: 'D', items: ['delete-topic', 'delete'], labelKey: 'feed.msg_menu.delete' },
 ].map((s) => Object.freeze({ ...s, items: Object.freeze(s.items) })))
 
-/** The other keys the help list names (not message actions). */
+/**
+ * The other keys the help list names (not message actions), and the plain keys
+ * of the Issues page (useIssueKeys.ts). `keys` are one chord (⇧ then W) or the
+ * keys that do the same; 'Ctrl' is drawn by keyCap. The unit test fails while
+ * the help page names a key that has no row here (SPL-10438, spec 081 FR-011).
+ */
 export const NAV_SHORTCUTS = Object.freeze([
-  Object.freeze({ keys: ['↑', '↓', 'j', 'k'], labelKey: 'feed.shortcuts.step' }),
-  Object.freeze({ keys: ['⇧', '?'], labelKey: 'feed.shortcuts.help' }),
-  Object.freeze({ keys: ['/'], labelKey: 'feed.shortcuts.search' }),
-  Object.freeze({ keys: ['Esc'], labelKey: 'feed.shortcuts.close' }),
+  { keys: ['Ctrl', 'K'], labelKey: 'palette.input_label' },
+  { keys: ['/'], labelKey: 'feed.shortcuts.search' },
+  /* utils/pane-focus.ts; l / h are utils/vim-nav.mjs's, as are g g and ⇧G */
+  { keys: ['F6', '⇧F6', 'l', 'h'], labelKey: 'feed.shortcuts.next_pane' },
+  { keys: ['↑', '↓', 'j', 'k'], labelKey: 'feed.shortcuts.step' },
+  { keys: ['Home', 'End', 'g g', '⇧G'], labelKey: 'feed.shortcuts.first_last' },
+  { keys: ['Enter'], labelKey: 'feed.msg_menu.open' },
+  { keys: ['Space', '⇧Space', 'x'], labelKey: 'topic_select.select' },
+  { keys: ['e'], labelKey: 'feed.edit.label' },
+  { keys: ['Delete', 'Backspace'], labelKey: 'feed.msg_menu.delete' },
+  { keys: ['Ctrl', 'Enter'], labelKey: 'composer.send' },
+  { keys: ['⇧', 'Enter'], labelKey: 'notes.checklist_add' },
+  { keys: ['Esc'], labelKey: 'feed.shortcuts.close' },
   /* SPL-2552: the rightmost pane's X (utils/pane-close.mjs, useGlobalKeys.ts) */
-  Object.freeze({ keys: ['⇧', 'W'], labelKey: 'feed.shortcuts.close_pane' }),
-])
+  { keys: ['⇧', 'W'], labelKey: 'feed.shortcuts.close_pane' },
+  { keys: ['⇧', '?'], labelKey: 'feed.shortcuts.help' },
+].map((s) => Object.freeze({ ...s, keys: Object.freeze(s.keys) })))
+
+export const ISSUE_PAGE_SHORTCUTS = Object.freeze([
+  { keys: ['c'], labelKey: 'issues.new' },
+  { keys: ['↑', '↓', '←', '→', 'j', 'k'], labelKey: 'feed.shortcuts.move_cells' },
+  { keys: ['Enter'], labelKey: 'issues_menu.open' },
+  { keys: ['x'], labelKey: 'topic_select.select' },
+  { keys: ['s'], labelKey: 'issues.field_status' },
+  { keys: ['p'], labelKey: 'topic.priority.label' },
+  { keys: ['a'], labelKey: 'issues.field_assignee' },
+  { keys: ['l'], labelKey: 'issues.field_labels' },
+  { keys: ['e'], labelKey: 'issues_menu.edit' },
+  { keys: ['/'], labelKey: 'issues.comment_placeholder' },
+].map((s) => Object.freeze({ ...s, keys: Object.freeze(s.keys) })))
+
+/** What the help list draws for one key: a Mac's Ctrl chords are its Cmd ones. */
+export function keyCap(key, platform = '') {
+  return key === 'Ctrl' && /^(Mac|iP)/.test(String(platform || '')) ? '⌘' : key
+}
 
 const BY_ITEM = new Map(MSG_SHORTCUTS.flatMap((s) => s.items.map((id) => [id, s.key])))
 

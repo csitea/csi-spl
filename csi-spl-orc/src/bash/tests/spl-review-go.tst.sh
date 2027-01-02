@@ -470,7 +470,8 @@
 #        min ago, no row, the hub silent
 #   REVIEW_GO_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
-#    last. SPL-10288: the file starts python3 at most 40 times (py_serve)
+#    last. SPL-10288: the file starts python3 at most 40 times (py_serve), and
+#        bash -c at most 200 times (rg_serve: one shell loads the run files)
 #------------------------------------------------------------------------------
 set -uo pipefail
 export SPOOL_TEST=1 SPAWN_PLACE_P1_OPEN='{"discussions":0,"issues":0,"topics":[],"keys":[]}'  # SPL-9515: no priority-1 discussion left
@@ -483,10 +484,12 @@ source "$TEST_DIR/spl-review-go.inc.sh"
 source "$TEST_DIR/py-serve.inc.sh"
 fails=0
 # SPL-10288: one resident python answers the 6,400 python3 calls of the cases (py-serve.inc.sh); every
-# start of the real one is a line of $T/py-starts, counted at the end
+# start of the real one is a line of $T/python3-starts, and of bash one of $T/bash-starts, counted at the end
 exec </dev/null
 mkdir -p "$T/py"
-printf '#!/bin/bash\necho x >>"%s"\nexec "%s" "$@"\n' "$T/py-starts" "$(command -v python3)" >"$T/py/python3"; chmod +x "$T/py/python3"
+for b in python3 bash; do
+  printf '#!/bin/bash\necho "${1:-}" >>"%s"\nexec "%s" "$@"\n' "$T/$b-starts" "$(command -v $b)" >"$T/py/$b"; chmod +x "$T/py/$b"
+done
 PATH="$T/py:$PATH"
 py_serve "$T/pyserve" || { echo "FAIL: py_serve does not start"; exit 1; }
 PATH="$T/pyserve:$PATH"
@@ -529,11 +532,17 @@ rbrief() {
 }
 # abrief <author> <text>: the author's brief
 abrief() { mkdir -p "$S/$1/lifetime"; printf '# Lane brief\n\n%s\n' "$2" >"$S/$1/lifetime/brief.md"; }
+# js <text>: JS, the text as a JSON string as json.dumps writes it; python only for what is not plain ASCII
+js() {
+  local LC_ALL=C
+  JS="$1"
+  if [[ "$JS" == *[!\ -~$'\n\t']* ]]; then JS="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; return; fi
+  JS="${JS//\\/\\\\}"; JS="${JS//\"/\\\"}"; JS="${JS//$'\n'/\\n}"; JS="\"${JS//$'\t'/\\t}\""
+}
 # rlog <reviewer> <command>: the reviewer's session log, one command in it
 rlog() {
   mkdir -p "$T/s/logs/-opt-csi-csi-spl-wt-$1"
-  python3 -c 'import json,sys; print(json.dumps({"type":"assistant","input":{"command":sys.argv[1]}}))' "$2" \
-    >"$T/s/logs/-opt-csi-csi-spl-wt-$1/s.jsonl"
+  js "$2"; printf '{"type": "assistant", "input": {"command": %s}}\n' "$JS" >"$T/s/logs/-opt-csi-csi-spl-wt-$1/s.jsonl"
 }
 # line <reviewer> <vendor> <verdict> [ran] [log box]: an R7 review line
 line() {
@@ -543,30 +552,20 @@ line() {
 # msg <file-ts> <from> <body> <msg id> [kind] [dir]: one message in the holder's spool; prints its path
 msg() {
   local f="$S/c-002/${6:-inbox}/$1--$2--review-${4:0:8}.json"
-  python3 -c 'import json,sys; print(json.dumps({"body":sys.argv[1],"files":[],"from":sys.argv[2],"kind":sys.argv[5],
-    "msg_id":sys.argv[3],"task_id":sys.argv[4],"to":"c-002","ts":sys.argv[6],"v":1}))' \
-    "$3" "$2" "$4" "$TASK" "${5:-result}" "${1:0:4}-${1:4:2}-${1:6:2}T${1:9:2}:${1:11:2}:${1:13:2}Z" >"$f"
+  js "$3"
+  printf '{"body": %s, "files": [], "from": "%s", "kind": "%s", "msg_id": "%s", "task_id": "%s", "to": "c-002", "ts": "%s", "v": 1}\n' \
+    "$JS" "$2" "${5:-result}" "$4" "$TASK" "${1:0:4}-${1:4:2}-${1:6:2}T${1:9:2}:${1:11:2}:${1:13:2}Z" >"$f"
   echo "$f"
 }
-# run [VAR=value]...: the action in a fresh bash; output in $T/out, rc returned
+# run [VAR=value]...: the action with these in its environment; output in $T/out, rc returned
 run() {
-  # shellcheck disable=SC2016 # the script is single-quoted on purpose
-  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
-    REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo" \
-    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0 \
-    REVIEW_GO_PATHS_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml" \
-    RG_SOURCES="$RG_SOURCES" RG_UNLISTED="$T/unlisted" "$@" bash -c '
-    set -uo pipefail
-    # the real do_log (run.sh) writes these globals; a caller local of the same name takes the write (b27-01)
-    do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
-    do_require_bin() { return 0; }
-    # SPL-10288: the sources below ask for 17 dirnames a call; a plain absolute path needs no process
-    dirname() { if [[ $# == 1 && "$1" == /?*/?* && "$1" != *//* && "$1" != */ ]]; then printf "%s\n" "${1%/*}"; else command dirname "$@"; fi; }
-    for f in $RG_SOURCES; do source "$PROJ_PATH/$f.func.sh" || { echo "FATAL cannot source $f"; exit 97; }; done
-    command_not_found_handle() { echo "$1" >>"$RG_UNLISTED"; echo "bash: $1: command not found" >&2; return 127; }
-    source "$0" || { echo "FATAL cannot source $0"; exit 97; }
-    eval "${RUN_PRE:-}"
-    do_spl_review_go' "$FUNC" >"$T/out" 2>&1
+  local -a v=(PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state"
+    REVIEW_GO_NOW="$NOW" REVIEW_GO_SEND="$T/send.sh" SEND_LOG="$T/s/sent.log" REVIEW_GO_REPO="$T/repo"
+    REVIEW_LINE_BOX=boxa DRY_RUN=0 REVIEW_GO_REMOTE_VERIFY=0 REVIEW_DEPTH_DOCS=full REVIEW_GO_LANDER=0
+    REVIEW_GO_PATHS_CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
+    ASKS_HUB_BACKOFF=0 LANE_HUB_BACKOFF=0 RG_SOURCES="$RG_SOURCES" RG_UNLISTED="$T/unlisted" RG_YQ="$T/yq")
+  [[ -n "${RG_PID:-}" ]] || rg_serve "${v[@]}"
+  rg_run "${v[@]}" "$@"
 }
 count() { local n; n=$(grep -c -- "${2:-.}" "$1" 2>/dev/null); echo "${n:-0}"; }
 gos() { count "$T/s/sent.log" ' --kind task '; }
@@ -880,7 +879,8 @@ cat >"$SRC/csi-spl-orc/run" <<'EOF'
 set -u -o pipefail
 do_log() { echo "$*"; }
 do_require_bin() { return 0; }
-for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+command_not_found_handle() { echo "$1" >>"$RG_UNLISTED"; echo "bash: $1: command not found" >&2; return 127; }
+for f in $RG_SOURCES; do source "$PROJ_PATH/$f.func.sh" || exit 97; done
 source "$STUB_FUNC"
 spl_lease_init() { LEASE_DIR="$STUB_DIR"; LEASE_STALE=180; }
 spl_lease_conf() { :; }
@@ -893,10 +893,11 @@ printf '*/3 * * * * other job # csi-spl:desk-reconcile\n* * * * * x # csi-spl:re
 cron() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PATH="$T/bin:$PATH" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" FAKE_CRONTAB="$T/crontab" DESK_CRON_SRC="$SRC" \
-    REVIEW_GO_CRON_LOG_DIR="$T/log" "$@" bash -c '
+    REVIEW_GO_CRON_LOG_DIR="$T/log" RG_UNLISTED="$T/unlisted" "$@" bash -c '
+    command_not_found_handle() { echo "$1" >>"$RG_UNLISTED"; echo "bash: $1: command not found" >&2; return 127; }
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/{spl-desk-install-service,spl-review-go-install-cron}.func.sh; do source "$f" || exit 97; done
     do_spl_review_go_install_cron' >"$T/o" 2>&1
 }
 before="$(md5sum <"$T/crontab")"
@@ -915,7 +916,7 @@ want="* * * * * cd $SRC/csi-spl-orc && PATH=/usr/local/sbin:/usr/local/bin:/usr/
   pass "13. DRY_RUN=0: one exact every-minute line, the other lines kept" || fail "13. install rc=$rc: $(cat "$T/crontab") $(cat "$T/o")"
 mkdir -p "$T/stub"
 # shellcheck disable=SC2016 # the line is run by a fresh shell, as cron does
-env -u SPOOL_ROOT PROJ_PATH="$PROJ_ROOT" STUB_FUNC="$FUNC" STUB_DIR="$T/stub" bash -c "$(grep '# csi-spl:review-go$' "$T/crontab" | cut -d' ' -f6-)"; rc=$?
+env -u SPOOL_ROOT PROJ_PATH="$PROJ_ROOT" RG_SOURCES="$RG_SOURCES" RG_UNLISTED="$T/unlisted" STUB_FUNC="$FUNC" STUB_DIR="$T/stub" bash -c "$(grep '# csi-spl:review-go$' "$T/crontab" | cut -d' ' -f6-)"; rc=$?
 if (( rc == 0 )) && grep -qxF 'SCAN /var/spool-hub/c-002' "$T/stub/scan.log" && ! grep -q 'unbound variable' "$T/log/cron.out"; then
   pass "13. RED CONTROL: the installed line, SPOOL_ROOT unset, set -u: reads the default spool root"
 else fail "13. installed line rc=$rc scan=$(cat "$T/stub/scan.log" 2>/dev/null) out=$(tail -3 "$T/log/cron.out" 2>/dev/null)"; fi
@@ -3746,8 +3747,11 @@ if grep -q 'unbound variable' "$T/out"; then fail "72. SPL-10330: unbound variab
 
 rg_unlisted
 # SPL-10288: about 45 ms a start; before py_serve this file started python 6,451 times (RED: the py_serve lines out)
-n=$(grep -c . "$T/py-starts")
+n=$(grep -c . "$T/python3-starts")
 (( n <= 40 )) && pass "python3 started $n times over all cases (at most 40)" || fail "python3 started $n times over all cases, at most 40: a call goes past py_serve (py-serve.inc.sh)"
+# a run that loads the files itself costs 0.12 s: before rg_serve all 693 runs did (RED: rg_serve's call out)
+n=$(grep -cx -- -c "$T/bash-starts")
+(( n <= 200 )) && pass "bash -c started $n times over all cases (at most 200)" || fail "bash -c started $n times over all cases, at most 200: runs load the files again, see rg_run (spl-review-go.inc.sh)"
 [[ ! -s "$T/pyserve/py-serve.log" ]] || fail "py_serve logged: $(head -5 "$T/pyserve/py-serve.log")"
 echo "spl-review-go: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

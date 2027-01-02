@@ -15,13 +15,23 @@
 #------------------------------------------------------------------------------
 PY_SERVE='
 import io, os, re, signal, socket, struct, sys, traceback
-import calendar, datetime, glob, hashlib, json, shlex, subprocess, time, uuid  # loaded once, here
+import calendar, datetime, glob, hashlib, json, marshal, shlex, subprocess, time, uuid  # loaded once, here
 shim, owner = sys.argv[1:]
 srv = socket.create_server(("127.0.0.1", 0), backlog=128)
 srv.settimeout(1)
 signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 with open(shim + ".port.new", "w") as f: f.write(str(srv.getsockname()[1]))
 os.rename(shim + ".port.new", shim + ".port")
+
+def code(src, name):  # the same few programs come again and again: each is compiled once, kept in <dir>
+    kept = "%s.%s" % (shim, hashlib.sha256((name + "\0" + src).encode("utf-8", "surrogateescape")).hexdigest())
+    try:
+        with open(kept, "rb") as f: return marshal.load(f)
+    except OSError: pass
+    made = compile(src, name, "exec")
+    with open("%s.%d" % (kept, os.getpid()), "wb") as f: marshal.dump(made, f)
+    os.rename(f.name, kept)
+    return made
 
 def answer(c):
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
@@ -46,11 +56,14 @@ def answer(c):
     out, err, rc = io.BytesIO(), io.BytesIO(), 0
     sys.stdout = io.TextIOWrapper(out, "utf-8", "surrogateescape")
     sys.stderr = io.TextIOWrapper(err, "utf-8", "backslashreplace", write_through=True)
-    try: exec(compile(src, name, "exec"), {"__name__": "__main__"})
+    try: exec(code(src, name), {"__name__": "__main__"})
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else int(e.code is not None)
         if e.code is not None and not isinstance(e.code, int): print(e.code, file=sys.stderr)
-    except BaseException as e: rc = 1; traceback.print_exception(e.with_traceback(e.__traceback__.tb_next))
+    except BaseException as e:
+        rc, tb = 1, e.__traceback__.tb_next
+        if tb and tb.tb_frame.f_code is code.__code__: tb = None  # it did not compile: no frame of its own
+        traceback.print_exception(e.with_traceback(tb))
     sys.stdout.flush()
     c.sendall(b"%d\0%s\0%s" % (rc & 255, err.getvalue().replace(b"\0", b""), out.getvalue()))
     linger(0)

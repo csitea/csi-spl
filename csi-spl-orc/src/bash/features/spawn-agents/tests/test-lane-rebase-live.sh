@@ -3,7 +3,8 @@
 #   lane whose agent is ALIVE, in its own folder, only when every check holds
 #   right before and again under the lane's index.lock: nothing uncommitted,
 #   staged or untracked; no git operation in progress (index.lock,
-#   rebase-merge); no push worker, gate slot or tool process of the seat;
+#   rebase-merge), no detached HEAD; no push worker, gate slot or tool
+#   process of the seat;
 #   the agent idle (its transcript, else its pane text, unchanged for
 #   LANE_REBASE_IDLE_S), an unreadable idle state is not idle. Each skip
 #   leaves HEAD, the index and every file byte for byte as they were. The
@@ -58,7 +59,7 @@ git init -q --bare "$O"
 g clone -q "$O" "$T_TMP/seed" 2>/dev/null
 commit "$T_TMP/seed" base.txt base && commit "$T_TMP/seed" shared.txt one && commit "$T_TMP/seed" e.txt one
 g -C "$T_TMP/seed" push -q origin master
-LIVE="c-201 c-202 c-203 c-204 c-205 c-206 c-207 c-208 c-209 c-210 c-211 c-212 c-213 c-214 c-215 c-216"
+LIVE="c-201 c-202 c-203 c-204 c-205 c-206 c-207 c-208 c-209 c-210 c-211 c-212 c-213 c-214 c-215 c-216 c-217"
 for id in $LIVE c-220 c-221; do
   g clone -q "$O" "$W/$id" && g -C "$W/$id" checkout -qb "$id-work" && commit "$W/$id" "$id.txt" "$id"
 done
@@ -94,13 +95,19 @@ echo staged >>"$W/c-202/c-202.txt" && git -C "$W/c-202" add c-202.txt
 echo new >"$W/c-203/untracked.txt"
 : >"$W/c-204/.git/index.lock"
 mkdir -p "$W/c-205/.git/rebase-merge"
+git -C "$W/c-217" checkout -q --detach
 mkdir -p "$SPOOL_ROOT/c-206/lifetime/push-master"
 flock "$SPOOL_ROOT/c-206/lifetime/push-master/lock" sleep 300 & P1=$!
 st="$(cat /proc/$$/stat)"; st="$(awk '{ print $20 }' <<<"${st##*) }")"
 echo "$$ $st tester c-207 $t0 pre-push orc-features" >"$LANE_REBASE_GATE_SLOT_DIR/slot-1.who"
-mkdir -p "$T_TMP/tools" && cp "$(command -v sleep)" "$T_TMP/tools/make"
-(cd "$W/c-215" && exec "$T_TMP/tools/make" 300) & P2=$!
-for _ in $(seq 50); do [ "$(readlink "/proc/$P2/cwd" 2>/dev/null)" = "$W/c-215" ] && break; sleep 0.1; done
+# the running tool: a bash child that names itself make (a copied sleep does
+# not run where sleep is a multicall binary). It waits in the read builtin,
+# so it has no child that would carry the name too.
+mkfifo "$T_TMP/p2.fifo"
+(cd "$W/c-215" && exec bash -c 'printf %s make >/proc/self/comm; read -r -t 300 _ <>"$1"' _ "$T_TMP/p2.fifo") & P2=$!
+p2_is() { echo "$(cat "/proc/$P2/comm" 2>/dev/null) $(readlink "/proc/$P2/cwd" 2>/dev/null)"; }
+for _ in $(seq 100); do [ "$(p2_is)" = "make $W/c-215" ] && break; sleep 0.1; done
+eq "the planted tool runs as make in c-215" "make $W/c-215" "$(p2_is)"
 # the agent's own git at a given moment of the tick (a git stub on PATH):
 # c-210 runs `git add` while the tick holds its index.lock (read-tree),
 # c-211's git holds index.lock just before the tick takes it (cherry), c-212
@@ -131,6 +138,7 @@ out="$(PATH="$RB:$PATH" LANE_REBASE_NOW="$t0" bash "$R" 2>&1)"; rc=$?
 kill "$P1" "$P2" 2>/dev/null; wait "$P1" "$P2" 2>/dev/null
 eq "the tick exits 0" 0 "$rc"
 w="its agent is alive and its folder may not be written now:"
+has "a detached HEAD: skipped" "SKIP c-217 $w detached HEAD" "$out"
 has "an unstaged change: skipped" "SKIP c-201 $w uncommitted changes" "$out"
 has "a staged change: skipped" "SKIP c-202 $w uncommitted changes" "$out"
 has "an untracked file: skipped" "SKIP c-203 $w uncommitted changes" "$out"
@@ -142,7 +150,7 @@ has "an agent that is not idle: skipped" "SKIP c-208 $w it is not idle (its tran
 has "an unreadable idle state: skipped" "SKIP c-209 $w its idle state is unreadable (no transcript, no pane text)" "$out"
 has "a tool process in its folder: skipped" "SKIP c-215 $w a tool runs in it ($P2 make)" "$out"
 has "a pane seen for the first time is not idle" "SKIP c-216 $w it is not idle (its pane changed 0s ago, under 120s)" "$out"
-for id in c-201 c-202 c-203 c-204 c-205 c-206 c-207 c-208 c-209 c-215 c-216; do
+for id in c-201 c-202 c-203 c-204 c-205 c-206 c-207 c-208 c-209 c-215 c-216 c-217; do
   eq "$id: HEAD, index and files byte for byte unchanged" "${s0[$id]}" "$(snap "$W/$id")"
 done
 check "the planted index.lock is still the agent's" test -e "$W/c-204/.git/index.lock"
@@ -187,10 +195,11 @@ hasnt "a retired lane gets no note" "--to c-22" "$(cat "$SENT")"
 for id in c-201 c-202 c-203 c-204 c-205 c-206 c-207 c-208 c-209 c-211 c-212 c-215 c-216; do
   has "$id is reported behind as unsafe" "BEHIND $id $id-work behind=3 why=unsafe: " "$out"
 done
+has "a detached HEAD is reported behind" "BEHIND c-217 (detached) behind=3 why=unsafe: " "$out"
 has "the conflict is reported behind" "BEHIND c-213 c-213-work behind=3 why=conflict: rebase onto origin/master aborted" "$out"
 has "the old retired lane is reported behind" "BEHIND c-221 c-221-work behind=3 why=retired: retired more than 3 days ago" "$out"
 hasnt "a rebased lane is not" "BEHIND c-214" "$out"
-has "the summary counts the live moves" "lanes=18 rebased=3 skipped=14 conflicts=1 overlaps=0 median_behind=3 max_behind=3 perms=0 live_rebased=2" "$out"
+has "the summary counts the live moves" "lanes=19 rebased=3 skipped=15 conflicts=1 overlaps=0 median_behind=3 max_behind=3 perms=0 live_rebased=2" "$out"
 
 : >"$SENT"
 out="$(LANE_REBASE_NOW=$((t0 + 300)) bash "$R" 2>&1)"

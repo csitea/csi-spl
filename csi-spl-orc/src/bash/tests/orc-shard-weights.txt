@@ -13,8 +13,27 @@
 # their own change: spl-archived-followup, spl-box-pick, spl-db-hot-measure,
 # wd-self-update, wd-situations-stuck. Before refreshing, see the drift with
 # `run-all-tests.sh --check-weights <f>`.
+# 26 lines measured again 2027-01-02 (SPL-10288), each the median of that
+# file's lines in green orc jobs of wf 10 whose tree holds the file's present
+# text, none cancelled or restarted. Full runs on master: 53210461166,
+# 53214490110, 53218119625, 53222582573, 53225291379, 53226048082, 53234377931
+# (2/5, 3/5), 53235968655 (1/5), 53242064826, 53243817595, 53244604531,
+# 53246888991, 53249381898. 20 files made faster since:
+# n = 1..6: desk-actions, desk-up-all, desk-user-hops, public-dataset-gate,
+# spl-agent-cred-sync, spl-archived-queue-park, spl-archived-seats-free,
+# spl-channel-workspace-move, spl-file-stream-follow, spl-lane-mix-rules,
+# spl-paused-seats-free, spl-review-verify, spl-spawn-place-failed,
+# spl-spawn-queue-dark, tenant-host-reserve, workspace-name-redact;
+# from mapped runs (few files, a less busy runner), n = 2: desk-fleet-seat
+# (53249485459, 53252175333), n = 1: adhoc-harvest-actions (53248951824),
+# dedicated-bind (53249215180), dispatch-lease-moved-desk (53249424109).
+# 6 more that --check-weights named, n = 8..12: blog-check, desk-rebox-pg,
+# fleet-lease, spl-accepted-close, spl-lane-instr-line,
+# workspace-docs-migration.
+# The first file of a part that builds the spool binary pays the cold Go build
+# (about 110 s), so such a file's number moves when it changes part.
 * 10
-adhoc-harvest-actions.tst.sh 96
+adhoc-harvest-actions.tst.sh 16
 agent-caps-set.tst.sh 32
 agent-handoff.tst.sh 17
 agent-id-lock.tst.sh 14
@@ -41,7 +60,7 @@ auth-idp-secret-seed.tst.sh 22
 auth-secrets-seed.tst.sh 8
 awk-no-intervals.tst.sh 2
 backfill-probe.tst.sh 15
-blog-check.tst.sh 122
+blog-check.tst.sh 51
 blog-image.tst.sh 41
 blog-media-put.tst.sh 34
 boot-cron-gate.tst.sh 7
@@ -117,7 +136,7 @@ curl-token-off-argv.tst.sh 0
 db-actions-none.tst.sh 12
 db-dsn-none.tst.sh 7
 db-owner-split.tst.sh 33
-dedicated-bind.tst.sh 61
+dedicated-bind.tst.sh 12
 delivery-graph.tst.sh 1
 delivery-probe.tst.sh 6
 demo-audit-purge.tst.sh 15
@@ -126,7 +145,7 @@ demo-workspace-create.tst.sh 0
 deploy-hosted-site.tst.sh 1
 deploy-local.tst.sh 6
 deploy-wui-pinned-node.tst.sh 0
-desk-actions.tst.sh 128
+desk-actions.tst.sh 59
 desk-agent-caps.tst.sh 12
 desk-agent-ids.tst.sh 13
 desk-cron-fetch-once.tst.sh 2
@@ -135,7 +154,7 @@ desk-cron-write-guard.tst.sh 1
 desk-dir-follows-desk-user.tst.sh 23
 desk-dir-rc3-callers.tst.sh 9
 desk-doctree.tst.sh 70
-desk-fleet-seat.tst.sh 75
+desk-fleet-seat.tst.sh 24
 desk-install-service-envs.tst.sh 17
 desk-install-service-user.tst.sh 18
 desk-issue-link-check.tst.sh 22
@@ -152,7 +171,7 @@ desk-placed-check.tst.sh 36
 desk-planned-ask.tst.sh 19
 desk-poll-check.tst.sh 18
 desk-quiet-hours.tst.sh 16
-desk-rebox-pg.tst.sh 125
+desk-rebox-pg.tst.sh 16
 desk-rebox.tst.sh 18
 desk-reconcile-boot.tst.sh 10
 desk-reconcile-tick-lock.tst.sh 15
@@ -173,12 +192,12 @@ desk-root-readers.tst.sh 9
 desk-running-ask.tst.sh 18
 desk-tick-process-count.tst.sh 13
 desk-unseat.tst.sh 7
-desk-up-all.tst.sh 92
+desk-up-all.tst.sh 115
 desk-up-caller.tst.sh 12
 desk-up-channel-seat.tst.sh 12
 desk-up-seat-no-restart.tst.sh 5
 desk-up-symlink-seat.tst.sh 4
-desk-user-hops.tst.sh 114
+desk-user-hops.tst.sh 34
 desk-user-mcp.tst.sh 9
 desk-user-resolve.tst.sh 1
 desk-wait-roster.tst.sh 1
@@ -195,7 +214,7 @@ dispatch-check-od-not-run.tst.sh 1
 dispatch-check-skip-probe.tst.sh 0
 dispatch-desk-user.tst.sh 0
 dispatch-inbound-pg.tst.sh 24
-dispatch-lease-moved-desk.tst.sh 94
+dispatch-lease-moved-desk.tst.sh 48
 dispatch-lease.tst.sh 14
 dispatch-rotate.tst.sh 192
 dispatch-seed-alias.tst.sh 3
@@ -235,7 +254,7 @@ fleet-lease-nolocal-hold.tst.sh 11
 fleet-lease-seat-hold-slow-tick.tst.sh 4
 fleet-lease-slow-tick.tst.sh 87
 fleet-lease-vendor-failover.tst.sh 93
-fleet-lease.tst.sh 173
+fleet-lease.tst.sh 81
 fleet-relay-desk-moved.tst.sh 1
 fleet-stopped-alarm.tst.sh 91
 fleet-ws-host.tst.sh 32
@@ -383,7 +402,7 @@ prune-go-build-cache.tst.sh 10
 public-dataset-allow-list.tst.sh 7
 public-dataset-customer-check.tst.sh 2
 public-dataset-export.tst.sh 36
-public-dataset-gate.tst.sh 118
+public-dataset-gate.tst.sh 177
 public-dataset-load.tst.sh 41
 public-dataset-names.tst.sh 7
 public-dataset-publish.tst.sh 66
@@ -471,9 +490,9 @@ spawn-remote-cron.tst.sh 1
 spawn-window-journal.tst.sh 2
 spec-import-issues.tst.sh 5
 spec-tasks-reconcile.tst.sh 2
-spl-accepted-close.tst.sh 160
+spl-accepted-close.tst.sh 71
 spl-ack-take-quiet.tst.sh 19
-spl-agent-cred-sync.tst.sh 137
+spl-agent-cred-sync.tst.sh 61
 spl-agent-invites-drop.tst.sh 1
 spl-agent-log-pipe.tst.sh 1
 spl-agent-login-check.tst.sh 103
@@ -486,8 +505,8 @@ spl-agent-models-report.tst.sh 5
 spl-agent-steps-log.tst.sh 4
 spl-api-smoke.tst.sh 1
 spl-archived-followup.tst.sh 22
-spl-archived-queue-park.tst.sh 114
-spl-archived-seats-free.tst.sh 119
+spl-archived-queue-park.tst.sh 107
+spl-archived-seats-free.tst.sh 34
 spl-asks-auto-close.tst.sh 5
 spl-asks-tick-queued.tst.sh 1
 spl-attach-name-repair-revoked.tst.sh 5
@@ -551,7 +570,7 @@ spl-channel-move-pickup-install-cron.tst.sh 2
 spl-channel-move-pickup.tst.sh 14
 spl-channel-move-rehearsal-seed.tst.sh 28
 spl-channel-rule.tst.sh 31
-spl-channel-workspace-move.tst.sh 113
+spl-channel-workspace-move.tst.sh 67
 spl-circuit-breaker.tst.sh 14
 spl-claim-reruns-check.tst.sh 10
 spl-claude-account-moves.tst.sh 8
@@ -608,7 +627,7 @@ spl-epic-stall-check.tst.sh 4
 spl-evlog-groups.tst.sh 18
 spl-evlog-read.tst.sh 2
 spl-file-erase.tst.sh 32
-spl-file-stream-follow.tst.sh 91
+spl-file-stream-follow.tst.sh 79
 spl-fleet-desk-box.tst.sh 9
 spl-fx-rates-fetch.tst.sh 1
 spl-gcp-secret-perms.tst.sh 11
@@ -667,13 +686,13 @@ spl-lane-handover-agy.tst.sh 57
 spl-lane-handover-mistral.tst.sh 31
 spl-lane-handover-wip.tst.sh 11
 spl-lane-handover.tst.sh 25
-spl-lane-instr-line.tst.sh 60
+spl-lane-instr-line.tst.sh 129
 spl-lane-issue-topic-ws.tst.sh 2
 spl-lane-issue.tst.sh 72
 spl-lane-landed-sweep.tst.sh 1
 spl-lane-lifecycle-actions.tst.sh 42
 spl-lane-map.tst.sh 10
-spl-lane-mix-rules.tst.sh 100
+spl-lane-mix-rules.tst.sh 44
 spl-lane-mix-vendor-out.tst.sh 15
 spl-lane-mix.tst.sh 90
 spl-lane-phase.tst.sh 2
@@ -716,7 +735,7 @@ spl-owner-order-sync.tst.sh 10
 spl-owner-order.tst.sh 48
 spl-paused-asks-park.tst.sh 1
 spl-paused-seats-free-up.tst.sh 7
-spl-paused-seats-free.tst.sh 112
+spl-paused-seats-free.tst.sh 28
 spl-paused-sigstop-su-pty.tst.sh 2
 spl-paused-sigstop.tst.sh 17
 spl-pg-env-argv.tst.sh 1
@@ -766,7 +785,7 @@ spl-review-standing-dashed-box.tst.sh 0
 spl-review-standing-fleet.tst.sh 4
 spl-review-standing-up.tst.sh 12
 spl-review-standing.tst.sh 21
-spl-review-verify.tst.sh 85
+spl-review-verify.tst.sh 33
 spl-rhythm-phase.tst.sh 2
 spl-risk-tier.tst.sh 33
 spl-role-failover-drill.tst.sh 6
@@ -801,7 +820,7 @@ spl-spawn-place-archived-brief.tst.sh 26
 spl-spawn-place-argmax.tst.sh 6
 spl-spawn-place-cross-box.tst.sh 390
 spl-spawn-place-exits.tst.sh 7
-spl-spawn-place-failed.tst.sh 106
+spl-spawn-place-failed.tst.sh 89
 spl-spawn-place-fill.tst.sh 141
 spl-spawn-place-floor.tst.sh 28
 spl-spawn-place-fork-budget.tst.sh 4
@@ -826,7 +845,7 @@ spl-spawn-place-window-count.tst.sh 1
 spl-spawn-queue-age.tst.sh 17
 spl-spawn-queue-agy-out.tst.sh 64
 spl-spawn-queue-cron.tst.sh 110
-spl-spawn-queue-dark.tst.sh 118
+spl-spawn-queue-dark.tst.sh 78
 spl-spawn-queue-gap.tst.sh 51
 spl-spawn-queue-graph.tst.sh 10
 spl-spawn-queue-issue.tst.sh 57
@@ -924,7 +943,7 @@ tax-index-send.tst.sh 3
 tax-sync-cron.tst.sh 2
 tenant-create-pin-wui.tst.sh 0
 tenant-create.tst.sh 9
-tenant-host-reserve.tst.sh 104
+tenant-host-reserve.tst.sh 38
 tenant-host.tst.sh 44
 tenant-member-add.tst.sh 30
 tenant-member-remove.tst.sh 41
@@ -1010,10 +1029,10 @@ workspace-brief-redact.tst.sh 19
 workspace-delivery-probe.tst.sh 19
 workspace-doc-node.tst.sh 34
 workspace-doc-versions-migration.tst.sh 18
-workspace-docs-migration.tst.sh 36
+workspace-docs-migration.tst.sh 132
 workspace-docs-probe.tst.sh 5
 workspace-drift.tst.sh 11
-workspace-name-redact.tst.sh 138
+workspace-name-redact.tst.sh 152
 workspace-ready-e2e.tst.sh 23
 workspace-repo-register.tst.sh 9
 workspace-seat-alarm-pg.tst.sh 8

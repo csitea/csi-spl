@@ -1055,25 +1055,27 @@
               </button>
             </div>
             <div class="issues-talk__actions" data-test="issues-talk-actions" :data-tab="talkTab">
+              <!-- SPL-9244 (owner, msg f9e16425): reverses the comments, in this dialog only.
+                   SPL-10413 (owner, msg 47fe9c2d): an icon beside the size controls, its words the tooltip.
+                   mousedown.prevent: the comment box keeps the focus, so a half-typed
+                   comment is not posted by its blur. keydown.enter.stop: on a phone the
+                   page's own Enter (open the selected issue) would take the key -->
+              <button
+                v-if="comments.length"
+                id="issues-comment-order"
+                type="button"
+                class="issues-comment-order"
+                data-test="issues-comment-order"
+                :data-value="commentsNewestLast ? 'newest-last' : 'newest-first'"
+                :title="t(commentsNewestLast ? 'settings.message_order.newest_last' : 'settings.message_order.newest_first')"
+                :aria-label="t(commentsNewestLast ? 'settings.message_order.newest_last' : 'settings.message_order.newest_first')"
+                @mousedown.prevent
+                @keydown.enter.stop
+                @click="reverseComments"
+              ><UiIcon name="sort" size="1em" /></button>
               <LazyCardClipControl pane="thread" />
             </div>
           </div>
-          <!-- SPL-9244 (owner, msg f9e16425): reverses the comments, in this dialog only.
-               mousedown.prevent: the comment box keeps the focus, so a half-typed
-               comment is not posted by its blur. keydown.enter.stop: on a phone the
-               page's own Enter (open the selected issue) would take the key -->
-          <button
-            v-if="talkTab !== 'history' && comments.length"
-            id="issues-comment-order"
-            type="button"
-            class="btn ghost issues-comment-order"
-            data-test="issues-comment-order"
-            :data-value="commentsNewestLast ? 'newest-last' : 'newest-first'"
-            :title="t('issues_mobile.sort_reverse')"
-            @mousedown.prevent
-            @keydown.enter.stop
-            @click="reverseComments"
-          ><UiIcon name="sort" :size="14" /> {{ t(commentsNewestLast ? 'settings.message_order.newest_last' : 'settings.message_order.newest_first') }}</button>
           <div v-if="talkTab === 'history'" id="issues-talk-panel-history" role="tabpanel" aria-labelledby="issues-talk-tab-history">
             <LazyIssueHistory :issue-key="form.key" :stamp="historyStamp" :name="person" :label="labelText" :archived="Boolean(detail?.archived_at)" />
           </div>
@@ -2308,8 +2310,6 @@ select.issues-cell-select.issues-prio { display: inline-block; min-width: 3.25re
 .issues-comment-flow, .issues-compose { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .issues-detail-in[data-fold-full] .issues-compose { gap: 4px; position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--color-surface); }
 .issues-detail-in[data-fold-full] .issues-comment-flow[data-order="newest-first"] .issues-compose { top: 0; bottom: auto; }
-.issues-comment-order { align-self: flex-end; display: inline-flex; align-items: center; gap: 6px; min-height: 2rem; padding: 4px 10px; font-size: 0.8125rem; font-weight: 500; }
-.issues-detail-in[data-fold-full] .issues-comment-order { flex: 0 0 auto; margin: 8px 20px 0; }
 .issues-fold-title { flex: 0 1 auto; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the phone stacks one column, in DOM order: description, panel, subtasks, attachments, discussion */
 .issues-detail-cols { display: flex; flex-direction: column; gap: 12px; }
@@ -2498,20 +2498,33 @@ select.issues-pctl { appearance: auto; }
 /* SPL-2655 (owner t1 67d850ce, plan issue-tabs-panel-plan.md Option 1): 3D
    folder tabs. The selected tab marks its TOP edge in the focus outline's own
    colour (one colour when focused too) and takes the fill of the panel it
-   joins, its bottom border in that fill, so it opens into the panel; the
-   other is recessed. The panel is the dialog on desktop, the page on a phone. */
+   joins, its bottom border in that fill, so it opens into the panel. The panel
+   is the dialog on desktop, the page on a phone. SPL-10413 (owner msgs eba1cce2,
+   6539251c: "20% less high", "this darker blues does not work"): the other tab
+   has the panel's fill too, and the title bars' depth without a dark lower edge. */
 .issues-talk__h { --issues-talk-panel: var(--color-bg); display: flex; align-items: flex-end; gap: 8px; min-width: 0; border-bottom: 1px solid var(--color-border); }
 .issues-detail-in[data-modal='true'] .issues-talk__h { --issues-talk-panel: var(--color-surface); }
-.issues-talk__tab { min-block-size: 2.75rem; margin: 8px 0 -1px; padding: 0.5rem 1rem; border: 1px solid transparent; border-bottom-color: var(--color-border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--color-bg-2); box-shadow: var(--bevel-shade); font-family: inherit; font-size: 0.875rem; font-weight: 500; color: var(--color-muted); cursor: pointer; }
+.issues-talk__tab { min-block-size: 2.2rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 8px 0 -1px; padding: 0.25rem 1rem; border: 1px solid transparent; border-bottom-color: var(--color-border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--issues-talk-panel); box-shadow: var(--title-shine), var(--title-drop); font-family: inherit; font-size: 0.875rem; font-weight: 500; color: var(--color-muted); cursor: pointer; }
 .issues-talk__tab:hover { color: var(--color-fg); }
+@media not all and (hover: none) and (pointer: coarse) {
+  .issues-talk__tab[aria-selected='false']:hover { box-shadow: var(--title-shine-hover), var(--title-drop-hover); }
+}
+.issues-talk__tab[aria-selected='false']:active { box-shadow: var(--title-press); }
+@media (prefers-reduced-motion: no-preference) {
+  .issues-talk__tab { transition: box-shadow .12s ease; }
+}
 .issues-talk__tab[aria-selected='true'] { position: relative; z-index: 1; border-color: var(--color-border); border-bottom-color: var(--issues-talk-panel); background: var(--issues-talk-panel); box-shadow: inset 0 var(--select-bar-w) 0 var(--focus-ring), var(--bevel-shine); font-weight: 600; color: var(--color-fg); }
 /* SPL-2784: the tablist holds only its tabs; the clip control beside it
    carries the same baseline and keeps its box on History (hidden, not removed).
    It is pinned to the end, so the bolder selected tab (row 01) changing the
    tablist's width by a pixel or two never moves it, even when the row is full */
 .issues-talk__bar { display: flex; align-items: stretch; min-width: 0; }
-.issues-talk__actions { flex: 1 1 auto; display: flex; align-items: flex-end; justify-content: flex-end; min-width: 0; padding-inline-start: 8px; border-bottom: 1px solid var(--color-border); }
+.issues-talk__actions { flex: 1 0 auto; display: flex; align-items: flex-end; justify-content: flex-end; min-width: 0; padding-inline-start: 8px; border-bottom: 1px solid var(--color-border); }
 .issues-talk__actions[data-tab='history'] > * { visibility: hidden; }
+/* SPL-10413: the order icon, drawn as one cell of the size controls (CardClipControl.vue) */
+.issues-comment-order { position: relative; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 18px; margin-inline-start: auto; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: transparent; font-size: 0.75rem; color: var(--color-muted); cursor: pointer; }
+.issues-comment-order:hover { color: var(--color-fg); }
+.issues-talk__actions > .issues-comment-order + .card-clip-ctl { margin-inline-start: 0.5cm; }
 .issues-talk__panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .mention-anchor { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .issues-error { color: var(--color-danger); margin: 0; }
@@ -2795,7 +2808,13 @@ select.issues-pctl { appearance: auto; }
   .app-frame[data-mobile-bars-hidden="1"] .issues-detail__h { padding-top: calc(4px + env(safe-area-inset-top, 0px)); }
   .app-frame[data-mobile-bars-hidden="1"] .issues-detail__h > .topic-head__bar::after { inset-block-start: calc(-4px - env(safe-area-inset-top, 0px)); }
   .issues-key--bar { font-size: 0.8125rem; }
-  .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add, .issues-comment-order { min-height: var(--tap, 44px); }
+  .issues-prop, .issues-pctl, .issues-pval, .issues-sub, .issues-sub-add, .issues-talk__tab { min-height: var(--tap, 44px); }
+  /* room for the order icon beside the two tabs; a longer language ends in an ellipsis */
+  .issues-talk__h { gap: 4px; }
+  .issues-talk__tab { padding-inline: 0.375rem; }
+  /* drawn as high as the size controls, tapped on 44 x 44 px, as they are */
+  .issues-comment-order { width: 37px; height: 32px; font-size: 0.875rem; }
+  .issues-comment-order::before { content: ''; position: absolute; inset: 50% auto auto 50%; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); }
   .issues-sub-add { min-width: var(--tap, 44px); }
   .issues-label-chip__x, .issues-labels-add { min-width: var(--tap, 44px); min-height: var(--tap, 44px); }
   /* the sheets: filters, sort and every picker */
@@ -2848,5 +2867,11 @@ select.issues-pctl { appearance: auto; }
   .issues-sheet .issues-status-tip { display: inline; position: static; transform: none; border: 0; box-shadow: none; padding: 0; background: none; color: var(--color-muted); white-space: normal; }
   .issues-menu__add input, .issues-menu__add .btn { min-height: var(--tap, 44px); }
   .issues-talk textarea { font-size: 1rem; }
+}
+/* SPL-10413: a 360 px phone: both tabs' words whole beside the order icon */
+@media (max-width: 389px) {
+  .issues-talk__tab { padding-inline: 0.25rem; }
+  .issues-talk__actions { padding-inline-start: 4px; }
+  .issues-talk__actions > .issues-comment-order + .card-clip-ctl { margin-inline-start: 8px; }
 }
 </style>

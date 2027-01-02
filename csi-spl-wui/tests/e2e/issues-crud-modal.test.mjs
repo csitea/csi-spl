@@ -12,7 +12,8 @@
 //      412x915, 390x844 and 360x740) the absolute time only where it fits
 //   T  the Discussion | History tabs are 3D folder tabs (SPL-2655, plan
 //      issue-tabs-panel-plan.md T1-T6): top marker, one focus colour, equal
-//      boxes on the baseline, the selected one in the panel's fill, 44 px
+//      boxes on the baseline, both in the panel's fill, the other one without a
+//      dark edge (SPL-10413); 44 px on a phone, 2.2rem on a computer
 //   K  the tablist holds only its tabs, the clip control beside it; Left /
 //      Right (wrapping) and Home / End move between the tabs with a roving
 //      tabindex and aria-controls naming the shown panel; switching tabs moves
@@ -104,17 +105,17 @@ async function tabLook(p) {
     const focus = { visible: on.matches(':focus-visible'), outline: getComputedStyle(on).outlineColor, w: getComputedStyle(on).outlineWidth }
     on.blur()
     const a = box(on)
-    return { ring, panel, list: list.getBoundingClientRect().bottom, on: a, off: box(off), marker: a.shadow.match(/^rgba?\([^)]*\)/)?.[0], inset: /^rgba?\([^)]*\) 0px 3px 0px 0px inset/.test(a.shadow), focus }
+    return { rem: parseFloat(getComputedStyle(document.documentElement).fontSize), ring, panel, list: list.getBoundingClientRect().bottom, on: a, off: box(off), marker: a.shadow.match(/^rgba?\([^)]*\)/)?.[0], inset: /^rgba?\([^)]*\) 0px 3px 0px 0px inset/.test(a.shadow), focus }
   })
 }
-function tabChecks(where, t) {
+function tabChecks(where, t, phone) {
   ok(`T1 ${where}: the selected tab's marker is on its TOP edge, 3 px of --focus-ring; no visible bottom marker (its bottom border is its own fill)`,
     t.inset && t.marker === t.ring && (t.on.bbw === '0px' || t.on.bbc === t.on.bg), t)
   ok(`T2 ${where}: selected and focused shows one colour: the outline is the marker colour`, t.focus.visible && t.focus.outline === t.marker, t.focus)
   ok(`T3 ${where}: both tabs have the same height and top`, Math.abs(t.on.h - t.off.h) <= 0.5 && Math.abs(t.on.top - t.off.top) <= 0.5, { on: t.on, off: t.off })
   ok(`T4 ${where}: the selected tab sits on the tablist's bottom edge, in the fill of the panel it joins`, Math.abs(t.on.bottom - t.list) <= 0.5 && t.on.bg === t.panel, { bottom: t.on.bottom, list: t.list, bg: t.on.bg, panel: t.panel })
-  ok(`T5 ${where}: the inactive tab's fill differs from the selected one`, t.off.bg !== t.on.bg, { on: t.on.bg, off: t.off.bg })
-  ok(`T6 ${where}: each tab is at least 44 px high`, t.on.h >= 44 && t.off.h >= 44, { on: t.on.h, off: t.off.h })
+  ok(`T5 ${where}: the inactive tab has the selected one's fill, and no dark inner edge`, t.off.bg === t.on.bg && !/rgba?\((?!255)[^)]*\)[^,]*inset/.test(t.off.shadow), { on: t.on.bg, off: t.off.bg, shadow: t.off.shadow })
+  ok(`T6 ${where}: each tab is ${phone ? 'at least 44 px' : '2.2rem'} high`, [t.on.h, t.off.h].every((h) => (phone ? h >= 44 : Math.abs(h - 2.2 * t.rem) <= 1)), { on: t.on.h, off: t.off.h })
 }
 
 /* SPL-2784 (plan row 02): the tablist's children, its keys and the boxes
@@ -600,7 +601,7 @@ try {
     await p.setViewport({ width: W, height: H, isMobile: true, hasTouch: true })
     await p.goto(server.base + '/issues?issue=SPL-1', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
     await p.waitForSelector('[data-test=issues-detail]', { visible: true, timeout: NAV_TIMEOUT })
-    tabChecks(`${W}x${H}`, await tabLook(p))
+    tabChecks(`${W}x${H}`, await tabLook(p), true)
     await tabKeys(p, `${W}x${H}`)
     await p.$eval('[data-test=issues-talk-tab][data-value="history"]', (el) => el.click())
     await p.waitForSelector('[data-test=issues-history-row]', { visible: true, timeout: 5000 }).catch(() => {})

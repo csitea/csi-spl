@@ -68,24 +68,20 @@ describe('issue tabs: 3D folder tabs (plan Option 1)', () => {
     for (const k of ['margin', 'border', 'border-width', 'padding', 'min-block-size', 'border-radius']) assert.equal(sel[k], undefined, `the selected tab keeps the shared ${k}`)
   })
 
-  it('T5: the inactive tab is recessed (--color-bg-2), the selected one takes the panel fill', () => {
-    assert.equal(tab.background, 'var(--color-bg-2)')
-    assert.equal(tab['box-shadow'], 'var(--bevel-shade)')
+  it('T5: both tabs take the panel fill; the inactive one has the title bars\' depth, no dark lower edge (SPL-10413)', () => {
+    assert.equal(tab.background, 'var(--issues-talk-panel)')
+    assert.equal(tab['box-shadow'], 'var(--title-shine), var(--title-drop)')
+    assert.match(main, /\.topic-head__bar, [^{]*\{ box-shadow: var\(--title-shine\), [^;]*var\(--title-drop\); \}/, 'the title bars use the same two')
     assert.equal(tab.color, 'var(--color-muted)')
     assert.equal(sel.background, 'var(--issues-talk-panel)')
     // N3: the panel it joins is the dialog's surface on desktop, the page bg on a phone
     assert.equal(list['--issues-talk-panel'], 'var(--color-bg)')
     assert.equal(rule(".issues-detail-in[data-modal='true'] .issues-talk__h")['--issues-talk-panel'], 'var(--color-surface)')
-    for (const t of ['--color-surface', '--color-bg']) {
-      const a = token(t)
-      const b = token('--color-bg-2')
-      assert.notEqual(a.dark, b.dark, `${t} vs --color-bg-2 dark`)
-      assert.notEqual(a.light, b.light, `${t} vs --color-bg-2 light`)
-    }
   })
 
-  it('T6: a 44 px touch target that scales with the font level', () => {
-    assert.equal(tab['min-block-size'], '2.75rem')
+  it('T6: 20 % lower on a computer (2.75rem before), a 44 px touch target on a phone (SPL-10413)', () => {
+    assert.equal(tab['min-block-size'], '2.2rem')
+    assert.match(css, /\.issues-talk__tab \{ min-height: var\(--tap, 44px\); \}/)
   })
 
   it('tokens only: no colour literal in the tab rules', () => {

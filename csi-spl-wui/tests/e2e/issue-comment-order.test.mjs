@@ -23,6 +23,10 @@
 //      reader still, a comment that grows leaves the newest end in view
 //   O10 no comment: the empty text, no control, the issue opens at its top; one comment: the box on its
 //      newest side, in both orders
+//   O11 (SPL-10413) the control is an icon in the row of the tabs, 0.5cm before
+//      the size controls and as high; its words are its tooltip and name; a tap
+//      44 px around it hits it; on History it is hidden and nothing moves; the
+//      tabs' text has a contrast of 4.5 in every theme
 //
 // CONTROL: on origin/master there is no control, the order is always oldest
 // first and the read is the oldest 50, so O1 (newest first), O5, O7 and O8 fail.
@@ -141,8 +145,7 @@ const look = (p) => p.evaluate((control, input) => {
     seen: cards.filter(inView).map((c) => c.getAttribute('data-msg-id')),
     boxAbove: Boolean(cards[0] && box.compareDocumentPosition(cards[0]) & Node.DOCUMENT_POSITION_FOLLOWING),
     boxSeen: inView(box),
-    label: btn?.textContent.trim() ?? null,
-    controlH: btn ? Math.round(btn.getBoundingClientRect().height) : 0,
+    label: btn?.title ?? null,
     controlSeen: Boolean(btn && btn.getBoundingClientRect().top >= 0 && btn.getBoundingClientRect().bottom <= innerHeight),
     setting: session.claims?.message_order,
     typed: box.value,
@@ -168,6 +171,76 @@ async function shot(p, name) {
     await p.evaluate((s) => { document.documentElement.dataset.theme = s }, scheme)
     await p.screenshot({ path: join(SHOTS, `issue-comment-order-${name}-${scheme}.png`) })
   }
+}
+
+/* O11 */
+const THEMES = ['light', 'light-violet', 'light-green', 'light-yellow', 'light-orange', 'light-red', 'dark']
+const talkRow = (p) => p.evaluate((control) => {
+  const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height } }
+  const btn = document.querySelector(control)
+  const row = document.querySelector('.issues-talk__bar')
+  const o = row.getBoundingClientRect()
+  const clip = row.querySelector('[data-testid=card-clip-control]')
+  const tabs = [...row.querySelectorAll('[data-test=issues-talk-tab]')]
+  return {
+    btn: btn && box(btn), clip: box(clip), inRow: row.contains(btn), text: btn?.textContent.trim(), name: btn?.getAttribute('aria-label'), title: btn?.title,
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    cut: tabs.some((t) => t.scrollWidth > t.clientWidth),
+    shown: btn && getComputedStyle(btn).visibility, tabs: tabs.map(box), over: row.scrollWidth - row.clientWidth, row: box(row),
+    at: [btn, clip, ...tabs].filter(Boolean).map((e) => { const r = e.getBoundingClientRect(); return [e === tabs[1] ? 0 : r.left - o.left, r.top - o.top, r.height].map(Math.round).join() }).join(' '),
+  }
+}, CONTROL)
+/** does a press 21 px above, below, left and right of the control's middle hit it? */
+const tapped = (p) => p.evaluate((control) => {
+  const btn = document.querySelector(control)
+  btn.scrollIntoView({ block: 'center' })
+  const r = btn.getBoundingClientRect()
+  return [[0, -21], [0, 21], [-21, 0], [21, 0]].map(([x, y]) => btn.contains(document.elementFromPoint(r.left + r.width / 2 + x, r.top + r.height / 2 + y)))
+}, CONTROL)
+/** the lowest contrast of a tab's text on its fill, over the themes */
+const contrast = (p, themes) => p.evaluate((themes) => {
+  const was = document.documentElement.dataset.theme
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  const lum = (c) => {
+    ctx.fillStyle = c
+    ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const all = themes.map((theme) => {
+    document.documentElement.dataset.theme = theme
+    return Math.min(...[...document.querySelectorAll('[data-test=issues-talk-tab]')].map((el) => {
+      const s = getComputedStyle(el)
+      const [a, b] = [lum(s.color), lum(s.backgroundColor)]
+      return Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 100) / 100
+    }))
+  })
+  if (was) document.documentElement.dataset.theme = was
+  else delete document.documentElement.dataset.theme
+  return all
+}, themes)
+async function inRow(p, tag, width) {
+  const top = await p.evaluate(() => { const s = document.querySelector('.issues-detail-in')?.parentElement; return s?.scrollTop ?? 0 })
+  const r = await talkRow(p)
+  const gap = r.btn ? (r.clip.l - r.btn.r) : null
+  ok(`${tag} O11 the control is in the tabs' row, 0.5cm before the size controls, as high`, r.inRow && Math.abs(gap - 18.9) <= 2 && Math.abs(r.btn.t - r.clip.t) <= 1 && Math.abs(r.btn.h - r.clip.h) <= 1, { gap, btn: r.btn, clip: r.clip })
+  ok(`${tag} O11 an icon, no text; its words are the tooltip and the name`, r.text === '' && r.name === r.title && Object.values(LABEL).includes(r.name), { text: r.text, name: r.name, title: r.title })
+  /* 2.2rem: 20 % under the 2.75rem before */
+  const high = width > 820 ? 2.2 * r.rem : 44
+  ok(`${tag} O11 the tabs are ${width > 820 ? '20 % lower, 2.2rem' : '44 px high'}, on one line`, r.tabs.every((t) => Math.abs(t.h - high) <= 1), r.tabs)
+  ok(`${tag} O11 the row fits: nothing overlaps, runs out or is cut`, r.over <= 0 && !r.cut && r.tabs[1].r <= (r.btn?.l ?? 0) && r.clip.r <= r.row.r + 1, r)
+  if (width <= 820) {
+    const taps = await tapped(p)
+    ok(`${tag} O11 the control is a full tap target`, taps.every(Boolean), taps)
+  }
+  const low = await contrast(p, THEMES)
+  ok(`${tag} O11 the tabs' text has a contrast of 4.5 in every theme`, low.every((c) => c >= 4.5), low)
+  await p.$eval('#issues-talk-tab-history', (el) => el.click())
+  const hist = await talkRow(p)
+  ok(`${tag} O11 History: the control is hidden and nothing in the row moves`, hist.shown === 'hidden' && hist.at === r.at, { was: r.at, now: hist.at, shown: hist.shown })
+  await p.$eval('#issues-talk-tab-discussion', (el) => el.click())
+  await p.evaluate((y) => { const s = document.querySelector('.issues-detail-in')?.parentElement; if (s) s.scrollTop = y }, top)
+  await settled(p)
 }
 
 /* O3: reading seed-7 in the middle of the list */
@@ -241,7 +314,7 @@ async function run(browser, base, width, order) {
   const l = await look(p)
   ok(`${tag} O1 the comments and the box follow the setting`, ordered(l, order), { seeds: seeds(l), boxAbove: l.boxAbove })
   ok(`${tag} O1 no sideways scroll`, !l.xScroll)
-  if (width <= 820) ok(`${tag} O1 the control is a full tap target`, l.controlH >= 44, { h: l.controlH })
+  await inRow(p, tag, width)
   if (order === 'newest-last') ok(`${tag} O2 it opens at the newest comment, the box in view`, l.seen.includes(`seed-${N - 1}`) && l.boxSeen, { seen: l.seen, box: l.boxSeen })
   else await p.evaluate((s) => document.querySelector(s)?.scrollIntoView({ block: 'start' }), CONTROL)
   await shot(p, `${width}-${order}`)
@@ -348,6 +421,14 @@ async function few(browser, base, width, order) {
   await one.ctx.close()
 }
 
+/* O11 on the narrowest phone in use */
+async function narrow(browser, base) {
+  const { p, ctx } = await openIssue(browser, base, 360, 'newest-first', null, seedRows(1))
+  const r = await talkRow(p)
+  ok('360 O11 the row fits: nothing overlaps, runs out or is cut', r.btn && r.over <= 0 && !r.cut && r.tabs[1].r <= r.btn.l && r.btn.r < r.clip.l && r.clip.r <= r.row.r + 1, r)
+  await ctx.close()
+}
+
 const server = await startServer()
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, defaultViewport: null, args: CHROME_LAUNCH_ARGS })
 try {
@@ -358,6 +439,7 @@ try {
     for (const width of [1440, 390]) await few(browser, server.base, width, order)
   }
   await reopened(browser, server.base)
+  await narrow(browser, server.base)
   for (const width of [1440, 390]) await obeys(browser, server.base, width)
 } finally {
   await browser.close()

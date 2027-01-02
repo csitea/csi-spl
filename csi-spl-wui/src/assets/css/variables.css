@@ -521,6 +521,16 @@
   --tab-lift: 0 -2px 6px rgba(12, 40, 80, 0.2);
 }
 
+/* The title bars' depth (SPL-10280), one part each, also for an open issue's
+   tabs (SPL-10413: these parts without the bar's dark lower edge). */
+:root {
+  --title-shine: inset 0 2px 1px -1px rgb(255 255 255 / 0.35);
+  --title-drop: 0 1px 2px rgb(0 0 0 / 0.25);
+  --title-shine-hover: inset 0 2px 1px -1px rgb(255 255 255 / 0.5);
+  --title-drop-hover: 0 2px 4px rgb(0 0 0 / 0.32);
+  --title-press: inset 0 1px 3px rgb(0 0 0 / 0.4);
+}
+
 /* SPL-5908 (owner HUM-10, t1 b6d13fc5, poll Q1 = A, Q3 = A): the calendar's
    one raised card - a day cell, an event, a raised control - in every view,
    phone included: one soft shadow and a light border, like paper on a desk.

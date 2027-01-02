@@ -38,6 +38,8 @@
 #      agy-cred-sync and grok-cred-sync without SPOOL_LOGIN_PEERS, missing,
 #      are SKIPPED (reason=acts:...), never MISSING; on the holder's box /
 #      with peers they are MISSING as before
+#  24. a row paused by hand (#PAUSED-, SPL-8471) is PAUSED with its prefix,
+#      never MISSING: no alert, no install advice that would start it again
 #------------------------------------------------------------------------------
 set -uo pipefail
 
@@ -634,6 +636,42 @@ if [[ "$roles23" == "land-train=[]agy-cred-sync=[]grok-cred-sync=[]" ]]; then
 else
   fail "23d. real manifest rows (got=$roles23)"
 fi
+
+# 24. SPL-8471: a manifest row whose line is paused by hand
+# (`#PAUSED-<who>-<when> <line>`, leading blanks allowed) is PAUSED, not MISSING.
+P24="#PAUSED-ops-20270102" L24="* * * * * /bin/bash '/x/p.sh' # csi-spl:box-cron:paused-seats-free"
+run24() { # run24 <own extra line> <desk line> [snippet after the source] -> out, rc; SEND_LOG
+  rm -f "$SEND_LOG" "$STAMP_FILE"
+  { cat "$TAB"; printf '%s\n' "$1"; } > "$T/tab24"; printf '%s\n' "$2" > "$T/desk24"
+  # shellcheck source=/dev/null
+  out=$(source "$FUNC_SH"; eval "${3:-}"; export CRON_HB_CRONTAB_FILE="$T/tab24" CRON_HB_DESK_CRONTAB_FILE="$T/desk24" CRON_HB_MANIFEST="${M24:-$MAN20}"
+    DRY_RUN=0 do_cron_heartbeat_snitch 2>&1); rc=$?
+}
+paused24() { [[ $rc -eq 0 && "$(grep -c "^PAUSED    box-cron:paused-seats-free .*prefix=$1" <<<"$out")" == 1 \
+  && "$out" == *"missing=0 paused=1"* && "$out" != *MISSING* && "$out" != *do_install_box_crons* && ! -e "$SEND_LOG" ]]; }
+missing24() { [[ $rc -eq 1 && "$out" == *"MISSING   box-cron:$1 "* ]] && grep -q "box-cron:$1: in box-crons.manifest" "$SEND_LOG"; }
+{ cat "$MAN20"; echo "other-row | * * * * * | src/o.sh | o.log |"; } > "$T/man24"
+case24() { # case24 [snippet] -> the failed case ids
+  local b="" sn="${1:-}"
+  run24 "" "$P24 $L24" "$sn"; paused24 "$P24" || b+=" 24a"
+  run24 "  $P24 $L24" "" "$sn"; paused24 "$P24" || b+=" 24b"
+  run24 "$P24 $L24" "#PAUSED-old-1 $L24" "$sn"; paused24 "$P24,#PAUSED-old-1" || b+=" 24c"
+  run24 "$P24 $L24" "$L24" "$sn"; { paused24 "$P24" && [[ "$out" == *"prefix=$P24 (an active line is there too: it counts)"* ]]; } || b+=" 24d"
+  CRON_HB_MANIFEST_SKIP=paused-seats-free run24 "" "$P24 $L24" "$sn"; paused24 "$P24" || b+=" 24e"
+  M24="$T/man24" run24 "" "$P24 $L24" "$sn"
+  { missing24 other-row && [[ "$out" == *"missing=1 paused=1"* && "$out" != *"MISSING   box-cron:paused-seats-free"* ]] \
+    && grep -q 'BOX_CRONS_ONLY=other-row ' "$SEND_LOG"; } || b+=" 24f"
+  echo "$b"
+}
+bad=$(case24)
+[[ -z "$bad" ]] && pass "24a..f. a paused row (desk, own, both, beside an active line, skipped, beside a missing row) is PAUSED, never MISSING" || fail "24.$bad"
+bad=$(case24 '_chs_paused_rows() { :; }')
+[[ "$bad" == " 24a 24b 24c 24d 24e 24f" ]] && pass "24g. RED CONTROL: without the pause rule 24a..f fail" || fail "24g. red control caught only:$bad"
+bad=""
+for l in "# $P24 $L24" "# a note on the job # csi-spl:box-cron:paused-seats-free" "$P24 $L24 (see the tag)"; do
+  run24 "" "$l"; { missing24 paused-seats-free && [[ "$out" != *"PAUSED  "* ]]; } || bad+=" [$l]"
+done
+[[ -z "$bad" ]] && pass "24h. a comment that only mentions the tag or the prefix is still MISSING, with its alert" || fail "24h.$bad"
 
 echo "=========================================="
 echo "cron-heartbeat-snitch: $fails failure(s)"

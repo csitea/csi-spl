@@ -60,6 +60,9 @@
 #   holder's box, agy-cred-sync and grok-cred-sync where box.env names
 #   SPOOL_LOGIN_PEERS) is,
 #   missing elsewhere, SKIPPED (reason=acts:...), never MISSING.
+#   A row whose line is paused by hand, `#PAUSED-<who>-<when> <line>` (leading
+#   blanks allowed, SPL-8471), is PAUSED (prefix=...), never MISSING: no alert
+#   and no install advice. An active line of the same tag still counts.
 #
 # Exit: 0 nothing silent/missing, 1 a SILENT/MISSING line or no cron daemon, 2 no crontab.
 #
@@ -481,11 +484,10 @@ _chs_verdicts() {
   return 0
 }
 
-# _chs_desk_tags: active `# csi-spl:<tag>` names in the desk user's crontab
-# (when CRON_HB_DESK_CRONTAB_FILE is set, or SPOOL_DESK_USER differs from us).
-_chs_desk_tags() {
-  local dtab="" du="" benv="${SPOOL_ROOT:-/var/spool-hub}/box.env" line
-  local tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
+# _chs_desk_tab: the desk user's crontab text (when CRON_HB_DESK_CRONTAB_FILE
+# is set, or SPOOL_DESK_USER differs from us), else nothing.
+_chs_desk_tab() {
+  local dtab="" du="" benv="${SPOOL_ROOT:-/var/spool-hub}/box.env"
   if [[ -n "${CRON_HB_DESK_CRONTAB_FILE:-}" ]]; then
     [[ -r "$CRON_HB_DESK_CRONTAB_FILE" ]] && dtab="$(< "$CRON_HB_DESK_CRONTAB_FILE")"
   elif [[ -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
@@ -493,10 +495,26 @@ _chs_desk_tags() {
     [[ -n "$du" || ! -r "$benv" ]] || du="$(sed -n 's/^SPOOL_DESK_USER=\([A-Za-z0-9._-]*\)$/\1/p' "$benv" | tail -1)"
     [[ -n "$du" && "$du" != "$(id -un)" ]] && dtab="$(sudo -n crontab -u "$du" -l 2>/dev/null || true)"
   fi
+  printf '%s\n' "$dtab"
+}
+
+# _chs_active_tags <crontab text>: its active `# csi-spl:<tag>` names.
+_chs_active_tags() {
+  local line tag_re='#[[:space:]]*csi-spl:([^[:space:]]+)[[:space:]]*$'
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     [[ "$line" =~ $tag_re ]] && printf '%s\n' "${BASH_REMATCH[1]}"
-  done <<< "$dtab"
+  done <<< "$1"
+}
+
+# _chs_paused_rows <crontab text>: add each box cron line paused by hand to the
+# caller's paused (row name -> its prefixes, comma-joined). The same form as
+# box_crons_paused of do_install_box_crons, which keeps such a line (SPL-8471).
+_chs_paused_rows() {
+  local line re='^[[:space:]]*(#PAUSED-[^[:space:]]*)[[:space:]].* # csi-spl:box-cron:([a-z0-9-]+)$'
+  while IFS= read -r line; do
+    [[ "$line" =~ $re ]] && paused[${BASH_REMATCH[2]}]+="${paused[${BASH_REMATCH[2]}]:+,}${BASH_REMATCH[1]}"
+  done <<< "$1"
 }
 
 # _chs_manifest_skip: comma/space-separated row names opted out for this box
@@ -601,17 +619,19 @@ _chs_acts_here() {
 }
 
 # _chs_missing_manifest: check box-crons.manifest rows against the installed
-# crontabs (running user + desk user), honoring per-box BOX_CRONS_SKIP. Fills
-# caller's count[MISSING], missing and missing_lines (SPL-7068).
+# crontabs (running user's `tab` + desk user's), honoring per-box BOX_CRONS_SKIP.
+# Fills caller's count[MISSING], count[PAUSED], missing and missing_lines (SPL-7068).
 _chs_missing_manifest() {
-  local man="${CRON_HB_MANIFEST:-}" line name t raw_skip rl box_roles
+  local man="${CRON_HB_MANIFEST:-}" line name t raw_skip rl box_roles dtab
   if [[ -z "$man" && -z "${CRON_HB_CRONTAB_FILE:-}" ]]; then
     man="$(dirname "${BASH_SOURCE[0]}")/../../../../csi-spl-orc/cnf/box-crons/box-crons.manifest"
   fi
   [[ -n "$man" && "$man" != none && -r "$man" ]] || return 0
-  local -A have=() skip=()
+  local -A have=() skip=() paused=()
   for t in "${_CHS_TAGS[@]}"; do have[$t]=1; done
-  while IFS= read -r t; do [[ -n "$t" ]] && have[$t]=1; done < <(_chs_desk_tags)
+  dtab="$(_chs_desk_tab)"
+  while IFS= read -r t; do [[ -n "$t" ]] && have[$t]=1; done < <(_chs_active_tags "$dtab")
+  _chs_paused_rows "${tab:-}"; _chs_paused_rows "$dtab"
   raw_skip="$(_chs_manifest_skip)"
   for t in ${raw_skip//,/ }; do [[ -n "$t" ]] && skip[$t]=1; done
   box_roles="$(_chs_box_roles)"; box_roles=" ${box_roles//,/ } "
@@ -620,6 +640,11 @@ _chs_missing_manifest() {
     name="${line%%|*}"
     name="${name#"${name%%[![:space:]]*}"}"; name="${name%"${name##*[![:space:]]}"}"
     [[ -n "$name" ]] || continue
+    if [[ -n "${paused[$name]:-}" ]]; then
+      count[PAUSED]=$(( ${count[PAUSED]:-0} + 1 ))
+      printf '%-9s %-40s prefix=%s%s\n' "PAUSED" "box-cron:$name" "${paused[$name]}" "${have[box-cron:$name]:+ (an active line is there too: it counts)}"
+      continue
+    fi
     [[ -n "${have[box-cron:$name]:-}" ]] && continue
     if [[ -n "${skip[$name]:-}" ]]; then
       printf '%-9s %-40s reason=BOX_CRONS_SKIP\n' "SKIPPED" "box-cron:$name"
@@ -654,6 +679,8 @@ _chs_alert() {
   local body sl="" ml="" advice="read the job log and the crontab on the box; this check restarts nothing."
   (( ${#silent_lines[@]} )) && sl="$(printf '%s\n' "${silent_lines[@]}")"$'\n'
   (( ${#missing_lines[@]} )) && { ml="$(printf 'Missing manifest crons: %d\n' "${#missing[@]}")$(printf '%s\n' "${missing_lines[@]}")"$'\n'; advice="run do_install_box_crons (DRY_RUN=0) for missing manifest rows and check silent job logs; this check changes nothing."; }
+  # beside a paused row the advised run names the missing rows only: it never touches the pause
+  (( ${#missing[@]} && ${count[PAUSED]:-0} )) && { advice="${missing[*]#box-cron:}"; advice="run do_install_box_crons (BOX_CRONS_ONLY=${advice// /,} DRY_RUN=0) for missing manifest rows only, a paused row stays paused; check silent job logs; this check changes nothing."; }
   body=$(printf 'CRON SILENT (no action taken)\nBox: %s\nCron daemon: %s\nSilent jobs: %d\n%s%sAdvice: %s\n' \
     "$box_name" "$daemon" "${#silent[@]}" "$sl" "$ml" "$advice")
   do_log "WARN cron health: daemon=$daemon silent=${#silent[@]} missing=${#missing[@]}"
@@ -711,7 +738,7 @@ do_cron_heartbeat_snitch() {
   _chs_verdicts
   _chs_missing_manifest
   local ms=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
-  do_log "INFO cron-heartbeat-snitch: lines=${#_CHS_TAGS[@]} ok=${count[OK]:-0} silent=${count[SILENT]:-0} shed=${count[SHED]:-0} log_ok=${count[LOG-OK]:-0} log_stale=${count[LOG-STALE]:-0} no_data=${count[NO-DATA]:-0} boot=${count[BOOT]:-0} unsched=${count[UNSCHED]:-0} missing=${count[MISSING]:-0} daemon=$daemon hb_dir=$hb_dir elapsed_ms=$ms"
+  do_log "INFO cron-heartbeat-snitch: lines=${#_CHS_TAGS[@]} ok=${count[OK]:-0} silent=${count[SILENT]:-0} shed=${count[SHED]:-0} log_ok=${count[LOG-OK]:-0} log_stale=${count[LOG-STALE]:-0} no_data=${count[NO-DATA]:-0} boot=${count[BOOT]:-0} unsched=${count[UNSCHED]:-0} missing=${count[MISSING]:-0} paused=${count[PAUSED]:-0} daemon=$daemon hb_dir=$hb_dir elapsed_ms=$ms"
   _chs_alert
 }
 

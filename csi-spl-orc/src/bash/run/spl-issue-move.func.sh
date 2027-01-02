@@ -1,9 +1,9 @@
 #!/bin/bash
 # shellcheck disable=SC2034 # the SIM_<side>_* globals are read through ${!name} (sim_hub, sim_tail)
 #------------------------------------------------------------------------------
-# @description Plan the move of issues from one workspace to another (SPL-10083,
-# @description part 2 of 4: the complete read, DRY RUN ONLY; DRY_RUN=0 is
-# @description refused). For each key of ISSUE_KEY it reads the issue in
+# @description Plan the move of issues from one workspace to another, or with
+# @description DRY_RUN=0 make their copies there (SPL-10083, part 3 of 4; the old
+# @description issue is not touched, its note and close are part 4). For each key of ISSUE_KEY it reads the issue in
 # @description FROM_TENANT with every field (the six dod_* fields included)
 # @description and every post of its discussion, oldest first, with its
 # @description author, and prints what a move would copy: one plan line per
@@ -16,7 +16,11 @@
 # @description hub's count: every line names how many were read, unproven.
 # @description TO_EPIC is read in TO_TENANT: it must exist, be open, and be an
 # @description epic or a feature. The issue text sits in a temp dir removed on
-# @description every exit, a TERM included. Nothing is written to any hub.
+# @description every exit, a TERM included. A dry run writes nothing to any hub.
+# @description DRY_RUN=0 copies each key its read proved, under one lock, with one
+# @description row per step in <spool root>/dispatch/issue-moves.tsv, so a stopped
+# @description run resumes and never makes a second copy. Epics and features are
+# @description refused (part 4); an issue under an epic needs TO_EPIC.
 # @description The rule: csi-spl-doc/doc/md/lane-issue-and-docs.md section 5.7.
 # @param ISSUE_KEY (required) - one key or a comma list, e.g. SPL-12,SPL-13
 # @param TO_TENANT (required) - the target workspace; needs a box-map row (workspace-repo.inc.sh)
@@ -24,13 +28,15 @@
 # @param TO_EPIC (optional) - an epic or feature key of TO_TENANT the moved issues would hang under
 # @param ISSUE_MOVE_EMPTY_OK (optional) - comma list of keys whose discussion may read 0 posts
 # @param SPOOL_ROOT (optional) - default /var/spool-hub
-# @param DRY_RUN (optional) - 1 (default); 0 is refused until part 3
+# @param DRY_RUN (optional) - 1 (default) or 0
 # @example ISSUE_KEY=SPL-12,SPL-13 TO_TENANT=csitea TO_EPIC=CSI-4 ./run -a do_spl_issue_move
 #------------------------------------------------------------------------------
 do_spl_issue_move() {
-  [[ "${DRY_RUN:-1}" == 1 ]] || { do_log "FATAL refused: do_spl_issue_move writes nothing yet, DRY_RUN=1 only (the copy is part 3 of SPL-10083)"; return 1; }
+  local SIM_DRY=1
+  spl_dry_run || { [[ $? -eq 1 ]] && SIM_DRY=0; } || return 1
   declare -F wr_row >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/workspace-repo.inc.sh" || return 1
   declare -F sim_read >/dev/null || . "$PROJ_PATH/src/bash/run/spl-issue-move-read.func.sh" || return 1
+  declare -F sim_copy >/dev/null || . "$PROJ_PATH/src/bash/run/spl-issue-move-copy.func.sh" || return 1
   ( sim_main )
 }
 
@@ -39,6 +45,7 @@ sim_main() {
   local k keys=() failed=0
   SIM_ROOT="${SPOOL_ROOT:-/var/spool-hub}" SIM_PY="$PROJ_PATH/src/bash/scripts/issue-move.py"
   sim_sides || return 1
+  (( SIM_DRY )) || sim_lock || return 1
   SIM_TMP="$(mktemp -d)" || return 1
   trap 'rm -rf "$SIM_TMP"' EXIT
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
@@ -49,8 +56,15 @@ sim_main() {
     if [[ ! "$k" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*$ ]]; then
       do_log "FATAL refused: '$k' is not an issue key like SPL-12"; failed=1; continue
     fi
-    sim_read "$k" && sim_py plan "$SIM_TMP/$k.json" "$SIM_TMP/$k.comments" "$SIM_TO_TENANT" "${TO_EPIC:-}" || failed=1
+    if (( SIM_DRY )); then
+      sim_read "$k" && sim_py plan "$SIM_TMP/$k.json" "$SIM_TMP/$k.comments" "$SIM_TO_TENANT" "${TO_EPIC:-}" || failed=1
+    elif [[ "$(sim_journal_get "$k")" == copied$'\t'* ]]; then
+      printf '%s -> %s (copied already)\n' "$k" "$(sim_journal_get "$k" | cut -f2)"
+    else
+      sim_read "$k" && sim_copy "$k" || failed=1
+    fi
   done
+  do_log "INFO not checked: posts tagged with a key in other discussions; no box can read them, and they stay in $SIM_FROM_TENANT"
   return "$failed"
 }
 
@@ -74,7 +88,7 @@ sim_sides() {
   [[ -n "$SIM_FROM_ENV" && -n "$SIM_FROM_AGENT" ]] || { do_log "FATAL refused: the desk of $SIM_FROM_TENANT is unknown (no box-map row, no lease)"; return 1; }
 }
 
-# sim_hub SIDE OP ARGS: one read-only `spool issue` call as SIDE's desk.
+# sim_hub SIDE OP ARGS: one `spool issue` call as SIDE's desk.
 sim_hub() {
   local e="SIM_${1}_ENV" t="SIM_${1}_TENANT" a="SIM_${1}_AGENT" b="SIM_${1}_BOX"; shift
   ( ENV="${!e}" TENANT_ID="${!t}" DESK_AGENT="${!a}" DESK_BOX="${!b}" SPL_DESK_ISSUE_READY='' RUN_STDOUT_IS_DATA=1

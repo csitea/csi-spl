@@ -117,7 +117,7 @@ describe('Export topic to PDF: the topic card menu entry of a channel feed (SPL-
   })
   it('the action reads the whole topic, first to last, and loads msg-print and the print run on the click only', () => {
     const act = src('src/composables/useCardMenuActions.ts')
-    assert.match(act, /await topicExportRows<SpoolMessage>\(\{ taskId: String\(props\.msg\.task_id \|\| ''\), held: \[props\.msg\], getTopic, newestLast: true, isHidden: \(id\) => hidden\.has\(id\) \}\)/)
+    assert.match(act, /await topicExportRows<SpoolMessage>\(\{ taskId: String\(props\.msg\.task_id \|\| ''\), held: \[props\.msg\], getTopic, newestLast: true, isHidden \}\)/)
     assert.match(act, /api\.getTopic\(id, o\)/)
     assert.match(act, /await import\('~\/utils\/msg-print'\)/)
     assert.doesNotMatch(act, /^import .*'~\/utils\/msg-print(-run)?'/m, 'no static import of the print code')

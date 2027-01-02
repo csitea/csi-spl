@@ -894,11 +894,19 @@ declare module '~/utils/typed-by.mjs' {
 declare module '~/utils/hidden-cards.mjs' {
   export const HIDDEN_CARDS_KEY: string
   export const HIDDEN_CARDS_MAX: number
-  export function normalizeHiddenIds(raw: unknown): string[]
-  export function readHiddenCards(store?: Storage | null): string[]
-  export function writeHiddenCards(ids: string[], store?: Storage | null): void
-  export function withHiddenIds(ids: string[], add: string[]): string[]
-  export function withoutHiddenIds(ids: string[], drop: string[]): string[]
+  export const HIDDEN_MARKS_KEY: string
+  /** member -> [[msg id, discussion, ...], ...] */
+  export type HiddenMarks = Record<string, string[][]>
+  export function readHiddenMarks(store?: Storage | null): HiddenMarks
+  export function writeHiddenMarks(marks: HiddenMarks, store?: Storage | null): boolean
+  export function withHidden(marks: HiddenMarks, member: string, id: string, discussions?: string[]): HiddenMarks
+  export function withoutHidden(marks: HiddenMarks, member: string, ids: string[]): HiddenMarks
+  export function withoutDiscussions(marks: HiddenMarks, discussions: string[]): HiddenMarks
+  export function marksOf(marks: HiddenMarks, discussions: string[]): boolean
+  export function adoptHiddenCards(member: string, store?: Storage | null): boolean
+  export function issueMark(tenant: string | undefined, key: string): string
+  export function onArchivedRead(fn: (discussions: string[]) => void): void
+  export function tellArchived(rows: Array<{ task_id?: string, msg_id?: string, key?: string, archived_at?: string | null } | null>, tenant?: string): void
   export function collapseHiddenRuns<T extends { key: string, msg?: { msg_id?: string } }>(items: T[], isHidden: (id: string) => boolean): Array<T | { key: string, hidden: string[], i: number }>
 }
 

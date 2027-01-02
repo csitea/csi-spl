@@ -2116,17 +2116,26 @@ async function deleteIssue(ctx, ref, { cascade = false } = {}) {
  *  `{ cascade: true }` the whole epic / feature and its descendants. */
 async function archiveIssue(ctx, ref, { cascade = false } = {}) {
   const { live, mock, issuesMock } = ctx
-  if (mock) return issuesMock().archive(ref, cascade)
   const q = cascade ? '?cascade=1' : ''
-  return live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/archive${q}`, { method: 'POST' })
+  return tellIssueArchived('archive', mock ? issuesMock().archive(ref, cascade)
+    : await live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/archive${q}`, { method: 'POST' }))
+}
+
+/** SPL-10430: this tab hears of its own archive, or its Undo, as the other
+    tabs do by the hub's `issue` frame (the same op): utils/hidden-cards-sweep.ts. */
+function tellIssueArchived(op, out) {
+  if (typeof globalThis.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    globalThis.dispatchEvent(new CustomEvent('spool:issue-archived', { detail: { op, issue: out?.issue, descendants: out?.descendants } }))
+  }
+  return out
 }
 
 /** SPL-2783: bring an archived issue back (the phone's Archived · Undo)
  *  → `{ issue, descendants }`; POST /v1/issues/{ref}/unarchive. */
 async function unarchiveIssue(ctx, ref) {
   const { live, mock, issuesMock } = ctx
-  if (mock) return issuesMock().unarchive(ref)
-  return live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/unarchive`, { method: 'POST' })
+  return tellIssueArchived('create', mock ? issuesMock().unarchive(ref)
+    : await live(`/v1/issues/${encodeURIComponent(String(ref || ''))}/unarchive`, { method: 'POST' }))
 }
 
 /** SPL-1559 (rdb 0184): the signed-in member opened the issue, so it is no

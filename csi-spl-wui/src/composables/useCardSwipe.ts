@@ -52,7 +52,7 @@ export function useCardLongPress(editing: Ref<boolean>, pickerOpen: Ref<boolean>
   return longPress
 }
 
-type SwipeProps = { msg: SpoolMessage, topicMenu?: boolean, moveCtx?: { opener?: string } | null, inIssue?: boolean }
+type SwipeProps = { msg: SpoolMessage & { source_task_id?: string }, topicMenu?: boolean, moveCtx?: { opener?: string, topic?: string } | null, inIssue?: string[] }
 
 /** Which way this card may swipe, and what a left swipe does. `mayArchive`
     is the topic-view rule for a card that is neither a topic card nor in a pane. */
@@ -174,8 +174,14 @@ export function useCardSwipe(
   return { swipe, ...slide, onMenuHide: commits.onMenuHide }
 }
 
+/** The discussions whose archive ends a hide: the message's own, the one it is
+    mirrored from, the open topic, the open issue. */
+function hideDiscussions(p: SwipeProps): string[] {
+  return [p.msg.task_id, p.msg.source_task_id, p.moveCtx?.topic, ...(p.inIssue || [])].map((d) => String(d || ''))
+}
+
 /** A swipe past the threshold: archive the topic, or hide this reply. */
-function useSwipeCommits(props: { msg: SpoolMessage, topicMenu?: boolean }, rowEl: Ref<HTMLElement | null>, menu: CardMenu, onMenuArchive: () => Promise<boolean>, slide: ReturnType<typeof useSwipeSlide>) {
+function useSwipeCommits(props: SwipeProps, rowEl: Ref<HTMLElement | null>, menu: CardMenu, onMenuArchive: () => Promise<boolean>, slide: ReturnType<typeof useSwipeSlide>) {
   const { swipeArmed, swipeTo } = slide
   const stack = useMobileStack()
   const { close: closeMenu } = menu
@@ -211,7 +217,7 @@ function useSwipeCommits(props: { msg: SpoolMessage, topicMenu?: boolean }, rowE
     hideTimer = setTimeout(() => {
       hideTimer = null
       swipeArmed.value = false
-      hiddenCards.hide(String(props.msg.msg_id || ''))
+      hiddenCards.hide(String(props.msg.msg_id || ''), hideDiscussions(props))
       /* a list that does not fold hidden rows keeps the card: slide it back */
       void nextTick(() => { if (rowEl.value?.isConnected) swipeTo(0, true) })
     }, SWIPE_SETTLE_MS)

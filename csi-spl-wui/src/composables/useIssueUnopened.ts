@@ -1,7 +1,9 @@
-import type { Ref } from 'vue'
+import { watch, type Ref } from 'vue'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import { normalizeIssue, unopenedCandidate, type Issue } from '~/utils/issues.mjs'
+import { tellArchived } from '~/utils/hidden-cards.mjs'
 import { ISSUE_OPENED_EVENT } from '~/utils/my-issues-count.mjs'
+import { useSessionStore } from '~/stores/session'
 import type { IssuesApi } from '~/composables/issuesPageTypes'
 
 /**
@@ -18,6 +20,10 @@ export type IssueUnopenedOpts = {
 }
 
 export function useIssueUnopened(o: IssueUnopenedOpts) {
+  /* SPL-10430: an archived issue the page has read ends the hides of its comments */
+  const session = useSessionStore()
+  watch([o.issues, o.detail], () => tellArchived([...o.issues.value, o.detail.value], session.claims?.t))
+
   function setUnopened(key: string, on: boolean) {
     o.issues.value = o.issues.value.map((i) => (i.key === key && i.unopened !== on ? { ...i, unopened: on } : i))
   }

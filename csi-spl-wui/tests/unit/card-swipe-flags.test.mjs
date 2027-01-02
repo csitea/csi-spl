@@ -69,15 +69,15 @@ describe('useCardSwipeFlags', () => {
   })
 
   it('(I) SPL-10430 a comment in an open issue hides, never archives, and offers it in the menu', () => {
-    const { flags } = card({ msg: { is_parent: 1 }, mayArchive: true, inIssue: true })
+    const { flags } = card({ msg: { is_parent: 1 }, mayArchive: true, inIssue: ['t1'] })
     flags.inTopicPane.value = false
     assert.equal(flags.swipeLeft.value, 'hide')
     assert.equal(flags.swipeArchive.value, false)
     assert.equal(flags.menuHide.value, true)
-    const sending = card({ msg: { pending: true }, inIssue: true })
+    const sending = card({ msg: { pending: true }, inIssue: ['t1'] })
     assert.equal(sending.flags.swipeLeft.value, null)
     assert.equal(sending.flags.menuHide.value, false)
-    const edited = card({ inIssue: true })
+    const edited = card({ inIssue: ['t1'] })
     edited.editing.value = true
     assert.equal(edited.flags.menuHide.value, false)
   })

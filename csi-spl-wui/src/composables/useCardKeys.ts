@@ -17,7 +17,7 @@ import { useAddToNote } from '~/composables/useAddToNote'
 import { msgNoteLink } from '~/utils/add-to-note.mjs'
 import { isMoreReady } from '~/utils/i18n-more-boot.mjs'
 
-type KeyProps = { msg: SpoolMessage, editable?: boolean, clickable?: boolean, inIssue?: boolean }
+type KeyProps = { msg: SpoolMessage, editable?: boolean, clickable?: boolean, inIssue?: string[] }
 type KeyEmit = ((e: 'open-topic', msg: SpoolMessage) => void) & ((e: 'deleted', msg: SpoolMessage) => void)
 type Flags = NonNullable<ReturnType<Parameters<typeof useMsgShortcuts>[0]['flags']>>
 type Handler = () => unknown

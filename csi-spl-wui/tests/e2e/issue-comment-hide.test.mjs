@@ -2,7 +2,9 @@
 // the left in the issues comment section should hide that particular comment,
 // regardless of whether it has been hidden by the author of that comment or by
 // somebody else ... specific for me and me only, and it should be stored
-// somewhere in the local cache (aka not in the database)".
+// somewhere in the local cache (aka not in the database)", "after the
+// discussion has been archived, this swipe, the data ... should be removed from
+// the cache" and "it should persist between the logout and login sessions".
 //
 // On the mock tenant, issue SPL-1, real touch events, 390 px unless named:
 //   H1 a comment of another author, left-swiped: gone, one line, no archive;
@@ -15,6 +17,15 @@
 //      Shift + H on the comment, Enter on the line; the dialog stays open
 //   H6 a link straight to a hidden reply of a topic shows it
 //   H7 the link of a hidden comment (/m/<id>) opens the issue and shows it
+//   M1 the list kept before SPL-10430 part 2 still hides, and is now the member's
+//   M2 signed out and in again: still hidden; another member: nothing hidden,
+//      and the first one's list is still there
+//   M3 two tabs of one browser: no hide is lost, both show the same
+//   A1 a topic archived here: Undo keeps its marks; without Undo they go, and
+//      those of another discussion stay
+//   A2 an issue archived elsewhere (the hub's frame): its marks go
+//   A3 an archived issue read from a link: its marks go
+//   A4 (in A1) an archived topic read by the Archive page: its marks go
 // Every wait is an assertion (skill e2e-no-swallowed-waits).
 //
 // Run:
@@ -29,7 +40,8 @@ import { CHROME_LAUNCH_ARGS } from './lib/viewport.mjs'
 const NAV = Number(process.env.NAV_TIMEOUT ?? 60000)
 const OUT = process.env.OUT || ''
 if (OUT) mkdirSync(OUT, { recursive: true })
-const MARKS = 'spool.hidden-cards'
+const MARKS = 'spool.hidden-marks'
+const OLD = 'spool.hidden-cards'
 const ISSUE = '00000000-0000-4000-8000-000000000001'
 const TOPIC = 'ca30bb92-0000-4000-8000-0000000000a0'
 const id = (n) => `ca30bb92-0000-4000-8000-0000000000${n}`
@@ -88,7 +100,7 @@ const LINE = '[data-testid=hidden-cards-line]'
 const seen = (sel) => [...document.querySelectorAll(sel)].some((e) => e.getClientRects().length)
 const unseen = (sel) => ![...document.querySelectorAll(sel)].some((e) => e.getClientRects().length)
 const has = (p, sel) => p.evaluate(seen, sel)
-const marks = (p) => p.evaluate((k) => JSON.parse(localStorage.getItem(k) || '[]').sort(), MARKS)
+const marks = (p, hum = 'HUM-1') => p.evaluate((k, h) => (JSON.parse(localStorage.getItem(k) || '{}')[h] || []).map((m) => m[0]).sort(), MARKS, hum)
 const same = (a, b) => JSON.stringify(a.slice().sort()) === JSON.stringify(b.slice().sort())
 
 /* the comments and lines of the list, in DOM order */
@@ -181,10 +193,14 @@ const CASES = {
   },
   async H2(p, base) {
     await openIssue(p, base)
+    const before = await flow(p)
     await hide(p, card(CARD.msg_id))
     ok('H2 a mirrored comment (a topic starter in its own place) hides, with its source pill', !(await has(p, '[data-test=issues-comment-source]')), await flow(p))
     for (const m of [OWN, OTHER, AGENT]) await hide(p, card(m.msg_id))
     ok('H2 all hidden: one line with all four, and no "No comments"', (await flow(p)).length === 1 && same((await flow(p))[0].slice(5).split(' '), SHOWN) && !(await has(p, '[data-test=issues-comment-empty]')), await flow(p))
+    await tapLine(p)
+    await until(p, seen, card(OWN.msg_id), 'a tap on the line shows the comments')
+    ok('H2 a tap brings all four back in place, the source pill too', (await flow(p)).join() === before.join() && await has(p, '[data-test=issues-comment-source]'), await flow(p))
   },
   async H3(p, base) {
     await openIssue(p, base)
@@ -215,6 +231,7 @@ const CASES = {
     await until(p, (sel) => document.activeElement?.matches(sel), LINE, 'the focus is on the line')
     await p.keyboard.press('Enter')
     await until(p, seen, card(AGENT.msg_id), 'Enter on the line shows the comments')
+    await until(p, (sel) => document.activeElement?.matches(sel), card(OTHER.msg_id), 'the focus is on the first comment that came back')
     ok('H5 Shift + H hides, Enter on the line shows, the dialog stays open', await has(p, card(OTHER.msg_id)) && await has(p, '[role=dialog] #issues-comment-flow'))
   },
   async H6(p, base) {
@@ -226,14 +243,104 @@ const CASES = {
   async H7(p, base) {
     await openIssue(p, base, { path: `/m/${OTHER.msg_id}` })
     await until(p, seen, card(OTHER.msg_id), 'the link of a hidden comment shows it')
-    ok('H7 the link of a hidden comment opens the issue and shows the comment', await p.evaluate(() => location.search.includes('issue=SPL-1')) && !(await has(p, LINE)))
+    ok('H7 the link of a hidden comment opens the issue and shows the comment', await p.evaluate(() => location.search.includes('issue=SPL-1')))
+    ok('H7 and the other hidden comment stays behind its line', (await flow(p)).filter((x) => x.startsWith('LINE:')).join() === `LINE:${CARD.msg_id}`, await flow(p))
+  },
+  async M1(p, base) {
+    await openIssue(p, base)
+    await until(p, unseen, card(OTHER.msg_id), 'the old list still hides')
+    const old = await p.evaluate((k) => localStorage.getItem(k), OLD)
+    ok('M1 the old list is now the list of the signed-in member', old === null && same(await marks(p), [OTHER.msg_id, 'gone-long-ago']), { old, now: await marks(p) })
+  },
+  async M2(p, base) {
+    await openIssue(p, base)
+    await hide(p, card(OTHER.msg_id))
+    await openIssue(p, base, { path: '/lobby?settings=security', wait: '[data-test=settings-signout]' })
+    await p.evaluate(() => document.querySelector('[data-test=settings-signout]').click())
+    await until(p, () => location.pathname.endsWith('/login'), null, 'signed out', NAV)
+    const signIn = (hum) => p.evaluate((c) => localStorage.setItem('spool.mock.session', JSON.stringify(c)), claims(hum, 'newest-last'))
+    await signIn('HUM-2')
+    await openIssue(p, base)
+    ok('M2 another member on this browser: nothing is hidden', await has(p, card(OTHER.msg_id)) && !(await has(p, LINE)))
+    ok("M2 and the first member's list is still there", same(await marks(p), [OTHER.msg_id]), await marks(p))
+    await signIn('HUM-1')
+    await openIssue(p, base)
+    ok('M2 signed in again: still hidden', !(await has(p, card(OTHER.msg_id))) && await has(p, LINE))
+  },
+  async M3(p, base) {
+    await openIssue(p, base)
+    const q = await p.browserContext().newPage()
+    await q.emulateFocusedPage?.(true)
+    await q.setViewport(p.viewport())
+    await openIssue(q, base)
+    await hide(p, card(OTHER.msg_id))
+    await until(q, unseen, card(OTHER.msg_id), 'the other tab hides it too')
+    /* in turns: localStorage has no lock for two writes in the same instant */
+    await q.bringToFront()
+    await hide(q, card(OWN.msg_id))
+    await until(p, unseen, card(OWN.msg_id), 'the first tab hides it too')
+    await p.bringToFront()
+    await hide(p, card(AGENT.msg_id))
+    await until(q, unseen, card(AGENT.msg_id), 'the other tab hides the third')
+    ok('M3 two tabs hide in turns: every hide is kept', same(await marks(p), [OWN, OTHER, AGENT].map((m) => m.msg_id)), await marks(p))
+    ok('M3 and both tabs show the same', same(await flow(p), await flow(q)), [await flow(p), await flow(q)])
+  },
+  async A1(p, base) {
+    await openIssue(p, base)
+    await hide(p, card(OTHER.msg_id))
+    const reply = (m) => `.topic article.msg[data-msg-id="${m}"]`
+    await openIssue(p, base, { path: `/channel/alerts?topic=${TOPIC}`, wait: reply(R2.msg_id) })
+    await hide(p, reply(R1.msg_id))
+    const both = [OTHER.msg_id, R1.msg_id]
+    ok('A1 the two hides are kept', same(await marks(p), both), await marks(p))
+    await slide(p, reply(R2.msg_id), -220)
+    await until(p, seen, '[data-testid=archive-toast-undo]', 'the topic is archived, with Undo')
+    await p.evaluate(() => document.querySelector('[data-testid=archive-toast-undo]').click())
+    await until(p, unseen, '[data-testid=archive-toast]', 'Undo closes the snackbar')
+    await sleep(9000)
+    ok('A1 Undo keeps the marks, also after every wait has passed', same(await marks(p), both), await marks(p))
+    await openIssue(p, base, { path: `/channel/alerts?topic=${TOPIC}`, wait: reply(R2.msg_id) })
+    await slide(p, reply(R2.msg_id), -220)
+    await until(p, seen, '[data-testid=archive-toast-undo]', 'the topic is archived again')
+    ok('A1 while Undo is offered the marks are still kept', same(await marks(p), both), await marks(p))
+    await until(p, unseen, '[data-testid=archive-toast]', 'the snackbar leaves', 15000)
+    await sleep(300)
+    ok("A1 without Undo the topic's marks go, those of the issue stay", same(await marks(p), [OTHER.msg_id]), await marks(p))
+    /* A4: a mark left of it (made in a browser that was closed then) goes when the Archive page reads the topic */
+    await p.evaluate((k, m) => localStorage.setItem(k, JSON.stringify({ 'HUM-1': m })), MARKS, [[R1.msg_id, TOPIC], OTHER_MARK])
+    /* inside the app: the mock forgets its archived topics at a page load */
+    await p.evaluate(() => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push('/archive'))
+    await until(p, () => document.body.innerText.includes('hide marks topic') && location.pathname === '/archive', null, 'the Archive page lists the topic')
+    await until(p, (k) => !localStorage.getItem(k).includes('0000000000a1'), MARKS, 'the Archive page ends the mark of an archived topic')
+    ok("A4 the Archive page reads the topic: its mark goes, another discussion's stays", same(await marks(p), ['other-msg']), await marks(p))
+  },
+  async A2(p, base) {
+    await openIssue(p, base)
+    await hide(p, card(OTHER.msg_id))
+    ok('A2 the hide is kept first', same(await marks(p), ['other-msg', OTHER.msg_id]), await marks(p))
+    await p.evaluate((task) => {
+      const bc = new BroadcastChannel('spool.mock.live')
+      bc.postMessage({ type: 'issue', op: 'archive', tab: 'e2e', issue: { key: 'SPL-1', number: 1, title: 'x', task_id: task }, descendants: [] })
+      bc.close()
+    }, ISSUE)
+    await until(p, (k) => !(JSON.parse(localStorage.getItem(k) || '{}')['HUM-1'] || []).some((m) => m[0].endsWith('02')), MARKS, "the issue's marks go", 12000)
+    ok("A2 an issue archived elsewhere: its marks go, another discussion's stay", same(await marks(p), ['other-msg']), await marks(p))
+  },
+  async A3(p, base) {
+    await openIssue(p, base, { wait: '[data-test=issues-comment-input]' })
+    await until(p, (k) => !localStorage.getItem(k).includes('000000000002'), MARKS, 'its marks go')
+    ok("A3 an archived issue read from a link: its marks go, another discussion's stay", same(await marks(p), ['other-msg']), await marks(p))
   },
 }
+const OTHER_MARK = ['other-msg', 'other-topic']
 const SETUP = {
   H3: { w: 360, order: 'newest-first' },
   H5: { w: 1440 },
-  H6: { w: 1440, seed: { [MARKS]: [R1.msg_id] } },
-  H7: { seed: { [MARKS]: [OTHER.msg_id] } },
+  H6: { w: 1440, seed: { [OLD]: [R1.msg_id] } },
+  H7: { seed: { [OLD]: [OTHER.msg_id, CARD.msg_id] } },
+  M1: { seed: { [OLD]: ['gone-long-ago', OTHER.msg_id] } },
+  A2: { seed: { [MARKS]: { 'HUM-1': [OTHER_MARK] } } },
+  A3: { seed: { [MARKS]: { 'HUM-1': [OTHER_MARK, [OTHER.msg_id, ISSUE]] }, 'spool.mock.issues-archived': ['SPL-1'] } },
 }
 
 const server = await startServer()

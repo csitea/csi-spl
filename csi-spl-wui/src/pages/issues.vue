@@ -1081,7 +1081,7 @@
           </div>
           <div v-else id="issues-talk-panel-discussion" class="issues-talk__panel" role="tabpanel" aria-labelledby="issues-talk-tab-discussion">
           <div id="issues-comment-flow" class="issues-comment-flow" :data-order="commentsNewestLast ? 'newest-last' : 'newest-first'">
-          <IssueCommentList :drawn="commentsNewestLast" :rows="shownComments" :clip-mode="clipMode" :can-edit="canEdit" @edited="onCommentEdited" @deleted="onCommentDeleted" @reacted="onCommentReacted" />
+          <IssueCommentList :drawn="commentsNewestLast" :rows="shownComments" :clip-mode="clipMode" :can-edit="canEdit" :issue="detail" @edited="onCommentEdited" @deleted="onCommentDeleted" @reacted="onCommentReacted" />
           <!-- SPL-5710 (HUM-24, topic bc7c22e1): the comment box sits right
                beside the newest comment (SPL-9244: under the comments with the
                newest at the bottom, above them with it at the top), with a
@@ -1151,7 +1151,7 @@
             >
           </div>
           </div>
-          <IssueCommentList :drawn="!commentsNewestLast" :rows="shownComments" :clip-mode="clipMode" :can-edit="canEdit" @edited="onCommentEdited" @deleted="onCommentDeleted" @reacted="onCommentReacted" />
+          <IssueCommentList :drawn="!commentsNewestLast" :rows="shownComments" :clip-mode="clipMode" :can-edit="canEdit" :issue="detail" @edited="onCommentEdited" @deleted="onCommentDeleted" @reacted="onCommentReacted" />
           </div>
           <!-- spec 155 2.12 (SPL-5769): the person's own notes that link this
                issue, under the comment box; nobody else's -->

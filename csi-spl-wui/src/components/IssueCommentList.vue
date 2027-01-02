@@ -26,7 +26,7 @@
           :clip-mode="clipMode"
           :editable="!c.mirrored && canEdit(c)"
           :mirrored="Boolean(c.mirrored)"
-          in-issue
+          :in-issue="inIssue"
           @edited="emit('edited', $event)"
           @deleted="emit('deleted', $event)"
           @reacted="emit('reacted', $event)"
@@ -40,16 +40,21 @@
 import type { ReactionUpdate, SpoolMessage } from '~/types/spool'
 import type { CardClipMode } from '~/composables/useCardClip'
 import type { Note } from '~/composables/useIssueComments'
+import type { Issue } from '~/utils/issues.mjs'
 import { useHiddenCards } from '~/composables/useHiddenCards'
-import { collapseHiddenRuns } from '~/utils/hidden-cards.mjs'
+import { useSessionStore } from '~/stores/session'
+import { collapseHiddenRuns, issueMark } from '~/utils/hidden-cards.mjs'
 
-const props = defineProps<{ drawn: boolean, rows: Note[], clipMode: CardClipMode, canEdit: (m: SpoolMessage) => boolean }>()
+const props = defineProps<{ issue: Issue | null, drawn: boolean, rows: Note[], clipMode: CardClipMode, canEdit: (m: SpoolMessage) => boolean }>()
 const emit = defineEmits<{ edited: [row: SpoolMessage], deleted: [row: SpoolMessage], reacted: [update: ReactionUpdate] }>()
 const { t } = useI18n({ useScope: 'global' })
 
+const session = useSessionStore()
 const hiddenCards = useHiddenCards()
 type Item = { key: string, msg?: Note, hidden?: string[] }
 const items = computed(() => collapseHiddenRuns<Item>(props.rows.map((c) => ({ key: c.msg_id, msg: c })), hiddenCards.isHidden) as Item[])
+/* the issue's archive ends the hides made in it, whichever name the app hears it by */
+const inIssue = computed(() => (props.issue ? [props.issue.task_id, issueMark(session.claims?.t, props.issue.key)] : []))
 /* a hide or a show by key leaves the focus on what took the place of the line or the card */
 let from = ''
 watch(hiddenCards.ids, () => {

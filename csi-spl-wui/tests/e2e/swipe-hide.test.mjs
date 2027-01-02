@@ -140,7 +140,7 @@ const order = (p) => p.evaluate(() => [...document.querySelectorAll('.topic .liv
   .map((e) => (e.matches('[data-testid=hidden-cards-line]') ? `LINE:${e.getAttribute('data-hidden-ids')}` : e.getAttribute('data-msg-id') || ''))
   .filter(Boolean))
 
-const stored = (p) => p.evaluate(() => { try { return JSON.parse(localStorage.getItem('spool.hidden-cards') || '[]') } catch { return null } })
+const stored = (p) => p.evaluate(() => { try { return (JSON.parse(localStorage.getItem('spool.hidden-marks') || '{}')['HUM-1'] || []).map((m) => m[0]) } catch { return null } })
 
 async function openTopic(p) {
   await p.goto(`${srv.base}/channel/alerts?topic=${TASK}`, { waitUntil: 'networkidle2' })
@@ -166,7 +166,7 @@ try {
   await p.goto(`${srv.base}/channel/alerts`, { waitUntil: 'networkidle2' })
   await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
   await sleep(600)
-  await p.evaluate(() => { try { localStorage.removeItem('spool.hidden-cards') } catch { /* */ } })
+  await p.evaluate(() => { try { localStorage.removeItem('spool.hidden-marks') } catch { /* */ } })
 
   ok('the topic view opens with its starter and replies', (await openTopic(p)) && (await until(p, (s) => Boolean(document.querySelector(s)), card(R4), 8000)))
   await sleep(500)

@@ -107,7 +107,7 @@ try {
   await p.goto(`${srv.base}/channel/alerts`, { waitUntil: 'networkidle2' })
   await p.waitForSelector('.spool-shell', { timeout: NAV_TIMEOUT })
   await sleep(600)
-  await p.evaluate(() => { try { localStorage.removeItem('spool.hidden-cards') } catch { /* */ } })
+  await p.evaluate(() => { try { localStorage.removeItem('spool.hidden-marks') } catch { /* */ } })
 
   ok('the topic view opens with its starter and reply', (await openTopic(p)) && (await until(p, (s) => Boolean(document.querySelector(s)), card(R1), 8000)))
   await sleep(400)

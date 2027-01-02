@@ -100,6 +100,7 @@ async function load(more = false) {
     const page = await withSessionRetry(api, () => api.listArchived({ before: more ? next.value || undefined : undefined }))
     if (!latest.isLatest(mine)) return
     const got = page.cards.map(archivedRow)
+    tellArchived(got.map((r) => ({ ...r, task_id: topicIdOf(r) })))
     rows.value = more ? [...rows.value, ...got.filter((r) => !rows.value.some((o) => o.msg_id === r.msg_id))] : got
     next.value = page.next
   } catch {

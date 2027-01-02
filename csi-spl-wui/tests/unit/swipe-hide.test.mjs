@@ -13,12 +13,16 @@ import { createSwipe, swipeLeftAction } from '../../src/utils/swipe-archive.mjs'
 import {
   HIDDEN_CARDS_KEY,
   HIDDEN_CARDS_MAX,
+  HIDDEN_MARKS_KEY,
+  adoptHiddenCards,
   collapseHiddenRuns,
-  normalizeHiddenIds,
-  readHiddenCards,
-  withHiddenIds,
-  withoutHiddenIds,
-  writeHiddenCards,
+  issueMark,
+  marksOf,
+  readHiddenMarks,
+  withHidden,
+  withoutDiscussions,
+  withoutHidden,
+  writeHiddenMarks,
 } from '../../src/utils/hidden-cards.mjs'
 
 const reply = { swipeOn: true, starter: false, mayArchive: false, inTopicPane: true }
@@ -107,34 +111,55 @@ function mem(init = {}) {
   }
 }
 
-describe('hidden-cards store (this device)', () => {
-  it('round-trips the hidden ids', () => {
+const ids = (marks, who) => (marks[who] || []).map((m) => m[0])
+
+describe('hidden-cards store (this browser, per member)', () => {
+  it('round-trips each member\'s marks with their discussions; an empty list leaves', () => {
     const s = mem()
-    writeHiddenCards(['a', 'b'], s)
-    assert.deepEqual(readHiddenCards(s), ['a', 'b'])
-    writeHiddenCards([], s)
-    assert.equal(s.m.has(HIDDEN_CARDS_KEY), false)
+    let marks = withHidden({}, 'HUM-1', 'a', ['t1', '', 't1', 't1/SPL-1'])
+    marks = withHidden(marks, 'HUM-2', 'b', ['t2'])
+    assert.equal(writeHiddenMarks(marks, s), true)
+    assert.deepEqual(readHiddenMarks(s), { 'HUM-1': [['a', 't1', 't1/SPL-1']], 'HUM-2': [['b', 't2']] })
+    assert.deepEqual(withoutHidden(marks, 'HUM-1', ['a', 'b']), { 'HUM-2': [['b', 't2']] })
   })
-  it('works without storage: no store, a throwing store, garbage', () => {
-    assert.deepEqual(readHiddenCards(null), [])
+  it('works without storage and with garbage in it', () => {
     const bad = { getItem() { throw new Error('denied') }, setItem() { throw new Error('quota') }, removeItem() {} }
-    assert.deepEqual(readHiddenCards(bad), [])
-    assert.doesNotThrow(() => writeHiddenCards(['a'], bad))
-    assert.deepEqual(readHiddenCards(mem({ [HIDDEN_CARDS_KEY]: '{not json' })), [])
-    assert.deepEqual(readHiddenCards(mem({ [HIDDEN_CARDS_KEY]: '{"a":1}' })), [])
+    assert.deepEqual(readHiddenMarks(bad), {})
+    assert.equal(writeHiddenMarks({ 'HUM-1': [['a']] }, bad), false)
+    for (const raw of ['{not json', '[]', '["a"]', 'null', '{"HUM-1":"a"}', '{"HUM-1":[7,"a",[],[3,"a"],{}]}']) {
+      assert.deepEqual(readHiddenMarks(mem({ [HIDDEN_MARKS_KEY]: raw })), {}, raw)
+    }
   })
-  it('reads a throwing getItem and an unset key (null) as no hides', () => {
-    assert.deepEqual(readHiddenCards({ getItem() { throw new Error('denied') } }), [])
-    assert.deepEqual(readHiddenCards({ getItem: () => null }), [])
+  it('hiding again makes it the newest, once; the oldest fall off', () => {
+    let marks = withHidden(withHidden(withHidden({}, 'm', 'a'), 'm', 'b'), 'm', 'a', ['t'])
+    assert.deepEqual(marks.m, [['b'], ['a', 't']])
+    marks = withHidden({ m: Array.from({ length: HIDDEN_CARDS_MAX }, (_, i) => [`m${i}`]) }, 'm', 'new')
+    assert.equal(marks.m.length, HIDDEN_CARDS_MAX)
+    assert.deepEqual([marks.m[0], marks.m.at(-1)], [['m1'], ['new']])
   })
-  it('hide adds once, show removes; the list is capped', () => {
-    assert.deepEqual(withHiddenIds(['a'], ['b', 'a']), ['b', 'a'])
-    assert.deepEqual(withoutHiddenIds(['a', 'b', 'c'], ['b', 'c']), ['a'])
-    assert.deepEqual(normalizeHiddenIds(['a', '', 3, 'a', 'b']), ['a', 'b'])
-    const many = Array.from({ length: HIDDEN_CARDS_MAX + 5 }, (_, i) => `m${i}`)
-    const kept = normalizeHiddenIds(many)
-    assert.equal(kept.length, HIDDEN_CARDS_MAX)
-    assert.equal(kept.at(-1), `m${HIDDEN_CARDS_MAX + 4}`)
+  it('an archive takes the marks of its discussion, of every member, and no other', () => {
+    const marks = { 'HUM-1': [['a', 't1'], ['b', 't2', 't1/SPL-1'], ['old']], 'HUM-2': [['a', 't1']] }
+    assert.equal(marksOf(marks, ['t1']), true)
+    assert.equal(marksOf(marks, ['a', 'old']), false)
+    assert.deepEqual(withoutDiscussions(marks, ['t1']), { 'HUM-1': [['b', 't2', 't1/SPL-1'], ['old']] })
+    assert.deepEqual(ids(withoutDiscussions(marks, [issueMark('t1', 'SPL-1')]), 'HUM-1'), ['a', 'old'])
+    assert.deepEqual(ids(withoutDiscussions(marks, [issueMark('t2', 'SPL-1')]), 'HUM-1'), ['a', 'b', 'old'])
+  })
+  it('the old flat list goes to the first member, once, older than what is there', () => {
+    const s = mem({ [HIDDEN_CARDS_KEY]: '["a","b"]', [HIDDEN_MARKS_KEY]: '{"HUM-1":[["b","t1"]]}' })
+    assert.equal(adoptHiddenCards('', s), false)
+    assert.equal(s.m.has(HIDDEN_CARDS_KEY), true)
+    assert.equal(adoptHiddenCards('HUM-1', s), true)
+    assert.equal(s.m.has(HIDDEN_CARDS_KEY), false)
+    assert.deepEqual(readHiddenMarks(s), { 'HUM-1': [['a'], ['b', 't1']] })
+    assert.equal(adoptHiddenCards('HUM-2', s), false)
+    assert.deepEqual(readHiddenMarks(s)['HUM-2'], undefined)
+  })
+  it('a full storage keeps the old list for the next time', () => {
+    const s = mem({ [HIDDEN_CARDS_KEY]: '["a"]' })
+    s.setItem = () => { throw new Error('quota') }
+    assert.equal(adoptHiddenCards('HUM-1', s), false)
+    assert.equal(s.m.has(HIDDEN_CARDS_KEY), true)
   })
 })
 

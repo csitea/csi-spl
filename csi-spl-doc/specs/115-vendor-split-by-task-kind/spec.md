@@ -792,3 +792,47 @@ placer places it: [the brief blob, section 2.1](../157-dispatch-automation/queue
 Tests: `spl-spawn-queue-holds.tst.sh` 42c (RED on origin/master 7d19071cb: the
 seat holds), 42d (pinned seats and the box of a seat moved to agy), 42 (the heir of an agy author and of a secret review is grok), 42e (the fall-through row; RED on origin/master a7aa33766e: none written); `spl-review-go.tst.sh` 72 (the row lets the claude pair through; RED on a7aa33766e: rc 2; a row older than the seat holds rc 2, RED on 56cc1f892b: GO); `test-y14-agy-exit-rule.sh`
 1c (the agy rule part).
+
+## 14. A box reads the saved split (SPL-10431)
+
+Owner HUM-10, t1 d51bae23 (msg 3a58f6c2): "grok limit is reset I changed the
+settings in the whole cloud isntance , make sure they are taken into effect".
+The rows of 3.2 left the hub only through `GET /v1/agent-split`, a signed-in
+member's route (`tenant.settings`); the picker of section 4 runs on a box and
+could not read them. This section is the hub half; the picker half is SPL-10420.
+
+### 14.1 The route
+
+`GET /v1/boxes/{box}/agent-split` -> `{kinds: [{kind, weights, backup, set}]}`,
+read only, on the box's own upload token (the checks of
+`GET /v1/boxes/{box}/agent-models`, spec 184). `set` false = the workspace
+saved no row, the section 2 default. No member name and no time.
+
+The limit: **one token, one workspace**. The workspace is the token's, never
+one the caller names: another workspace's host on the token is 403
+`tenant_mismatch`, another box's `{box}` 403 `box_mismatch`, a WUI token 403
+`box_only`, no token or one the hub does not hold (revoked, forgotten) 401
+`door`. Code: `handleBoxAgentSplit` in `csi-spl-api/src/go/spool-hub-api/internal/hub/agent_split.go`.
+
+### 14.2 The verb
+
+`spool agent-split get [--kind <k>]` (`cmd/spool/agent_split.go`,
+`hubclient.AgentSplit`). With `--kind` it prints one line in the form
+`do_spl_agent_split_show --kind <k>` prints, which `LANE_MIX_SPLIT_KIND` takes:
+
+`claude=N grok=N agy=N qwen=N mistral=N codex=N backup=<vendor>`
+
+| exit | stdout | when |
+|---|---|---|
+| 0 | the line | the workspace saved a row for the kind |
+| 4 | `default` | no saved row: the picker keeps its own default (the cnf row) |
+| 3 | nothing | off: no hub mode, no box id, or a hub without the route (404 / 405) |
+| 1 | nothing | refused or unreachable, an unknown kind, or a row the line cannot carry (a share on a vendor with no column, a sum other than 100, a backup that is no vendor) |
+
+Without `--kind` it prints the rows as JSON. The aliases `spec`, `hard` and
+`default` resolve as in the show action.
+
+Tests: `TestBoxAgentSplit` (`internal/hub/agent_split_box_test.go`; RED on
+origin/master 4ed956c87d: 404), `TestAgentSplitGetKind` and
+`TestAgentSplitGetRefusesAndOff` (`cmd/spool/agent_split_test.go`; RED on the
+same hub: exit 3).

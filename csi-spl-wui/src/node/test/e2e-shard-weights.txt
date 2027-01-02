@@ -281,6 +281,8 @@
 # bundle (n=1, 2026-12-23, the pre-push e2e part), until a refresh measures CI.
 # tenant-host-hop-csp (SPL-9407) is new: 4 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-24), until a refresh measures CI.
+# poll-kept-on-return (SPL-10405) is new: 39 s, its one local run on a generated mock bundle
+# (wall time incl. the mock serve start, n=1, 2027-01-02), until a refresh measures CI.
 # poll-click-kept (SPL-9247) is new: 45 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-23), until a refresh measures CI.
 # issue-path (SPL-9283) is new: 19 s, its one runner line on a generated mock bundle
@@ -690,6 +692,7 @@ tests/e2e/poll-card-clip.test.mjs 11
 tests/e2e/poll-click-kept.test.mjs 45
 tests/e2e/poll-end-time.test.mjs 38
 tests/e2e/poll-form-one-answer.test.mjs 13
+tests/e2e/poll-kept-on-return.test.mjs 39
 tests/e2e/poll-option-links.test.mjs 11
 tests/e2e/prio-cardsize-scroll-hide.test.mjs 10
 tests/e2e/promote-by-drag.test.mjs 5

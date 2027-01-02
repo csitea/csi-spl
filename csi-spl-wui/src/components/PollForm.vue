@@ -111,6 +111,7 @@ import { COMPOSER_FOCUS_EVENT } from '~/utils/touch-ui'
 import { POLL_HOST, POLL_ROWS } from '~/utils/poll-fence.mjs'
 import { answerBody, answerMode, chatBody, formState, lockSeconds, locksWhenComplete, pollAnswers, pollEnded } from '~/utils/poll.mjs'
 import { adoptPollDraft, heldPollDraft, ownNewest, savePollDraft, settlePollDraft } from '~/utils/poll-draft.mjs'
+import { noteTopicRow } from '~/utils/poll-topic.mjs'
 import { scrollerOf } from '~/utils/scroll-anchor.mjs'
 import { pollTextParts } from '~/utils/poll-links.mjs'
 import { isoDateTime } from '~/utils/date-iso.mjs'
@@ -167,12 +168,10 @@ const me = computed(() => String(access.me?.humanId || live.identity.value || ro
 
 /* SPL-5954: the form's whole topic from the hub, not only the window the feed holds */
 const topicRows = usePollTopic(() => (msgId.value ? String(msg.value?.task_id || '') : ''))
-/* the reader's own answers as sent, until a store holds their row */
-const sentRows = ref<SpoolMessage[]>([])
 const rows = computed(() => {
   const seen = new Set<string>()
   const out: SpoolMessage[] = []
-  for (const r of [...(paneRows?.() || []), ...(channel.messages as SpoolMessage[]), ...(pane.messages as SpoolMessage[]), ...topicRows.value, ...sentRows.value]) {
+  for (const r of [...(paneRows?.() || []), ...(channel.messages as SpoolMessage[]), ...(pane.messages as SpoolMessage[]), ...topicRows.value]) {
     const id = String(r?.msg_id || '')
     if (id && seen.has(id)) continue
     seen.add(id)
@@ -239,7 +238,8 @@ async function post(qi = -1) {
   try {
     const row = await channel.send(text, String(m.task_id), [], m.channel ? String(m.channel) : undefined, 0, m.channel ? undefined : (dmPeerOf(m, me.value) || undefined)) as Partial<SpoolMessage> | undefined
     state.value = 'sent'
-    sentRows.value = [...sentRows.value, { msg_id: String(row?.msg_id || ''), from: me.value, ts: String(row?.ts || ''), body: text } as SpoolMessage]
+    /* SPL-10405: kept with the topic's rows, so it outlives this card */
+    noteTopicRow({ msg_id: String(row?.msg_id || ''), task_id: String(m.task_id), from: me.value, ts: String(row?.ts || ''), body: text })
     /* a click made while this was on its way still waits */
     keep((d) => ({ ...d, failed: false, picks: Object.fromEntries(Object.entries(d.picks).filter(([k, p]) => sent[Number(k)] !== p)) }), who, id)
   } catch {

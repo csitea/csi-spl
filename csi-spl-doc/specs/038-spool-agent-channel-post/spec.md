@@ -358,8 +358,12 @@ delivers again; a non-owner member is refused. Each gate removed turns it red.
   form reads that whole topic (`GET /v1/view/topics/{task_id}`, oldest
   first, pages of 200) instead of only the window its feed holds (the
   channel feed keeps 30 lines across its topics, the topic pane its newest
-  page). Replies that arrive while it is open come live through the channel
-  and topic stores. Code: `formState` (`csi-spl-wui/src/utils/poll.mjs`),
+  page). That read is kept for 60 s; an answer sent or received live after
+  it joins the kept rows (`noteTopicRow` in `csi-spl-wui/src/utils/poll-topic.mjs`,
+  SPL-10405), so a form left and opened again within the minute still shows
+  it (before: blank until a reload; proof:
+  `csi-spl-wui/tests/e2e/poll-kept-on-return.test.mjs`).
+  Code: `formState` (`csi-spl-wui/src/utils/poll.mjs`),
   `usePollTopic` (`csi-spl-wui/src/composables/usePollTopic.ts`),
   `PollForm.vue`. Measured on b2ac50a07 before the fix (Go, radio, checkbox
   forms, n=3 per case): a second reader saw nothing of the first reader's

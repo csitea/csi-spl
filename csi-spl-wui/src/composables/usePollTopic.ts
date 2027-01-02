@@ -1,7 +1,8 @@
 import { useSpoolApi } from '~/composables/useSpoolApi'
+import { useLive } from '~/composables/useLive'
 import { withSessionRetry } from '~/utils/live-follow.mjs'
 import type { SpoolMessage } from '~/types/spool'
-import { heldTopic } from '~/utils/poll-topic.mjs'
+import { heldTopic, noteTopicRow } from '~/utils/poll-topic.mjs'
 
 /* SPL-5954 (owner HUM-10, csitea 51150550): a poll form's answers are replies
    in its topic, already stored in the hub. The feed around a form holds only
@@ -10,8 +11,8 @@ import { heldTopic } from '~/utils/poll-topic.mjs'
    unanswered, for every reader and after every reload. A form reads its
    whole topic here, oldest first, shared by every form of that topic; a form
    mounted again after FRESH_MS (utils/poll-topic.mjs) reads it again (a
-   sleep: anything the live socket missed); a sign-out drops it. Replies that come while it is open arrive live in
-   the channel and topic stores the form also reads. */
+   sleep: anything the live socket missed); a sign-out drops it. An answer that comes
+   later joins those rows, sent here or received live (SPL-10405). */
 const PAGE = 200
 const MAX_PAGES = 10
 
@@ -36,9 +37,18 @@ function held(api: Api, task: string): { rows: Ref<SpoolMessage[]> } {
   return heldTopic(task, (t: string) => readAll(api, t))
 }
 
+/* SPL-10405: one subscription for every form of the page's life */
+let following = false
+function follow(live: ReturnType<typeof useLive>) {
+  if (following) return
+  following = true
+  live.onMessage(noteTopicRow)
+}
+
 /** the whole topic of a poll form ([] until the read lands) */
 export function usePollTopic(task: () => string): ComputedRef<SpoolMessage[]> {
   const api = useSpoolApi()
+  if (import.meta.client) follow(useLive())
   const id = computed(() => task())
   const h = computed(() => (id.value ? held(api, id.value) : null))
   return computed(() => h.value?.rows.value || [])

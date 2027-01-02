@@ -14,10 +14,11 @@ const blocks = llmsBlocks(text)
 const parts = blocks.flatMap((b) => b.lines.flat())
 
 describe('llms.txt (spec 116 section 9)', () => {
-  it('opens with its name and a one-paragraph summary, and stays within 800 words', () => {
+  it('opens with its name and a one-paragraph summary, and stays within 850 words', () => {
     assert.deepEqual(blocks.slice(0, 2).map((b) => b.tag), ['h3', 'blockquote'])
     const words = text.split(/\s+/).filter(Boolean).length
-    assert.ok(words >= 350 && words <= 800, String(words))
+    // 819 words with the two SPL-10417 track-record lines in "What you get"; next 50 is 850
+    assert.ok(words >= 350 && words <= 850, String(words))
   })
   it('says right after the quote who it is for, what you get and that it stays open source (SPL-10406)', () => {
     const at = blocks.findIndex((b) => b.tag === 'blockquote')
@@ -25,6 +26,15 @@ describe('llms.txt (spec 116 section 9)', () => {
     assert.equal(blocks[at + 1].lines[0][0].s, 'Who it is for')
     assert.deepEqual(heads.slice(0, 4), ['Who it is for', 'What you get', 'Open source, always', 'What it is not'])
     assert.deepEqual(blocks[at + 3].lines.map((l) => l[0]), ['Any vendor:', 'Your own ground:', 'Everything as code:'].map((s) => ({ s, bold: true })))
+  })
+  it('lists the 30-day track record and pace of delivery in "What you get" (SPL-10417)', () => {
+    const at = blocks.findIndex((b) => b.tag === 'h4' && b.lines[0][0].s === 'What you get')
+    assert.ok(at >= 0)
+    const ul = blocks[at + 2]
+    assert.equal(ul?.tag, 'ul')
+    const lines = ul.lines.map((l) => l.map((p) => p.s).join(''))
+    assert.ok(lines.includes('Proven around the clock: spool-hub is built with spool-hub. Its own agents have worked day and night, every day, for more than 30 days.'))
+    assert.ok(lines.includes('A steady pace: in the 30 days up to 2 January 2027, on average about 97 changes a day reached the main branch, about 19 of them new features, and more than 20 new versions a day were made.'))
   })
   it('uses only the markdown the section renders: no mark is left in the text', () => {
     for (const p of parts) assert.doesNotMatch(p.s, /\*\*|`|\]\(|^#|^>|\{\{/, p.s)

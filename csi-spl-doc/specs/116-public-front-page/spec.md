@@ -342,6 +342,11 @@ spool-hub."
   operation of the agents fleet and overall infra and documntation - aka being
   not only the hanness , but also the "blanco app" repository to fork those into
   new apps". The text says a blank app is planned next: it does not exist yet.
+  Its last two items (SPL-10417) add the 24/7 track record and commit stats
+  the owner asked for on 2027-01-02 (msgs 03d29ede: "we need to add to the
+  section the fact that the spool-hub has a proven track record of operating
+  24/7 for more than 30 days", and 2c45da63: "and provide some average stats
+  on the commits - the most important POSITIVE ONES").
 - **Open source, always** (SPL-10406) stands after that: the owner, HUM-10,
   2027-01-02, msg 5393672a: "also provide the description is for us to keep the
   software as open source ALWAYS and to provide only consulting services on the

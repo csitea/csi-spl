@@ -266,6 +266,7 @@ days cannot be read), grouped by the shape of their first line; one edited to
 | `model-audit` | 3 | a CLI changed account, or a seat ran a model we did not name | cost and quality, nothing stands still | `spl-agent-model-audit.func.sh` | 0 |
 | `box-reset` | 3 | a hung cloud box was reset by itself, or could not be | it is back, or its own `box-benched` alert stands; the cause is to be found | `gcp-vm-reset-cron.sh` | 0 |
 | `weekly-scan-missed` | 3 | a weekly security scan did not run | one week without that check | `weekly-full-scan-cron.sh` | 0 |
+| `cron-failing` | 3 | a scheduled job failed three times in a row on a box | what that job does is late, the rest goes on | `cron-fail-streak.sh` | 0 |
 | `token-surge` | 3 | one lane burns tokens fast for minutes | money, one lane | `fleet_tokens.go` (the hub) | 2 |
 | `hub-stall` | 3 | the hub answered no box for a while, over by now | it is over, the cause is to be found | `spl-dispatch-lease.func.sh` | 4 |
 | `lane-map-hub-down` | 4 | the lane map of a box got no full answer from the hub | it clears by itself, 564 of the 566 had | `spl-lane-map.func.sh` | 566 |
@@ -273,7 +274,7 @@ days cannot be read), grouped by the shape of their first line; one edited to
 | `orch-failover` | 4 | another box took over the orchestrator role | the takeover worked | `spl-dispatch-lease.func.sh` | 6 |
 | `release-notes-lag` | 4 | release notes are behind the commits | only the notes page is late | `spl-release-notes-lag-alarm.func.sh` | 0 |
 | `box-back` | 5 | a box takes work again | nothing to do | `spl-dispatch-lease.func.sh`, `spl-bench-page.func.sh` | 10 |
-| `recovered` | 5 | a seat, a deploy, the release notes or another alarm is in order again | nothing to do | `spl-rotate-lib.func.sh`, `spl-deploy-lag-alarm.func.sh`, `spl-release-notes-lag-alarm.func.sh` | 7 |
+| `recovered` | 5 | a seat, a deploy, the release notes or another alarm is in order again | nothing to do | `spl-rotate-lib.func.sh`, `spl-deploy-lag-alarm.func.sh`, `spl-release-notes-lag-alarm.func.sh`, `cron-fail-streak.sh` | 7 |
 
 Built in parts: (1) this table, the cnf and the shared path; (2) the callers
 name their kind; (3) the agent prompts, and a post with no kind gets the mark
@@ -283,6 +284,16 @@ kind's priority, and so does `spl-orch-watch` once a box has built it anew. Not
 yet: the token notice (4), and `workspace-not-told`: the probe posts as a person
 through the browser socket, where the hub takes no `prio:N` claim, so that alert
 still starts at the channel's priority.
+
+**A scheduled job that keeps failing (SPL-10441).** A cron script gives its name
+and the exit code of its work to `csi-spl-orc/src/bash/scripts/cron-fail-streak.sh`.
+The third failure in a row posts one `cron-failing` line, the first success after
+it one `recovered` line, and nothing in between. Exit code 75 (another run holds
+the lock) counts as neither. A line that could not be sent is tried again at the
+job's next run. The helper never changes the job's own exit code. It counts per
+box and OS user, in `~/.local/state/csi-spl/cron-fail/<job>`. A run that stops
+before its work (a refusal, a tool that is missing) is not counted. Called so
+far by `topic-prio-sync`, `prompts-sys-export` and `qas-ci-accept`.
 
 **Part 5 is live:** the issue `do_spl_alert_issue_tick` files starts at its
 alert's priority, and so does the investigator's queue row (the `Priority:` line

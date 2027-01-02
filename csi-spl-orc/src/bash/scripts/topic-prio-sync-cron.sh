@@ -28,5 +28,6 @@ rc=$?
 while IFS= read -r line; do
   case "$line" in *topic-prio-sync*|*WARN*|*FATAL*) say "$line" ;; esac
 done <<<"$out"
+bash "$ORC/src/bash/scripts/cron-fail-streak.sh" topic-prio-sync "$rc"
 [ "$rc" = 0 ] || { say "WARN do_spl_topic_prio_sync rc=$rc"; exit 1; }
 exit 0

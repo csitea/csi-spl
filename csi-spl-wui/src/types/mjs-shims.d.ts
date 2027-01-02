@@ -1540,13 +1540,14 @@ declare module '~/utils/open-message.mjs' {
 declare module '~/utils/slash-focus.mjs' {
   export const MOBILE_MAX: number
   export function isTypingTarget(el: EventTarget | null | undefined): boolean
-  export function isOpenModal(root: { querySelector: (sel: string) => Element | null } | null | undefined): boolean
+  export function isOpenModal(root: { querySelector: (sel: string) => Element | null } | null | undefined, own?: Element | null): boolean
   export function isMobileViewport(width: number | undefined, max?: number): boolean
   export function eventInOmnibox(target: EventTarget | null | undefined, omniboxRoot: ParentNode | null | undefined): boolean
   export function slashFocusAction(ev: { key: string, defaultPrevented?: boolean, isComposing?: boolean, repeat?: boolean, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean }, ctx?: Record<string, unknown>): 'focus' | 'restore' | 'ignore'
   export function slashFocusContext(ev: { target?: EventTarget | null }, opts?: {
     omniboxRoot?: ParentNode | null
     document?: { querySelector: (sel: string) => Element | null } | null
+    dialog?: Element | null
     viewportWidth?: number
     hasRestore?: boolean
   }): {

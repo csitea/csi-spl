@@ -311,6 +311,7 @@
 # generated mock bundle (n=1, 2026-12-26, the red control), until a refresh measures CI.
 # views-default-unanswered-polls (spec 209 row E2, SPL-8772) is new: 5 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-27), until a refresh measures CI.
+# issue-slash-comment (SPL-10412) is new: 3 s, its one runner line on a generated mock bundle (n=1, 2027-01-02, local), until a refresh measures CI.
 # issues-bulk-fields (SPL-9423) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-25, local), until a refresh measures CI.
 # views-section (spec 209 row E1, SPL-8771) is new: 9 s, the median of its three runner lines (9, 9, 10 s) on a
 # generated mock bundle (local, 2026-12-27), until a refresh measures CI.
@@ -487,6 +488,7 @@ tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7
 tests/e2e/issue-path.test.mjs 19
 tests/e2e/issue-phone-folds.test.mjs 10
+tests/e2e/issue-slash-comment.test.mjs 3
 tests/e2e/issues-bulk-fields.test.mjs 6
 tests/e2e/issues-bulk-shift.test.mjs 6
 tests/e2e/issues-channel.test.mjs 120

@@ -11,6 +11,10 @@
  * a literal slash still type). Escape after a `/` jump blurs and
  * returns focus to the previous element; pickers and the ``` composer
  * keep their own Escape.
+ *
+ * SPL-10412: in the open issue's dialog the same rules lead to its Comment
+ * field (useIssueKeys.ts): `opts.dialog` is that dialog, `omniboxRoot` the
+ * field's box. Another dialog or a pop-up over the issue still ignores `/`.
  */
 import { MOBILE_STACK_MAX_PX } from './mobile-stack.mjs'
 /* SPL-990: the Omnibox folds at 820 px now, with the mobile layout */
@@ -46,9 +50,13 @@ export function isTypingTarget(el) {
   return false
 }
 
-/** True when root contains an open aria-modal dialog. */
-export function isOpenModal(root) {
+/* what may be open over a dialog without being one: menus and pickers */
+const POPUPS = '.point-menu, .kind-picker, .emoji-picker, .issues-menu, [data-test=deadline-picker]'
+
+/** True when root contains an open aria-modal dialog; with `own`, anything open over that one. */
+export function isOpenModal(root, own = null) {
   if (!root || typeof root.querySelector !== 'function') return false
+  if (own) return Boolean(root.querySelector(POPUPS)) || [...root.querySelectorAll('[aria-modal="true"]')].some((d) => d !== own)
   return Boolean(root.querySelector('[aria-modal="true"], [role="dialog"][aria-modal="true"]'))
 }
 
@@ -101,7 +109,7 @@ export function slashFocusContext(ev, opts = {}) {
   return {
     inOmnibox: eventInOmnibox(target, root),
     inTypingTarget: isTypingTarget(target),
-    inModal: isOpenModal(opts.document),
+    inModal: isOpenModal(opts.document, opts.dialog),
     isMobile: isMobileViewport(opts.viewportWidth),
     pickerOpen,
     inCode,

@@ -1703,7 +1703,7 @@ const { actConfirm, actBusy, actError, askAction, onActConfirmOpen, runAction, a
 /* the open issue's discussion: composables/useIssueComments */
 const {
   comments, poke, issueFiles, onCommentEdited, onCommentDeleted, onCommentReacted, loadComments, sendToDiscussion, attachToDescription,
-  commentText, commentMp, commentFiles, commentPicked, commentPickLost, sendComment, onCommentBlur, newestLast: commentsNewestLast, shownComments, reverseComments,
+  commentText, commentMp, commentFiles, commentPicked, commentPickLost, sendComment, onCommentBlur, leaveComment, newestLast: commentsNewestLast, shownComments, reverseComments,
 } = useIssueComments({ api, live, t, detail, creating, phone, busy, saveError, failKey, commentEl, commentFileEl })
 const { section: filesSection, onDetached: onFilesDetached } = useIssueFileList({ text: () => form.value?.description || '', files: issueFiles, descEl, talkTab, onEdited: onCommentEdited })
 /* the right-click / long-press menu: composables/useIssueCtxMenu */
@@ -1762,7 +1762,7 @@ const shownDescEl = computed(() => descEl.value && { edit: async () => { await s
 useIssueKeys({
   route, pageEl, phone, modalOpen, creating, detail, form, flat, cursorKey, cursorCol, deadlineEditKey, filtersOpen, sortOpen, statusOpen,
   selected, keysOn, menu, menuIndex, menuOptions, descEl: shownDescEl, applyMenu, openMenu, cellEl, focusCell, stepCol, editCell, move, choose,
-  closeDetail, startCreate, cancelCreate, clearSelection, toggleFocused, runIssueShortcut, detailOrDraft,
+  closeDetail, startCreate, cancelCreate, clearSelection, toggleFocused, runIssueShortcut, detailOrDraft, talkTab, commentEl, leaveComment,
 })
 
 function dropKeys(keys: string[]) {

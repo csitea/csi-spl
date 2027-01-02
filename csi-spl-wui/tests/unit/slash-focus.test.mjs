@@ -165,6 +165,24 @@ describe('slashFocusContext', () => {
   })
 })
 
+describe('the open issue (SPL-10412)', () => {
+  const dialog = el('div')
+  const ctx = (o = {}) => slashFocusContext(ev('/', { target: o.target || el('button') }), {
+    dialog, viewportWidth: o.width || 1440,
+    document: { querySelector: (s) => (s.includes('aria-modal') ? dialog : o.popup || null), querySelectorAll: () => [dialog, ...(o.over || [])] },
+  })
+  it('"/" goes to the field, by the rules of the channel', () => {
+    assert.equal(slashFocusAction(ev('/', { shiftKey: true }), ctx()), 'focus')
+    for (const x of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { isComposing: true }]) assert.equal(slashFocusAction(ev('/', x), ctx()), 'ignore')
+    assert.equal(slashFocusAction(ev('/'), ctx({ target: el('textarea') })), 'ignore')
+    assert.equal(slashFocusAction(ev('/'), ctx({ width: 390 })), 'ignore')
+  })
+  it('another dialog or a pop-up over the issue: nothing', () => {
+    assert.equal(slashFocusAction(ev('/'), ctx({ over: [el('div')] })), 'ignore')
+    assert.equal(slashFocusAction(ev('/'), ctx({ popup: el('div') })), 'ignore')
+  })
+})
+
 describe('wiring: TopBar + MessageComposer + i18n', () => {
   it('TopBar listens in capture, focuses the composer, and restores on Escape', () => {
     const bar = read('src/components/TopBar.vue')

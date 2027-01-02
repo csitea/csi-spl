@@ -3,8 +3,10 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { Issue } from '~/utils/issues.mjs'
 import { tabForPath } from '~/utils/sidebar-tabs.mjs'
 import { issueShortcutFor } from '~/utils/msg-shortcuts.mjs'
+import { slashFocusAction, slashFocusContext } from '~/utils/slash-focus.mjs'
 import { useMsgShortcutsHelp } from '~/composables/useMsgShortcutsHelp'
 import type { IssuePickerMenu } from '~/composables/issuesPageTypes'
+import type { TalkTab } from '~/composables/useIssueTalkTabs'
 
 /**
  * The page's keyboard (J / K, the cell cursor, S / P / A / L / E / C / X, the
@@ -47,6 +49,9 @@ export type IssueKeysOpts = {
   toggleFocused: () => void
   runIssueShortcut: (letter: string) => void
   detailOrDraft: () => Issue
+  talkTab: Ref<TalkTab>
+  commentEl: Ref<HTMLTextAreaElement | null>
+  leaveComment: () => void
 }
 
 function typingTarget(el: EventTarget | null) {
@@ -96,14 +101,50 @@ function keyAnchor(o: IssueKeysOpts, kind: string, issue: Issue): Event | undefi
   return el ? { currentTarget: el } as unknown as Event : undefined
 }
 
+/* SPL-10412 (owner, t1 ca30bb92): "/" in the open issue goes to its Comment
+   field, by the channel's rules (slash-focus.mjs); Esc after it goes back and
+   leaves the text there, unsent. `jump.from` is set only between the two. */
+type Jump = { from: HTMLElement | null }
+async function toComment(o: IssueKeysOpts, jump: Jump) {
+  const from = document.activeElement as HTMLElement | null
+  o.talkTab.value = 'discussion'
+  await nextTick()
+  const box = o.commentEl.value
+  if (!box || box.disabled) return
+  box.focus()
+  /* focus() alone shows the caret's line: the box at the bottom stays cut */
+  box.closest('.issues-compose')?.scrollIntoView({ block: 'nearest' })
+  jump.from = from
+  box.addEventListener('blur', () => { jump.from = null }, { once: true })
+}
+/** true: the key was the jump's, or belongs to the field after one */
+function onCommentJump(o: IssueKeysOpts, ev: KeyboardEvent, modal: HTMLElement, jump: Jump): boolean {
+  const ctx = slashFocusContext(ev, { omniboxRoot: o.commentEl.value?.parentElement, document, dialog: modal, viewportWidth: window.innerWidth, hasRestore: Boolean(jump.from) })
+  const act = slashFocusAction(ev, ctx)
+  if (act === 'focus' && modal.querySelector('[data-test=issues-talk]')) { ev.preventDefault(); void toComment(o, jump); return true }
+  if (act === 'restore') {
+    const from = jump.from
+    ev.preventDefault()
+    ev.stopPropagation()
+    o.leaveComment()
+    from?.focus()
+    if (!modal.contains(document.activeElement)) modal.focus()
+    return true
+  }
+  /* an open @ list, or an input method, takes this Esc itself */
+  if (ev.key !== 'Escape' || !ctx.inOmnibox || !ctx.hasRestore) return false
+  if (ev.isComposing) ev.stopPropagation()
+  return true
+}
+
 /* Esc inside the issue modal: a picker closes first, then a text area is
    left (the description saves on blur, a comment draft stays; not the title's,
    which is one line), and only then UiDialog closes the modal. Capture phase: UiDialog's own keydown stops Esc
    before the page sees it. */
-function onDocKeyCapture(o: IssueKeysOpts, ev: KeyboardEvent) {
-  if (ev.key !== 'Escape' || o.phone.value || !o.modalOpen.value) return
+function onDocKeyCapture(o: IssueKeysOpts, ev: KeyboardEvent, jump: Jump) {
+  if (!['Escape', '/'].includes(ev.key) || o.phone.value || !o.modalOpen.value) return
   const modal = issueModal()
-  if (!modal) return
+  if (!modal || onCommentJump(o, ev, modal, jump) || ev.key !== 'Escape') return
   if (o.menu.value) { ev.preventDefault(); ev.stopPropagation(); o.menu.value = null; return }
   const el = ev.target
   if (el instanceof HTMLTextAreaElement && modal.contains(el) && !el.closest('.issue-title')) {
@@ -213,7 +254,8 @@ function onDocPointer(o: IssueKeysOpts, ev: Event) {
 
 export function useIssueKeys(o: IssueKeysOpts) {
   const key = (ev: KeyboardEvent) => onDocKey(o, ev)
-  const capture = (ev: KeyboardEvent) => onDocKeyCapture(o, ev)
+  const jump: Jump = { from: null }
+  const capture = (ev: KeyboardEvent) => onDocKeyCapture(o, ev, jump)
   const pointer = (ev: Event) => onDocPointer(o, ev)
   onMounted(() => {
     document.addEventListener('keydown', key)

@@ -366,3 +366,25 @@ describe('issue-comments: the newest end into view', () => {
     assert.deepEqual(lands, [])
   })
 })
+
+describe('issue-comments: a text left unsent (SPL-10412)', () => {
+  it('stays with its issue; a post that ends after the switch clears only its own', async () => {
+    const w = openWindow()
+    void w.show(A)
+    w.c.commentText.value = 'for A'
+    void w.show(B)
+    assert.equal(w.c.commentText.value, '')
+    w.c.commentText.value = 'for B'
+    void w.show(A)
+    assert.equal(w.c.commentText.value, 'for A')
+    const sent = w.c.sendComment()
+    void w.show(B)
+    await new Promise((r) => setTimeout(r))
+    w.reads.forEach((r) => r.resolve({ messages: [] }))
+    await sent
+    assert.equal(w.c.commentText.value, 'for B')
+    void w.show(A)
+    assert.equal(w.c.commentText.value, '')
+    w.scope.stop()
+  })
+})

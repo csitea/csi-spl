@@ -293,6 +293,14 @@ function useCommentBox(o: IssueCommentsOpts, p: CommentPost) {
   const commentMp = useMentionPicker({ text: commentText, el: o.commentEl })
   const commentFiles = useFileAttach(o.commentFileEl)
   const { picked: commentPicked, pickLost: commentPickLost } = commentFiles
+  /* SPL-10412: a text left unsent (leaveComment) stays with its issue and is
+     never in the box of the next one, where a blur would post it */
+  const drafts = new Map<string, { text: string, picked: File[] }>()
+  watch(() => o.detail.value?.task_id || '', (now, was) => {
+    if (was) drafts.set(was, { text: commentText.value, picked: commentPicked.value })
+    commentText.value = drafts.get(now)?.text || ''
+    commentPicked.value = drafts.get(now)?.picked || []
+  }, { flush: 'sync' })
   async function sendComment() {
     const issue = o.detail.value
     const text = commentMp.encode(commentText.value).trim()
@@ -302,6 +310,8 @@ function useCommentBox(o: IssueCommentsOpts, p: CommentPost) {
     o.saveError.value = ''
     try {
       await p.postComment(issue, text, await p.uploadFiles(picked))
+      drafts.delete(issue.task_id)
+      if (o.detail.value?.task_id !== issue.task_id) return
       commentText.value = ''
       /* a file the picker delivered while this one was posted stays in the box */
       commentPicked.value = commentPicked.value.filter((f) => !picked.includes(f))
@@ -326,14 +336,21 @@ function useCommentBox(o: IssueCommentsOpts, p: CommentPost) {
      click elsewhere), like the issue description autosaves - not only on Enter.
      MentionList swallows its own mousedown, so picking a name keeps the focus
      and never blur-posts a half-typed @token. */
+  let leaving = false
   function onCommentBlur() {
-    if (o.busy.value) return
+    if (leaving || o.busy.value) return
     /* the attach dialog's focus loss is not a click elsewhere */
     if (commentFiles.picking()) return
     if (!commentMp.encode(commentText.value).trim() && !commentPicked.value.length) return
     void sendComment()
   }
-  return { commentText, commentMp, commentFiles, commentPicked, commentPickLost, sendComment, onCommentBlur }
+  /** out of the box with its text left in it, not posted (Esc after the "/" jump) */
+  function leaveComment() {
+    leaving = true
+    o.commentEl.value?.blur()
+    leaving = false
+  }
+  return { commentText, commentMp, commentFiles, commentPicked, commentPickLost, sendComment, onCommentBlur, leaveComment }
 }
 
 /* (owner, prd t1 topic 110d842c: "In issues on mobile, clicking on

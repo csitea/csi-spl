@@ -99,6 +99,9 @@
 #      queued rows and calls nothing; DRY_RUN=0 sends the full ids, the side,
 #      --owner-msg and --by; refused: no owner msg, both or neither side, an
 #      anchor that is not queued, a hub that does not answer
+#  24. SPL-10288: the cost, counted in processes, never seconds: the whole
+#      test starts a few python, not one per hub call (481 of them, ~36 ms
+#      each); section 15 counts the jq of the first mirror of a 300-row book
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -110,14 +113,18 @@ fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v jq >/dev/null || { echo "FAIL: jq is required"; exit 1; }
 command -v python3 >/dev/null || { echo "FAIL: python3 is required"; exit 1; }
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/hub"
+HUBD=""
+trap '[[ -z "$HUBD" ]] || kill "$HUBD" 2>/dev/null; rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/hub" "$T/hubd" "$T/pyc"
 export SPOOL_TEST=1
+source "$TEST_DIR/wait-event.inc.sh"
+# every python the test starts is counted in $T/py.count (section 24)
+printf '#!/bin/sh\necho >>%q\nexec %q "$@"\n' "$T/py.count" "$(command -v python3)" >"$T/pyc/python3"; chmod +x "$T/pyc/python3"
+export PATH="$T/pyc:$PATH"
 
 # The hub stub: one JSON file per fleet, the rows of rdb 0097 with epoch
 # times; the writing box is the caller's SPOOL_DESK_BOX.
-cat >"$T/bin/hub" <<'STUB'
-#!/usr/bin/env python3
+cat >"$T/bin/hub.py" <<'STUB'
 import json, os, re, sys, time
 if os.environ.get("HUB_DOWN") == "1":
     print("dial: connection refused", file=sys.stderr); sys.exit(1)
@@ -199,7 +206,46 @@ for r in rows:
         print(json.dumps({"fleet": kv["fleet"], "created": False, "asks": [out(r)]})); sys.exit(0)
 print("hub refused: unknown_ask (404): no such ask in this fleet", file=sys.stderr); sys.exit(1)
 STUB
+# One python serves every hub call (SPL-10288). A call names its pid; the
+# server runs the stub above with that process's own arguments, environment,
+# stdout and stderr, and answers with the exit code.
+cat >"$T/bin/hubd.py" <<'PY'
+import os, select, sys, traceback
+d, parent = sys.argv[1], os.getppid()
+code = compile(open(sys.argv[2]).read(), sys.argv[2], "exec")
+def words(pid, f): return open("/proc/%s/%s" % (pid, f), "rb").read().decode().split("\0")[:-1]
+def serve(pid):
+    os.environ.clear(); os.environ.update(w.split("=", 1) for w in words(pid, "environ") if "=" in w)
+    sys.argv = words(pid, "cmdline")[1:]; keep = sys.stdout, sys.stderr; rc = 0
+    sys.stdout, sys.stderr = (os.fdopen(os.open("/proc/%s/fd/%d" % (pid, n), os.O_WRONLY | os.O_APPEND), "w") for n in (1, 2))
+    try: exec(code, {"__name__": "__main__"})
+    except SystemExit as e: rc = e.code or 0
+    except BaseException: traceback.print_exc(); rc = 1
+    for f in (sys.stdout, sys.stderr):
+        try: f.close()
+        except OSError: rc = rc or 1
+    sys.stdout, sys.stderr = keep
+    return rc
+req = os.fdopen(os.open(d + "/req", os.O_RDWR), "rb", 0)
+while os.getppid() == parent:
+    if not select.select([req], [], [], 2)[0]: continue
+    pid = req.readline().decode().strip()
+    try: rc = serve(pid)
+    except Exception: traceback.print_exc(); rc = 1
+    try: fd = os.open("%s/%s" % (d, pid), os.O_WRONLY | os.O_NONBLOCK)
+    except OSError: continue  # the caller is gone
+    os.write(fd, b"%d\n" % rc); os.close(fd)
+PY
+cat >"$T/bin/hub" <<'STUB'
+#!/bin/bash
+d="${BASH_SOURCE[0]%/*}/../hubd"; mkfifo "$d/$$" || exit 1
+exec 8<>"$d/$$"; echo "$$" 1<>"$d/req"
+read -r -t 60 rc <&8 || { echo "stub hub: no answer from hubd.py" >&2; rc=1; }
+rm -f "$d/$$"; exit "$rc"
+STUB
 chmod +x "$T/bin/hub"
+mkfifo "$T/hubd/req"
+python3 "$T/bin/hubd.py" "$T/hubd" "$T/bin/hub.py" & HUBD=$!; disown "$HUBD"
 
 # The spool binary stub: `send` writes the v:1 object into <to>/inbox and
 # prints spool's result, as the real one does for a local delivery.
@@ -209,7 +255,7 @@ cat >"$T/bin/spool" <<'STUB'
 shift; from="" to="" kind="" body="" task=""
 while [ $# -gt 0 ]; do case "$1" in
   --from) from="$2";; --to) to="$2";; --kind) kind="$2";; --body) body="$2";; --task) task="$2";; esac; shift 2; done
-id="$(python3 -c 'import uuid; print(uuid.uuid4())')"; task="${task:-$(python3 -c 'import uuid; print(uuid.uuid4())')}"
+read -r id </proc/sys/kernel/random/uuid; [ -n "$task" ] || read -r task </proc/sys/kernel/random/uuid
 ts="${STUB_TS:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 mkdir -p "$SPOOL_ROOT/$to/inbox" "$SPOOL_ROOT/$from/outbox"
 jq -n -c --arg id "$id" --arg t "$task" --arg ts "$ts" --arg f "$from" --arg to "$to" --arg k "$kind" --arg b "$body" \
@@ -349,10 +395,13 @@ else fail "sat handover: $(cat "$T/sat/send.log" 2>/dev/null) / $out"; fi
 # 5. re-raise ------------------------------------------------------------------
 : >"$T/sat/send.log"
 # the lease loop's tick holds the lock: a manual tick waits for it instead of skipping
-( flock 9; sleep 3 ) 9>>"$T/sat/spool/asks/.tick.lock" &
-sleep 0.5
-out="$(on sat do_spl_asks_tick ASKS_FLEET=main ASKS_RERAISE_MIN=15 ASKS_TICK_WAIT=20)"
+# (the holder lets go once the tick's own flock has started and met the held lock)
+mkdir -p "$T/lk"; printf '#!/bin/sh\n%q -n 7 || : >%q\nexec %q "$@"\n' "$(command -v flock)" "$T/lk/met" "$(command -v flock)" >"$T/lk/flock"; chmod +x "$T/lk/flock"
+( flock 9; : >"$T/lk/held"; wait_event 20 test -e "$T/lk/met" ) 9>>"$T/sat/spool/asks/.tick.lock" &
+wait_event 20 test -e "$T/lk/held"
+out="$(on sat do_spl_asks_tick ASKS_FLEET=main ASKS_RERAISE_MIN=15 ASKS_TICK_WAIT=20 PATH="$T/lk:$PATH")"
 wait
+[[ -e "$T/lk/met" ]] || fail "lock wait: the tick never met the held lock"
 [[ ! -s "$T/sat/send.log" ]] && pass "no re-raise inside ASKS_RERAISE_MIN" || fail "early re-raise: $(cat "$T/sat/send.log")"
 [[ "$out" == *"asks tick: holder c-001@sat, hub ok: 2 open (2 unacked, 0 acked); re-raise due 0 (quiet >= 15 min); fallback due 0 (open >= 60 min)"* ]] &&
   pass "a tick with nothing due says so in one summary line - and it ran after waiting out the held lock" || fail "summary / lock wait: $out"
@@ -567,6 +616,8 @@ sec2="$(sed -n "${o2:-1},${o3:-1}p" <<<"$out")"
   pass "view 2 on 5000 inbox files and the big book lists the untracked blocker, not the tracked ones" || fail "big view 2 (rc=$rc): ${out:0:600}"
 [[ "$out" == *"INFO 4998 handled message(s) can move to archive/"* ]] &&
   pass "the archive count on the big inbox: 4997 old notes + 1 closed ask = 4998" || fail "big archive count: $(grep -i archive <<<"$out")"
+# the big book's 30 records (100 KB each) leave sat's journal: every later call on sat read them again, ~0.3 s each (SPL-10288)
+find "$T/sat/spool/asks" -name 'dddddddd-*.json' -size +90k -delete
 
 # 13. spec 068 L4: peers - the ask's lock moves to its message --------------
 # sat gets 4 seats (peer/seats). A blocker --to orchestrator goes to the hub as
@@ -927,15 +978,16 @@ rows = [{"ask_id": "abcdef00-%04d-4aaa-8aaa-aaaaaaaaaaaa" % i, "role": "orch", "
          "closed_by": "" if i < 3 else "c-001@sat", "reason": "", "raised_n": 0, "writer_box": "sat", "c": t + i, "u": t + i} for i in range(300)]
 json.dump(rows, open(sys.argv[1], "w"))
 PY
-on perf do_spl_asks_open ASKS_FLEET=perf >/dev/null 2>&1
-n="$(find "$T/perf/spool/asks" -name '*.json' | wc -l)"
-[[ "$n" == 300 ]] && pass "the 300-row hub book is mirrored into the journal" || fail "perf mirror: $n files"
 jqn() {  # <action> [env...]: how many jq processes the action ran
   : >"$T/jq.count"
   on perf "$@" ASKS_FLEET=perf PATH="$T/jqc:$PATH" JQ_COUNT="$T/jq.count" >/dev/null 2>&1
   wc -l <"$T/jq.count"
 }
 max=40
+c="$(jqn do_spl_asks_open)"
+(( c > 0 && c <= max )) && pass "the first mirror of 300 rows runs $c jq (<= $max)" || fail "the first mirror of 300 rows runs $c jq (> $max, or none counted)"
+n="$(find "$T/perf/spool/asks" -name '*.json' | wc -l)"
+[[ "$n" == 300 ]] && pass "the 300-row hub book is mirrored into the journal" || fail "perf mirror: $n files"
 for a in do_spl_asks_open "ASK_ID=abcdef00-0000 do_spl_ask_ack" "ASK_ID=abcdef00-0001 do_spl_ask_close" "do_spl_orch_inbox ORCH_ID=c-001"; do
   c="$(jqn "$a")"
   (( c > 0 && c <= max )) && pass "$a on a 300-ask book runs $c jq (<= $max)" || fail "$a on a 300-ask book runs $c jq (> $max, or none counted)"
@@ -1262,6 +1314,10 @@ done
 [[ -z "$bad" && ! -s "$T/hub/position-args.log" ]] &&
   pass "23. refused, no hub move: no owner msg, both sides, no side, an anchor not queued, the hub down" ||
   fail "23. refusals:$bad args $(cat "$T/hub/position-args.log")"
+
+# 24. the cost in processes (SPL-10288) ----------------------------------------
+n="$(wc -l <"$T/py.count")"
+(( n > 0 && n <= 60 )) && pass "24. the whole test started $n python (<= 60)" || fail "24. the whole test started $n python (> 60, or none counted): does every hub call start one again?"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

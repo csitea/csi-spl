@@ -242,23 +242,41 @@ spl_asks_load() {
 # Write the hub's rows into this machine's journal, so the file system holds
 # the state too; a local change the hub has not got yet (synced false) wins.
 # One jq picks the rows to write against the whole journal (a jq per row was
-# ~5 forks x every hub row, ~40 s on sat, c-509); only a changed row forks.
+# ~5 forks x every hub row, ~40 s on sat, c-509). The rows are written in one
+# batch (SPL-10288: cat, mv, date and a jq per row cost ~17 ms each, and a read
+# from a pipe goes byte by byte, 2.5 s for a 3 MB book): a hidden dir beside the
+# journal, then one mv, a rename per file as _spool_ask_write does.
 spl_asks_mirror() {
-  local id rec
-  while read -r id rec; do
-    [[ -n "$id" ]] || continue
-    printf '%s\n' "$rec" | _spool_ask_write "$id" &&
-      _spool_ask_log mirror "$id" hub "$(jq -r '.state' <<<"$rec")"
-  done < <(jq -r --slurpfile loc <(spool_ask_journal_list) '
+  local out d tmp now rc=0
+  out="$(spl_asks_mirror_rows "$1")"
+  [[ -n "$out" ]] || return 0
+  d="$(spool_asks_dir)" && tmp="$(mktemp -d "$d/.mirror.XXXXXX")" || return 1
+  now="$(spool_asks_now)"
+  (
+    umask 002
+    while read -r id state rec; do
+      printf '%s\n' "$rec" >"$tmp/$id.json" || { rm -f "$tmp/$id.json"; continue; }
+      printf '%s mirror %s hub %s\n' "$now" "$id" "$state" >>"$tmp/log"
+    done <<<"$out"
+    printf '%s\0' "$tmp"/*.json | xargs -0 mv -f -t "$d" -- || exit 1
+    cat "$tmp/log" 2>/dev/null >>"$d/journal.log" || true
+  ) || rc=1
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+# "<ask id> <state> <record>" of each hub row the journal lacks or holds older.
+spl_asks_mirror_rows() {
+  jq -r --slurpfile loc <(spool_ask_journal_list) '
     # the hub omits empty fields: compare them as "" / [] so an unchanged row is not rewritten
     def key: [.state, (.raised_n // 0), (.acked_by // ""), (.closed_by // ""), (.escalated_at // ""), (.discussion // ""), (.source_msg_ids // [])];
     ($loc | map(select(type == "object" and (.ask_id | type) == "string") | {key: .ask_id, value: .}) | from_entries) as $j
     | .[] | select((.ask_id | type) == "string") | . as $row | $j[$row.ask_id] as $cur
     | select($cur == null or ($cur.synced != false and ($cur | key) != ($row | key)))
-    | "\($row.ask_id) \($row | {ask_id, role: (.role // "orch"), kind, from, to: "", topic, summary, deadline_at: (.deadline_at // ""), discussion: (.discussion // ""), source_msg_ids: (.source_msg_ids // []), state,
+    | "\($row.ask_id) \($row.state | if . == "" then "-" else . end) \($row | {ask_id, role: (.role // "orch"), kind, from, to: "", topic, summary, deadline_at: (.deadline_at // ""), discussion: (.discussion // ""), source_msg_ids: (.source_msg_ids // []), state,
             acked_by: (.acked_by // ""), closed_by: (.closed_by // ""), reason: (.reason // ""),
             raised_n, raised_at: (.raised_at // ""), escalated_at: (.escalated_at // ""),
-            created_at, updated_at, synced: true} | tojson)"' <<<"$1")
+            created_at, updated_at, synced: true} | tojson)"' <<<"$1"
 }
 
 # One ask by its id or a unique prefix of it (8 hex digits is the usual

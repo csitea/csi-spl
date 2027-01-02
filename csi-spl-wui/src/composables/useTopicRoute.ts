@@ -1,6 +1,11 @@
 import type { SpoolMessage } from '~/types/spool'
+import { useChannelStore } from '~/stores/channel'
 import { useTopicStore, type TopicTarget } from '~/stores/topic'
+import { useSpoolApi } from '~/composables/useSpoolApi'
 import { usePaneCollapse } from '~/stores/pane-collapse'
+import { belongsTo } from '~/utils/channel-feed.mjs'
+import { withSessionRetry } from '~/utils/live-follow.mjs'
+import { archiveStamp } from '~/utils/topic-archive.mjs'
 import { keepsArchivedTopic, queryWithTopic, sameQuery, sameTarget, targetFromQuery, topicFeedRelease, topicTargetFor } from '~/utils/topic-open.mjs'
 
 /**
@@ -86,6 +91,33 @@ function samePath(a: string, b: string) {
 }
 
 /**
+ * SPL-10407: a link to a form in an older discussion closed that discussion.
+ * While older pages are left, a card missing from the pages read proves
+ * nothing for the topic the address names: the hub says where it lives.
+ * Another place's, a deleted or an archived one still closes.
+ */
+function useOlderPageTopic() {
+  const channel = useChannelStore()
+  const api = useSpoolApi()
+  /* the topic (and place) the hub said is this feed's, its card on an older page */
+  let kept = ''
+  return async function onOlderPage(id: string, parent: string): Promise<boolean> {
+    const place = { channel: channel.active, peer: channel.peer }
+    const key = `${place.channel}|${place.peer}|${id}`
+    if (kept === key) return true
+    try {
+      const page = await withSessionRetry(api, () => api.getTopic(parent || id, { limit: 1 })) as { messages?: unknown[] }
+      if (archiveStamp(page) || !(page.messages || []).some((m) => belongsTo(m, place))) return false
+    } catch (e) {
+      /* no answer is no proof either; gone or not the reader's is */
+      return ![400, 403, 404, 410].includes(Number((e as { status?: number })?.status))
+    }
+    kept = key
+    return true
+  }
+}
+
+/**
  * Close the topic pane when the feed now on screen does not contain its task.
  *
  * `ready` stays false until that feed has loaded. Judging earlier would
@@ -100,6 +132,8 @@ export function useTopicFeedClose(opts: {
   const route = useRoute()
   const router = useRouter()
   const topic = useTopicStore()
+  const channel = useChannelStore()
+  const onOlderPage = useOlderPageTopic()
   let releasing = false
 
   /* The store's task, or the URL's ?topic= when the store is already clear,
@@ -112,15 +146,26 @@ export function useTopicFeedClose(opts: {
   }
 
   function releaseStaleTopic() {
-    if (releasing || !opts.ready()) return
+    const id = openTopicId()
+    if (!mayRelease() || !topicFeedRelease(id, opts.messages(), route.query).close) return
+    const asked = targetFromQuery(route.query) as TopicTarget | null
+    if (!channel.olderLeft || !asked || asked.taskId !== id) return release()
+    void onOlderPage(id, asked.parentTaskId).then((stays) => { if (!stays && openTopicId() === id && mayRelease()) release() })
+  }
+
+  function mayRelease() {
+    if (releasing || !opts.ready()) return false
     /* CLE-77882: only while this page IS the current route. During a
        navigation Nuxt keeps the old page mounted, still `ready` over its own
        list, and the new place's ?topic= opening would make it close that
        topic and strip the query of the NEW route (lane B repro: #alerts,
        then a #lobby reply from Flow). The new page judges its own list. */
-    if (router.currentRoute.value.path !== route.path) return
+    if (router.currentRoute.value.path !== route.path) return false
     /* HUM-10 (t1 89b0200d): an archived topic opened from its link is in no feed */
-    if (keepsArchivedTopic(topic.target, route.path)) return
+    return !keepsArchivedTopic(topic.target, route.path)
+  }
+
+  function release() {
     const plan = topicFeedRelease(openTopicId(), opts.messages(), route.query)
     if (!plan.close) return
     releasing = true

@@ -699,6 +699,8 @@ export const useChannelStore = defineStore('channel', () => {
   const { api, i18n, mentionPoke, visible, olderCursor, paged, byPriority, totals, view: rowsView, fillCapped, listDir, ...state } = s
   return {
     ...state,
+    /** the hub names older pages not read yet (hasOlder is the Load more button's rule) */
+    olderLeft: computed(() => Boolean(olderCursor.value)),
     ...live,
     ...outbox,
     ...view,

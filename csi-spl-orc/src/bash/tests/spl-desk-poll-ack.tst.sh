@@ -33,6 +33,9 @@
 #        the earlier holder's seat -> one ack and one wake, by and to the new
 #        holder; a copy in both seats -> one; no move -> one (control); the
 #        orchestrator's poll -> 0
+#    16. the cost, counted in processes, never seconds (SPL-10288): every shell
+#        sources only the run files its action needs, and none it needs is
+#        missing. CONTROL: a shell that sources every run file is counted
 #   ACK_DEFER_S=0: the deferral (SPL-5514) is spl-ack-take-quiet.tst.sh's.
 #   POLL_ACK_FUNC points the test at another copy of the action: the red
 #   controls run it against a mutant (see the commit that added this file).
@@ -53,6 +56,24 @@ POLL2=bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee
 # the wake sender stub logs its args
 # shellcheck disable=SC2016 # the stub expands its own args at run time
 printf '#!/bin/sh\necho "WAKE $*" >>"$WAKE_LOG"\n' >"$T/send.sh"
+
+# dirname: a run file that forks it as it loads is counted in $T/dirname (16)
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/shim/dirname"
+chmod +x "$T/shim/dirname"
+# The run files each action's functions live in; all 883 of them cost about 1 s
+# in each of some 50 shells below (SPL-10288). PA_RUN="" = every run file. A
+# function that no sourced file has goes to $T/missing (16).
+ACK_RUN="spl-dispatch-lease spl-take"
+CRON_RUN="spl-desk-install-service spl-desk-poll-ack-install-cron spl-spawn-fill-install-cron"
+cat >"$T/load.sh" <<'EOF_LOAD'
+do_log() { echo "$*"; }
+do_require_bin() { return 0; }
+command_not_found_handle() { [[ "$1" != @(_spl|spl|do|cr)_* ]] || echo "$1" >>"$PA_MISSING"; echo "$1: command not found" >&2; return 127; }
+runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+[[ -z "$PA_RUN" ]] || { read -ra runs <<<"$PA_RUN"; runs=("${runs[@]/#/$PROJ_PATH/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done
+EOF_LOAD
 
 # reset <holder> [age-seconds]: a fresh sandbox; lease held by <holder>
 reset() {
@@ -83,13 +104,11 @@ POLLBODY=$'Pick one\n```poll\n? Which\n- A: one\n- B: two\n```'
 # run [VAR=value]...: the action in a fresh bash; stdout+stderr in $T/out, rc returned
 run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
-  env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$T/s/spool" SPL_STATE_DIR="$T/s/state" \
+  env PATH="$T/shim:$PATH" PA_LOAD="$T/load.sh" PA_MISSING="$T/missing" PA_RUN="$ACK_RUN" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$T/s/spool" SPL_STATE_DIR="$T/s/state" \
     POLL_ACK_NOW="$NOW" POLL_ACK_SEND="$T/send.sh" WAKE_LOG="$T/s/wakes.log" REPLY_LOG="$T/s/replies.log" \
     TAILS="$T/s/tails" SPL_SPOOL=/nonexistent/spool DESK_BOX=boxa DRY_RUN=0 ACK_DEFER_S=0 "$@" bash -c '
     set -uo pipefail
-    do_log() { echo "$*"; }
-    do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$PA_LOAD"
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }
     spl_desk_spool() {
@@ -318,11 +337,9 @@ SRC="$T/shared"; mkdir -p "$SRC/csi-spl-orc"; printf '#!/bin/sh\n' >"$SRC/csi-sp
 printf '*/3 * * * * other job # csi-spl:desk-reconcile\n* * * * * x # csi-spl:poll-ack-not-this\n' >"$T/crontab"
 cron() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
-  env PATH="$T/bin:$PATH" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" FAKE_CRONTAB="$T/crontab" DESK_CRON_SRC="$SRC" \
+  env PATH="$T/bin:$T/shim:$PATH" PA_LOAD="$T/load.sh" PA_MISSING="$T/missing" PA_RUN="$CRON_RUN" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" FAKE_CRONTAB="$T/crontab" DESK_CRON_SRC="$SRC" \
     POLL_ACK_CRON_LOG_DIR="$T/log" "$@" bash -c '
-    do_log() { echo "$*"; }
-    do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$PA_LOAD"
     do_spl_desk_poll_ack_install_cron' >"$T/o" 2>&1
 }
 before="$(md5sum <"$T/crontab")"
@@ -348,6 +365,16 @@ cron POLL_ACK_CRON_ACTION=bogus; rc=$?
 cron POLL_ACK_CRON_LOG_DIR= SPL_VAR_APP_DIR="$T/var" DRY_RUN=1; rc=$?
 (( rc == 0 )) && grep -qF "flock -n $T/var/poll-ack/poll-ack.cron.lock " "$T/o" && grep -qF ">> $T/var/poll-ack/cron.out 2>&1" "$T/o" && [[ ! -e "$T/var" ]] &&
   pass "12b. no override: the lock and cron.out sit under \$SPL_VAR_APP_DIR/poll-ack, a dry run creates nothing" || fail "12b. derived log dir rc=$rc $(cat "$T/o")"
+
+# --- 16. the cost (SPL-10288) -----------------------------------------------------
+# other_runs -> how many dirname starts came from a run file in neither list
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" 2>/dev/null | grep -cvE "/(${ACK_RUN// /|}|${CRON_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "16. no run file is missing from ACK_RUN and CRON_RUN" || fail "16. add the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "16. no shell sourced another run file" || fail "16. $n dirname starts from other run files, want 0: are all run files sourced again?"
+cron PA_RUN= POLL_ACK_CRON_ACTION=bogus; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 1 && $n -gt 0 ]] && pass "16. CONTROL: one shell with every run file: $n such starts" || fail "16. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 echo "spl-desk-poll-ack: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

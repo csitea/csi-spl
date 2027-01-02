@@ -101,6 +101,11 @@ An alarm also files its prio 1 issue and one read-only lane, like any #alerts
 post (next section). Test, with the replay of 11-06 and its red control:
 `csi-spl-orc/src/bash/tests/fleet-stopped-alarm.tst.sh`.
 
+The same row runs `do_spl_role_switch_check` (SPL-10486): a plan, as the lease
+loop's user, of the switch of role seats 001 to 003 to another vendor. Three
+failed runs in a row give one line in #alerts, one more when it works again. The
+switch moves desks under another user's closed state root as that user (sudo).
+
 ## An alert files its issue and one lane (SPL-4828)
 
 Owner HUM-10, t1 6c9aa54b msg 84726fdc (2026-11-04): "BUILD — Yes, build it

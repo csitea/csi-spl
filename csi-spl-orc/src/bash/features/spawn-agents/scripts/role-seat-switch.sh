@@ -21,7 +21,9 @@
 #   3. identity    agents/<OLD>.json -> agents/<NEW>.json (agent-identity.py)
 #   4. desks       each hub desk dir of the seat (<desk-root>/<env>/desk/
 #                  <tenant>/<box>/spool/<id>) the same way: the sidecar
-#                  announces <NEW> on its next scan (a link is no agent dir)
+#                  announces <NEW> on its next scan (a link is no agent dir). A desk root
+#                  of another OS user (0700, it holds keys) is read and moved as that user
+#                  (SPL_DESK_AS_CMD, default sudo -n -u); its rights are never changed
 # Everything is checked before anything moves: a name in two dirs with other
 # content, or a seat or desk folder this user cannot enter, is a FAIL line that
 # names it, and nothing has moved. Without --apply each file a merge would move
@@ -32,6 +34,7 @@
 #
 # Usage:
 #   role-seat-switch.sh [--apply] [--desk-envs "dev prd"] OLD NEW
+#   (--desks-only check|switch: the desk steps alone, its own call as the desk root's user)
 # Env: SPOOL_ROOT, SPOOL_DESK_BOX, DESK_STATE_ROOT (default
 # spool_desk_root: the desk user's state root, else $HOME's).
 # Exit 0 switched (or planned, or already switched), 1 failed, 2 usage.
@@ -47,11 +50,12 @@ spool_env_resolve
 # shellcheck source=/dev/null
 . "$_here/../../../../../lib/bash/funcs/spl-desk-box.func.sh"
 
-APPLY=0; DESK_ENVS=""; ARGS=()
+APPLY=0; DESK_ENVS=""; DESKS_ONLY=""; ARGS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1; shift ;;
     --desk-envs) [ "$#" -ge 2 ] || exit 2; DESK_ENVS="$2"; shift 2 ;;
+    --desks-only) [[ "${2:-}" =~ ^(check|switch)$ ]] || exit 2; DESKS_ONLY="$2"; shift 2 ;;
     -h|--help) sed -n '/^# Usage:/,/^# Exit/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
     -*) echo "role-seat-switch: unknown argument: $1" >&2; exit 2 ;;
     *) ARGS+=("$1"); shift ;;
@@ -197,15 +201,63 @@ _switch() {
   return 0
 }
 
-rc=0; DESKS=()
+# _desk_user: the owner of the desk root, or of the first folder on the way to it
+# that this user cannot enter. Nothing = this user, no desk root, or root's folder.
+_desk_user() {
+  local d u
+  d="$(_locked "$DESK_ROOT")" && d="${d% cannot be entered by *}" || d="$DESK_ROOT"
+  u="$(stat -c %U "$d" 2>/dev/null)" || return 0
+  case "$u" in root | UNKNOWN | "$(id -un)") ;; *) echo "$u" ;; esac
+}
+
+# _desks_as USER check|switch: the desk steps of this same call, as USER.
+_desks_as() {
+  local as flag=()
+  read -r -a as <<<"${SPL_DESK_AS_CMD:-sudo -n -u}"
+  [ "$APPLY" = 1 ] && flag=(--apply)
+  "${as[@]}" "$1" env HOME="$(getent passwd "$1" | cut -d: -f6)" SPOOL_ROOT="$R" SPOOL_TEST="${SPOOL_TEST:-}" \
+    DESK_STATE_ROOT="$DESK_ROOT" SPOOL_DESK_BOX="$BOX" \
+    bash "$_here/role-seat-switch.sh" "${flag[@]}" --desks-only "$2" --desk-envs "$DESK_ENVS" "$OLD" "$NEW" </dev/null 2>&1
+}
+
+# _desks_check: DESKS = the desks to switch; each thing in the way is a FAIL line (rc 1).
+_desks_check() {
+  local env d why bad=0
+  for env in $DESK_ENVS; do
+    why="$(_desks "$env")" || { echo "FAIL     desk $env: $why (nothing moved)" >&2; bad=1; continue; }
+    while IFS= read -r d; do [ -z "$d" ] || DESKS+=("$d"); done <<<"$why"
+  done
+  for d in "${DESKS[@]}"; do
+    why="$(_seat_preflight "$d")" || { echo "FAIL     $d: $why (nothing moved)" >&2; bad=1; }
+  done
+  return "$bad"
+}
+
+_desks_switch() {
+  local d why bad=0
+  for d in "${DESKS[@]}"; do
+    why="$(_switch "$d")" || { echo "FAIL     desk $d: $why" >&2; bad=1; continue; }
+    [ -z "$why" ] || printf '%s\n' "$why"
+  done
+  return "$bad"
+}
+
+rc=0; DESKS=(); DESK_AS=""
 for env in $DESK_ENVS; do
   [[ "$env" =~ ^(dev|prd)$ ]] || { echo "role-seat-switch: --desk-envs takes dev / prd, got: $env" >&2; exit 2; }
-  why="$(_desks "$env")" || { echo "FAIL     desk $env: $why (nothing moved)" >&2; rc=1; continue; }
-  while IFS= read -r d; do [ -z "$d" ] || DESKS+=("$d"); done <<<"$why"
 done
-for d in "$R" "${DESKS[@]}"; do
-  why="$(_seat_preflight "$d")" || { echo "FAIL     $d: $why (nothing moved)" >&2; rc=1; }
-done
+if [ -n "$DESKS_ONLY" ]; then
+  _desks_check || exit 1
+  [ "$DESKS_ONLY" = check ] || _desks_switch || exit 1
+  exit 0
+fi
+[ -z "$DESK_ENVS" ] || DESK_AS="$(_desk_user)"
+if [ -z "$DESK_AS" ]; then _desks_check || rc=1
+elif ! why="$(_desks_as "$DESK_AS" check)"; then
+  grep '^FAIL' <<<"$why" >&2 || echo "FAIL     desks: $DESK_ROOT is $DESK_AS's and this user cannot act as $DESK_AS: $why (nothing moved)" >&2
+  rc=1
+fi
+why="$(_seat_preflight "$R")" || { echo "FAIL     $R: $why (nothing moved)" >&2; rc=1; }
 [ "$rc" = 0 ] || exit 1
 why="$(_switch "$R")" || { echo "FAIL     spool: $why" >&2; exit 1; }
 [ -n "$why" ] && printf '%s\n' "$why"
@@ -227,10 +279,11 @@ if [ -e "$R/agents/$OLD.json" ] && [ ! -e "$R/agents/$NEW.json" ]; then
     { echo "WARN     identity record not renamed (agent-identity.py rename)" >&2; rc=1; }; }
 fi
 
-for d in "${DESKS[@]}"; do
-  why="$(_switch "$d")" || { echo "FAIL     desk $d: $why" >&2; rc=1; continue; }
-  [ -n "$why" ] && printf '%s\n' "$why"
-done
+if [ -z "$DESK_AS" ]; then _desks_switch || rc=1
+else
+  why="$(_desks_as "$DESK_AS" switch)" || rc=1
+  [ -z "$why" ] || printf '%s\n' "$why"
+fi
 what=planned; [ "$APPLY" = 1 ] && what=switched
 echo "role-seat-switch: $OLD -> $NEW $what (desks: ${DESK_ENVS:-none})"
 exit "$rc"

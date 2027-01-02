@@ -95,7 +95,7 @@ done
 F="$T/orc"; mkdir -p "$F/src/bash/scripts"; cp "$PROJ_ROOT/src/bash/scripts/fleet-stopped-alarm-cron.sh" "$F/src/bash/scripts/"
 printf '#!/bin/bash\necho "$2 dry=$DRY_RUN" >>"%s/ran"\n[ "$2" != "${BAD:-}" ]\n' "$T" >"$F/run"; chmod +x "$F/run"
 FLEET_STOPPED_LOCK="$T/l" BAD=do_spl_fleet_stopped_alarm bash "$F/src/bash/scripts/fleet-stopped-alarm-cron.sh" >/dev/null 2>&1; rc=$?
-[[ "$rc" == 1 && "$(xargs <"$T/ran")" == "do_spl_fleet_stopped_alarm dry=0 do_spl_box_load_alarm dry=0" ]] && pass "6c the 5-minute cron script runs it, also when the other alarm failed" || fail "6c rc=$rc $(cat "$T/ran")"
+[[ "$rc" == 1 && "$(xargs <"$T/ran")" == "do_spl_fleet_stopped_alarm dry=0 do_spl_box_load_alarm dry=0 do_spl_role_switch_check dry="* ]] && pass "6c the 5-minute cron script runs it, also when the other alarm failed" || fail "6c rc=$rc $(cat "$T/ran")"
 
 (( fails == 0 )) && { echo "OK spl-box-load-alarm"; exit 0; }
 echo "FAILED: $fails"; exit 1

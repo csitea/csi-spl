@@ -6,6 +6,8 @@
 # `# csi-spl:box-cron:fleet-stopped-alarm`. Every box runs it; only the orch
 # holder's machine posts. Then do_spl_box_load_alarm (SPL-9732): it tells the
 # box's own orchestrator when the box is outside its load range; off by default.
+# Last, do_spl_role_switch_check (SPL-10486): a plan of each role seat's switch to
+# another vendor; cron-fail-streak.sh alerts once when it fails three runs in a row.
 #
 #   fleet-stopped-alarm-cron.sh [--check-tools]
 #
@@ -52,5 +54,7 @@ flock -n 9 || { say "OK another fleet-stopped-alarm run holds $lock"; exit 0; }
 say "START fleet-stopped-alarm"
 ( cd "$ORC" && DRY_RUN=0 ./run -a do_spl_fleet_stopped_alarm ); rc=$?
 ( cd "$ORC" && DRY_RUN=0 ./run -a do_spl_box_load_alarm ) || rc=1
+( cd "$ORC" && nice -n 19 ./run -a do_spl_role_switch_check )
+bash "$ORC/src/bash/scripts/cron-fail-streak.sh" role-switch-check "$?"
 say "STOP fleet-stopped-alarm rc=$rc"
 [ "$rc" = 0 ] || exit 1

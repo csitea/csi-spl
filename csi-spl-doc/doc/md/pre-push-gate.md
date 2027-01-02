@@ -419,7 +419,7 @@ header says `# pre-push-tier: slow` (terraform validate, tpl-gen renders).
   `suite-hand-run.tst.sh`.
 - **The test env**: the orc and orc-features parts run their tests without
   the caller's lane-only env, `SPOOL_*`, `REVIEW_READY_*`, `PRE_PUSH_*`,
-  `PUSH_*`, `SPL_PUSH_MASTER_*` and `SPL_GATE_SLOT_PRIO`, as CI has none;
+  `PUSH_*`, `SPL_PUSH_MASTER_*`, `SPL_GATE_SLOT_PRIO` and `_AGENT`, as CI has none;
   `SPL_GATE_SLOT_HELD` stays (`_pp_test_env_drop`, SPL-8504, test
   `check-pre-push-test-env.tst.sh`).
 - **A test never ends the gate around it** (SPL-8649): a seat close

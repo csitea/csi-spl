@@ -463,7 +463,8 @@ _spl_push_master_marked() {
 # gate-slot tickets ahead of every pre-gate waiting on the box (SPL-7731,
 # csi-spl-iac/lib/bash/funcs/gate-slot.func.sh); any other branch clears it.
 # The worker's own gate before the push (_spl_push_master_pregate_run) carries
-# the same mark under its own token.
+# the same mark under its own token. Both hand the gate slot the lane id, for its
+# wait-gate phase (SPL-8958); AGENT_ID stays unset for the hook's orc tests.
 _spl_push_master_git_push() {
   local tok rc prio=""
   [[ "${2#refs/heads/}" == master ]] && prio=land
@@ -472,7 +473,7 @@ _spl_push_master_git_push() {
   # The land-slot knobs stay with the worker: the hook's orc tests never see them (R7 N1).
   env -u LAND_SLOT -u LAND_SLOT_AFTER -u LAND_SLOT_CAP_S -u LAND_SLOT_CAP_MIN -u LAND_SLOT_POLL_S \
     -u LAND_SLOT_WAIT_MAX_S -u LAND_SLOT_FETCH_FAILS -u LAND_SLOT_NOW -u PUSH_LANE -u LAND_CONCURRENCY -u PUSH_LAND_CONC -u LAND_SLOT_BOX_CAPS \
-    SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push ${5:+"--force-with-lease=$5"} "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
+    SPL_GATE_SLOT_PRIO="$prio" SPL_GATE_SLOT_AGENT="${_SPL_PUSH_GATE_AGENT:-}" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" git push ${5:+"--force-with-lease=$5"} "$1" "${4:-HEAD}:refs/heads/${2#refs/heads/}" >"$3" 2>&1; rc=$?
   rm -f "$PUSH_STATE/push.token" "$PUSH_STATE/carry"
   return "$rc"
 }
@@ -595,7 +596,7 @@ _spl_push_master_pregate_run() {
   local tok rc=0
   tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   printf '%s\n' "$tok" >"$PUSH_STATE/push.token"
-  ( cd "$PUSH_WT/csi-spl-iac" && SPL_CB_AGENT="${lane:-}" SPL_GATE_SLOT_PRIO="$prio" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
+  ( cd "$PUSH_WT/csi-spl-iac" && SPL_CB_AGENT="${lane:-}" SPL_GATE_SLOT_PRIO="$prio" SPL_GATE_SLOT_AGENT="${_SPL_PUSH_GATE_AGENT:-}" SPL_PUSH_MASTER_TOKEN="$tok" SPL_PUSH_MASTER_STATE="$PUSH_STATE" env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
       -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH -u GIT_COMMON_DIR -u GIT_PREFIX \
       PRE_PUSH_ONLY="" PRE_PUSH_MODE="${SPL_PREPUSH_MODE:-fast}" PRE_PUSH_TIER="$tier" PRE_PUSH_REF="$ref" \
       PRE_PUSH_LOG="$dir/pre-push.log" PRE_PUSH_CACHE="$dir/pre-push.parts.green" \
@@ -774,7 +775,7 @@ _spl_push_master_worker() {
   unset SPL_PREPUSH_OVERRIDE AGENT_ID PUSH_REMOTE PUSH_BRANCH PUSH_RETRIES \
     PUSH_CMD PUSH_WORKTREE PUSH_STATE_DIR PUSH_GIT_NAME PUSH_GIT_EMAIL PUSH_FETCH_SCRIPT PUSH_PHASE_AGENT PUSH_PHASE_CMD \
     PUSH_CARRY_FROM PUSH_CARRIES PUSH_CARRY_NOTE
-  _spl_push_master_hold || { echo "another worker holds the lock"; return 0; }
+  _SPL_PUSH_GATE_AGENT="$lane"; _spl_push_master_hold || { echo "another worker holds the lock"; return 0; }
   exec 8<"$PUSH_STATE"; _spl_push_master_recount "$lane" "$phase_cmd"
   cd "$PUSH_WT" || { _spl_push_master_end "REFUSED cannot enter $PUSH_WT"; return 1; }
   while (( try < max )); do

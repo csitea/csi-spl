@@ -4,7 +4,7 @@
 #          features: features/run-ci-tests.sh) drop the caller's lane-only env
 #          before the run, so no test the gate runs reads a lane's
 #          REVIEW_READY_* / PRE_PUSH_* / PUSH_* / SPL_PUSH_MASTER_* /
-#          SPL_GATE_SLOT_PRIO / SPOOL_* (SPL-8504, found in the SPL-8462 R7:
+#          SPL_GATE_SLOT_PRIO / SPL_GATE_SLOT_AGENT (SPL-8958) / SPOOL_* (SPL-8504, found in the SPL-8462 R7:
 #          only SPOOL_* was dropped, so test-spawn-remote.sh had to strip
 #          REVIEW_READY_* itself). CI has none of them.
 #   Hermetic: a throwaway tree whose runners are stubs that record every
@@ -63,7 +63,7 @@ printf 'exit 0\n' >"$T/csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh"
 plant() {
   ( export REVIEW_READY_BRIEF=/x/brief.md REVIEW_READY_GATE=false \
       PRE_PUSH_CACHE=/x/parts.green PRE_PUSH_TIER=full PUSH_BRANCH=review/x \
-      SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE=/x SPL_GATE_SLOT_PRIO=land \
+      SPL_PUSH_MASTER_TOKEN=tok SPL_PUSH_MASTER_STATE=/x SPL_GATE_SLOT_PRIO=land SPL_GATE_SLOT_AGENT=c-999 \
       SPOOL_BOX_TAG=y SPL_GATE_SLOT_HELD=1 PPT_KEEP=1 SEEN="$2" PRE_PUSH_PART_TIMEOUT=60
     _PP_TIER=full _PPF_FEATS=alpha "$1" "$T" >/dev/null 2>&1 )
 }

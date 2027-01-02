@@ -12,6 +12,7 @@ import {
   MOBILE_BELOW_KEY,
   isMobileBackSwipe,
   isMobileFrontDoor,
+  isMobileListPage,
   isStaleLoginStep,
   mobileAfterNavStep,
   mobileBackStep,
@@ -24,6 +25,7 @@ import {
   mobileInitialLevel,
   mobileLoginFrontDoor,
   mobileLevelOf,
+  mobileLoadLevel,
   mobileOverlayCloseStep,
   mobileRouterPath,
   mobileOverlayOf,
@@ -59,6 +61,24 @@ describe('mobile stack levels', () => {
     assert.equal(mobileInitialLevel('/channel/general', { topic: 'abc' }), 3)
     assert.equal(mobileInitialLevel('/lobby', { in: 'abc' }), 3)
     assert.equal(mobileInitialLevel('/', { topic: 'abc' }), 3)
+  })
+  it('SPL-10434: People opens on its list, a person on the card', () => {
+    for (const p of ['/people', '/people/', '/fi/people']) {
+      assert.equal(isMobileListPage(p), true, p)
+      assert.equal(mobileInitialLevel(p, {}), 1, p)
+    }
+    for (const p of ['/people/HUM-1', '/people/contact/new', '/peoples', '/channel/people', '/issues', '/']) assert.equal(isMobileListPage(p), false, p)
+    assert.equal(mobileInitialLevel('/people/HUM-1', {}), 2)
+    assert.equal(mobileInitialLevel('/people', { topic: 'abc' }), 3)
+  })
+  it('SPL-10434: a reload keeps its level, but a list page tagged 2 opens on its list', () => {
+    assert.equal(mobileLoadLevel(null, '/people', {}), 1)
+    assert.equal(mobileLoadLevel(2, '/people', {}), 1)
+    assert.equal(mobileLoadLevel(3, '/people', {}), 3)
+    assert.equal(mobileLoadLevel(2, '/people/HUM-1', {}), 2)
+    assert.equal(mobileLoadLevel(1, '/people/HUM-1', {}), 1)
+    assert.equal(mobileLoadLevel(1, '/channel/general', {}), 1)
+    assert.equal(mobileLoadLevel(null, '/channel/general', {}), 2)
   })
 })
 

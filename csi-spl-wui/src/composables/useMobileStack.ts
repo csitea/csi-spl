@@ -5,14 +5,15 @@ import {
   deskOpenPlan,
   deskPopIsDead,
   isMobileBackSwipe,
+  isMobileListPage,
   isStaleLoginStep,
   mobileAfterNavStep,
   mobileBackStep,
   mobileBelowLevel,
   mobileDiscussionStack,
   mobileHasPrev,
-  mobileInitialLevel,
   mobileLevelOf,
+  mobileLoadLevel,
   mobileLoginFrontDoor,
   mobileOverlayCloseStep,
   mobileRouterPath,
@@ -484,7 +485,7 @@ function install(opts: { topicOpen: Ref<boolean>, closeTopic: () => void }) {
 
   /* the entry the app was loaded on */
   const tagged0 = mobileTaggedLevel(window.history.state)
-  const first = tagged0 ?? mobileInitialLevel(route.path, route.query as Record<string, unknown>)
+  const first = mobileLoadLevel(tagged0, route.path, route.query as Record<string, unknown>)
   home.value = first === 1
   /* SPL-6379: a fresh deep link into a discussion gets its levels built under it */
   if (tagged0 !== null || !buildUnder(first, null)) tag(first)
@@ -495,10 +496,13 @@ function install(opts: { topicOpen: Ref<boolean>, closeTopic: () => void }) {
     moved()
     const kind = failure ? (isNavigationFailure(failure, NavigationFailureType.duplicated) ? 'duplicated' : 'other') : null
     const step = mobileAfterNavStep(kind, isMobile.value, mobileTaggedLevel(window.history.state))
-    if (step === 'push') return push(2)
+    /* SPL-10434: a link to People shows the list of people (level 1), from any section */
+    const list = isMobileListPage(to.path)
+    if (list && isMobile.value && (step === 'push' || (step === 'tag' && to.path !== from.path))) useSidePane().reveal('people')
+    if (step === 'push') return list ? toHome() : push(2)
     if (step !== 'tag') return
     const below = level.value
-    home.value = false
+    home.value = list
     /* SPL-6379: a discussion reached from another page (a query-only step on
      * the same page, e.g. ?settings= opening or closing, keeps its entries) */
     if (to.path === from.path || !buildUnder(level.value, below)) tag(level.value, below)

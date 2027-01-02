@@ -307,8 +307,7 @@ try {
   const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   await seed(INVITER, [stranger, zed, twin])
   await load(PHONE, '/people')
-  /* a phone deep link lands on the pane: the rail tab opens the list (section-strip-mobile) */
-  await p.click('[data-testid=sidebar-tab-people]')
+  /* SPL-10434: a phone link to People opens the list (people-on-phone) */
   ok('P-1 390 the tools show', await waitShown('[data-testid=people-tools]'))
   ok('P-1b 390 the People panel has no heading', (await p.$eval('[data-testid=sidebar-panel-people]', (el) => el.querySelectorAll(':scope > :is(h1, h2, h3, .people-head), .sidebar-help, [data-testid=sidebar-help-people]').length)) === 0)
   await waitShown('[data-test=people-contact-row]')

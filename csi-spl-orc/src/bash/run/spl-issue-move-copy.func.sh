@@ -1,6 +1,7 @@
 #!/bin/bash
 # The write steps of do_spl_issue_move (SPL-10083 part 3): the run lock, the
-# journal, the copy of one issue in TO_TENANT. The old issue is never written.
+# journal, the copy of one issue in TO_TENANT. The old issue is written in
+# spl-issue-move-close.func.sh only.
 
 # sim_lock: held until the run ends; a second run is refused before it reads.
 sim_lock() {
@@ -10,7 +11,8 @@ sim_lock() {
 }
 
 # sim_journal KEY STEP NEW N DISCUSSION: one row, `-` for an empty value. STEP:
-# creating (BEFORE the create), created, comment (N are on the copy), copied.
+# creating (BEFORE the create), created, comment (N are on the copy), copied,
+# noted, closed (the old issue).
 sim_journal() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SIM_FROM_ENV/$SIM_FROM_TENANT" \
     "$1" "$SIM_TO_ENV/$SIM_TO_TENANT" "$2" "$3" "$4" "$5" >>"$SIM_JOURNAL" ||
@@ -43,13 +45,25 @@ sim_discussion() {
   TENANT_ID="$SIM_TO_TENANT" spl_lane_issue_default_topic
 }
 
-# sim_create KEY DISCUSSION -> the new key. People or labels TO_TENANT does not
+# sim_epic KEY -> the epic its copy hangs under: none for an epic or a feature,
+# else TO_EPIC, else the copy of its own epic; rc 1: that one is not copied.
+sim_epic() {
+  local ep new
+  if sim_is_epic "$1"; then return 0; fi
+  ep="$(sim_py field "$SIM_TMP/$1.json" epic)"
+  if [[ -n "${TO_EPIC:-}" || -z "$ep" ]]; then printf '%s' "${TO_EPIC:-}"; return 0; fi
+  new="$(sim_journal_get "$ep" | cut -f2)"
+  [[ -n "$new" && "$new" != - ]] && printf '%s' "$new"
+}
+
+# sim_create KEY DISCUSSION EPIC -> the new key. It has its status from the start:
+# an update to done would close its epic there (SPL-1729). People or labels TO_TENANT does not
 # know are left out in a second try; the description names them.
 sim_create() {
   local out="" try args=()
   sim_py desc "$SIM_TMP/$1.json" "$SIM_FROM_TENANT" "$SIM_TMP/$1.desc" || return 1
   for try in full bare; do
-    mapfile -d '' -t args < <(sim_py create-args "$SIM_TMP/$1.json" "$try" "${TO_EPIC:-}")
+    mapfile -d '' -t args < <(sim_py create-args "$SIM_TMP/$1.json" "$try" "$3")
     if out="$(sim_hub TO create --discussions "$2" --description-file "$SIM_TMP/$1.desc" "${args[@]}" 2>&1)"; then
       sim_py newkey <<<"$out" && return 0
       break
@@ -79,14 +93,13 @@ sim_comments() {
 
 # sim_copy KEY: the copy of the issue sim_read proved, resumed by its journal row.
 sim_copy() {
-  local k="$1" step="" new=- n=0 disc=- found st out
+  local k="$1" step="" new=- n=0 disc=- epic found st out
   IFS=$'\t' read -r step new n disc < <(sim_journal_get "$k") || { new=-; n=0; disc=-; }
-  if [[ "$(sim_py field "$SIM_TMP/$k.json" kind)" =~ ^(epic|feature)$ ]]; then
-    do_log "FATAL refused: $k is an epic or a feature, which part 4 of SPL-10083 copies; nothing written"; return 1
+  if [[ "$(sim_py field "$SIM_TMP/$k.json" archived)" == True ]]; then
+    do_log "FATAL refused: $k is archived in $SIM_FROM_TENANT, where the hub takes no note on it: unarchive it first; nothing written"; return 1
   fi
-  if [[ -z "${TO_EPIC:-}" && -n "$(sim_py field "$SIM_TMP/$k.json" epic)" ]]; then
-    do_log "FATAL refused: $k hangs under $(sim_py field "$SIM_TMP/$k.json" epic) in $SIM_FROM_TENANT: name its epic in $SIM_TO_TENANT with TO_EPIC; nothing written"; return 1
-  fi
+  epic="$(sim_epic "$k")" ||
+    { do_log "FATAL refused: $k hangs under $(sim_py field "$SIM_TMP/$k.json" epic) in $SIM_FROM_TENANT, which has no copy: move it too, or name an epic of $SIM_TO_TENANT with TO_EPIC; nothing written"; return 1; }
   if [[ "$new" == - ]]; then
     found="$(sim_find "$k")" || return 1
     if [[ -n "$found" && -z "$step" ]]; then
@@ -94,15 +107,13 @@ sim_copy() {
     fi
     if [[ -z "$found" ]]; then
       [[ "$disc" != - ]] || disc="$(sim_discussion "$k")" || return 1
-      sim_journal "$k" creating - 0 "$disc" && found="$(sim_create "$k" "$disc")" || return 1
+      sim_journal "$k" creating - 0 "$disc" && found="$(sim_create "$k" "$disc" "$epic")" || return 1
     fi
     new="$found"; sim_journal "$k" created "$new" 0 "$disc" || return 1
   fi
   sim_comments "$k" "$new" "$n" "$disc" || return 1
   st="$(sim_py field "$SIM_TMP/$k.json" status)"
-  out="$(sim_hub TO update --ref "$new" --status "$st" 2>&1)" ||
+  [[ "$(sim_py field "$SIM_TMP/$k.new" status)" == "$st" ]] || out="$(sim_hub TO update --ref "$new" --status "$st" 2>&1)" ||
     { do_log "FATAL $k -> $new: status $st refused ($(tail -1 <<<"$out" | cut -c1-200)); the copy and its comments are there. Run again to resume"; return 1; }
-  sim_journal "$k" copied "$new" "$(sim_py count "$SIM_TMP/$k.comments")" "$disc" || return 1
-  printf '%s -> %s\n' "$k" "$new"
-  do_log "OK $k is copied to $SIM_TO_TENANT as $new; $k itself is not touched, it stays as it is in $SIM_FROM_TENANT"
+  sim_journal "$k" copied "$new" "$(sim_py count "$SIM_TMP/$k.comments")" "$disc"
 }

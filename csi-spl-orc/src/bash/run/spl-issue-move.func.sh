@@ -2,8 +2,7 @@
 # shellcheck disable=SC2034 # the SIM_<side>_* globals are read through ${!name} (sim_hub, sim_tail)
 #------------------------------------------------------------------------------
 # @description Plan the move of issues from one workspace to another, or with
-# @description DRY_RUN=0 make their copies there (SPL-10083, part 3 of 4; the old
-# @description issue is not touched, its note and close are part 4). For each key of ISSUE_KEY it reads the issue in
+# @description DRY_RUN=0 move them: copy, note on the old issue, close (SPL-10083). For each key of ISSUE_KEY it reads the issue in
 # @description FROM_TENANT with every field (the six dod_* fields included)
 # @description and every post of its discussion, oldest first, with its
 # @description author, and prints what a move would copy: one plan line per
@@ -19,8 +18,10 @@
 # @description every exit, a TERM included. A dry run writes nothing to any hub.
 # @description DRY_RUN=0 copies each key its read proved, under one lock, with one
 # @description row per step in <spool root>/dispatch/issue-moves.tsv, so a stopped
-# @description run resumes and never makes a second copy. Epics and features are
-# @description refused (part 4); an issue under an epic needs TO_EPIC.
+# @description run resumes and never makes a second copy. Epics and features are copied
+# @description first and closed last; an issue under an epic that is not moved needs
+# @description TO_EPIC. Every old issue gets one note "Moved to workspace <to> as <KEY>",
+# @description then an open one goes to diss; an epic with open issues left stays open.
 # @description The rule: csi-spl-doc/doc/md/lane-issue-and-docs.md section 5.7.
 # @param ISSUE_KEY (required) - one key or a comma list, e.g. SPL-12,SPL-13
 # @param TO_TENANT (required) - the target workspace; needs a box-map row (workspace-repo.inc.sh)
@@ -37,12 +38,14 @@ do_spl_issue_move() {
   declare -F wr_row >/dev/null || . "$PROJ_PATH/src/bash/features/spawn-agents/lib/workspace-repo.inc.sh" || return 1
   declare -F sim_read >/dev/null || . "$PROJ_PATH/src/bash/run/spl-issue-move-read.func.sh" || return 1
   declare -F sim_copy >/dev/null || . "$PROJ_PATH/src/bash/run/spl-issue-move-copy.func.sh" || return 1
+  declare -F sim_move >/dev/null || . "$PROJ_PATH/src/bash/run/spl-issue-move-close.func.sh" || return 1
   ( sim_main )
 }
 
 # sim_main: runs in a subshell, so its traps never touch the caller's.
 sim_main() {
-  local k keys=() failed=0
+  local k keys=() good=()
+  SIM_BAD=()
   SIM_ROOT="${SPOOL_ROOT:-/var/spool-hub}" SIM_PY="$PROJ_PATH/src/bash/scripts/issue-move.py"
   sim_sides || return 1
   (( SIM_DRY )) || sim_lock || return 1
@@ -54,18 +57,15 @@ sim_main() {
   (( ${#keys[@]} )) || { do_log "FATAL ISSUE_KEY is empty"; return 1; }
   for k in "${keys[@]^^}"; do
     if [[ ! "$k" =~ ^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]*$ ]]; then
-      do_log "FATAL refused: '$k' is not an issue key like SPL-12"; failed=1; continue
+      do_log "FATAL refused: '$k' is not an issue key like SPL-12"; SIM_BAD+=("$k"); continue
     fi
     if (( SIM_DRY )); then
-      sim_read "$k" && sim_py plan "$SIM_TMP/$k.json" "$SIM_TMP/$k.comments" "$SIM_TO_TENANT" "${TO_EPIC:-}" || failed=1
-    elif [[ "$(sim_journal_get "$k")" == copied$'\t'* ]]; then
-      printf '%s -> %s (copied already)\n' "$k" "$(sim_journal_get "$k" | cut -f2)"
-    else
-      sim_read "$k" && sim_copy "$k" || failed=1
-    fi
+      sim_read "$k" && sim_py plan "$SIM_TMP/$k.json" "$SIM_TMP/$k.comments" "$SIM_TO_TENANT" "${TO_EPIC:-}" || SIM_BAD+=("$k")
+    else good+=("$k"); fi
   done
+  (( SIM_DRY )) || sim_move "${good[@]}"
   do_log "INFO not checked: posts tagged with a key in other discussions; no box can read them, and they stay in $SIM_FROM_TENANT"
-  return "$failed"
+  (( ${#SIM_BAD[@]} == 0 ))
 }
 
 # sim_sides: SIM_<FROM|TO>_{TENANT,ENV,AGENT,BOX}. TO needs a box-map row;

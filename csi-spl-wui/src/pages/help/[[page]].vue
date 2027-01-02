@@ -43,7 +43,7 @@
           <p v-if="state === 'loading'" class="muted">{{ t('common.loading') }}</p>
           <p v-else-if="state === 'missing'" class="muted" role="alert" data-test="help-missing">{{ t('help.not_found') }}</p>
           <p v-else-if="state === 'failed'" class="muted" role="alert" data-test="help-failed">{{ t('help.load_failed') }}</p>
-          <MarkdownBlock v-else :text="text" bare />
+          <MarkdownBlock v-else :text="text" bare @rendered="onRendered" />
         </article>
       </div>
     </div>
@@ -132,7 +132,27 @@ function closeTopicPanel() {
 }
 watch(() => [livePane.taskId, topic.open], closeTopicPanel)
 onMounted(closeTopicPanel)
-watch(slug, () => { if (import.meta.client) void load() })
+/* SPL-10421: the document holds the article too (nuxt.config
+   helpArticlesModule), for a reader with no JavaScript. It stands until this
+   page's own is in the DOM, then goes in the same frame, and the scroll
+   offset carries over; a page that failed to load keeps it. */
+function dropStatic() {
+  const old = document.getElementById('help-static')
+  if (!old) return
+  const y = Math.max(old.scrollTop, old.querySelector('article')?.scrollTop || 0)
+  old.remove()
+  const own = y ? document.querySelector('[data-test=help-content]') : null
+  for (const el of [own, own?.closest('.feed-body')]) if (el) el.scrollTop = y
+}
+function onRendered(on: boolean) { if (on) void nextTick(dropStatic) }
+watch(state, (s) => { if (s === 'missing') dropStatic() })
+const router = useRouter()
+/* the same page under another locale's path keeps it */
+onBeforeUnmount(() => {
+  const to = router.currentRoute.value
+  if (!/\/help(\/|$)/.test(to.path) || (to.params.page || '') !== slug.value) dropStatic()
+})
+watch(slug, () => { dropStatic(); void load() })
 onMounted(() => { void load() })
 /* spec 116 T7: a help page is public (robots, canonical, og); its tab and
    search title is its own name */

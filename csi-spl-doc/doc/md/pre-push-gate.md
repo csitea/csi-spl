@@ -1003,6 +1003,24 @@ one box ran 6 land pushes at once on 3 gate slots and landed none in 1 h 40
 min (2026-12-16); the why: [spec 206](../../specs/206-delivery-throughput/spec.md)
 section 3a. Test: `csi-spl-orc/src/bash/tests/spl-land-lock.tst.sh`.
 
+A fast-tier orc plan that cannot end in the orc part's time takes the path
+of a `full` plan (SPL-10394, `_pp_orc_over`): one line in
+`test-lib.inc.sh` had picked 578 of 1021 orc files, 11,930 s of weights;
+256 of them took 66 min and the run could never end green (n=1,
+2027-01-02). Before the part starts, the plan's seconds in
+`orc-shard-weights.txt` (wall s on a CI runner) times
+`PRE_PUSH_ORC_BOX_FACTOR` (default 3: those first 256 files weigh 5,154 s
+and took 3,960 s at 4 jobs on a box, 3.07) over the jobs run side by side
+are compared with `_pp_budget` (the run budget's seconds left included).
+Over it, one line says files, estimate and budget; the part runs the
+always-run list and the tests the map picks for the touched `csi-spl-orc`
+files alone, and names the files it leaves to CI workflow 10. A land of such
+a cut plan (`PRE_PUSH_REF=master`) passes only with a green workflow 10 run
+on the change, read by the diff cap's `_ppd_ci`; a review push is told so.
+No weights file, or over a quarter of the plan without a row: no estimate,
+the part runs as before. The full tier and the base-ref re-check are never
+cut. Test: `check-pre-push.tst.sh` case 13.
+
 <a id="ws-doc-f17153d5-8498-4ca1-9fa9-6176df63cb52"></a>
 ### 1.5 Gate a change once: the auto tier and the review push
 

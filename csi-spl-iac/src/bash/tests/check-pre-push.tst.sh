@@ -22,6 +22,9 @@
 #   12. (SPL-5607) a `full` orc plan (a touched orc file no test names): the
 #       fast tier still runs the always-run list and says so, a planted red in
 #       an always-run test fails the part, an empty list runs nothing
+#   13. (SPL-10394) a plan the part's time cannot hold: the estimate against
+#       the budget (under, just under, just over, far over, no weights); the
+#       578-file stub runs only the always-run list and the touched orc test
 #   8d. (SPL-6198, rc01) a step-030 terraform change selects the orc part
 #       too (part), the iac part still runs; CONTROL: an orc-only change
 #       selects orc (ctrl); a terraform step no orc test reads does not
@@ -279,6 +282,52 @@ ORC_TEST_ALWAYS=eager.tst.sh orc && fail "12. full plan: a planted eager red FAI
 ORC_TEST_ALWAYS='' orc && pass "12. full plan, empty always-run list: passes" || fail "12. full plan, empty always-run list: passes" "$(cat "$O/out")"
 grep -q 'always-run list (ORC_TEST_ALWAYS) is empty' "$O/out" && ! grep -q '^=== ' "$O/out" \
   && pass "12. ... it says so and runs no orc test" || fail "12. ... empty list says so, runs none" "$(cat "$O/out")"
+# 13. SPL-10394: a plan that cannot end in the part's time. Unit: 4 files of
+#     100 s, 4 jobs, factor 3 -> estimate 300 s against the part's budget.
+printf '* 10\na.tst.sh 100\nb.tst.sh 100\nc.tst.sh 100\nd.tst.sh 100\n' >"$OD/orc-shard-weights.txt"
+P13=$'run\ta.tst.sh\tx\nrun\tb.tst.sh\tx\nrun\tc.tst.sh\tx\nrun\td.tst.sh\tx'
+# shellcheck disable=SC2034  # envv is read by the sourced _pp_orc_over
+over() { ( envv=(env ORC_TEST_JOBS=4); _pp_orc_over "$OR" "$OD" "${1:-$P13}" ) >"$O/out" 2>&1; }
+for c in "1000 under far" "300 under just" "299 over just" "10 over far"; do
+  read -r b want what <<<"$c"
+  PRE_PUSH_PART_TIMEOUT=$b over; r=$?
+  { [[ "$want" == over ]] && (( r == 0 )); } || { [[ "$want" == under ]] && (( r == 1 )); } \
+    && pass "13. budget ${b}s, estimate 300s: $what $want" || fail "13. budget ${b}s: $what $want" "rc=$r $(cat "$O/out")"
+done
+PRE_PUSH_PART_TIMEOUT=299 over; grep -q 'cannot end in the .* 4 files, estimate 300s (weights x 3 / 4 jobs), budget 299s' "$O/out" \
+  && pass "13. ... over says files, estimate and budget in one line" || fail "13. ... the over line" "$(cat "$O/out")"
+PRE_PUSH_PART_TIMEOUT=9999 _PP_RUN_LEFT=200 over && pass "13. the run budget's seconds left count" || fail "13. run budget left" "$(cat "$O/out")"
+PRE_PUSH_PART_TIMEOUT=299 PRE_PUSH_ORC_BOX_FACTOR=1 over && fail "13. factor 1: 100 s fits 299 s" "$(cat "$O/out")" || pass "13. factor 1: 100 s fits 299 s"
+PRE_PUSH_PART_TIMEOUT=1 over $'run\ta.tst.sh\tx\nrun\tb.tst.sh\tx\nrun\tn1.tst.sh\tx\nrun\tn2.tst.sh\tx' \
+  && fail "13. half the plan without a row: no estimate" "$(cat "$O/out")" || pass "13. half the plan without a row: no estimate"
+rm "$OD/orc-shard-weights.txt"
+PRE_PUSH_PART_TIMEOUT=1 over && fail "13. no weights file: no estimate" "$(cat "$O/out")" || pass "13. no weights file: no estimate"
+# 13b. The stub of the measured fault: 578 files that name an outside file,
+#      12,000 s of weights, plus foo.tst.sh naming a touched orc file. Before
+#      the part started all of them; now the always-run list and foo.tst.sh only.
+git -C "$OR" checkout -q -- .
+mkdir -p "$OR/csi-spl-iac/src/bash/tests"; echo 'x=1' >"$OR/csi-spl-iac/src/bash/tests/shared-stub.inc.sh"
+for i in $(seq -w 1 578); do printf '%s\n' '# reads shared-stub.inc.sh' "echo ran-s$i" >"$OD/s$i.tst.sh"; done
+{ echo '* 10'; for i in $(seq -w 1 578); do echo "s$i.tst.sh $(( 10#$i <= 440 ? 21 : 20 ))"; done; } >"$OD/orc-shard-weights.txt"
+echo 'zzz_new_fn() { :; }' >"$OR/csi-spl-orc/src/bash/run/zzz-new.func.sh"
+git -C "$OR" add -A; git -C "$OR" commit -qm stub578; git -C "$OR" branch -f trunk
+echo 'x=2' >"$OR/csi-spl-iac/src/bash/tests/shared-stub.inc.sh"
+echo 'do_foo_x() { echo good; } # touched' >"$OR/csi-spl-orc/lib/bash/funcs/foo.func.sh"
+git -C "$OR" commit -qam touch
+ORC_TEST_JOBS=4 PRE_PUSH_PART_TIMEOUT=5400 PRE_PUSH_REF=review _PP_REF=review ORC_TEST_ALWAYS=eager.tst.sh orc \
+  && pass "13b. 578 stub files over 5400 s: the part passes on the short list" || fail "13b. short list passes" "$(cat "$O/out")"
+grep -q 'cannot end in the part.s time: 58[0-9] files, estimate 90[0-9][0-9]s' "$O/out" && pass "13b. ... one line says it is over" || fail "13b. ... over line" "$(cat "$O/out")"
+grep -q 'left to CI workflow 10: 578 files: s001.tst.sh' "$O/out" && pass "13b. ... it names what is left to CI" || fail "13b. ... left to CI" "$(cat "$O/out")"
+grep -q 'changed-only: run foo.tst.sh' "$O/out" && grep -q 'changed-only: run eager.tst.sh' "$O/out" \
+  && pass "13b. ... the always-run list and the touched orc file's test ran" || fail "13b. ... short list ran" "$(cat "$O/out")"
+grep -q 'ran-s' "$O/out" && fail "13b. CONTROL: none of the 578 files started" "$(grep -c ran-s "$O/out") started" || pass "13b. CONTROL: none of the 578 files started"
+grep -q 'WARN a cut plan lands only with a green CI' "$O/out" && pass "13b. ... a review push is told the land needs green CI" || fail "13b. ... review WARN" "$(cat "$O/out")"
+_ppd_ci() { echo "no CI run on this change"; return 1; }
+ORC_TEST_JOBS=4 PRE_PUSH_PART_TIMEOUT=5400 _PP_REF=master ORC_TEST_ALWAYS=eager.tst.sh orc \
+  && fail "13b. a land of a cut plan without green CI FAILS" "$(cat "$O/out")" || pass "13b. a land of a cut plan without green CI fails"
+_ppd_ci() { echo "CI run 1 is green on abc"; }
+ORC_TEST_JOBS=4 PRE_PUSH_PART_TIMEOUT=5400 _PP_REF=master ORC_TEST_ALWAYS=eager.tst.sh orc \
+  && pass "13b. a land of a cut plan with green CI passes" || fail "13b. land with green CI" "$(cat "$O/out")"
 rm -rf "$O"
 
 echo "-- check-pre-push.tst.sh: $fails failed"

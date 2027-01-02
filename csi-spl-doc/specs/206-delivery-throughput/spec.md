@@ -2757,6 +2757,7 @@ in alphabetical order in some kind of a loop" (msg `8d01d30e`).
 - **Today:** the orc part. orc-features, wui, wui-e2e and iac still run whole.
   The code: `csi-spl-iac/src/bash/run/check-pre-push-follow.func.sh`; test:
   `check-pre-push-follow.tst.sh`.
+- **A plan that cannot fit** (SPL-10394): an orc plan whose weights over the jobs, times a box factor of 3, pass the part's budget runs only the always-run list and the touched orc files' tests; a land then needs a green workflow 10 run (pre-push-gate.md 1.4).
 
 ## 5. Open points for the panel and the owner
 

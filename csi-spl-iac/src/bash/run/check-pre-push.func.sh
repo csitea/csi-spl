@@ -1646,6 +1646,53 @@ _pp_orc_always() {
   echo "pre-push orc: the fast tier still runs the always-run list: ${list% }"
   envv+=(ORC_TEST_FILES="$_PP_ORC_ALWAYS_ONLY")
 }
+# SPL-10394: a plan that cannot end in the part's time takes the path of a
+# `full` plan (one line in test-lib.inc.sh picked 578 files, 11,930 s of
+# weights; 256 of them took 66 min, the rest could never fit). Estimate: the
+# plan's orc-shard-weights.txt seconds (wall s on a CI runner; '*' for a file
+# with no row) x PRE_PUSH_ORC_BOX_FACTOR / the jobs run side by side, against
+# _pp_budget (the run budget's seconds left included). Factor 3: those first
+# 256 files weigh 5,154 s and took 3,960 s at 4 jobs on a box (3.07, n=1).
+# No weights file, or over a quarter of the plan without a row: no estimate.
+_pp_orc_over() {  # <tree> <tests dir> <plan>; rc 0 = over, the line printed
+  local w="$2/orc-shard-weights.txt" f="${PRE_PUSH_ORC_BOX_FACTOR:-3}" jobs b n est
+  [[ -r "$w" && "$f" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  jobs="$(cd "$1" && "${envv[@]}" bash "$2/run-all-tests.sh" --print-jobs 2>/dev/null)"
+  [[ "$jobs" =~ ^[1-9][0-9]*$ ]] && b="$(_pp_budget _pp_part_orc)" || return 1
+  read -r n est < <(awk -v f="$f" -v j="$jobs" 'NR == FNR { if ($1 == "*") d = $2; else if ($1 !~ /^#/ && NF >= 2) w[$1] = $2; next }
+    $1 == "run" { n++; if ($2 in w) s += w[$2]; else { miss++; s += d } }
+    END { e = s * f / j; if (!n || miss * 4 > n) print 0, 0; else print n, (e > int(e) ? int(e) + 1 : e) }' "$w" - <<<"$3")
+  [[ "$n" =~ ^[1-9][0-9]*$ && "$est" =~ ^[0-9]+$ ]] && (( est > b )) || return 1
+  echo "pre-push orc: the plan cannot end in the part's time: $n files, estimate ${est}s (weights x $f / $jobs jobs), budget ${b}s ($(_pp_budget_why _pp_part_orc)) -- it takes the path of a full plan"
+}
+# The short list of an over plan: the always-run list plus the tests the map
+# picks for the touched csi-spl-orc files alone (a test naming one, or a
+# touched test itself); it names what it leaves to CI workflow 10. rc 1 = run
+# nothing. envv is _pp_part_orc's own (bash scoping).
+_pp_orc_short() {  # <tree> <tests dir> <plan> <changed files>
+  local own short left n
+  own="$(grep '^csi-spl-orc/' <<<"$4" | paste -sd' ')"
+  envv+=(ORC_TEST_FILES="${own:-$_PP_ORC_ALWAYS_ONLY}")
+  short="$(cd "$1" && "${envv[@]}" bash "$2/changed-tests.sh")"
+  left="$(comm -23 <(awk -F'\t' '$1 == "run" { print $2 }' <<<"$3" | sort) <(awk -F'\t' '$1 == "run" { print $2 }' <<<"$short" | sort))"
+  n="$(grep -c . <<<"$left")"
+  echo "pre-push orc: runs the always-run list and the tests of the touched orc files ($(grep -c '^run' <<<"$short") files); left to CI workflow 10: $n files: $(head -8 <<<"$left" | paste -sd' ')$( (( n > 8 )) && echo ' ...')"
+  grep -q '^run' <<<"$short"
+}
+# A land of a cut plan needs what the diff cap asks of a change over its limit
+# (check-pre-push-diff-cap.func.sh): a green workflow 10 run on this change,
+# read by _ppd_ci. A review push is told so. <base> is _pp_run's own.
+_pp_orc_cut_ci() {  # <tree>
+  local mb ci; local -a fl
+  [[ "${_PP_REF:-other}" == master ]] || { echo "pre-push orc: WARN a cut plan lands only with a green CI workflow 10 run on this change"; return 0; }
+  mb="$(git -C "$1" merge-base "$base" HEAD 2>/dev/null)" || { echo "pre-push orc: FAIL no merge base with $base for the CI check"; return 1; }
+  timeout 120 git -C "$1" fetch -q origin '+refs/heads/review/*:refs/remotes/origin/review/*' 2>/dev/null || true
+  mapfile -d '' -t fl < <(git -C "$1" diff --name-only --no-renames -z "$mb" HEAD)
+  _PPD_HAVE="$(_ppd_pids "$1" --full-diff --remotes='origin/review/*' --not "$mb" -- "${fl[@]/#/:(top,literal)}")"
+  ci="$(_ppd_ci "$1" "$mb" "$base")" && { echo "pre-push orc: the left files: $ci"; return 0; }
+  echo "pre-push orc: FAIL a cut plan lands only with a green CI workflow 10 run on this change: $ci; start it: gh workflow run 10_ci-quality.yml --ref review/<branch> -f runner='\"ubuntu-latest\"'"
+  return 1
+}
 # rc 0 when <changed-list> holds an orc shell file (_pp_is_shell).
 _pp_orc_shell_changed() {  # <changed-list> <tree>
   local f
@@ -1655,7 +1702,7 @@ _pp_orc_shell_changed() {  # <changed-list> <tree>
   return 1
 }
 _pp_part_orc() {  # <tree>
-  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan="" files="" f ext_only=0
+  local t="$1/csi-spl-orc/src/bash/tests" rc=0 plan="" files="" f ext_only=0 cut=0
   _pp_load_read
   local -a envv=(env) args=()
   _pp_test_env_drop
@@ -1684,13 +1731,16 @@ _pp_part_orc() {  # <tree>
     if grep -q '^full' <<<"$plan"; then
       echo "pre-push orc: $(grep '^full' <<<"$plan" | cut -f2) -- the orc map falls back to every file: the whole suite is left to CI workflow 10 (or PRE_PUSH_TIER=full)"
       if (( ext_only )); then args=(); else _pp_orc_always "$1" "$t" || args=(); fi
+    elif _pp_orc_over "$1" "$t" "$plan"; then
+      cut=1; _pp_orc_short "$1" "$t" "$plan" "$files" || args=()
     fi
   fi
-  if [[ "${#args[@]}" -gt 0 && -n "$plan" && "$1" == "${_PP_TOP:-}" ]] && ! grep -q '^full' <<<"$plan" && _ppw_on; then
+  if (( ! cut )) && [[ "${#args[@]}" -gt 0 && -n "$plan" && "$1" == "${_PP_TOP:-}" ]] && ! grep -q '^full' <<<"$plan" && _ppw_on; then
     _pp_orc_follow "$1" "$t" "$plan" || rc=$?
   elif [[ "${_PP_TIER:-fast}" == full || "${#args[@]}" -gt 0 ]]; then
     ( cd "$1" && timeout -k 10 "$(_pp_budget _pp_part_orc)" "${envv[@]}" bash "$t/run-all-tests.sh" "${args[@]}" ) || rc=$?
   fi
+  (( cut )) && { _pp_orc_cut_ci "$1" || { (( rc )) || rc=1; }; }
   (( rc == 3 || rc == 4 )) && return "$rc"
   (( ext_only )) && return "$rc"
   bash "$1/csi-spl-iac/src/bash/tests/bash-cleancode.tst.sh" || { [[ "$rc" -ne 0 ]] || rc=1; }

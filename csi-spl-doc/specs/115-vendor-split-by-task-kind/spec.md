@@ -194,7 +194,8 @@ Inputs: `LANE_MIX_KIND` (new names or aliases), `LANE_MIX_SENSITIVE`,
 the try count of section 6).
 
 1. Resolve the kind. Sensitive data overrides any kind and makes it `secret`.
-2. Read that kind's row (cnf, or `LANE_MIX_SPLIT_KIND` from the hub).
+2. Read that kind's row: `LANE_MIX_SPLIT_KIND` given by the caller, else the
+   row the workspace saved, else cnf (section 14.3).
 3. Apply availability (section 5) to get the effective weights.
 4. Count this task's failed tries per vendor from the journal (section 6).
    - With 2 or more failed tries for main, pick the backup (section 5 order).
@@ -836,3 +837,36 @@ Tests: `TestBoxAgentSplit` (`internal/hub/agent_split_box_test.go`; RED on
 origin/master 4ed956c87d: 404), `TestAgentSplitGetKind` and
 `TestAgentSplitGetRefusesAndOff` (`cmd/spool/agent_split_test.go`; RED on the
 same hub: exit 3).
+
+### 14.3 The picker's order of rows (SPL-10420)
+
+`do_spl_lane_mix` takes the first row there is:
+
+1. `LANE_MIX_SPLIT_KIND` (or `LANE_MIX_SPLIT`) given by the caller. The saved
+   row is then not read.
+2. The workspace's saved row, read with the verb of 14.2.
+3. cnf `env.box.agent_split_by_kind`.
+
+**Which workspace.** The caller's `TENANT_ID`. With none given, the default is
+the workspace the picker's hub client already resolves for
+`spool fleet-load get`: `LANE_TENANT`, else `LEASE_TENANT` in `lease.conf`. So
+a caller that names no workspace follows the saved rows too, in every kind,
+`secret` and `orchestration` included.
+
+**What the output says.** `row=` names the row used: `LANE_MIX_SPLIT_KIND`,
+`workspace <w> (the caller's TENANT_ID)`, `workspace <w> (the default, no
+TENANT_ID given)` or `cnf ...`. When the saved row was wanted and is not used,
+the cnf row is, and one line says why:
+`row: cnf, not the saved row of workspace <w> (...): <why>`. The reasons: no
+saved row for the kind, a hub that does not answer (it is asked once, not
+twice) or has no route, no workspace set, `LANE_MIX_INSTANCE=0`, a `TENANT_ID`
+of another workspace than the token's own, or a saved row that breaks the
+rules of section 2 (sum 100, one strict main, a backup other than the main,
+the data rule). A pick is never lost over this.
+
+**The bans stay above every row.** mistral in UI, coding and review work and a
+vendor switched off or paused are out whatever the saved row says (section 5).
+A saved `secret` or `orchestration` row that names qwen or codex breaks the
+data rule, so the cnf row is used.
+
+Tests: `csi-spl-orc/src/bash/tests/spl-lane-mix-workspace-row.tst.sh`.

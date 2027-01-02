@@ -328,7 +328,11 @@ func TestTopicBoxPinNoSharedBox(t *testing.T) {
 		_, err := r.post(t, p.s, p.b, p.agent, hub.BroadcastID, hub.WUIBox, "ops", task, "")
 		refusedWith(t, p.agent+" posts", err, "unknown_channel")
 	}
-	before, beforeA := got() // #ops's own topic opening fell to its online members
+	// #ops's own topic opening goes to its other online member, CLE-07. The
+	// hub's ack does not wait for box-a's inbox write: counted before it, a
+	// late write looks like a fallback (SPL-10391).
+	eventually(t, "box-a has the opening post of #ops", func() bool { _, n := got(); return n == 1 })
+	before, beforeA := got()
 	if err := r.e.st.SetChannelBoxPins(context.Background(), r.tid, "quiet", []string{"box-desk"}, r.human); err != nil {
 		t.Fatal(err)
 	}

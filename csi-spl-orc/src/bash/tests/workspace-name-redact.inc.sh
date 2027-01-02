@@ -59,7 +59,7 @@ pg_up() {
   (cd "$APP_ROOT/csi-spl-api/src/go/spool-hub-api" && go build -o "$BIN" ./cmd/spool) || { fail "spool build"; exit 1; }
   PG_CTR="spl-name-redact-pg-$$"
   docker run -d --rm --pull never --name "$PG_CTR" -e POSTGRES_USER=spool -e POSTGRES_PASSWORD=spool \
-    -e POSTGRES_DB=spool_hub -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
+    -e POSTGRES_DB=spool_hub -e POSTGRES_INITDB_ARGS=--no-sync -p 127.0.0.1::5432 "$PG_IMAGE" -c fsync=off >/dev/null
   # shellcheck source=pg-throwaway.inc.sh
   source "$HERE/pg-throwaway.inc.sh"
   PGPORT="$(pg_throwaway_port "$PG_CTR")" || exit 1

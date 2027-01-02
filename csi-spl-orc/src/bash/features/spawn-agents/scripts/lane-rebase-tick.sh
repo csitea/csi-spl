@@ -26,7 +26,8 @@
 #        a process of that lane does (SPL-10339). SPL-8296: seven review rounds found a
 #        change of the agent's lost while the tick rebased, aborted or reset
 #        in a live agent's tree (holder ruling, send-back r8), so it writes
-#        there no more.
+#        there no more. Behind the trunk it gets a line `BEHIND <lane> <branch>
+#        behind=<n> why=<ready | why it may not be moved now>` (live_why).
 #      - its agent is gone: replayed in a throwaway worktree of the same
 #        repository (detached at its HEAD, hooks off; under
 #        LANE_REBASE_TMPDIR, named lane-rebase.<tick pid>.*, removed with
@@ -114,7 +115,7 @@
 #      space-separated `<id>[@<box>][:<issue key>]`, a bare id this box's,
 #      instead of the lane map; tests), LI_HUB_STATUS_CMD (the issue status
 #      read, lane-issue.inc.sh; tests), LANE_REBASE_PANES
-#      (the tmux pane ids alive, space-separated, instead of tmux; tests),
+#      (the tmux panes alive, `<id>[:<last output>]`, instead of tmux; tests),
 #      LANE_REBASE_TMPDIR (where the throwaway worktrees go, /var/tmp).
 set -euo pipefail
 
@@ -130,18 +131,18 @@ dry=0
 case "${1:-}" in --dry-run) dry=1 ;; "") ;; *) echo "usage: lane-rebase-tick.sh [--dry-run]" >&2; exit 64 ;; esac
 now="${LANE_REBASE_NOW:-$(date +%s)}"; br="${LANE_REBASE_BRANCH:-master}"; days="${LANE_OVERLAP_MAX_DAYS:-3}"
 
-# cnf_every: env.box.lane_rebase_every_min of <env>.env.yaml over all.env.yaml, else 5.
-cnf_every() {
+# cnf_box KEY: env.box.<KEY> of <env>.env.yaml over all.env.yaml, or nothing.
+cnf_box() {
   local dir="${LANE_REBASE_CNF_DIR:-$_here/../../../../../../csi-spl-cnf/csi-spl}" envn v="" one
   envn="${LANE_REBASE_ENV:-${SPOOL_FLEET_ENV:-prd}}"
   if command -v yq >/dev/null 2>&1 && [ -r "$dir/all.env.yaml" ]; then
     one="$dir/$envn.env.yaml"; [ -r "$one" ] || one=""
     # shellcheck disable=SC2016 # yq's own $i
-    v="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.lane_rebase_every_min // ""' "$dir/all.env.yaml" ${one:+"$one"} 2>/dev/null || true)"
+    v="$(yq ea -r '. as $i ireduce ({}; . * $i) | .env.box.'"$1"' // ""' "$dir/all.env.yaml" ${one:+"$one"} 2>/dev/null || true)"
   fi
-  echo "${v:-5}"
+  echo "$v"
 }
-every="${LANE_REBASE_EVERY_MIN:-$(cnf_every)}"
+every="${LANE_REBASE_EVERY_MIN:-$(cnf_box lane_rebase_every_min)}"; every="${every:-5}"
 for v in "$every" "$days" "$now"; do
   [[ "$v" =~ ^[0-9]+$ ]] || { echo "lane-rebase-tick.sh: the cadence, LANE_OVERLAP_MAX_DAYS and LANE_REBASE_NOW must be integers" >&2; exit 64; }
 done
@@ -190,11 +191,11 @@ is_role_seat() {
   grep -qxE "LEASE_(MASTER|FAILOVER|ORCH)=$1" "$R/dispatch/lease.conf" 2>/dev/null
 }
 
-# panes_now -> the tmux pane ids alive, one per line.
+# panes_now -> "<pane id> <epoch of its window's last output>" per tmux pane alive.
 panes_now() {
-  if [ -n "${LANE_REBASE_PANES+x}" ]; then tr ' ' '\n' <<<"$LANE_REBASE_PANES"; return 0; fi
+  if [ -n "${LANE_REBASE_PANES+x}" ]; then tr ' :' '\n ' <<<"$LANE_REBASE_PANES" | sed '/./s/$/ /'; return 0; fi
   spool_tmux_argv
-  "${SPOOL_TM[@]}" list-panes -a -F '#{pane_id}' 2>/dev/null || true
+  "${SPOOL_TM[@]}" list-panes -a -F '#{pane_id} #{window_activity}' 2>/dev/null || true
 }
 
 # procs_of DIR ID ROOT SELF -> the pids, other than SELF and its children,
@@ -237,10 +238,10 @@ procs_of() {
 # processes do (SPL-10339).
 alive() {
   local id="$1" d="$2" panes pane pid o u out
-  panes="$(panes_now)"
+  panes="${panes_all-$(panes_now)}"
   [ -n "$panes" ] || return 0
   while IFS=$'\t' read -r pid pane; do
-    [ -z "$pane" ] || ! grep -qxF -- "$pane" <<<"$panes" || spool_window_held "$pid" >/dev/null || return 0
+    [ -z "$pane" ] || ! grep -qF -- "$pane " <<<"$panes" || spool_window_held "$pid" >/dev/null || return 0
   done < <(awk -F'\t' -v id="$id" -v d="$d" 'NF >= 5 { pane[$1] = $3; dir[$1] = $4 }
              END { for (i in pane) if (i == id || dir[i] == d) print i "\t" pane[i] }' "$R/registry.tsv")
   [ -z "$(procs_of "$d" "$id" "$R" "$$")" ] || return 0
@@ -334,12 +335,23 @@ pp_start() {
   [ "${#f[@]}" -ge 2 ] && echo "${f[-1]}"
 }
 
-# busy_why RUNDIR ID -> why a rebase must wait this tick; rc 1 = free.
+# lock_held LOCK [live] -> rc 0 when locked; live: read, never taken from a push that starts now.
+lock_held() {
+  if [ -z "${2:-}" ]; then ! flock -n "$1" true 2>/dev/null; return; fi
+  [ ! -r /proc/locks ] || grep -q ":$(stat -c %i "$1" 2>/dev/null || echo '.*') " /proc/locks
+}
+
+# busy_why RUNDIR ID [live] -> why a rebase must wait this tick; rc 1 = free.
+# live (SPL-9520): it writes nothing, and what cannot be read is a reason too.
 busy_why() {
-  local d="$1" id="$2" gd pid start cur lk line
+  local d="$1" id="$2" live="${3:-}" gd pid start cur lk line st
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
+  for lk in ${live:+"$gd" "$gd/spl-busy" "$gd"/spl-busy/* "$R/$id" "$R/$id/lifetime" "$R/$id/lifetime/push-master"}; do
+    [ ! -e "$lk" ] || { [ -r "$lk" ] && { [ ! -d "$lk" ] || [ -x "$lk" ]; }; } || { echo "$lk could not be read"; return 0; }
+  done
   # the busy marker of a gate or a review-ready self-check (SPL-8458)
-  tree_busy_why "$d" && return 0
+  # shellcheck disable=SC2317,SC2329 # tree_busy_why calls this rm
+  ( [ -z "$live" ] || rm() { :; }; tree_busy_why "$d" ) && return 0
   while read -r line; do
     pid="${line%% *}"; start="$(pp_start "$line")" || start=""
     [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ] || continue
@@ -348,14 +360,85 @@ busy_why() {
   done <<<"$(pp_pid "$d")"
   # spl-push-master.func.sh: its worker holds <state>/lock for its whole life.
   for lk in "$R/$id/lifetime/push-master/lock" "$gd/spl-push-master/lock"; do
-    if [ -e "$lk" ] && ! flock -n "$lk" true 2>/dev/null; then echo "its land push runs"; return 0; fi
+    if [ -e "$lk" ] && lock_held "$lk" "$live"; then echo "its land push runs"; return 0; fi
   done
-  for lk in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD index.lock; do
+  for lk in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD index.lock ${live:+sequencer BISECT_LOG}; do
     [ ! -e "$gd/$lk" ] || { echo "$lk in progress"; return 0; }
   done
   git -C "$d" symbolic-ref -q HEAD >/dev/null || { echo "detached HEAD"; return 0; }
-  [ -z "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ] || { echo "uncommitted changes"; return 0; }
+  if [ -z "$live" ]; then st="$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)"
+  else st="$(git -C "$d" status --porcelain --untracked-files=all 2>&1)" && [[ "$st" != *warning:* ]] ||
+    { echo "its git status could not be read"; return 0; }; fi
+  [ -z "$st" ] || { echo "uncommitted changes"; return 0; }
   return 1
+}
+
+# live_snap: what live_why reads once per tick, at the first live lane behind.
+idle_s=""; ps_all=""; slots=""; declare -A cwds=()
+live_snap() {
+  local f l
+  [ -z "$idle_s" ] || return 0
+  idle_s="$(cnf_box lane_rebase_idle_s)"
+  [[ "$idle_s" =~ ^[0-9]+$ ]] || { echo "WARN env.box.lane_rebase_idle_s is '$idle_s', not whole seconds: 120 is used" >&2; idle_s=120; }
+  ps_all="$(ps -eo pid=,ppid=,comm= 2>/dev/null)" || ps_all=""
+  for f in "${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}"/*.who; do
+    l=""; { read -r l <"$f"; } 2>/dev/null || [ -n "$l" ] || [ ! -s "$f" ] || l="unread $f"
+    slots+="$l"$'\n'
+  done
+}
+
+# live_tool FOLDER < process table, cwd lines: the first tool of the seat: a
+# process in FOLDER, or under one that is, that is named as a tool, is an
+# orphan, or runs in a shell that is not the seat's launcher (a tool call).
+live_tool() {
+  awk -v d="$1" '
+    $1 ~ /^\/proc\// { p = $1; gsub(/[^0-9]/, "", p); c = $0; sub(/^[^\t]*\t/, "", c)
+                       if (c == d || index(c, d "/") == 1) { in_d[p] = 1; if (!(p in up)) up[p] = 0 }; next }
+    { p = $1; up[p] = $2; sub(/^ *[0-9]+ +[0-9]+ /, ""); name[p] = $0 }
+    END { for (p in up) {
+        tool = name[p] ~ /^(git|go|pnpm|npm|npx|make|cargo)$/; mine = 0
+        for (q = p; ; q = up[q]) {
+          if (q in in_d) mine = 1
+          n = name[up[q]]
+          if (n ~ /^(tmux.*|su|sudo|login|sshd.*)$/) break
+          if (!(up[q] in up) || up[q] <= 1) { tool = 1; break }
+          if (name[q] ~ /^(ba|da|z)?sh$/ && n !~ /^(ba|da|z)?sh$/) tool = 1
+        }
+        if (mine && tool) { print "pid " p " " name[p]; exit }
+      } }'
+}
+
+# live_why ID RUNDIR: why = the first reason why a live agent's folder may not be
+# moved now, else "ready" (SPL-9520). Read only; in the tick's shell (its caches).
+live_why() {
+  local id="$1" d="$2" rd users u x="" pid st ag lab vendor="" pane="" t=0 h
+  live_snap
+  why="$(busy_why "$d" "$id" live)" && return 0
+  rd="$(realpath "$d")" && users="$(printf '%s\n' "$me" "$(stat -c %U "$d")" "${SPOOL_AGENT_USER:-}" | awk 'NF && !s[$0]++')" ||
+    { why="its folder could not be read"; return 0; }
+  while read -r pid st _ ag _ lab; do
+    [ "$pid" != unread ] || { why="a gate slot could not be read ($st)"; return 0; }
+    [[ " $ag $lab " == *" $id "* || " $lab " == *" $rd "* ]] && [ "$(_tree_busy_start "$pid")" = "$st" ] || continue
+    why="its gate slot is held (pid $pid)"; return 0
+  done <<<"$slots"
+  for u in $users; do
+    [ -n "${cwds[$u]+x}" ] || cwds[$u]="$(as_user "$u" find /proc -mindepth 2 -maxdepth 2 -name cwd -lname '/*' -printf '%h\t%l\n' 2>/dev/null || true)"
+    [ -n "${cwds[$u]}" ] && [ -n "$ps_all" ] || { why="its processes could not be read as $u"; return 0; }
+    x="$(printf '%s\n' "$ps_all" "${cwds[$u]}" | live_tool "$rd")"
+    [ -z "$x" ] || { why="a tool runs in it ($x)"; return 0; }
+  done
+  # active: the later of its window's last output and its claude transcript (a subagent's too)
+  IFS=$'\t' read -r vendor pane < <(awk -F'\t' -v id="$id" 'NF >= 5 && $1 == id { r = $2 "\t" $3 } END { print r }' "$R/registry.tsv") || true
+  [[ -z "$pane" || ! $'\n'"$panes_all" =~ $'\n'"$pane "([0-9]+) ]] || t="${BASH_REMATCH[1]}"
+  [ "$vendor" = claude ] || users=""
+  for u in $users; do
+    h="$HOME"; [ "$u" = "$me" ] || h="$(getent passwd "$u" | cut -d: -f6)"
+    x="$(as_user "$u" find "$h/.claude/projects/${rd//[^A-Za-z0-9]/-}" -name '*.jsonl' -printf '%T@\n' 2>/dev/null | sort -n | tail -1 || true)"
+    x="${x%.*}"; [ "${x:-0}" -le "$t" ] || t="$x"
+  done
+  if [ "$t" = 0 ]; then why="its idle time could not be read (no transcript, no pane)"
+  elif [ $((now - t)) -lt "$idle_s" ]; then why="its agent is not idle (active $((now - t))s ago, under ${idle_s}s)"
+  else why=ready; fi
 }
 
 PERMS='^sudo: |permission denied|operation not permitted|insufficient permission|read-only file system'
@@ -424,7 +507,7 @@ move_lane() {
   # registry, the panes and the processes read again, R7 r8 W3); `reset --keep` drops a change
   # that is only staged, and replaces a symlink where the new commit has a
   # directory; nothing may be uncommitted
-  x=0; why="$(alive "$id" "$d")" || x=$?
+  x=0; why="$(unset panes_all; alive "$id" "$d")" || x=$?
   [ "$x" != 0 ] || { echo "SKIP $id its agent is alive again (not moved, nothing written)"; return 2; }
   [ "$x" != 2 ] || { echo "PERM $id $why (its agent may be alive: not moved, nothing written)"; return 5; }
   if why="$(tree_busy_why "$d")"; then echo "SKIP $id $why, started while the tick ran (not moved, nothing written)"; return 2; fi
@@ -725,6 +808,7 @@ overlap() {
 trap drop_tw EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
+panes_all="$(panes_now)"
 lanes="$(live_lanes)"
 [ "$dry" = 1 ] || { fetch_repos "$(cut -f1,2 <<<"$lanes")"; sweep_tw "$(cut -f1,2 <<<"$lanes")"; }
 live="$(live_ids "$lanes")"
@@ -738,6 +822,10 @@ while IFS=$'\t' read -r id rundir alive; do
   if [ "$b" -gt 0 ] || [ "$up" -gt 0 ]; then
     if [ "$alive" = 1 ]; then
       echo "SKIP $id its agent is alive (it rebases itself; the tick writes no live lane, SPL-8296)"; skp=$((skp + 1))
+      if [ "$b" -gt 0 ]; then
+        live_why "$id" "$rundir"
+        echo "BEHIND $id $(git -C "$rundir" symbolic-ref -q --short HEAD || echo "(detached)") behind=$b why=$why"
+      fi
     elif [ "$alive" = 2 ]; then
       echo "PERM $id $(alive "$id" "$rundir" || true) (its agent may be alive: not rebased, nothing written)"; prm=$((prm + 1))
     else

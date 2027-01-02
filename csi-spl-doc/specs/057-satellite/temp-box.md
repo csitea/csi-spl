@@ -87,22 +87,55 @@ budget. Then it lists machines, disks, addresses, routers, snapshots and images
 of this box, and fails when one is left or a list cannot be read. Nothing
 removes the box by itself.
 
-## 5. Cost
+## 5. Place and cost
 
-USD list price without tax, Finland, read 2027-01-02. Traffic is extra.
+The machine stands in Stockholm, `europe-north2-a` (cnf `gcp_region` and
+`gcp_zone` of this step; the other steps keep the shared region). The first
+apply, in `europe-north1-a` on 2027-01-02, found no free n4-standard-32.
+
+USD list price without tax, Stockholm, read 2027-01-02. Traffic is extra.
 
 | part | per hour | per 24 hours |
 |---|---|---|
-| n4-standard-32 (32 vCPU, 128 GB) | 1.5979 | 38.35 |
-| disks: 230 GB, 10000 IOPS, 400 MB/s | 0.1010 | 2.42 |
+| n4-standard-32 (32 vCPU, 128 GB) | 1.524 | 36.58 |
+| disks: 230 GB, 10000 IOPS, 400 MB/s | about 0.087 | 2.09 |
 | NAT gateway and its address | 0.0064 | 0.15 |
-| **running** | **1.7053** | **40.93** |
-| stopped, disks kept | 0.1010, up to 0.1074 | 2.42, up to 2.58 |
+| **running** | **about 1.617** | **38.82** |
+| stopped, disks kept | 0.087, up to 0.093 | 2.09, up to 2.24 |
+
+The machine costs the same in `europe-west4` (Netherlands).
 
 Sources: <https://cloud.google.com/products/compute/pricing/general-purpose>,
 <https://cloud.google.com/compute/disks-image-pricing>,
 <https://cloud.google.com/nat/pricing> (no price per region there).
 
-Why this type: 32 vCPU are 16 real cores. Of the newer families only N4 has
-quota for 32 vCPU in the region (200; C4, C4A, C4D and C3 have 24). N4 takes
-Hyperdisk only.
+Why this type: 32 vCPU are 16 real cores. N4 takes Hyperdisk only. Free quota
+in vCPU, read 2027-01-02:
+
+| region | N4 | C4 |
+|---|---|---|
+| `europe-north2` | 72 | 72 |
+| `europe-west4` | 200 | 24 |
+
+### 5.1 When a zone is full
+
+`provision` then ends with "does not have enough resources available". Try the
+places in this order:
+
+| # | `machine_type` | `gcp_region` | `gcp_zone`, one after the other |
+|---|---|---|---|
+| 1 | n4-standard-32 | `europe-north2` | `europe-north2-a`, `-b`, `-c` |
+| 2 | n4-standard-32 | `europe-west4` | `europe-west4-a`, `-b`, `-c` |
+| 3 | c4-standard-32 | `europe-north2` | `europe-north2-a`, `-b`, `-c` |
+
+Both regions offer n4-standard-32 and its disk type in all three zones (read
+2027-01-02). That was not read for c4-standard-32. `europe-west4` is not in row
+3: its C4 quota is under 32.
+
+For each next place:
+
+1. `TEMP_BOX_CMD=remove` first (section 4). A failed apply leaves the data disk
+   and the network, and `provision` refuses a plan that replaces them.
+2. Change the two cnf lines `gcp_region` and `gcp_zone` (row 3: `machine_type`
+   too), render (`ENV=prd ./run -a do_tpl_gen`) and land it.
+3. `plan`, then `provision` (section 1).

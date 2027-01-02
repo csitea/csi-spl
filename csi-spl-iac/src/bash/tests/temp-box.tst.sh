@@ -4,7 +4,9 @@
 #------------------------------------------------------------------------------
 # Purpose: SPL-10415, the temporary work box: step 063-gcp-vm-temp-box and
 #          do_temp_box. Offline: a mocked provider and stubs, no GCP.
-#   1. its own state; it reads no remote state and imports or moves nothing
+#   1. its own state; it reads no remote state and imports or moves nothing;
+#      its own region beats the shared one, in its render only, and its zone
+#      lies in that region. RED CONTROL: a zone of another region is caught
 #   2. the plan (terraform test, mocked) makes the box: the cnf size, the stop
 #      time, no public address, tcp/22 only, a blank data disk
 #   3. that plan's text names no resource of 060 (each name in 060's render).
@@ -34,6 +36,16 @@ done_() { ((fails == 0)) && { echo "PASS: all $(basename "$0") assertions"; exit
 ok "1. its own state prefix" grep -qx "prefix = \"terraform/$STEP\"" "$CNF/prd/tf/$STEP.backend-config.tfvars"
 ok "1. no remote state, import or moved block" no grep -nE '^(import|moved|removed) |terraform_remote_state' "$SD"/*.tf
 ok "1. dev renders the prd-only stub" grep -qx '# prd-only-step' "$CNF/dev/tf/$STEP.vars.tfvars"
+
+# the place: the step's region key, its zone, and the shared region elsewhere
+tfvar() { sed -nE "s/^$2 *= \"(.*)\"\$/\1/p" "$CNF/prd/tf/$1.vars.tfvars"; }
+in_region() { [[ -n "$1" && "$2" =~ ^"$1"-[a-z]$ ]]; }
+own=$(yq -r ".env.steps.\"$STEP\".gcp_region // \"\"" "$CNF/prd.env.yaml") shared=$(yq -r .env.gcp.gcp_region "$CNF/prd.env.yaml")
+region=$(tfvar "$STEP" gcp_region) zone=$(tfvar "$STEP" gcp_zone)
+ok "1. the step's own region ($own) is rendered, once, and is not the shared one" eval '[[ -n "$own" && "$own" != "$shared" && "$region" == "$own" ]]'
+ok "1. 060 keeps the shared region" test "$(tfvar "$SAT" gcp_region)" = "$shared"
+ok "1. the zone $zone lies in the region $region" in_region "$region" "$zone"
+ok "1. RED CONTROL: the zone is not in the shared region" no in_region "$shared" "$zone"
 
 # --- 2..4. the plan ---------------------------------------------------------------
 TF="${TF_BIN:-}"

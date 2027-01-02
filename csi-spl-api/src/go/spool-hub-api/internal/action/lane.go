@@ -50,6 +50,8 @@ type LaneArgs struct {
 	// ListState lists that state's rows only (live or done), "" every row
 	// (SPL-4630). A list only: a put's state is State.
 	ListState string `json:"-"`
+	// PageBytes caps one list page (tests); 0 uses laneListPageBytes.
+	PageBytes int `json:"-"`
 }
 
 // Lane writes one row or lists the map and returns the hub's answer
@@ -131,7 +133,10 @@ func laneList(ctx context.Context, hc *hubclient.Client, in LaneArgs) (json.RawM
 	if in.ListState != "" && in.ListState != store.LaneLive && in.ListState != store.LanePaused && in.ListState != store.LaneDone {
 		return nil, fmt.Errorf("lane: --state must be live, paused or done")
 	}
-	req := map[string]any{"page": true}
+	req := map[string]any{"page": true, "page_bytes": laneListPageBytes}
+	if in.PageBytes > 0 {
+		req["page_bytes"] = in.PageBytes
+	}
 	if in.ListState != "" {
 		req["state"] = in.ListState
 	}

@@ -1339,6 +1339,23 @@ fails=$(( fails + $(grep -c '^FAIL' "$T/par.out") ))
 # 26. the cost (SPL-10288)
 (( hung <= 6 )) && pass "26. the hub reads that really hang ask for $hung s of cuts in all (<= 6)" || fail "26. the hung reads ask for $hung s of cuts, over 6"
 
+# 27. SPL-10312: LANE_ALL=1 skips vendor-CLI probing, moved desk skips spl_host_spool, <= 4 large jq passes
+jq -n -c '[range(1; 81) | {agent_id:"c-\(200+.)", agent_box:"sat", repo:"csi-spl", branch:"b", scope:"x 12345678901234567890123456789012345678901234567890123456789012345678901234567890", files:[], topic:"", state:"done", age_s:10000}] + [{agent_id:"BOX-0", agent_box:"box-desk", repo:"", branch:"", scope:"mem_kb=1000 ws=- live=c-299", files:[], topic:"", state:"live", age_s:10}, {agent_id:"c-299", agent_box:"box-desk", repo:"csi-spl", branch:"b", scope:"live", files:[], topic:"", state:"live", age_s:10}] | {lanes: .}' >"$T/big60.json"
+mkdir -p "$T/jqbig"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == -n ]] && exec %q "$@"; done\nin="$(cat)"; (( ${#in} > 10000 )) && echo big >>"%s/jqbig.calls"; exec %q "$@" <<<"$in"\n' "$(command -v jq)" "$T" "$(command -v jq)" >"$T/jqbig/jq"
+printf '#!/usr/bin/env bash\ncat "%s/big60.json"\n' "$T" >"$T/bin/hub-big60"
+printf '#!/usr/bin/env bash\nprintf "0 c-299@box-desk\\n"\n' >"$T/bin/panes-299"
+printf '#!/usr/bin/env bash\necho cli >>"%s/clis.calls"; echo claude\n' "$T" >"$T/bin/clis-count"
+chmod +x "$T/jqbig/jq" "$T/bin/hub-big60" "$T/bin/panes-299" "$T/bin/clis-count"
+: >"$T/jqbig.calls"; : >"$T/clis.calls"
+out27="$(on pc do_spl_lane_map "${F[@]}" LANE_ALL=1 LANE_HUB_CMD="$T/bin/hub-big60" LANE_PANES_CMD="$T/bin/panes-299" SPOOL_VENDOR_CLIS_CMD="$T/bin/clis-count" PATH="$T/jqbig:$PATH")"
+jb="$(wc -l <"$T/jqbig.calls")"; cc="$(wc -l <"$T/clis.calls")"
+[[ "$out27" == *c-280@sat* && "$cc" -eq 0 && "$jb" -ge 1 && "$jb" -le 4 ]] && pass "27. LANE_ALL=1 table: $cc vendor-cli probe, $jb large jq passes (1..4)" || fail "27. clis=$cc jq=$jb"
+: >"$T/clis.calls"; on pc do_spl_lane_map "${F[@]}" LANE_ALL=1 LANE_FORMAT=json LANE_HUB_CMD="$T/bin/hub-big60" LANE_PANES_CMD="$T/bin/panes-299" SPOOL_VENDOR_CLIS_CMD="$T/bin/clis-count" >/dev/null
+[[ "$(wc -l <"$T/clis.calls")" -eq 1 ]] && pass "27. json output still probes vendor CLIs once" || fail "27. json clis: $(wc -l <"$T/clis.calls")"
+: >"$T/hostspool.calls"; on pc 'do_spl_desk_cnf() { SPL_HUB_URL=https://h; }; spl_host_spool() { echo hs >>"'"$T"'/hostspool.calls"; }; spl_lane_desk_at() { LANE_DESK_DIR=/d; LANE_SPOOL=/s; return 0; }; spl_lane_init' "${F[@]}" LANE_HUB_CMD= LANE_TENANT=t1 LANE_ENV=prd
+[[ "$(wc -l <"$T/hostspool.calls")" -eq 0 ]] && pass "27. moved desk skips spl_host_spool in spl_lane_init" || fail "27. spl_host_spool called"
+
 echo
 if [ "$fails" -eq 0 ]; then echo "lane-map: all passed"; exit 0; fi
 echo "lane-map: $fails FAILED"; exit 1

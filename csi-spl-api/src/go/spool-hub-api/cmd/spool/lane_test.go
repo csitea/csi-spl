@@ -88,9 +88,9 @@ func TestLaneListState(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"--state live", []string{"--fleet", "main", "--state", "live"}, `{"page":true,"state":"live"}`},
-		{"--state done", []string{"--fleet", "main", "--state", "done"}, `{"page":true,"state":"done"}`},
-		{"control: no --state", []string{"--fleet", "main"}, `{"page":true}`},
+		{"--state live", []string{"--fleet", "main", "--state", "live"}, `{"page":true,"page_bytes":4194304,"state":"live"}`},
+		{"--state done", []string{"--fleet", "main", "--state", "done"}, `{"page":true,"page_bytes":4194304,"state":"done"}`},
+		{"control: no --state", []string{"--fleet", "main"}, `{"page":true,"page_bytes":4194304}`},
 	} {
 		rc, _, errOut := capture(t, "", func() int { return cmdLane(cfg, c.args) })
 		if rc != 0 {

@@ -160,7 +160,7 @@ func TestLaneVerb(t *testing.T) {
 		t.Errorf("put: rc %d %q err %q", rc, out, errOut)
 	}
 	fr := h.Frames()
-	if len(fr) != 2 || fr[0].LaneOp != "list" || fr[0].Fleet != "csi" || string(fr[0].Lane) != `{"page":true}` || fr[1].LaneOp != "put" {
+	if len(fr) != 2 || fr[0].LaneOp != "list" || fr[0].Fleet != "csi" || string(fr[0].Lane) != `{"page":true,"page_bytes":4194304}` || fr[1].LaneOp != "put" {
 		t.Fatalf("frames = %+v", fr)
 	}
 	var row struct {

@@ -260,7 +260,7 @@ func (s *Server) boxLane(ctx context.Context, x *session, f wire.Frame) (laneAns
 			}
 		}
 		if q.Page {
-			out.Lanes, out.Next, ae = lanePage(out.Lanes, q.After)
+			out.Lanes, out.Next, ae = lanePage(out.Lanes, q.After, q.PageBytes)
 		}
 		return out, ae
 	case "archived":

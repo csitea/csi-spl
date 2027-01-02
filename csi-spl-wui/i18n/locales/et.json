@@ -1822,6 +1822,7 @@
     "title": "Probleemid",
     "new": "Uus probleem",
     "empty": "Ükski probleem ei vasta.",
+    "none_yet": "Probleeme veel pole.",
     "loading": "Probleemide laadimine…",
     "signed_out": "Probleemide nägemiseks logi sisse.",
     "load_failed": "Probleeme ei saanud lugeda.",

@@ -321,6 +321,7 @@
 # generated mock bundle (local, 2026-12-27), until a refresh measures CI.
 # topic-issue-row-archived (spec 039, SPL-9716, SPL-9725, SPL-9810): 87 s, its one runner line on a
 # generated mock bundle (n=1, 2026-12-28, on a loaded box), until a refresh measures CI.
+# issues-none-yet (SPL-10440) is new: 17 s, its one runner line on a generated mock bundle (n=1, 2027-01-02, local), until a refresh measures CI.
 # issues-enter-on-buttons (SPL-9437) is new: 15 s, its one runner line on a generated mock bundle (n=1, 2026-12-27, local), until a refresh measures CI.
 # topic-close-x-bar (spec 150, SPL-9804) is new: 38 s, its one runner line on a generated mock bundle (n=1, 2026-12-28, on a box),
 # until a refresh measures CI.
@@ -514,6 +515,7 @@ tests/e2e/issues-frow-density.test.mjs 4
 tests/e2e/issues-list-url.test.mjs 53
 tests/e2e/issues-mobile.test.mjs 12
 tests/e2e/issues-newrow-desc.test.mjs 37
+tests/e2e/issues-none-yet.test.mjs 17
 tests/e2e/issues-open-description.test.mjs 20
 tests/e2e/issues-overdue-row.test.mjs 21
 tests/e2e/issues-paused-alias.test.mjs 19

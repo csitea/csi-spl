@@ -1822,6 +1822,7 @@
     "title": "Asiat",
     "new": "Uusi asia",
     "empty": "Yksikään asia ei täsmää.",
+    "none_yet": "Ei vielä asioita.",
     "loading": "Ladataan asioita…",
     "signed_out": "Kirjaudu nähdäksesi asiat.",
     "load_failed": "Asioita ei voitu lukea.",

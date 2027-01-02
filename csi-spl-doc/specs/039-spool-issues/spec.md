@@ -401,6 +401,10 @@ Tests: `tests/unit/issue-overdue.test.mjs`, `tests/e2e/issues-overdue-row.test.m
     on the way.
   - Clear filters clears the sort and the filters; `view`, `epic` and `fold`
     are not filters and stay.
+  - An empty list (SPL-10440): read to its end with no filter, no `epic` and no
+    row, it says "No issues yet" with New issue (for who has `notes.send`) and
+    hides Clear filters; with a filter or an `epic` it says "No issues match"
+    and Clear filters stays. While it loads, or after a refused read, neither.
   - Left out, on purpose: column widths and column order (personal layout,
     stored per person),
     how many pages Load more has read, the row selection, the keyboard cursor

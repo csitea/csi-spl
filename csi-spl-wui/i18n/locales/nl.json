@@ -1822,6 +1822,7 @@
     "title": "Kwesties",
     "new": "Nieuwe kwestie",
     "empty": "Geen kwestie komt overeen.",
+    "none_yet": "Nog geen kwesties.",
     "loading": "Kwesties laden…",
     "signed_out": "Meld je aan om kwesties te zien.",
     "load_failed": "De kwesties konden niet worden gelezen.",

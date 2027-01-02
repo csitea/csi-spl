@@ -1822,6 +1822,7 @@
     "title": "Úlohy",
     "new": "Nová úloha",
     "empty": "Žiadna úloha nevyhovuje.",
+    "none_yet": "Zatiaľ žiadne úlohy.",
     "loading": "Načítavajú sa úlohy…",
     "signed_out": "Prihláste sa, aby ste videli úlohy.",
     "load_failed": "Úlohy sa nepodarilo prečítať.",

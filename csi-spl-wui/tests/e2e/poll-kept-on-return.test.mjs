@@ -26,6 +26,7 @@ const store = (p, fn, ...args) => p.evaluate(`(${fn})((id) => document.querySele
 const push = (p, path) => p.evaluate((path) => document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push(path), path)
 const adopt = (p, t) => store(p, (get, t) => get('session').adopt({ hum: 'HUM-1', email: 'member@example.com', name: 'FirstName LastName', t, active_tenant: t }), t)
 const sel = (id) => `.spool-main article.msg[data-msg-id="${id}"] [data-testid=poll-form]`
+const answered = (p, id) => p.waitForSelector(`${sel(id)} [data-testid=poll-state][data-state=sent]`, WAIT)
 
 async function open(p, t, forms) {
   await p.waitForSelector('.spool-main article.msg[data-msg-id]', { timeout: NAV.timeout })
@@ -63,9 +64,11 @@ async function run(browser, t, vp) {
   await p.reload(NAV)
   await open(p, t, forms)
   await p.click(`${sel(forms[0])} [data-poll-key=A] input`)
+  /* the sent answer may move its topic above the other: click the second form only after that */
+  await answered(p, forms[0])
   await p.click(`${sel(forms[1])} [data-poll-key=B] input`)
   await p.click(`${sel(forms[1])} [data-testid=poll-send]`)
-  for (const id of forms) await p.waitForSelector(`${sel(id)} [data-testid=poll-state][data-state=sent]`, WAIT)
+  await answered(p, forms[1])
   await check(p, `${tag}: answered`, forms)
   const sent = await answersInFeed(p, forms)
   await seed(p, Array.from({ length: 40 }, (_, i) => line(tasks[i % 2], `Later line ${i + 1}`, '', i + 1)))

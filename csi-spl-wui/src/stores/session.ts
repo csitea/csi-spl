@@ -263,6 +263,10 @@ function signOutActions(state: Ref<SessionState>, claims: Ref<SessionClaims | nu
       /* SPL-2149: the next member never reads the feeds kept for offline reading
          (utils/offline-feed.mjs OFFLINE_FEEDS_KEY, by name: no chunk to load at sign-out) */
       try { localStorage.removeItem('spool.offline-feeds') } catch { /* storage blocked: nothing kept */ }
+      /* SPL-10436: nor what this member searched for (utils/recent-searches.ts RECENT_SEARCHES_KEY, by name too).
+         The search still open in this tab goes first, or the next member gets it, its answer and a row of it */
+      try { (await import('~/stores/search')).useSearchStore().dropSearch() } catch { /* its code never came: no search is open */ }
+      try { localStorage.removeItem('spool.recent-searches') } catch { /* storage blocked: nothing kept */ }
       /* 027 budget: card-clip (and file-preview behind it) is only needed on
          sign-out here, so it is not part of the initial chunk */
       const { CARD_CLIP_KEY, CARD_CLIP_THREAD_KEY, clearCardClipSession, readCardClipDefault } = await import('~/utils/card-clip.mjs')

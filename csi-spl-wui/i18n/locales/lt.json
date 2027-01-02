@@ -1477,6 +1477,8 @@
     "help_button": "Paieškos sintaksė",
     "help_title": "Paieškos sintaksė",
     "help_content": "Žodžiai atitinka tekstą; kirčiai ir didžiosios raidės nesvarbu. Žodis, kurį rašote, atitinka ilgesnių žodžių pradžią. Žodžiui viduryje gale dėkite * (/search: deploy*). /search: type:workspace (/search: type:tenant vis dar veikia) ir /search: type:event ieško jūsų darbo sričių ir jūsų žurnalo. name: atitinka vardą. status:, priority:, assignee: ir label: ieško problemų.",
+    "recent": "Naujausios paieškos",
+    "recent_clear": "Išvalyti viską",
     "help_operators": "Operatoriai",
     "current_tenant": "Dabartinis",
     "op": {

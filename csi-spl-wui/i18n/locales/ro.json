@@ -1477,6 +1477,8 @@
     "help_button": "Sintaxa căutării",
     "help_title": "Sintaxa căutării",
     "help_content": "Cuvintele se potrivesc cu textul; accentele și majusculele nu contează. Cuvântul pe care îl scrii se potrivește cu începutul cuvintelor mai lungi. Pentru un cuvânt la mijloc pune * la sfârșit (/search: deploy*). /search: type:workspace (/search: type:tenant funcționează în continuare) și /search: type:event caută spațiile tale de lucru și jurnalul tău. name: se potrivește cu un nume. status:, priority:, assignee: și label: caută probleme.",
+    "recent": "Căutări recente",
+    "recent_clear": "Șterge tot",
     "help_operators": "Operatori",
     "current_tenant": "Curent",
     "op": {

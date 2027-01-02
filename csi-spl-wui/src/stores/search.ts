@@ -199,5 +199,11 @@ export const useSearchStore = defineStore('search', () => {
 
   const { panelOpen, previewing, asideFrom, openPanel, closePanel, stepAside, routeAt } = searchPanel({ q, sort, result, loading, run })
 
-  return { q, sort, result, activeKey, scrollTop, panelOpen, previewing, asideFrom, loading, loadingMore, error, operators, run, more, loadOperators, openPanel, closePanel, stepAside, routeAt }
+  /** SPL-10436, a sign-out: no search is open, and one under way answers nobody */
+  function dropSearch() {
+    closePanel()
+    void run('')
+  }
+
+  return { q, sort, result, activeKey, scrollTop, panelOpen, previewing, asideFrom, loading, loadingMore, error, operators, run, more, loadOperators, openPanel, closePanel, dropSearch, stepAside, routeAt }
 })

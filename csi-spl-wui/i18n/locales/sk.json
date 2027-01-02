@@ -1477,6 +1477,8 @@
     "help_button": "Syntax vyhľadávania",
     "help_title": "Syntax vyhľadávania",
     "help_content": "Slová sa zhodujú s textom; dĺžne a veľkosť písmen nerozhodujú. Slovo, ktoré píšete, sa zhoduje so začiatkom dlhších slov. Slovu v strede dajte na koniec * (/search: deploy*). /search: type:workspace (/search: type:tenant stále funguje) a /search: type:event hľadajú vaše pracovné priestory a váš denník. name: sa zhoduje s menom. status:, priority:, assignee: a label: hľadajú úlohy.",
+    "recent": "Nedávne vyhľadávania",
+    "recent_clear": "Vymazať všetko",
     "help_operators": "Operátory",
     "current_tenant": "Aktuálny",
     "op": {

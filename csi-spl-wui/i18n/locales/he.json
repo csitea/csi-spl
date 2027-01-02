@@ -1477,6 +1477,8 @@
     "help_button": "תחביר חיפוש",
     "help_title": "תחביר חיפוש",
     "help_content": "מילים תואמות לטקסט, בלי קשר לניקוד או לאותיות גדולות. המילה שאתם מקלידים תואמת לתחילת מילים ארוכות יותר. למילה באמצע הוסיפו * בסוף (/search: deploy*). /search: type:workspace (/search: type:tenant עדיין עובד) ו-/search: type:event מחפשים את סביבות העבודה ואת היומן שלך. name: תואם לשם. status:, priority:, assignee: ו-label: מחפשים סוגיות.",
+    "recent": "חיפושים אחרונים",
+    "recent_clear": "ניקוי הכול",
     "help_operators": "אופרטורים",
     "current_tenant": "נוכחי",
     "op": {

@@ -38,7 +38,11 @@
         <li v-for="n in search.result.notices" :key="n" class="muted">{{ te('search.notice.' + n) ? t('search.notice.' + n) : n }}</li>
       </ul>
       <!-- a bare /search: how to search, each example one click; a pattern's start goes in the box, over what it held -->
-      <LazySearchPanelHelp v-if="!search.q" @search="(q: string) => search.openPanel(q)" @begin="(start: string) => omnibox.openSearch(SEARCH_LINE + start, true)" />
+      <template v-if="!search.q">
+        <!-- SPL-10436: on a phone the last five searches stand above it -->
+        <LazySearchRecent v-if="stack.isMobile.value" @search="(q: string) => search.openPanel(q)" />
+        <LazySearchPanelHelp @search="(q: string) => search.openPanel(q)" @begin="(start: string) => omnibox.openSearch(SEARCH_LINE + start, true)" />
+      </template>
       <p v-else-if="search.loading" class="muted side-search__note" data-test="side-search-loading" aria-live="polite">{{ t('search.loading') }}</p>
       <template v-else-if="search.error">
         <ViewTokenForm v-if="search.error.status === 401" :detail="search.error.detail" @saved="search.run(search.q)" />
@@ -113,6 +117,7 @@ import type { SearchRow } from '~/utils/search.mjs'
 import { hitLang, isPlacedRow, originalHref, searchRowMenuItems, searchTarget, topicPageOf } from '~/utils/search-results.mjs'
 import { useSearchSideItems } from '~/composables/useSearchSideItems'
 import { useHitCycle } from '~/composables/useHitCycle'
+import { useKeepRecentSearch } from '~/composables/useRecentSearches'
 import { useHitTopic } from '~/composables/useHitTopic'
 import { useHumanNames } from '~/composables/useHumanNames'
 import { createLongPress } from '~/utils/touch-ui'
@@ -148,6 +153,7 @@ const viewerId = computed(() => String(access.me?.humanId || liveIdentity.value 
 const scrollEl = ref<HTMLElement | null>(null)
 const listRef = ref<{ focus: () => void, rowEl: (key: string) => HTMLElement | null } | null>(null)
 
+useKeepRecentSearch()
 const { rows, byKey, items, typeOf, nextOf } = useSearchSideItems({ search, t, te, names: people.names })
 
 /* the chosen entry and the scroll survive a remount (a phone Back, a tab swap) */

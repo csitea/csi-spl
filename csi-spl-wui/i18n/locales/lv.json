@@ -1477,6 +1477,8 @@
     "help_button": "Meklēšanas sintakse",
     "help_title": "Meklēšanas sintakse",
     "help_content": "Vārdi atbilst tekstam; garumzīmes un lielie burti nav svarīgi. Vārds, ko rakstāt, atbilst garāku vārdu sākumam. Vārdam vidū beigās lieciet * (/search: deploy*). /search: type:workspace (/search: type:tenant joprojām darbojas) un /search: type:event meklē jūsu darbvietas un jūsu žurnālu. name: atbilst nosaukumam. status:, priority:, assignee: un label: meklē problēmas.",
+    "recent": "Nesenie meklējumi",
+    "recent_clear": "Notīrīt visu",
     "help_operators": "Operatori",
     "current_tenant": "Pašreizējais",
     "op": {

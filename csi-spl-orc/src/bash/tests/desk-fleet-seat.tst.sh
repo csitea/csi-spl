@@ -338,14 +338,37 @@ export STOP="$T/stop"; HUBS="$CALLS.hub"; SVC="$APP_ROOT/csi-spl-iac/cnf/box-os/
 mkdir -p "$H/.spool" "$H/.local/share/csi-spl" "$T/state/prd/bin"
 ln -s "$T/state" "$H/.local/share/csi-spl/cloud"; cp "$FAKE" "$T/state/prd/bin/spool"
 printf 'SPOOL_BOX_ID=box-desk SPOOL_TENANT=t1 SPOOL_HUB_URL=https://hub.example.com SPOOL_ROOT=%s\n' "$T/own" >"$H/.spool/env"
-service() { # passes of the real service script until $STOP
+svc_ready() { # 0 once STOP exists, or every live hub-run.pid has finished exec'ing to hub-run with its SPOOL_ROOT
+  [[ -e "$STOP" ]] && return 0
+  local pidf p d
+  for pidf in "$ST"/desk/*/box-desk/spool/.hub/hub-run.pid; do
+    [[ -r "$pidf" ]] || continue; p="$(cat "$pidf" 2>/dev/null)"
+    [[ "$p" =~ ^[0-9]+$ ]] && ! pid_gone "$p" || continue
+    d="${pidf%/spool/.hub/hub-run.pid}/spool"
+    [[ "$(tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline")" == *" hub-run"* &&
+      "$(sed -zn 's/^SPOOL_ROOT=//p' 2>/dev/null <"/proc/$p/environ" | tr -d '\0')" -ef "$d" ]] || return 1
+  done; return 0
+}
+svc_settled() {
+  local p; p="$(cat "$ND/spool/.hub/hub-run.pid" 2>/dev/null)"
+  [[ -z "${SVC_PID:-}" ]] || ! kill -0 "$SVC_PID" 2>/dev/null || [[ ! "$p" =~ ^[0-9]+$ ]] || pid_gone "$p" || [[ -e "$T/svc-rechecked" && -s "$HUBS" ]]
+}
+service() { # passes of the real service script until $STOP; wait for any started hub-run to exec before the next pass
+  local p was; rm -f "$T/svc-rechecked"
   while [[ ! -e "$STOP" ]]; do
-    HOME="$H" CALLS="$CALLS" SPOOL_BOX_USER="$(id -un)" WS_HUBS_SKIP=ws-old WS_HUBS_ONCE=1 bash "$SVC"; sleep 0.2
+    p="$(cat "$ND/spool/.hub/hub-run.pid" 2>/dev/null)"
+    [[ "$p" =~ ^[0-9]+$ ]] && ! pid_gone "$p" && svc_ready && was=1 || was=0
+    HOME="$H" CALLS="$CALLS" SPOOL_BOX_USER="$(id -un)" WS_HUBS_SKIP=ws-old WS_HUBS_ONCE=1 bash "$SVC"
+    wait_event 10 svc_ready || true; (( was )) && : >"$T/svc-rechecked"; sleep 0.2
   done >/dev/null 2>&1
 }
-stop() { : >"$STOP"; wait; rm -f "$STOP"; }
+stop() {
+  [[ -z "${SVC_PID:-}" ]] || wait_event 10 svc_settled || true; : >"$STOP"; wait
+  local p; for p in $(cat "$ST"/desk/*/box-desk/spool/.hub/hub-run.pid 2>/dev/null); do [[ "$p" =~ ^[0-9]+$ ]] && wait_event 5 pid_gone "$p" || true; done
+  rm -f "$STOP" "$T/svc-rechecked"; SVC_PID=
+}
 RS=(REAL_SIDECAR=1 FAKE_LIST='ws-new\n' LIVE="c-001 c-002")
-reset; : >"$HUBS"; service &
+reset; : >"$HUBS"; service & SVC_PID=$!
 out=$(seat "${RS[@]}" DESK_SIDECAR=service DESK_SERVICE_WAIT_SECS=30); rc=$?; stop
 [[ $rc -eq 0 && -s "$ND/pinned" && "$out" == *"OK c-001 is seated"* && "$out" == *"OK c-002 is seated"* && "$out" == *"the box's service holds the connection"* ]] &&
   pass "14. DESK_SIDECAR=service: the new desk is pinned, its role seats are seated over the service's connection" || fail "14. service (rc=$rc): $out"

@@ -41,6 +41,10 @@
 # @description replicator takes the hub's newer sign-in); a claim the hub
 # @description refuses (stale_signin, signin_future) marks the login stale,
 # @description exit 0.
+# @description A claude login with no renewal token is never published, whatever
+# @description box.env says (SPL-10460): a box that dropped its own token would
+# @description hand every box a login nobody can renew. One line, exit 0; exit 1
+# @description when it cannot be told (jq missing or failing).
 # @description The login is the fleet agent user's (box.env SPOOL_AGENT_USER),
 # @description whatever user the cron runs as; none named = FATAL, exit 2.
 # @description Prints sha prefixes, the account label, box ids and times only.
@@ -77,6 +81,8 @@ _arp_tick() {
   now="$(date +%s)"; prev="$(cat "$st/publish.last" 2>/dev/null)"
   read -r sgen sat skind <<<"$(_arn_classify "$st" "$dry" "$sha" "$label" "$now")"
   [[ "$skind" == signin ]] && prev=""
+  _arp_renewal "$label" "$sha"; rc=$?
+  ((rc == 0)) || return $((rc - 1))
   if [[ "$prev" == "$sha "* ]] && (( now - ${prev##* } < ${AUTH_REPLICA_RECHECK_S:-600} )); then
     _arp_say "up to date ($label $sha, checked $(( (now - ${prev##* }) / 60 )) min ago)"; return 0
   fi
@@ -113,6 +119,17 @@ _arp_tick() {
     stale_signin | signin_future) _arn_put "$st" 0 "$sha" "$label" "$sgen" "$sat" stale ;;
   esac
   return 0
+}
+
+# _arp_renewal <label> <sha>: 0 = the login here may be published; 1 = it is a
+# claude login with no renewal token, never published; 2 = it cannot be told.
+_arp_renewal() {
+  [[ "$AR_KIND" == claude ]] || return 0
+  case "$(_arp_cred renewal 2>/dev/null)" in
+    yes) return 0 ;;
+    no) _arp_say "nothing to publish: the login here ($1 $2) has no renewal token: such a copy is never published"; return 1 ;;
+  esac
+  _arp_say "FAILED the login's renewal token cannot be told (jq missing or failing): nothing published"; return 2
 }
 
 _arp_say() { echo "auth-replica-publish: $*"; }

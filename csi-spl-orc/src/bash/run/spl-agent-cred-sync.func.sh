@@ -66,6 +66,9 @@
 # @description      signed in meanwhile stays, also when the proof fails (two
 # @description      sign-ins the put back cannot tell: spec 058 auth-replicator 2.6).
 # @description      LOGIN_CLAUDE_BIN names the claude of the proof.
+# @description   7. (SPL-10460) a claude source without a renewal token never
+# @description      replaces the same login with one on a target that renews: the
+# @description      target's helper keeps its file, one line, no proof, exit 0.
 # @description Prints only sha prefixes, the account label and the expiry: never
 # @description content. CRED_VENDOR=claude CRED_SLOT=2 with no box is the
 # @description second-folder sync of box.env: do_spl_agent_login2_sync, whose
@@ -322,19 +325,25 @@ _cs_guard() { CS_G=(); [[ -z "$CS_ONLY" ]] || CS_G=("$CS_ONLY" "$CS_ACCT" "${CS_
 
 # Guard 3 and 4: every file over, then the proof on the target; not ok = restore.
 _cs_copy() {
-  local what="$1" ts i got pv f
+  local what="$1" ts i got pv f kept=0
   ts="$(date -u +%Y%m%dT%H%M%SZ)"; CS_MMADE=(); CS_WSHA="${CS_DSHA[0]}"; CS_PROVED=""; CS_SID=-
   # the id the put back knows the copy by when the write's answer is lost
   [[ -z "$CS_ONLY" ]] || CS_SID="$(_cs_ident "$CS_SRC" "${CS_SFILES[0]}")" || { _cs_say "REFUSED the source's login cannot be read: nothing copied"; return 2; }
   for i in "${!CS_FILES[@]}"; do
     [[ "${CS_SSHA[$i]}" == "${CS_DSHA[$i]}" && "$CS_RESAME" != 1 ]] && continue
     _cs_guard "$CS_WSHA" "${CS_SSHA[$i]}"
-    got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" "${CS_G[@]}" 2>/dev/null | tail -n 1)"
+    got="$(_cs_at "$CS_SRC" fget "${CS_SFILES[$i]}" 2>/dev/null | _cs_at "$CS_DST" fput "${CS_FILES[$i]}" "$ts" "${CS_G[@]}" 2>/dev/null)"
+    [[ "$got" == kept$'\n'* ]] && kept=1
+    got="$(tail -n 1 <<<"$got")"
     [[ -n "$CS_ONLY" && "$got" == refused ]] && { _cs_say "REFUSED the target's login changed since it was read, by another sign-in or a renewal of $CS_ONLY, or cannot be read again: nothing copied"; return 2; }
     [[ -n "$CS_ONLY" && "$got" == unread ]] && { _cs_say "FAILED the source's login changed since it was read, or did not come whole: nothing copied"; return 1; }
     if ((i == 0)); then CS_WSHA="${CS_SSHA[0]}"; [[ "$got" =~ ^[0-9a-f]{12}$ ]] && CS_WSHA="$got"; fi
     _cs_landed "$i" "$got" || { _cs_say "FAILED the copy of file $((i + 1)) ($what): $(_cs_restore "$ts" "$i")"; return 1; }
   done
+  if ((kept)); then
+    _cs_say "kept the target's login: the source is the same login without its renewal token, and the target renews it: its file stays as it is"
+    [[ "$CS_DLAB" != "$CS_SLAB" ]] || return 0
+  fi
   if [[ -n "$CS_ACCT" ]]; then
     _cs_guard "$CS_WSHA" "$CS_SLAB"
     got="$(_cs_at "$CS_SRC" facctget "$CS_SACCT" 2>/dev/null | _cs_at "$CS_DST" facctput "$CS_ACCT" "$ts" "${CS_G[@]}" 2>/dev/null | tail -n 1)"

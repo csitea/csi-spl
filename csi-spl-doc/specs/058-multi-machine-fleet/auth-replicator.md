@@ -290,9 +290,28 @@ for up to ~30 minutes each run. Now the replicator reads box.env key cnf
 
 The id of the change rule above is blind to both keys, so a stripped
 install over a stripped login is `changed=no`, and `fetched.sha` is the
-stripped file's sha: the publish never sends the stripped copy back to the
-hub. Set the key on every replica, never on the box that renews. Test:
-`spl-auth-replica.tst.sh` cases 11m to 11p.
+stripped file's sha, which the publish skips. That skip covers only the file
+the replicator wrote: a box that strips its own login published the stripped
+file until SPL-10460 (below). Set the key on every replica, never on the box
+that renews. Test: `spl-auth-replica.tst.sh` cases 11m to 11p.
+
+**A login that can renew itself stays (SPL-10460).** On 2027-01-02 a box
+dropped its own renewal token and published that file; the box that renews
+fetched it as a login "of the same expiry", lost its token too, and nobody
+was told. An empty `refreshToken` counts as none. Now:
+
+- **Publish:** a claude login with no renewal token is never published, on any
+  box, whatever its box.env says: one log line, exit 0. When it cannot be told
+  (jq missing or failing): nothing published, exit 1.
+- **Write:** on a box that renews (`SPOOL_LOGIN_RENEW` not 0), `fput` does not
+  replace a claude login that has a renewal token with the same login (same
+  `ident`) without one. The file stays, the sync logs `kept the target's login`
+  and exits 0, with no proof. A jq that cannot read the input = nothing
+  written, exit 1. A later expiry or another account is written as before, also
+  with no token.
+
+Tests: `spl-auth-replica.tst.sh` cases 11i and 19, `spl-agent-cred-sync.tst.sh`
+case 21.
 
 **The strip is on every write (SPL-9559).** The replicator was only one of
 the ways a login reaches a box. The login check's push and

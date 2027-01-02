@@ -106,6 +106,8 @@
 #      tick's exit kept, nothing stopped or restored; once a tick when the
 #      resume ran; a dry run plans; login-check's lock not to be had = one WARN; no seat,
 #      or a quoted dialog = no line. Red on master: 18a to 18h
+#  19. SPL-10460: a login with no renewal token is not published, does not replace
+#      the same login with one on a box that renews. Red on master: 11i, 19a, 19b
 #   CONTROL (red): case 3's copy check fails when the replicator's sync runs
 #   against a directory with an older login (nothing copied)
 #------------------------------------------------------------------------------
@@ -119,7 +121,7 @@ SECRET="fake-oauth-token-$$"
 ME="$(id -un)"; CRED="$PROJ_ROOT/src/bash/scripts/agent-login-cred.sh"; PEER="$PROJ_ROOT/src/bash/scripts/auth-replica-peer.sh"
 CNF="$APP_ROOT/csi-spl-cnf/csi-spl/all.env.yaml"
 HH="$T/here"; SH="$T/src"; PLOG="$T/probe.log"; HLOG="$T/hub.log"
-mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-%s","expiresAt":%s}}\n' "$SECRET" "$2" "$2" >"$1/.claude/.credentials.json"
+mkclaude() { mkdir -p "$1/.claude"; printf '{"claudeAiOauth":{"accessToken":"%s-%s","refreshToken":"%s-renew","expiresAt":%s}}\n' "$SECRET" "$2" "$SECRET" "$2" >"$1/.claude/.credentials.json"
   printf '{"oauthAccount":{"accountUuid":"%s"%s},"hasCompletedOnboarding":true,"projects":{"p":1}}\n' "$3" "${4:+,\"emailAddress\":\"$4\"}" >"$1/.claude.json"; chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"; }
 lab() { printf 'acct-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 reset() { rm -rf "$HH" "$SH" "$T/st" "$T/shm" "$T/pub"; mkdir -p "$HH/.local/bin" "$T/st" "$T/shm"; : >"$PLOG"; : >"$HLOG"
@@ -468,19 +470,20 @@ new12; echo 76 >"$T/checker.rc"; echo 76 >"$T/resume.rc"; o1="$(r11)"; l1="$(alo
 [[ "$l1" == checker && "$l2" == "resume changed=1 dry=0" && -n "$p2" && "$o1$o2" == *"a seat's own check runs"* && "$o1$o2" != *"WARN the resume"* && "$o1" != *"WARN checker"* ]] \
   && pass "12j a resume that left a seat with a running check (76): pending, no WARN" || { fail "12j log=$l1/$l2 pending=$p2"; echo "$o1"; echo "$o2"; }
 rm -f "$T/checker.rc" "$T/resume.rc" "$T/checker.fail"
+nort() { jq -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$1" >"$1.t" && mv "$1.t" "$1" && chmod 600 "$1"; }
 # 11h (SPL-8374): one login in two byte forms - the hub copy with the renewal
 # token, the box's without it (a box where only another one renews strips it).
 # Same account, access token and expiry = changed=no: no checker, no restart.
 rtok() { jq -c --arg r "$SECRET-renew" '.claudeAiOauth += {refreshToken: $r, refreshTokenExpiresAt: 1950000000000}' "$1" >"$1.t" && mv "$1.t" "$1" && chmod 600 "$1"; }
-reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$SH/.claude/.credentials.json"
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$SH/.claude/.credentials.json"; nort "$HH/.claude/.credentials.json"
 o="$(r11)"; rc=$?; ALL+="$o"
 [[ $rc == 0 && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] && cmp -s "$SH/.claude/.credentials.json" "$HH/.claude/.credentials.json" \
   && pass "11h the hub copy with the renewal token over the same login without it: installed, changed=no, no checker" || { fail "11h renewal token added rc=$rc log=$(alog)"; echo "$o"; }
-# 11i the other way: the box's copy carries the renewal token, the fetched one not
-reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; rtok "$HH/.claude/.credentials.json"
+# 11i the other way: the box's copy carries the renewal token, the fetched one not (SPL-10460: the file stays)
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; nort "$SH/.claude/.credentials.json"; rtok "$HH/.claude/.credentials.json"; cp "$HH/.claude/.credentials.json" "$T/before"
 o="$(r11)"; rc=$?; ALL+="$o"
-[[ $rc == 0 && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" ]] \
-  && pass "11i the same login without the renewal token over one with it: changed=no, no checker" || { fail "11i renewal token dropped rc=$rc log=$(alog)"; echo "$o"; }
+[[ $rc == 0 && "$o" == *"kept the target's login"* && "$o" == *"changed=no"* && "$(alog)" == "resume changed=0 dry=0" && ! -s "$PLOG" ]] && cmp -s "$T/before" "$HH/.claude/.credentials.json" \
+  && pass "11i the same login without the renewal token over one with it: the file stays, changed=no, no proof, no checker" || { fail "11i renewal token dropped rc=$rc log=$(alog)"; echo "$o"; }
 # 11j a real change: a later expiry (renewal token on both sides) -> changed=yes, ONE checker
 reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1800000000000 u-1; rtok "$SH/.claude/.credentials.json"; rtok "$HH/.claude/.credentials.json"
 o="$(r11)"; rc=$?; ALL+="$o"
@@ -488,7 +491,7 @@ o="$(r11)"; rc=$?; ALL+="$o"
   && pass "11j a later expiry is a change: changed=yes, ONE checker claude" || { fail "11j later expiry rc=$rc log=$(alog)"; echo "$o"; }
 # 11k the helper's ident: one id with and without the renewal token, another for another access token or expiry
 reset; mkclaude "$HH" 1900000000000 u-1
-idof() { LOGIN_AGENT_USER="$ME" LOGIN_AGENT_HOME="$HH" LOGIN_SUDO='' bash "$CRED" ident 2>&1; }
+nort "$HH/.claude/.credentials.json"; idof() { LOGIN_AGENT_USER="$ME" LOGIN_AGENT_HOME="$HH" LOGIN_SUDO='' bash "$CRED" ident 2>&1; }
 i1="$(idof)"; rtok "$HH/.claude/.credentials.json"; i2="$(idof)"
 jq -c '.claudeAiOauth.accessToken += "x"' "$HH/.claude/.credentials.json" >"$T/c" && cp "$T/c" "$HH/.claude/.credentials.json"; i3="$(idof)"
 jq -c '.claudeAiOauth.expiresAt = 1900000000001' "$HH/.claude/.credentials.json" >"$T/c" && cp "$T/c" "$HH/.claude/.credentials.json"; i4="$(idof)"
@@ -657,6 +660,23 @@ new18 "$M1" "$M2"; mkdir -p "$T/lc/tick.lock"; o="$(t18 HUB_MODE=down)"; rc=$?; 
 [[ $rc == 1 && "$(grep -c 'WARN the look' <<<"$o")" == 1 && "$o" == *"WARN the look at the parked seats failed (exit 75)"* && ! -e "$T/keys18" ]] && pass "18h the look fails: one WARN, the tick's exit kept, no keys" || { fail "18h look fails rc=$rc"; echo "$o"; }
 new18 "$M1" "$M2"; cat "$T/box18" >>"$T/pane18"; o1="$(t18 HUB_MODE=own)"; : >"$T/agents18"; o2="$(t18 HUB_MODE=own)"; ALL+="$o1$o2"
 [[ "$o1$o2" == *own_copy* && "$o1$o2" != *parked* && ! -e "$T/keys18" && ! -e "$T/sent" ]] && pass "18i a quoted dialog, or no live seat: no line, no keys" || { fail "18i quiet"; echo "$o1"; echo "$o2"; }
+# 19 (SPL-10460): a login that can renew itself is not replaced by, or published as, one that cannot
+CF=.claude/.credentials.json
+# 19a the chain of 2027-01-02: the source strips itself and publishes; the box that renews ($HH) fetches
+reset; mkclaude "$SH" 1900000000000 u-1; cp -a "$SH/.claude" "$SH/.claude.json" "$HH/"; publ DRY_RUN=0 >/dev/null; cp -a "$T/pub" "$T/pub19"; : >"$HLOG"; nort "$SH/$CF"; rm "$T/st/publish.last"
+o="$(publ DRY_RUN=0 CRED_HOME="$SH")"; rc=$?; o0="$(publ DRY_RUN=0 CRED_HOME="$SH" SPOOL_LOGIN_RENEW=0)"; rm -f "$T/st/login.state"; cp "$SH/$CF" "$T/pub/.claude/"; o2="$(r11 FETCH_HOME="$T/pub")"; r2=$?; ALL+="$o$o0$o2"
+[[ $rc == 0 && "$o" == *"has no renewal token: such a copy is never published"* && "$o0" == *"never published"* && ! -s <(grep '^auth-replica publish' "$HLOG") ]] && hasrt "$T/pub19/$CF" \
+  && pass "19a a source that dropped its own renewal token publishes nothing, whatever box.env says" || { fail "19a stripped publish rc=$rc"; echo "$o"; cat "$HLOG"; }
+[[ $r2 == 0 ]] && hasrt "$HH/$CF" && pass "19a the box that renews fetches such a copy: its renewal token stays" || { fail "19a token gone rc=$r2"; echo "$o2"; }
+rm -rf "$T/pub19"
+# 19b jq fails: nothing published; an empty token is none
+reset; mkclaude "$SH" 1900000000000 u-1; printf '#!/usr/bin/env bash\n[[ "$1" == renewal ]] && exit 1\nexec bash %q "$@"\n' "$T/cred" >"$T/cred19"
+o="$(publ DRY_RUN=0 AUTH_REPLICA_CRED_CMD="$T/cred19")"; rc=$?; jq -c '.claudeAiOauth.refreshToken = ""' "$SH/$CF" >"$T/c" && cp "$T/c" "$SH/$CF"; o2="$(publ DRY_RUN=0)"; r2=$?; ALL+="$o$o2"
+[[ $rc == 1 && "$o" == *"cannot be told"*"nothing published"* && $r2 == 0 && "$o2" == *"never published"* && ! -s "$HLOG" ]] && pass "19b a token that cannot be told = exit 1, an empty one = none: neither is published" || { fail "19b rc=$rc/$r2"; echo "$o"; echo "$o2"; }
+# 19d a box that does not renew takes the stripped file; a real renewal installs on both
+reset; mkclaude "$SH" 1900000000000 u-1; mkclaude "$HH" 1900000000000 u-1; nort "$SH/$CF"; rtok "$HH/$CF"; printf '%s=0\n' "$RK" >"$T/spool/box.env"; o="$(r11)"; rc=$?; hasrt "$HH/$CF" && a=1 || a=0
+mkclaude "$SH" 1950000000000 u-1; o1="$(r11)"; grep -q 1950000000000 "$HH/$CF" || a=1; hasrt "$HH/$CF" && a=1; : >"$T/spool/box.env"; mkclaude "$HH" 1900000000000 u-1; o2="$(r11)"; ALL+="$o$o1$o2"
+[[ $rc == 0 && $a == 0 && "$o" != *"kept the target"* ]] && cmp -s "$SH/$CF" "$HH/$CF" && pass "19d $RK=0: the stripped file is installed; a renewal with a later expiry installs on both" || { fail "19d rc=$rc a=$a"; echo "$o"; echo "$o1"; echo "$o2"; }
 [[ "$ALL" != *"$SECRET"* ]] && pass "no output line carries the token" || fail "an output line carries the token"
 echo "=== spl-auth-replica: $fails failure(s) ==="
 ((fails == 0))

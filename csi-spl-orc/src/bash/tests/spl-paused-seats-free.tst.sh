@@ -44,6 +44,8 @@
 # 17 (SPL-7358): a lane restarted by the watchdog after the pause (a second
 # registry row of the same id) is judged, never skipped as placed after the
 # pause; a lane whose FIRST row is after the pause still is (red 17c).
+# 19 (SPL-10288): the cost: a call's shell carries at most 2500 functions, so
+# it sourced its set of run files (RUN_BASE, RUN_ROT), not all of them.
 # RED CONTROL (10b, 10e, 10h): with spl_lane_rotate_paused /
 # spl_paused_lane_why answering "not paused" the rotation starts a successor,
 # the restart gate and the takeover go on.
@@ -178,6 +180,17 @@ EOF_KILL
 chmod +x "$T/bin/"*
 pg() { printf '%s %s\n' "${@:2}" >"$T/pg.$1"; local g; for g in "${@:2}"; do [[ "$g" =~ ^[0-9]+$ ]] && touch "$T/alive.$g"; done; }
 
+# SPL-10288: a call's shell sources these run files only, not all of them:
+# every process an action starts copies its shell's functions first (case 19).
+# spl-lane-rotate stays in the base set: the action reads a lane's process with
+# its spl_rotate_pids and spl_lane_rotate_busy_child under 2>/dev/null, so
+# without them a live or busy lane would read dead or idle with no error.
+# spl-paused-sigstop: red control 16k binds its spl_paused_signal.
+RUN_BASE="spl-paused-seats-free spl-paused-sigstop spl-archived-seats-free spl-topic-pause spl-lane-map spl-lane-rotate"
+# cases 10 and 13 also run the restart gate, the takeover gate and the seeds
+RUN_ROT="$RUN_BASE spl-lane-restart spl-wd-takeover spl-agent-restart"
+# exported: in_orc (test-lib.inc.sh) reads it, shellcheck does not follow that
+export IN_ORC_RUN="$RUN_BASE"
 run() {
   SNIPPET="${SNIPPET:-do_spl_paused_seats_free}" in_orc SPOOL_ROOT="$SP" LANE_FLEET=main LANE_BOX=box-a LANE_TENANT=t1 \
     LANE_HUB_CMD="$T/bin/hub" LANE_PANES_CMD="$T/bin/panes" ARCHIVED_SEATS_DESKS_CMD="$T/bin/desks" \
@@ -401,6 +414,7 @@ done
 
 # 10. the rotation, the restart and the watchdog takeover skip a lane bound
 # to the paused topic; RED CONTROL: the check answering "not paused"
+IN_ORC_RUN="$RUN_ROT"
 echo "$P" >"$T/paused"
 brief c-811 $'# Lane\n\nAsk-Topic: '"$P"
 ROT='spl_rotate_human_hold() { :; }; spl_lane_rotate_ctx_open() { return 1; }; spl_lane_rotate_limit() { :; }
@@ -440,6 +454,7 @@ out="$(SNIPPET="$ROT; spl_lane_rotate_consider c-811 claude 4242 50000 %1 1" run
 # 11. SPL-7068 Fix 2: PAUSED send logs the real error, prints PAUSED sent ONLY
 # when a msg_id is returned, retries every run until delivered, accepts
 # delivered-no-poke (rc 5..7) with msg_id, and works with real spool-send.sh.
+IN_ORC_RUN="$RUN_BASE"
 S3="$T/spool3"
 mkdir -p "$S3/c-911/lifetime" "$S3/c-911/inbox" "$S3/c-911/outbox" "$S3/c-001/outbox"
 mkdir -p "$S3/c-912/lifetime" "$S3/c-913/lifetime" "$S3/c-914/lifetime" "$S3/c-914/inbox" "$S3/c-914/outbox"
@@ -583,6 +598,7 @@ rm -rf "$P12/1099"
 
 # 13. SPL-7068 Fix 4: rotation and restart seeds read `spool lane --paused
 # --topic <Ask-Topic>` and tell the lane "topic paused: snapshot, then /exit-clean".
+IN_ORC_RUN="$RUN_ROT"
 echo "$P" >"$T/paused"
 SEED_ROT='ROTATE_BOX=box-a ROTATE_RID=20261202T1400Z-c-811 ROTATE_HANDOFF='"$T"'/h13.md ROTATE_ACK_TIMEOUT=900
   spl_work_window_seed_line() { :; }
@@ -610,6 +626,7 @@ else fail "13c live topic: rot=$(grep 'Topic paused' <<<"$out_r") ars=$(grep 'To
 echo "$P" >"$T/paused"
 out_c="$(SNIPPET='spl_paused_topic_seed_line c-001 "'"$SP"'/c-001/lifetime/brief.md"' run)"
 [[ -z "$out_c" ]] && pass "13d role seat never gets Topic paused seed line" || fail "13d role seat: $out_c"
+IN_ORC_RUN="$RUN_BASE"
 
 # 14. SPL-7146: a resume whose enqueue is refused logs the action's own
 # FATAL reason, not the run wrapper's "FATAL Command ... failed at line N"
@@ -802,5 +819,12 @@ out="$(verdict17 c-971 'spl_paused_seat_spawned() { local t; t="$(awk -F"\t" -v 
 : >"$LOG"
 out="$(SNIPPET='unset -f spl_is_role_seat; spl_archived_seats_role_check() { do_log "FATAL no role seat check"; return 1; }; do_spl_paused_seats_free' run DRY_RUN=0)"; rc=$?
 [[ $rc -eq 1 && "$out" == *"FATAL no role seat check"* && ! -s "$LOG" ]] && pass "18 no role seat check: FATAL, rc 1, nothing read or closed" || fail "18 rc $rc: $out // $(cat "$LOG")"
+
+# 19 (SPL-10288): the functions each set's shell carries
+for s in "$RUN_BASE" "$RUN_ROT"; do
+  n="$(SNIPPET='declare -F | wc -l' run IN_ORC_RUN="$s")"
+  [[ "$n" -gt 100 && "$n" -le 2500 ]] && pass "19 a call's shell carries $n functions (at most 2500)" ||
+    fail "19 a call's shell carries $n functions, at most 2500: every process it starts copies them (IN_ORC_RUN: $s)"
+done
 
 [[ $fails -eq 0 ]] && echo "spl-paused-seats-free: all passed" || { echo "spl-paused-seats-free: $fails failure(s)"; exit 1; }

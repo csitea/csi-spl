@@ -61,6 +61,8 @@
 # FATAL line (CONTROL: one shared state dir feeds only one hub); the default
 # state dir when .local/state/csi-spl is not the agent user's (CONTROL: the old
 # default fails).
+# The cost (SPL-10288), counted in processes, never seconds: no case starts
+# more than PY_MAX python3 (CONTROL: one python3 per made line is counted).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -73,8 +75,20 @@ B="-----BEGIN" E="-----END" PK="PRIV""ATE KEY"
 # another user's home, assembled so the hygiene sweep reads no home path
 OTHER_HOME="/ho""me/zz-other-user"
 
+# python3: each start is one line in $T/py-starts (the cost check at the end)
+mkdir -p "$T/stub"
+printf '#!/bin/sh\necho x >>%q\nexec %q "$@"\n' "$T/py-starts" "$(command -v python3)" >"$T/stub/python3"
+chmod +x "$T/stub/python3"
+PATH="$T/stub:$PATH"
+PY_MAX=20 py_most=0 py_case=""
+py_starts() { local -a l; mapfile -t l <"$T/py-starts"; n="${#l[@]}"; } # sets the caller's n
+: >"$T/py-starts"
+
 rnd() { python3 -c 'import secrets, string, sys; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(int(sys.argv[1]))))' "$1"; }
-b64() { python3 -c 'import base64, secrets, sys; print(base64.b64encode(secrets.token_bytes(48)).decode()[:int(sys.argv[1])])' "$1"; }
+# b64 <chars> [<lines>]: random base64 lines (default one), one process
+b64() { python3 -c 'import base64, secrets, sys
+for _ in range(int((sys.argv[2:] or ["1"])[0])):
+    print(base64.b64encode(secrets.token_bytes(48)).decode()[:int(sys.argv[1])])' "$@"; }
 
 # newcase: a fresh case dir: home, spool root, logs, a stub hub that logs the
 # frames it acks (none while <dir>/push.fail exists). Prints the dir.
@@ -125,6 +139,21 @@ nolines() { # nolines <dir> <string>...: none of them in a pushed frame or the q
   done
 }
 
+# denied <py> <path>...: per path one line, "<exit code> <what it prints>", of
+# the follower's own main() with --denied <path>, all in one process. C8, C34,
+# C35 and C66 run the real command line.
+denied() {
+  python3 -c 'import contextlib, importlib.util, io, sys
+sp = importlib.util.spec_from_file_location("fsf", sys.argv[1])
+m = importlib.util.module_from_spec(sp)
+sp.loader.exec_module(m)
+for p in sys.argv[2:]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = m.main([sys.argv[1], "--denied", p])
+    print(rc, out.getvalue().strip())' "$@"
+}
+
 # variant <name> <old> <new>: a copy of the follower with one planted
 # defect (its spool_redact import still resolves); prints its path.
 variant() {
@@ -145,9 +174,12 @@ EOF
 # check <id> <what> <fn> [<control> <old> <new>]...: <fn> green on the
 # follower, red on each planted defect.
 check() {
-  local id="$1" what="$2" fn="$3" v
+  local id="$1" what="$2" fn="$3" v n n0
   shift 3
+  py_starts; n0="$n"
   if "$fn" "$PY_REAL"; then pass "$id $what"; else fail "$id $what"; fi
+  py_starts
+  ((n - n0 <= py_most)) || { py_most=$((n - n0)); py_case="$fn"; }
   while (($# >= 3)); do
     if ! v="$(variant "$id-$1" "$2" "$3")"; then
       fail "$id control $1: its defect could not be planted"
@@ -382,7 +414,8 @@ c26() {
   : >"$d/logs/a.log"
   allow "$d" a "$d/logs/a.log"
   fs "$1" "$d"
-  for _ in $(seq 1 250); do b64 64; done >"$d/body"
+  b64 64 250 >"$d/body"
+  [[ "$(sort -u "$d/body" | grep -cE '^.{64}$')" == 250 ]] || { echo "  C26: not 250 different body lines"; return 1; }
   { echo "$B RSA $PK-----"; cat "$d/body"; echo "plain-c26"; } >>"$d/logs/a.log"
   fs "$1" "$d"
   texts "$d" >"$d/texts"
@@ -468,11 +501,11 @@ SECURITY_PATHS=(/etc/passwd /etc/passwd- /etc/group /etc/group- /etc/shadow- /et
   //etc//passwd ///var/log/auth.log /var/log/../log/btmp /etc/./ssh/x/../sshd_config)
 
 c53() {
-  local d k out bad=""
+  local d k i bad="" out=()
   d="$(newcase)"
-  for k in "${SECURITY_PATHS[@]}"; do
-    out="$(HOME="$d/home" python3 "$1" --denied "$k")"
-    [[ "$out" == "security file" ]] || bad+=" $k=${out:-not-denied}"
+  mapfile -t out < <(HOME="$d/home" denied "$1" "${SECURITY_PATHS[@]}")
+  for i in "${!SECURITY_PATHS[@]}"; do
+    [[ "${out[i]:-}" == "0 security file" ]] || bad+=" ${SECURITY_PATHS[i]}=${out[i]:-no answer}"
   done
   [[ -z "$bad" ]] || { echo "  C53: not a security file:$bad"; return 1; }
   allow "$d" a /etc/passwd b /etc/group
@@ -487,9 +520,8 @@ c53() {
   d="$(newcase)"
   ln -s /etc/passwd "$d/logs/users.log"
   ln -s "$(python3 -c 'import os, sys; print(os.path.relpath("/etc/group", sys.argv[1]))' "$d/logs")" "$d/logs/groups.log"
-  for k in users groups; do
-    HOME="$d/home" python3 "$1" --denied "$d/logs/$k.log" >/dev/null && { echo "  C53: --denied $k.log refused by name"; return 1; }
-  done
+  mapfile -t out < <(HOME="$d/home" denied "$1" "$d/logs/users.log" "$d/logs/groups.log")
+  [[ "${out[*]}" == "1  1 " ]] || { echo "  C53: --denied users.log, groups.log refused by name: ${out[*]}"; return 1; }
   allow "$d" a "$d/logs/users.log" b "$d/logs/groups.log"
   fs "$1" "$d"
   for k in a b; do
@@ -497,13 +529,10 @@ c53() {
   done
   [[ -z "$bad" ]] || { echo "  C53: a symlink into a security file not refused:$bad"; return 1; }
   nolines "$d" "root:x:0:0" "root:x:0:" || return 1
-  for k in //etc/shadow //proc/self/environ; do
-    HOME="$d/home" python3 "$1" --denied "$k" >/dev/null || { echo "  C53: $k not denied"; return 1; }
-  done
-  for k in /var/log/syslog /var/log/dpkg.log /var/log/csi-spl/x.log /var/csi/csi-spl/token-burn/cron.log; do
-    HOME="$d/home" python3 "$1" --denied "$k" >/dev/null && { echo "  C53: $k denied"; return 1; }
-  done
-  return 0
+  mapfile -t out < <(HOME="$d/home" denied "$1" //etc/shadow //proc/self/environ \
+    /var/log/syslog /var/log/dpkg.log /var/log/csi-spl/x.log /var/csi/csi-spl/token-burn/cron.log)
+  [[ "${#out[@]}" == 6 && "${out[0]}" == "0 "* && "${out[1]}" == "0 "* ]] || { echo "  C53: //etc/shadow, //proc/self/environ not denied: ${out[*]}"; return 1; }
+  [[ "${out[*]:2}" == "1  1  1  1 " ]] || { echo "  C53: syslog, dpkg.log, x.log or the cron log denied: ${out[*]:2}"; return 1; }
 }
 
 c35() {
@@ -1279,6 +1308,14 @@ elif command -v yq >/dev/null; then
   [[ "$v" == false ]] && pass "cnf: file_streams.enabled is false while B2 is not on the tree" ||
     fail "cnf: file_streams.enabled is '$v' but no hub takes file_streams_push yet"
 fi
+
+# ------------------------------------------------------------------ the cost
+((py_most > 0 && py_most <= PY_MAX)) && pass "cost: no case starts more than $PY_MAX python3 (most: $py_case, $py_most)" ||
+  fail "cost: $py_case starts $py_most python3, want 1..$PY_MAX: one process per line or path again?"
+py_starts; n0="$n"
+for _ in $(seq 1 $((PY_MAX + 1))); do b64 64; done >/dev/null
+py_starts
+((n - n0 > PY_MAX)) && pass "cost CONTROL: one python3 per made line: $((n - n0)) counted" || fail "cost CONTROL: $((n - n0)) counted"
 
 [[ "$fails" == 0 ]] && echo "OK spl-file-stream-follow: all passed" || echo "FAIL spl-file-stream-follow: $fails failed"
 ((fails == 0))

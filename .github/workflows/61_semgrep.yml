@@ -17,6 +17,7 @@ on:
       - "csi-spl-api/src/go/spool-hub-api/**"
       - "csi-spl-wui/src/**"
       - ".semgrep-baseline.txt"
+      - ".semgrep-rules.tsv"
       - "csi-spl-iac/src/bash/run/sec-semgrep.func.sh"
       - "csi-spl-iac/src/bash/tests/sec-semgrep.tst.sh"
       - ".github/workflows/61_semgrep.yml"

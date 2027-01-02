@@ -43,6 +43,8 @@ A count that goes down, a deleted row, a moved row and a comment-only change
 pass. The checkov baseline is JSON and has no comments, so a new check id
 there needs `SPL-<n>` in the message of a commit that touched the file.
 
+`.semgrep-rules.tsv` holds a sha256 of each semgrep ruleset and a hash of each rule, never the rules (their licence: "does not allow you to distribute the rules"): a finding that only a rule changed upstream since then makes still fails `do_sec_semgrep`, as `THE RULES CHANGED` with the ruleset's name; `SEC_SEMGREP_WRITE_BASELINE=1` records the new rules with the triaged counts (SPL-7792).
+
 Test, with its red controls (a planted row without a ticket fails, naming the
 file and line): `csi-spl-iac/src/bash/tests/check-baseline-growth.tst.sh`.
 

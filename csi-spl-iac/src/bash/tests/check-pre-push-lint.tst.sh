@@ -109,6 +109,7 @@ do_check_dist_hygiene() { return 0; }
 . "$RUN_DIR/sec-trufflehog.func.sh"
 # shellcheck source=../run/sec-semgrep.func.sh
 . "$RUN_DIR/sec-semgrep.func.sh"
+export SEC_SEMGREP_CONFIG="--config local.yaml"  # a p/ ruleset is a download
 # shellcheck source=../run/sec-scan.func.sh
 . "$RUN_DIR/sec-scan.func.sh"
 # shellcheck source=../run/check-pre-push.func.sh

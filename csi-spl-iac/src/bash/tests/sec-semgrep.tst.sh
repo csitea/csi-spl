@@ -23,7 +23,11 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 ROOT="$T/root"; mkdir -p "$ROOT"
 printf '# h\nrule.a|csi-spl-api/x.go|1\n' >"$ROOT/.semgrep-baseline.txt"
-
+# The registry: two made-up rulesets, read over file://.
+REG="$T/reg/c/p"; mkdir -p "$REG"
+export SEMGREP_URL="file://$T/reg" SEC_SEMGREP_CONFIG="--config p/one --config p/two"
+ruleset() { local f="$REG/$1" i; shift; echo 'rules:' >"$f"; for i in "$@"; do printf -- '- id: %s\n  metadata:\n    v: 1\n  pattern: %s\n' "${i%=*}" "${i#*=}" >>"$f"; done; }
+ruleset one rule.a=1 rule.b=1; ruleset two rule.c=1
 
 # --- missing binary fails closed --------------------------------------------
 set +e
@@ -75,6 +79,34 @@ set +e
 out=$(PATH="$T/bin:$PATH" SEC_SEMGREP_ROOT="$ROOT" SEC_SEMGREP_DIRS=csi-spl-wui do_sec_semgrep 2>&1); rc=$?
 set -e
 [[ "$rc" -eq 0 ]] && pass "a line outside the scanned dirs is not held below" || fail "a line outside the scan failed (rc=$rc)"
+
+# --- SPL-7792: a ruleset changed upstream is named, and is not our finding -----
+printf '# h\nrule.a|csi-spl-api/x.go|1\n' >"$ROOT/.semgrep-baseline.txt"
+# scan <want rc> <name> <want text|-> <unwanted text|-> <rule>... : the scan finds each rule once in x.go
+scan() {
+  local want="$1" name="$2" yes="$3" no="$4" r res="" rc=0; shift 4
+  for r in "$@"; do res+="${res:+,}{\"check_id\":\"$r\",\"path\":\"csi-spl-api/x.go\"}"; done
+  stub semgrep "if [[ \$SEC_SEMGREP_PHASE == control ]]; then echo '{\"results\":[{}]}'; else echo '{\"results\":[$res],\"paths\":{\"scanned\":[${SCANNED-1}]}}'; fi"
+  out=$(PATH="$T/bin:$PATH" SEC_SEMGREP_ROOT="$ROOT" do_sec_semgrep 2>&1) || rc=$?
+  if [[ "$rc" -eq "$want" ]] && { [[ "$yes" == - ]] || grep -q -- "$yes" <<<"$out"; } && { [[ "$no" == - ]] || ! grep -q -- "$no" <<<"$out"; }
+  then pass "$name"; else fail "$name (rc=$rc)"; sed 's/^/    | /' <<<"$out"; fi
+}
+OURS='NEW finding(s)'
+scan 1 "no record yet: a finding is ours, and the run says it cannot tell" 'p/two is not in' 'RULES CHANGED' rule.a rule.c
+SEC_SEMGREP_WRITE_BASELINE=1 scan 0 "a triage writes the record" - - rule.a
+scan 0 "the recorded rules pass" - 'changed upstream' rule.a
+scan 1 "a planted finding of ours is ours" "$OURS" 'RULES CHANGED' rule.a rule.c
+ruleset two rule.c=2
+scan 0 "a changed ruleset with no finding is named and passes" 'changed upstream: p/two' 'upstream: p/one' rule.a
+scan 1 "a changed rule's finding names the ruleset, not us" 'RULES CHANGED, in p/two' "$OURS" rule.a rule.c
+scan 1 "both in one run: ours is still ours" "$OURS" - rule.a rule.b rule.c
+grep -A1 'RULES CHANGED' <<<"$out" | grep 'NEW rule.c' >/dev/null && grep -A1 "$OURS" <<<"$out" | grep 'NEW rule.b' >/dev/null \
+  && pass "each finding sits under its own verdict" || fail "verdicts mixed: $out"
+ruleset one rule.b=1
+SEC_SEMGREP_DIRS=csi-spl-api scan 1 "a removed rule's baseline line is the rules' doing" 'LOWER rule.a' 'lower this line'
+SCANNED='' scan 1 "a scan of no files fails" 'scanned no file' - rule.a
+: >"$REG/two"; scan 1 "an empty ruleset fails" 'p/two holds no rules' - rule.a
+rm "$REG/two"; scan 1 "a registry with no answer fails" 'could not download the ruleset p/two' - rule.a
 
 # --- the workflow actually invokes the action -------------------------------
 if [[ -f "$WF" ]]; then

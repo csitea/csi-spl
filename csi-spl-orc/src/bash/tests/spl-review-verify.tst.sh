@@ -67,6 +67,8 @@
 #        first) -> line=ok (RED before: this checkout only, rc1); the sha in
 #        no repo known here -> line=rc1 and a third line `line-reason:` that
 #        names no repo
+#    17. the cost (SPL-10288), counted in processes: a run loads only the run
+#        files of RV_RUN and no function is missing. CONTROL: every run file (RED)
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -115,6 +117,23 @@ msg() {
     "$3" "$2" "$4" "$TASK" "${6:-result}" "${1:0:4}-${1:4:2}-${1:6:2}T${1:9:2}:${1:11:2}:${1:13:2}Z" "${7:-c-002@boxa}" >"$f"
   echo "$f"
 }
+# The run files the cases reach, read from an xtrace of every case (SPL-10288):
+# all 883 cost about 1 s in each of 67 shells. Empty = every run file. A
+# function none of them has is written to $MISSING (case 17).
+export RV_RUN="spl-dispatch-lease spl-lane-issue spl-review-go spl-review-line-check spl-review-line-shown spl-review-verify"
+export MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(_spl|spl|spool|do|li)_* ]] || echo "$1" >>"$MISSING"; echo "$1: command not found" >&2; return 127; }
+# shellcheck disable=SC1090 # the files of a list
+load_orc() {
+  local f
+  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+  for f in ${RV_RUN:-$(cd "$PROJ_PATH/src/bash/run" && printf '%s ' *.func.sh)}; do
+    f="$PROJ_PATH/src/bash/run/${f%.func.sh}.func.sh"
+    [[ -f "$f" ]] || { echo "FATAL RV_RUN: no file $f"; exit 97; }
+    source "$f"
+  done
+}
+export -f command_not_found_handle load_orc
 run() {
   # shellcheck disable=SC2016 # the script is single-quoted on purpose
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPOOL_ROOT="$S" SPL_STATE_DIR="$T/s/state" \
@@ -123,7 +142,7 @@ run() {
     set -uo pipefail
     do_log() { read -r type_of_msg action rest_of_msg <<<"$*"; msg=" [$type_of_msg] $*"; echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    load_orc
     source "$0" || { echo "FATAL cannot source $0"; exit 97; }
     _spl_review_go_lanes() { return 1; }
     eval "${RUN_PRE:-}"
@@ -474,7 +493,7 @@ python3 -c 'import json,sys; print(json.dumps({"body":open(sys.argv[1]).read(),"
 # shellcheck disable=SC2016 # the script is single-quoted on purpose
 vn() { env PROJ_PATH="$PROJ_ROOT" SPOOL_ROOT="$S" REVIEW_GO_NOW="$NOW" bash -c '
   do_log() { :; }
-  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+  load_orc
   _spl_review_go_vnote c-002 "$1" "$2" boxb "$3" "${4:-}" && echo "VN $VN_FROM $VN_LINE $VN_BRIEF $VN_AUTHOR"' _ "$@" 2>/dev/null; }
 out_h=$(vn "$CH" "$SHA" "$TASK"); out_a=$(vn "$CA" "$SHA" "$TASK")
 [[ "$out_h" == "VN c-001@boxb ok ok c-222@boxb" && -z "$out_a" ]] &&
@@ -522,6 +541,21 @@ for c in row none; do
     pass "16. RED CONTROL the sha in no repo known here: line=rc1, its own line-reason, no repo named"
   else fail "16. $c: body=$(head -3 "$T/s/sent.log.body" 2>/dev/null | cut -c1-200) out=$(tail -3 "$T/out" | cut -c1-300)"; fi
 done
+
+# --- 17. the cost, counted in processes, never seconds (SPL-10288) --------------
+[[ ! -s "$MISSING" ]] && pass "17. no function is missing from RV_RUN" || fail "17. add the run file of: $(sort -u "$MISSING" | xargs)"
+# most run files fork dirname at load: a shim counts the starts of one run that sends one note
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>"%s/starts"\nexec "%s" "$@"\n' "$T" "$(command -v dirname)" >"$T/shim/dirname"; chmod +x "$T/shim/dirname"
+cost() {
+  reset; : >"$T/starts"
+  msg 20261212T115900Z g-111 "$(line g-111)" "$M1" g-111/outbox >/dev/null
+  run PATH="$T/shim:$PATH" "$@"; n=$(count "$T/starts")
+}
+cost; [[ $(notes) == 1 ]] && (( n <= 10 )) && pass "17. one run starts $n dirname (at most 10)" ||
+  fail "17. notes=$(notes), $n dirname (at most 10): are all run files loaded again? out=$(tail -3 "$T/out")"
+cost RV_RUN=; [[ $(notes) == 1 ]] && (( n > 10 )) && pass "17. CONTROL: every run file loaded -> $n dirname (red)" ||
+  fail "17. CONTROL notes=$(notes), $n dirname: out=$(tail -3 "$T/out")"
 
 echo "spl-review-verify: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

@@ -398,4 +398,40 @@ eq "9. no desk folder under this user: exit 3" 3 "$rc"
 has "9. ... names the user it looked as" "Looked up as OS user $me" "$out"
 rs bash "$R" --from CLE-100004 --to CLE-001 --kind note --body x >/dev/null; eq "9. CONTROL the folder reads: exit 0" 0 "$?"
 
+# ---- 10. SPL-7304 (b): a message stays in its sender's workspace, --tenant names another -
+# box.env names t1 (the fleet's); the csitea desk of section 5 seats CLE-100004.
+DK="$DC/spool"; mkdir -p "$DK/c-001" "$D/spool/c-001"  # c-001 sits on both desks
+cat >"$T_TMP/relay-log" <<EOF2
+#!/usr/bin/env bash
+printf '%s|' "\$@" >"$T_TMP/relay.args"
+exec bash "$R" "\$@"
+EOF2
+sw() {  # ROOT spool-send args...: prints "<rc> <workspace it reached>", output in $T_TMP/sw.out
+  local root="$1" rc; shift; rm -f "$T_TMP/stub.env" "$T_TMP/stub.args" "$T_TMP/relay.args"
+  rs env SPOOL_ROOT="$root" SPOOL_FLEET_RELAY_CMD="bash $T_TMP/relay-log" bash "$SS" --kind note --body x --no-poke "$@" >"$T_TMP/sw.out"; rc=$?
+  echo "$rc $(sed -n 's/^SPOOL_TENANT=//p' "$T_TMP/stub.env" 2>/dev/null)"
+}
+nL="$(n_in "$B/CLE-001/inbox")"
+eq "10. a fleet seat, no --tenant: the fleet's workspace" "0 t1" "$(sw "$B" --from CLE-100004 --to c-099 --task tk)"
+eq "10. ... the relay's arguments are today's, byte for byte" "--from|CLE-100004|--to|c-099|--kind|note|--body|x|--task|tk|" "$(cat "$T_TMP/relay.args")"
+eq "10. ... --tenant with its own workspace: the same arguments" "0 t1 --from|CLE-100004|--to|c-099|--kind|note|--body|x|" "$(sw "$B" --from CLE-100004 --to c-099 --tenant t1) $(cat "$T_TMP/relay.args")"
+eq "10. an unseated lane without --tenant still goes under the proxy" "0 t1" "$(sw "$B" --from CLE-100005 --to c-099)"
+eq "10. a seat on the csitea desk root reaches csitea, not the fleet" "0 csitea" "$(sw "$DK" --from c-001 --to c-099)"
+eq "10. a desk root of a workspace with no desk here: refused, not the fleet" "13 " "$(sw "$ST/dev/desk/nodesk/box-desk-sat/spool" --from c-001 --to c-099)"
+has "10. ... by name" "in nodesk (dev" "$(cat "$T_TMP/sw.out")"
+eq "10. --tenant csitea from a fleet seat seated there" "0 csitea" "$(sw "$B" --from CLE-100004 --to c-099 --tenant csitea)"
+eq "10. ... to an id that is also local: through the hub, no local inbox" "0 csitea $nL" "$(sw "$B" --from CLE-100004 --to CLE-001 --tenant csitea) $(n_in "$B/CLE-001/inbox")"
+eq "10. <id>@<this box> --tenant csitea keeps the box" "0 csitea" "$(sw "$B" --from CLE-100004 --to c-001@box-desk-sat --tenant csitea)"
+has "10. ... as to_box" "--to c-001 --kind note" "$(cat "$T_TMP/stub.args")"
+has "10. ... box-desk-sat" "--to-box box-desk-sat" "$(tr '\n' ' ' <"$T_TMP/stub.args")"
+eq "10. --tenant csitea from a lane with no seat there: refused" "13 " "$(sw "$B" --from CLE-100005 --to c-099 --tenant csitea)"
+has "10. ... and says so" "CLE-100005 has no seat on box-desk-sat in csitea" "$(cat "$T_TMP/sw.out")"
+eq "10. --tenant with a wrong name: refused" "13 " "$(sw "$B" --from CLE-100004 --to c-099 --tenant csitae)"
+has "10. ... by name" "in csitae (dev" "$(cat "$T_TMP/sw.out")"
+eq "10. a malformed --tenant: exit 2" "2 " "$(sw "$B" --from CLE-100004 --to c-099 --tenant 'Bad/ws')"
+eq "10. --to orchestrator with another workspace: exit 2" "2 " "$(sw "$B" --from CLE-100004 --to orchestrator --tenant csitea)"
+: >"$T_TMP/nine.env"; mv "$B/dispatch/lease.conf" "$T_TMP/lc"
+eq "10. no workspace known: refused as today" "13 " "$(sw "$B" --from CLE-100004 --to c-099)"
+mv "$T_TMP/lc" "$B/dispatch/lease.conf"
+
 t_done

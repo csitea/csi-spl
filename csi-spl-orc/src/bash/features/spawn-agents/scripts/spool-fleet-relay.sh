@@ -6,7 +6,7 @@
 #   spool-fleet-relay.sh [--spool-root <dir>] --from <ID> --to <ID> --kind <k>
 #                        --body <text> [--task <uuid>] [--to-box <box>]
 #                        [--accept <msg_id>] [--to-this-box]
-#                        [--tenant <workspace>] [--record-of <msg_id>]
+#                        [--tenant <workspace>] [--seated] [--record-of <msg_id>]
 #
 # --accept sets the v:1 key `accepts` (spec 130 section 4). --to-this-box
 # sends to an agent of THIS machine through the hub, to the sidecar's own box
@@ -15,6 +15,9 @@
 # this one send, ahead of every source below (SPL-4880: the box link watcher
 # keeps a topic's alert in that topic's workspace; sudo resets the
 # environment, so SPOOL_FLEET_TENANT cannot carry it). Unset: unchanged.
+# --seated refuses a sender that has no seat on that desk, in place of relaying
+# it under a seated id: spool-send.sh sets it for a send to a workspace that is
+# not the sender's own (SPL-7304).
 # --record-of sends a record-only copy of a message this machine already
 # delivered, under that msg_id (spec 058 section 7, spool-record-forward.sh):
 # the hub stores it and delivers it to no box. It names no box (the desk
@@ -62,7 +65,7 @@ say() { echo "spool-fleet-relay: $*" >&2; }
 . "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/../lib/desk-root.inc.sh"
 
 ARGV=("$@")
-ROOT="${SPOOL_ROOT:-/var/spool-hub}" FROM="" TO="" KIND="" BODY="" TASK="" TOBOX="" BODY_SET=0 ACCEPT="" THISBOX=0 ARG_TENANT="" RECORD=""
+ROOT="${SPOOL_ROOT:-/var/spool-hub}" FROM="" TO="" KIND="" BODY="" TASK="" TOBOX="" BODY_SET=0 ACCEPT="" THISBOX=0 ARG_TENANT="" RECORD="" SEATED=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --spool-root) [ "$#" -ge 2 ] || exit 2; ROOT="$2"; shift 2 ;;
@@ -75,6 +78,7 @@ while [ "$#" -gt 0 ]; do
     --accept) [ "$#" -ge 2 ] || exit 2; ACCEPT="$2"; shift 2 ;;
     --to-this-box) THISBOX=1; shift ;;
     --tenant) [ "$#" -ge 2 ] || exit 2; ARG_TENANT="$2"; shift 2 ;;
+    --seated) SEATED=1; shift ;;
     --record-of) [ "$#" -ge 2 ] || exit 2; RECORD="$2"; shift 2 ;;
     *) say "unknown argument: $1"; exit 2 ;;
   esac
@@ -195,6 +199,7 @@ announced() {  # ID
 }
 SENDER="$FROM"
 if ! announced "$FROM"; then
+  [ "$SEATED" = 0 ] || { say "$FROM has no seat on $BOX in $TENANT ($ENVN): a message leaves its own workspace only from a seat in the other one. Nothing was sent."; exit 3; }
   awk -F'\t' -v id="$FROM" '$1 == id || index($1, id "@") == 1 { f = 1 } END { exit !f }' "$ROOT/registry.tsv" 2>/dev/null || {
     say "$FROM is neither seated on $BOX in $TENANT ($ENVN) and announced by it, nor in this machine's $ROOT/registry.tsv: the hub refuses a sender its box does not vouch for. Nothing was sent."
     exit 3; }

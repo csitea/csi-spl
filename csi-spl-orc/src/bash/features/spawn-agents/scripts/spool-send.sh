@@ -31,6 +31,12 @@
 # must be where <ID> is live: when the fleet lane map has <ID> live on another
 # box and not on that one, the send is refused, exit 8 (SPL-6270,
 # lib/spool-send-box-guard.inc.sh).
+# --tenant <workspace> names the workspace of this send (SPL-7304). Without it:
+# the workspace of the desk whose spool root SPOOL_ROOT is (.../desk/<workspace>/
+# <box>/spool), else the box config's, as ever (send_own_tenant). Another
+# workspace than the sender's own is reached only by name, only through the hub
+# and only when the sender has a seat on this box's desk there; the fleet's
+# lease, lane map and ask book do not apply to it.
 # `--to orchestrator` is whoever holds the fleet lease's orch role
 # (lib/spool-fleet.inc.sh), not a fixed id on this machine.
 # A bare role id (c-001, c-002, c-003, any vendor letter) sent by a sender
@@ -74,6 +80,7 @@
 #                 [--file-ref <path>]... [--file-id <id>]... [--no-poke]
 #                 [--ask <kind> | --no-ask] [--ask-deadline <ts>]
 #                 [--accept <msg_id>]    (--kind result only, spec 130)
+#                 [--tenant <workspace>] (default: the sender's own)
 #   spool-send.sh --poke-only --to <ID> [--from <ID>]   # ring, send nothing
 #
 # stdout: spool's JSON result {delivery, msg_id, task_id, ts}, then one
@@ -465,11 +472,22 @@ send_lane_ask_warn() {  # FROM TO KIND BODY
   echo "lane: WARN ${1} asks the orchestrator for a new lane: the dispatcher that takes real lane work spawns it itself (/spawn-an-agent; SPEC-spool-fleet-roles.md section 3). Sent anyway." >&2
 }
 
+# send_own_tenant: the sender's own workspace: the one its desk root names, else
+# the box config's, else lease.conf's; nothing when none is known.
+send_own_tenant() {
+  local r
+  if send_desk_root; then
+    r="$(realpath -m -- "$SPOOL_ROOT" 2>/dev/null)" || r="$SPOOL_ROOT"
+    r="${r%/*/spool}"; printf '%s' "${r##*/}"; return 0
+  fi
+  printf '%s' "${SPOOL_FLEET_TENANT:-$(_spool_fleet_conf LEASE_TENANT)}"
+}
+
 # send_via_hub: 0 when this send goes through the hub (the peers, an agent
 # on another machine), the route the main branch below takes; 1 when it is
 # written to a local inbox.
 send_via_hub() {
-  [ "$PEERS" -eq 1 ] || [ -n "$TO_BOX" ] || { ! spool_fleet_local "$TO" && ! spool_fleet_retired "$TO"; }
+  [ "$PEERS" -eq 1 ] || [ "$CROSS" -eq 1 ] || [ -n "$TO_BOX" ] || { ! spool_fleet_local "$TO" && ! spool_fleet_retired "$TO"; }
 }
 
 # An acceptance to an agent of THIS machine, through the hub to this
@@ -477,7 +495,7 @@ send_via_hub() {
 # `ready`. Fails (non-zero, WARN) when there is no hub leg: the caller then
 # delivers it locally.
 send_accept_via_hub() {
-  local rargs=(--from "$FROM" --to "$TO" --kind "$KIND" --body "$BODY" --accept "$ACCEPT" --to-this-box) rc
+  local rargs=(--from "$FROM" --to "$TO" --kind "$KIND" --body "$BODY" --accept "$ACCEPT" --to-this-box "${TARGS[@]}") rc
   [ -n "$TASK" ] && rargs+=(--task "$TASK")
   spool_fleet_relay "${rargs[@]}"; rc=$?
   [ "$rc" -eq 0 ] && return 0
@@ -528,7 +546,7 @@ send_role_route() {  # FROM TO -> the --to to use
 }
 
 FROM=""; TO=""; KIND=""; TASK=""; MSGID=""; BODY=""; BODY_SET=0; POKE=1; POKE_ONLY=0; RELAY=0
-ASK_KIND=""; NO_ASK=0; ASK_DEADLINE=""; ACCEPT=""
+ASK_KIND=""; NO_ASK=0; ASK_DEADLINE=""; ACCEPT=""; TENANT=""
 EXTRA=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -543,6 +561,8 @@ while [ "$#" -gt 0 ]; do
     --file-ref|--file-id|--dir-ref|--dir-blob)
                  [ "$#" -ge 2 ] || usage; EXTRA+=("$1" "$2"); shift 2 ;;
     --no-poke)   POKE=0; shift ;;
+    --tenant)    [ "$#" -ge 2 ] || usage; TENANT="$2"; shift 2
+                 [[ "$TENANT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "ERROR: --tenant takes a workspace id, got: '${TENANT}'. Nothing was sent." >&2; exit 2; } ;;
     --accept)    [ "$#" -ge 2 ] || usage; ACCEPT="$2"; shift 2
                  [[ "$ACCEPT" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "ERROR: --accept takes the msg_id (a lower-case uuid) of the accepted result, got: '${ACCEPT}'" >&2; exit 2; } ;;
     --ask)       [ "$#" -ge 2 ] || usage; ASK_KIND="$2"; shift 2
@@ -559,7 +579,17 @@ done
 [ -n "$TO" ] || { echo "ERROR: --to is required" >&2; usage; }
 send_watcher_guard "$FROM" "$TO" "$KIND" "$POKE_ONLY" || exit 10
 send_lane_ask_warn "$FROM" "$TO" "$KIND" "$BODY"
-[ "$POKE_ONLY" -eq 1 ] || TO="$(send_role_route "$FROM" "$TO")"
+# SPL-7304: TARGS is what the relay is told about the workspace: nothing for a
+# seat of the box config's own (the fleet's), so its sends stay as they were.
+CROSS=0 TARGS=()
+if [ -n "$TENANT" ] && [ "$TENANT" != "$(send_own_tenant)" ]; then
+  case "$TO" in orchestrator|peers) echo "ERROR: --to ${TO} is the fleet's own; with --tenant ${TENANT} name an agent id of that workspace. Nothing was sent." >&2; exit 2 ;; esac
+  [ "$POKE_ONLY" -eq 0 ] || { echo "ERROR: --poke-only rings a pane of this machine, not workspace ${TENANT}" >&2; exit 2; }
+  CROSS=1 NO_ASK=1 TARGS=(--tenant "$TENANT" --seated)
+elif send_desk_root; then
+  TARGS=(--tenant "$(send_own_tenant)")
+fi
+[ "$POKE_ONLY" -eq 1 ] || [ "$CROSS" -eq 1 ] || TO="$(send_role_route "$FROM" "$TO")"
 PEERS=0
 if [ "$TO" = orchestrator ] || [ "$TO" = peers ]; then
   if spool_fleet_peers_on; then
@@ -580,7 +610,7 @@ case "$TO" in
   *@*) TO_BOX="${TO##*@}"; TO="${TO%@*}"
        [[ "$TO_BOX" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "ERROR: bad box in --to: '${TO_BOX}'" >&2; exit 2; }
        NAMED_BOX="$TO_BOX"
-       [ "$TO_BOX" = "$(spool_fleet_box)" ] && TO_BOX="" ;;
+       [ "$CROSS" -eq 0 ] && [ "$TO_BOX" = "$(spool_fleet_box)" ] && TO_BOX="" ;;
 esac
 [ "$PEERS" -eq 1 ] || spool_valid_id "$TO" || exit 2
 [ -z "$FROM" ] || spool_valid_id "$FROM" || exit 2
@@ -597,7 +627,7 @@ if [ "$POKE_ONLY" -eq 0 ]; then
   send_from_guard "$FROM" || exit 10
   send_desk_root_guard "$FROM" "$TO" || exit 9
   # peers is no <ID>@<box>: the hub fans it out to the seats, no lane to check
-  [ "$PEERS" -eq 1 ] || send_box_guard "$TO" "$NAMED_BOX" || exit 8
+  [ "$PEERS" -eq 1 ] || [ "$CROSS" -eq 1 ] || send_box_guard "$TO" "$NAMED_BOX" || exit 8
 
   # ---- an owner topic is the owner's (owner rule 2026-10-08) ----------------
   # Agent-to-agent rows sent on an owner topic uuid land INSIDE the owner's
@@ -640,7 +670,7 @@ if [ "$POKE_ONLY" -eq 0 ]; then
   # A task on a second topic makes one lane carry two contexts: it re-reads
   # both, and neither closes. Measured 2026-10-03 on the spool archive, n=35
   # worker lanes that got a task in 24 h: 8 got a second task topic.
-  if [ "$KIND" = task ] && [ "$FROM" != "$TO" ] && [ -z "$TO_BOX" ] && [ "$PEERS" -eq 0 ]; then
+  if [ "$KIND" = task ] && [ "$FROM" != "$TO" ] && [ -z "$TO_BOX" ] && [ "$PEERS" -eq 0 ] && [ "$CROSS" -eq 0 ]; then
     _lts="$(send_lane_topic "$TO")"; _lt="${_lts%%$'\n'*}"
     if [ -n "$_lt" ] && ! send_lane_topic_has "$_lts" "$TASK"; then
       if [ "${SPOOL_SECOND_TOPIC_OK:-0}" = 1 ]; then
@@ -696,7 +726,7 @@ if [ "$POKE_ONLY" -eq 0 ]; then
     # SPOOL_SEND_MSG_ID in its environment, not as an argument: the box-side
     # relay refuses an unknown argument.
     PEERS_MSGID="$(cat /proc/sys/kernel/random/uuid)"
-    rargs=(--from "$FROM" --to peers --kind "$KIND" --body "$BODY")
+    rargs=(--from "$FROM" --to peers --kind "$KIND" --body "$BODY" "${TARGS[@]}")
     [ -n "$TASK" ] && rargs+=(--task "$TASK")
     if out="$(export SPOOL_SEND_MSG_ID="$PEERS_MSGID"; spool_fleet_relay "${rargs[@]}")"; then
       RELAY=1
@@ -706,11 +736,11 @@ if [ "$POKE_ONLY" -eq 0 ]; then
       echo "peers: the hub leg failed (rc=${rc}); written to ${SPOOL_ROOT}/peers/inbox for this machine's seats (local lock)" >&2
       out="$(send_peers_local)" || { echo "ERROR: cannot write ${SPOOL_ROOT}/peers/inbox; nothing was delivered" >&2; exit 11; }
     fi
-  elif [ -n "$TO_BOX" ] || { ! spool_fleet_local "$TO" && ! spool_fleet_retired "$TO"; }; then
+  elif [ "$CROSS" -eq 1 ] || [ -n "$TO_BOX" ] || { ! spool_fleet_local "$TO" && ! spool_fleet_retired "$TO"; }; then
     # specs/058 N1: not on this machine. Attachments are local paths/blobs this
     # machine holds, so a relay carries the body only.
     [ "${#EXTRA[@]}" -eq 0 ] || { echo "ERROR: ${TO} is on another machine; --file-*/--dir-* attachments do not cross machines (send a path in the body). Nothing was sent." >&2; exit 2; }
-    rargs=(--from "$FROM" --to "$TO" --kind "$KIND" --body "$BODY")
+    rargs=(--from "$FROM" --to "$TO" --kind "$KIND" --body "$BODY" "${TARGS[@]}")
     [ -n "$TASK" ] && rargs+=(--task "$TASK")
     [ -n "$TO_BOX" ] && rargs+=(--to-box "$TO_BOX")
     [ -n "$ACCEPT" ] && rargs+=(--accept "$ACCEPT")
@@ -790,7 +820,7 @@ if [ "$POKE_ONLY" -eq 0 ]; then
   # scrubbed line on its issue (kind task only), DETACHED and fail-open
   # (SPOOL_SEND_ISSUE_LINE=0: off). Its own script, launched only for a task:
   # a note-only sender (the cpu-guard cron) never reaches the lane/desk code.
-  if [ "$PEERS" -ne 1 ] && [ "$KIND" = task ]; then
+  if [ "$PEERS" -ne 1 ] && [ "$CROSS" -eq 0 ] && [ "$KIND" = task ]; then
     bash "$_here/spool-send-issue-line.sh" "$FROM" "${TO}${TO_BOX:+@$TO_BOX}" "$MSGID" "$BODY" "$KIND" "$TASK" \
       </dev/null >/dev/null 2>&1 || true
   fi

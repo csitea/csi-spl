@@ -14,7 +14,7 @@ export IN_ORC_RUN="spl-issue-move spl-issue-move-read"
 fails=0
 
 S="$T/spool" H="$T/hub"
-mkdir -p "$S/dispatch" "$H/t1" "$H/acme" "$H/hub" "$H/box" "$T/tmpd"
+mkdir -p "$S/dispatch" "$H/t1" "$H/acme" "$H/hub" "$H/box" "$H/seen" "$T/tmpd"
 printf '%s\n' LEASE_MASTER=c-002 LEASE_ENV=dev LEASE_TENANT=t1 >"$S/dispatch/lease.conf"
 printf 'acme\tdev\tacme-site\t%s/wsrepo\t-\thttps://site.example.com\tc-900\tbox-a\n' "$T" >"$S/workspace-repos.tsv"
 p() { printf '{"msg_id":"%s","from":"%s","ts":"2026-12-02T%s:00:00Z","body":"%s"}\n' "$@"; }
@@ -23,6 +23,9 @@ printf '%s\n' '{"key":"SPL-3","title":"No discussion","status":"diss","archived"
 printf '%s\n' '{"key":"SPL-4","title":"Empty or shut","status":"wip","kind":"issue","task_id":"task-4"}' >"$H/t1/SPL-4.json"
 { p b2 c-233 10 second; p b1 c-002 09 first; p b3 HUM-10 11 third; } | tee "$H/hub/task-2" >"$H/box/task-2"
 : >"$H/hub/task-4"; : >"$H/box/task-4"
+# task-5: one post of each sender the hub does not count (ws.go onTailCount), and two agent posts.
+printf '%s\n' '{"key":"SPL-5","title":"Mixed senders","status":"wip","kind":"issue","task_id":"task-5"}' >"$H/t1/SPL-5.json"
+p e1 c-002 08 first e2 c-684 09 answer e3 RSP-01 10 "old answer" e4 GST-7 11 guest e5 ALL-0 12 all e6 HUM-10 13 human e7 c-233 14 last | tee "$H/hub/task-5" >"$H/box/task-5"
 printf '%s\n' '{"key":"ACME-1","kind":"epic","status":"wip"}' >"$H/acme/ACME-1.json"
 printf '%s\n' '{"key":"ACME-2","kind":"issue","status":"wip"}' >"$H/acme/ACME-2.json"
 printf '%s\n' '{"key":"ACME-3","kind":"feature","status":"done"}' >"$H/acme/ACME-3.json"
@@ -34,19 +37,20 @@ sim_tail() {
   if [[ "${3:-}" == --agent-count ]]; then
     [[ -z "${COUNT_FAIL:-}" ]] || { echo "dial tcp: connection refused" >&2; return 1; }
     if [[ -n "${COUNT_SAYS:-}" ]]; then echo "$COUNT_SAYS"; return 0; fi
-    echo "{\"task_id\":\"$2\",\"agents\":$(jq -s "[.[] | select(.from | test(\"^(HUM-|GST-|RSP-)\") | not)] | length" "$H/hub/$2")}"; return 0
+    echo "{\"task_id\":\"$2\",\"agents\":$(jq -s "[.[] | select(.from | test(\"^(HUM-|GST-|RSP-)|^(ALL-0|c-684)$\") | not)] | length" "$H/hub/$2")}"; return 0
   fi
   if [[ -n "${HOLD_PIDF:-}" ]]; then echo "$BASHPID" >"$HOLD_PIDF"; while :; do sleep 0.05; done; fi
-  cat "$H/box/$2"
+  cp "$SIM_TMP"/*.json "$H/seen/"; cat "$H/box/$2"
 }
 '
 run() { SNIPPET="${STUBS}${CALL:-do_spl_issue_move}" in_orc SPOOL_ROOT="$S" H="$H" TMPDIR="$T/tmpd" TO_TENANT=acme "$@" >"$T/o" 2>&1; rc=$?; }
 writes() { grep -cv ' get ' "$H/calls.log" 2>/dev/null || true; }
 
-# 1. The plan: every field (the six dod_* included), every post oldest first with its author, the humans named.
+# 1. The plan: every field of SPL-2 by name and, in the file part 3 copies, by value; every post oldest first with its author, the humans named.
 run ISSUE_KEY=SPL-2,SPL-3
 [[ $rc -eq 0 && "$(writes)" == 0 && -z "$(ls -A "$T/tmpd")" ]] &&
-  grep -qP '^SPL-2\tdone\tissue\tepic SPL-1\t3 posts \(2 agent, the hub.s count; 1 human/guest/responder post\(s\) read, not in the hub.s count, unproven: HUM-10 x1\)\tdod 6/6\tfields [^\t]*dod_ac,dod_checks,dod_deploy,dod_go,dod_review,dod_trace[^\t]*\tSample child$' "$T/o" &&
+  grep -qP '^SPL-2\tdone\tissue\tepic SPL-1\t3 posts \(2 agent, the hub.s count; 1 human/guest/responder post\(s\) read, not in the hub.s count, unproven: HUM-10 x1\)\tdod 6/6\tfields description,dod_ac,dod_checks,dod_deploy,dod_go,dod_review,dod_trace,epic,key,kind,priority,status,task_id,title\tSample child$' "$T/o" &&
+  cmp -s <(jq -S . "$H/t1/SPL-2.json") <(jq -S . "$H/seen/SPL-2.json") &&
   [[ "$(grep -P '^SPL-2\tpost' "$T/o" | cut -f2,3 | paste -sd'|')" == "post 1	c-002|post 2	c-233|post 3	HUM-10" ]] &&
   grep -qP '^SPL-3\tdiss, archived\tissue\tepic -\t0 posts' "$T/o" &&
   pass "1. plan per key: every field, dod 6/6, posts in order with authors, humans named; no discussion and archived planned; nothing written" || fail "1. (rc=$rc): $(cat "$T/o")"
@@ -65,6 +69,16 @@ run ISSUE_KEY=SPL-2,SPL-3
   ! grep -qP '^SPL-2\t' "$T/o" && grep -qP '^SPL-3\t' "$T/o" &&
   pass "3. a post the box does not hold: refused in one line, the other key planned, rc $rc" || fail "3. (rc=$rc): $(cat "$T/o")"
 sed -i '$d' "$H/hub/task-2"
+# The hub counts no responder (c-684, RSP-*), guest, ALL-0 or human post. The box reads one of each and
+# misses ONE agent post, so counting any one of them by mistake makes 2 = 2 and hides the missing post.
+U='5 human/guest/responder post(s) read, not in the hub.s count, unproven: ALL-0 x1, GST-7 x1, HUM-10 x1, RSP-01 x1, c-684 x1'
+run ISSUE_KEY=SPL-5
+[[ $rc -eq 0 ]] && grep -q "^SPL-5.wip.issue.epic -.7 posts (2 agent, the hub.s count; $U)" "$T/o" &&
+  pass "3. responder, guest, ALL-0 and human posts, all read: planned, 2 agent posts counted" || fail "3. mixed (rc=$rc): $(cat "$T/o")"
+sed -i '/"from":"c-233"/d' "$H/box/task-5"
+run ISSUE_KEY=SPL-5
+[[ $rc -ne 0 ]] && grep -q "^FATAL refused: SPL-5: the hub holds 2 agent post(s) of its discussion task-5, the t1 desk of box box-a reads 1 ($U)" "$T/o" && ! grep -qP '^SPL-5\t' "$T/o" &&
+  pass "3. the same with one agent post missing: refused, no uncounted post stands in for it" || fail "3. mixed, one missing (rc=$rc): $(cat "$T/o")"
 
 # 4. The count read fails: refused, never 0. The real parse: 3 from the reader's line, an error for {}.
 run ISSUE_KEY=SPL-2 COUNT_FAIL=1

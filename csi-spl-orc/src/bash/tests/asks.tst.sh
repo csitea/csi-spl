@@ -102,6 +102,8 @@
 #  24. SPL-10288: the cost, counted in processes, never seconds: the whole
 #      test starts a few python, not one per hub call (481 of them, ~36 ms
 #      each); section 15 counts the jq of the first mirror of a 300-row book
+#  25. the hub stub loses no answer: its server logs no traceback, and no read
+#      of the whole test ends in "no asks in the answer"
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -207,8 +209,10 @@ for r in rows:
 print("hub refused: unknown_ask (404): no such ask in this fleet", file=sys.stderr); sys.exit(1)
 STUB
 # One python serves every hub call (SPL-10288). A call names its pid; the
-# server runs the stub above with that process's own arguments, environment,
-# stdout and stderr, and answers with the exit code.
+# server runs the stub above with that process's own arguments and environment,
+# and answers with the exit code; the output goes through two files the caller
+# prints. It never opens the caller's fd 1 and 2: they may point elsewhere for a
+# moment (W1: an answer went into the request pipe), or be another user's file.
 cat >"$T/bin/hubd.py" <<'PY'
 import os, select, sys, traceback
 d, parent = sys.argv[1], os.getppid()
@@ -217,10 +221,10 @@ def words(pid, f): return open("/proc/%s/%s" % (pid, f), "rb").read().decode().s
 def serve(pid):
     os.environ.clear(); os.environ.update(w.split("=", 1) for w in words(pid, "environ") if "=" in w)
     sys.argv = words(pid, "cmdline")[1:]; keep = sys.stdout, sys.stderr; rc = 0
-    sys.stdout, sys.stderr = (os.fdopen(os.open("/proc/%s/fd/%d" % (pid, n), os.O_WRONLY | os.O_APPEND), "w") for n in (1, 2))
+    sys.stdout, sys.stderr = (open("%s/%s.%d" % (d, pid, n), "w") for n in (1, 2))
     try: exec(code, {"__name__": "__main__"})
     except SystemExit as e: rc = e.code or 0
-    except BaseException: traceback.print_exc(); rc = 1
+    except BaseException: traceback.print_exc(); traceback.print_exc(file=keep[1]); rc = 1
     for f in (sys.stdout, sys.stderr):
         try: f.close()
         except OSError: rc = rc or 1
@@ -238,14 +242,18 @@ while os.getppid() == parent:
 PY
 cat >"$T/bin/hub" <<'STUB'
 #!/bin/bash
-d="${BASH_SOURCE[0]%/*}/../hubd"; mkfifo "$d/$$" || exit 1
-exec 8<>"$d/$$"; echo "$$" 1<>"$d/req"
-read -r -t 60 rc <&8 || { echo "stub hub: no answer from hubd.py" >&2; rc=1; }
-rm -f "$d/$$"; exit "$rc"
+d="${BASH_SOURCE[0]%/*}/../hubd"
+[[ ! -e "$d/gone" ]] || { echo "stub hub: hubd.py gave no answer before" >&2; exit 1; }  # not 60 s for each call
+mkfifo "$d/$$" || exit 1
+exec 8<>"$d/$$"; ( echo "$$" 1<>"$d/req" )  # a subshell: fd 1 of this process never is the pipe
+read -r -t 60 rc <&8 || { echo "stub hub: no answer from hubd.py" >&2; : >"$d/gone"; rc=1; }
+[[ ! -s "$d/$$.1" ]] || cat "$d/$$.1"
+[[ ! -s "$d/$$.2" ]] || cat "$d/$$.2" >&2
+rm -f "$d/$$" "$d/$$".[12]; exit "$rc"
 STUB
 chmod +x "$T/bin/hub"
-mkfifo "$T/hubd/req"
-python3 "$T/bin/hubd.py" "$T/hubd" "$T/bin/hub.py" & HUBD=$!; disown "$HUBD"
+mkfifo "$T/hubd/req"; exec 5<>"$T/hubd/req"  # held open: a call made before the server is up is not dropped
+python3 "$T/bin/hubd.py" "$T/hubd" "$T/bin/hub.py" 2>"$T/hubd.log" & HUBD=$!; disown "$HUBD"
 
 # The spool binary stub: `send` writes the v:1 object into <to>/inbox and
 # prints spool's result, as the real one does for a local delivery.
@@ -312,7 +320,7 @@ on() {
   local -a e; mapfile -t e < <(menv "$m")
   env "${e[@]}" PROJ_PATH="$PROJ_ROOT" "$@" bash -c '
     set -uo pipefail
-    do_log() { echo "$*"; }
+    do_log() { echo "$*"; [[ "$*" != *"no asks in the answer"* ]] || echo "$*" >>"'"$T"'/lost.log"; }
     for f in spl-lane-map spl-asks-open spl-ask-put spl-asks-sync spl-ask-ack spl-ask-close spl-ask-position spl-asks-tick spl-orch-inbox; do
       source "'"$PROJ_ROOT"'/src/bash/run/$f.func.sh"
     done
@@ -1318,6 +1326,10 @@ done
 # 24. the cost in processes (SPL-10288) ----------------------------------------
 n="$(wc -l <"$T/py.count")"
 (( n > 0 && n <= 60 )) && pass "24. the whole test started $n python (<= 60)" || fail "24. the whole test started $n python (> 60, or none counted): does every hub call start one again?"
+
+# 25. no answer of the hub stub was lost (SPL-10288, W1) -------------------------
+[[ -e "$T/hubd.log" && ! -s "$T/hubd.log" ]] && pass "25. the hub stub's server printed nothing on stderr, no traceback" || fail "25. hubd.py: $(head -c 1500 "$T/hubd.log")"
+[[ ! -s "$T/lost.log" ]] && pass "25. no hub read ended in 'no asks in the answer'" || fail "25. lost answers: $(sort "$T/lost.log" | uniq -c)"
 
 echo
 if (( fails > 0 )); then echo "asks.tst.sh: $fails FAILED"; exit 1; fi

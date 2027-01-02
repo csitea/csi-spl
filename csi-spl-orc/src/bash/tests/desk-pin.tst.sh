@@ -30,6 +30,9 @@
 #      BOX_PUBKEY, a bad DESK_REPIN, a desk with no key (it would mint one).
 #      CONTROL: self and admin mode never pass --force. A pin_conflict (self
 #      mode, and do_spl_desk_up's spl_desk_pin) prints the DESK_REPIN line
+#   11. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files the pin needs, and none it needs is missing.
+#      CONTROL: a shell that sources every run file is counted
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -61,17 +64,28 @@ case "$1" in
            touch "$STUB_PINNED"; echo '{"pinned":true}' ;;
 esac
 EOF
+# dirname: a run file that forks it as it loads is counted in $T/dirname (11)
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/stub/dirname"
 chmod +x "$T/stub/"*
 : >"$T/box.env"
+
+# The run files the pin's functions live in; all 884 of them cost about 1 s in
+# each of some 50 shells below (SPL-10288). DP_RUN="" = every run file. A function
+# that no sourced file has goes to $T/missing (11). LOAD opens each shell's code.
+export DP_RUN="spl-desk-pin spl-desk-up" DP_MISSING="$T/missing"
+# shellcheck disable=SC2016
+LOAD='
+    do_log() { echo "$*"; }
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$DP_MISSING"; echo "$1: command not found" >&2; return 127; }
+    runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+    [[ -z "$DP_RUN" ]] || { read -ra runs <<<"$DP_RUN"; runs=("${runs[@]/#/$PROJ_PATH/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done'
 
 in_orc() {
   env -u SPOOL_DESK_USER -u SPOOL_AGENT_USER SPOOL_BOX_ENV="$T/box.env" SPOOL_BOX_USER="$(id -un)" \
     PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state/dev" STUB_LOG="$T/calls.log" \
     STUB_PINNED="$T/pinned-at-hub" T_ROOTSEEN="$T/rootseen" T_TOKSEEN="$T/tokseen" PATH="$T/stub:$PATH" ENV=dev "$@" bash -c '
-    set -uo pipefail
-    do_log() { echo "$*"; }
-    do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    set -uo pipefail'"$LOAD"'
     spl_host_spool() { SPL_SPOOL="$(command -v spool)"; }
     do_spl_desk_pin'
 }
@@ -220,9 +234,7 @@ grep -qF "$TOK" "$T/o" "$T/calls.log" && fail "9. the join token leaked into out
 # --- 9b. do_spl_desk_up's first run ------------------------------------------------------------
 up_pin() {
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" STUB_LOG="$T/calls.log" T_TOKSEEN="$T/tokseen" \
-    PATH="$T/stub:$PATH" ENV=dev "$@" bash -c '
-    do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    PATH="$T/stub:$PATH" ENV=dev "$@" bash -c "$LOAD"'
     SPL_SPOOL="$(command -v spool)"; d="$1"; mkdir -p "$d/keys" "$d/spool"
     spl_desk_pin "$d" box-up t1 https://hub.test ""' _ "$T/up"
 }
@@ -267,11 +279,19 @@ in_orc TENANT_ID=t1 DESK_BOX=box-cf DRY_RUN=0 ROOT_KEY_JSON="$T/root.json" STUB_
 [[ $rc -ne 0 && ! -e "$T/state/dev/desk/t1/box-cf/pinned" ]] && grep -q 'pin_conflict' "$T/o" && grep -q 'DESK_BOX=box-cf .*DESK_REPIN=1 ./run -a do_spl_desk_pin' "$T/o" &&
   pass "10. self mode on a pin_conflict: no pinned, the DESK_REPIN line is printed" || fail "10. conflict hint: rc $rc $(cat "$T/o")"
 mkdir -p "$T/up/keys" "$T/up/spool"
-env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" STUB_LOG="$T/calls.log" PATH="$T/stub:$PATH" ENV=dev STUB_PIN_CONFLICT=1 bash -c '
-  do_log() { echo "$*"; }
-  for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" STUB_LOG="$T/calls.log" PATH="$T/stub:$PATH" ENV=dev STUB_PIN_CONFLICT=1 bash -c "$LOAD"'
   SPL_SPOOL="$(command -v spool)"; spl_desk_pin "$1" box-up t1 https://hub.test "$2"' _ "$T/up" "$T/root.json" >"$T/o" 2>"$T/e"; rc=$?
 [[ $rc -ne 0 && ! -s "$T/o" && ! -e "$T/up/pinned" ]] && grep -q 'DESK_BOX=box-up .*DESK_REPIN=1' "$T/e" &&
   pass "10. do_spl_desk_up's pin on a pin_conflict: the DESK_REPIN line on stderr, stdout empty" || fail "10. up conflict: rc $rc $(cat "$T/o" "$T/e")"
+
+# --- 11. the cost (SPL-10288) -------------------------------------------------------------------
+# other_runs -> how many dirname starts came from a run file not in DP_RUN
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" | grep -cvE "/(${DP_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "11. no run file is missing from DP_RUN" || fail "11. add to DP_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "11. no shell sourced another run file" || fail "11. $n dirname starts from other run files, want 0: are all run files sourced again?"
+in_orc DP_RUN= TENANT_ID=t1 DESK_BOX=box-ext >"$T/o" 2>&1; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "11. CONTROL: one shell with every run file: $n such starts" || fail "11. CONTROL: rc $rc, every run file sourced and $n counted: $(tail -n 3 "$T/o")"
 
 [[ $fails -eq 0 ]] && echo "OK desk-pin: all passed" || { echo "FAILED desk-pin: $fails"; exit 1; }

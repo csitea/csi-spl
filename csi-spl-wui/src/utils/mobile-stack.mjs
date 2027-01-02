@@ -73,9 +73,9 @@ export function isMobileFrontDoor(path) {
 }
 
 /**
- * SPL-10434: a page whose whole content is the left panel's list (`/people`,
- * any locale prefix). Its middle panel only asks to pick a row, so a phone
- * shows it at level 1, never at 2. `/people/<id>` is a card: level 2. */
+ * SPL-10434: a page whose whole content is the left panel's list (`/people`, any locale
+ * prefix): its middle panel only asks to pick a row. `/people/<id>` is a card, level 2.
+ */
 export function isMobileListPage(path) {
   return productPath(path) === '/people'
 }

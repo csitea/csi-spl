@@ -195,8 +195,9 @@ Refined the same morning (binding where it differs from the first request):
   modal dialog of the issue". The comments follow `message_order` (Settings ->
   Behaviour), a change of it at once; the comment box sits beside the newest
   comment, above the list with the newest at the top and below it with the
-  newest at the bottom. A control at the head of the comments
-  (`issues-comment-order`, the setting's own words) reverses them. The choice
+  newest at the bottom. An icon in the row of the tabs, 0.5cm
+  before the card size controls (`issues-comment-order`, the setting's own
+  words as its tooltip; SPL-10413) reverses them. The choice
   is kept in this browser for every issue (`spool.issue-comment-order`), never
   on the account; reversing back drops it, so the setting rules again
   (`useIssueCommentOrder.ts`, `IssueCommentList.vue`). A message of another

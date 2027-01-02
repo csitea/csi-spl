@@ -1719,13 +1719,13 @@ form.composer.omnibox--called .omnibox-field { animation: omnibox-called-field 1
    moves and the fill behind the text keeps its contrast. The edges are 2 px
    soft, to show inside a computer's 1 px outline. Pressed: only where a click
    does something. */
-.topic-head__bar, .topic-heading__title, .cal-tabs__range--day { box-shadow: inset 0 2px 1px -1px rgb(255 255 255 / 0.35), inset 0 -2px 1px -1px rgb(0 0 0 / 0.2), 0 1px 2px rgb(0 0 0 / 0.25); }
+.topic-head__bar, .topic-heading__title, .cal-tabs__range--day { box-shadow: var(--title-shine), inset 0 -2px 1px -1px rgb(0 0 0 / 0.2), var(--title-drop); }
 /* the query of the X's hover above: not where a tap leaves :hover behind */
 @media not all and (hover: none) and (pointer: coarse) {
-  :is(.topic-head__bar, .topic-heading__title, .cal-tabs__range--day):hover { box-shadow: inset 0 2px 1px -1px rgb(255 255 255 / 0.5), inset 0 -2px 1px -1px rgb(0 0 0 / 0.26), 0 2px 4px rgb(0 0 0 / 0.32); }
+  :is(.topic-head__bar, .topic-heading__title, .cal-tabs__range--day):hover { box-shadow: var(--title-shine-hover), inset 0 -2px 1px -1px rgb(0 0 0 / 0.26), var(--title-drop-hover); }
 }
 .topic-head__bar:has(> :is(.topic-heading__title[role="button"], .issue-title, .calphone__title, .list-head__title):active, .channels-subtab[aria-selected="false"]:active),
-.issues-detail__title:active > .topic-heading__title { box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.4); }
+.issues-detail__title:active > .topic-heading__title { box-shadow: var(--title-press); }
 /* the title in a bar has the bar's depth: its own fill leaves the bar's edges free */
 .topic-head__bar .topic-heading__title { box-shadow: none; background-clip: content-box; }
 @media (prefers-reduced-motion: no-preference) {

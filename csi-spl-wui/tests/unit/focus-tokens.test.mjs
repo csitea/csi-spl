@@ -122,6 +122,13 @@ describe('focus + selection tokens', () => {
     /* --tab-lift (SPL-3397) is a blurred zero-spread shadow like --focus-3d,
        its shape asserted by monitoring-tabs.test.mjs */
     const NOT_A_COLOUR = ['--focus-ring-w', '--select-bar-w', '--focus-offset', '--focus-3d', '--tab-lift', '--radius']
+    /* the title bars' --title-* shadows (SPL-10413): black or white, no spread that would draw a ring */
+    const titles = [...VARS.matchAll(/(--title-[a-z-]+):([^;]+);/g)]
+    assert.equal(titles.length, 5)
+    for (const [, name, value] of titles) {
+      assert.match(value.trim(), /^(inset )?0 \d+px \d+px( -\d+px)? rgb\((0 0 0|255 255 255) \/ 0\.\d+\)$/, name)
+      NOT_A_COLOUR.push(name)
+    }
     const ringColours = new Set(
       [...treatment.matchAll(/(?:outline|box-shadow):([^;]*);/g)]
         .flatMap((decl) => [...decl[1].matchAll(/var\((--[a-z0-9-]+)\)/g)].map((v) => v[1]))

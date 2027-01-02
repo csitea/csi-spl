@@ -114,9 +114,9 @@ ticked, and **Reverse** to flip the direction.
   The phone remembers its own choice.
 - **The order of the comments**: they follow your **Message order** setting
   (**Settings**, **Behaviour**), as a topic does: the newest at the top, or at
-  the bottom. The comment box sits next to the newest comment. The control at
-  the head of the comments says which order you see, **Newest at the top** or
-  **Newest at the bottom**; press it to reverse them. That changes the opened
+  the bottom. The comment box sits next to the newest comment. The two
+  arrows beside the card size controls reverse them; their tooltip says which
+  order you see, **Newest at the top** or **Newest at the bottom**. That changes the opened
   issues only, never the setting, and this browser remembers it for every issue
   until you press it again. An issue opens at its newest comment, and your own
   new comment comes into view; a comment that arrives while you read leaves

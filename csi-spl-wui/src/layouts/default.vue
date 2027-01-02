@@ -580,7 +580,7 @@ function onStripScroll(e: Event) {
 /* SPL-9840: a tab or a filter over a level-1 list too (Channels | Tags, People):
    the list it shows may be too short to scroll the bars back */
 function onStripFocus(e: Event) {
-  if (e.target instanceof Element && e.target.closest(`${STRIP}, .spool-shell > .sidebar :is([role="tab"], [aria-pressed])`)) stripHidden.value = false
+  if (e.target instanceof Element && e.target.closest(`${STRIP}, .spool-shell > .sidebar :is([role="tab"], [aria-pressed], .sidebar-filter)`)) stripHidden.value = false
 }
 /* SPL-9840 W1: a phone turned (or any resize) can leave the list the bars went
    away over unable to scroll, and only a scroll brings them back: then the
@@ -591,7 +591,7 @@ function onStripResize() {
   if (stripHidden.value && stripEl && stripEl.scrollHeight - stripEl.clientHeight <= 1) stripHidden.value = false
 }
 const STRIP_INPUTS = ['wheel', 'keydown'] as const
-const STRIP_BACK = ['focusin', 'click'] as const
+const STRIP_BACK = ['focusin', 'click', 'input'] as const
 onMounted(() => {
   document.addEventListener('scroll', onStripScroll, { capture: true, passive: true })
   window.addEventListener('resize', onStripResize)

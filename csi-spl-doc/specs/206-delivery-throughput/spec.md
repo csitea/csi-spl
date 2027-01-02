@@ -1920,7 +1920,11 @@ dispatcher wrote a `*-land.md` brief and queued it by hand.
   a hand brief, a landed sha, a relanded patch or the same patch-id on a
   second branch gives 0. Red on origin/master. Section 18: a live lander of another task and other
   files gives 1 (red before SPL-10392); the same task, an unread task, the
-  same branch, patch-id or files give 0.
+  same branch, patch-id or files give 0. Section 19 counts the reads of master.
+- **One read of master for each check (SPL-10397).** One lander check reads
+  the newest 500 commits of master once, into a temp file it removes at its
+  end, and asks each landed sha once. Before, each earlier landing of the issue
+  read them again: 107 s for the 53 landing briefs of SPL-10288, 8 s now.
 - **Undo.** `REVIEW_GO_LANDER=0` in the review-go cron's env: GOs are sent
   as before and no lander is queued.
 

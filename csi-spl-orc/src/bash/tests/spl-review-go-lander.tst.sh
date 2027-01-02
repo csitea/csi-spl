@@ -61,6 +61,9 @@
 #        of another review task and other files -> 1 (a row or a brief);
 #        the same task, a task that cannot be read, another task on the
 #        same branch, patch-id or files, or whose sha is no commit -> 0
+#    19. COUNT one check reads master's patch-ids once, whatever the number of
+#        earlier landings, and asks each landed sha once (SPL-10397); its cache
+#        file is gone after it; no or a bad cache file -> the same answer
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -444,6 +447,39 @@ reset
 run "$S6" review/c-222-dry SPAWN_ENQUEUE_PARKED=stale
 [[ $(count "$T/s/sent.log" 'LANDER queued for SPL-77') == 1 && $(count "$T/s/sent.log" PARKED) == 0 ]] &&
   pass "17. control: a queued lander is told as queued, a stale SPAWN_ENQUEUE_PARKED is not read" || fail "17. control: $(cat "$T/s/sent.log")"
+
+# --- 19. one read of master for one check (SPL-10397) --------------------------------
+mkdir -p "$T/bin" "$T/tmp"
+printf '#!/usr/bin/env bash\n[[ " $* " != *" log -p "* ]] || echo "$*" >>"$GIT_LOG"\nexec %q "$@"\n' "$(command -v git)" >"$T/bin/git"
+printf '#!/usr/bin/env bash\n[[ "$MK" != none ]] || exit 1\n[[ "$MK" != nodir ]] || { echo "$TMPDIR/no/x"; exit; }\nf=$(%q "$@") && echo "${MK_TEXT:-}" >"$f" && echo "$f"\n' "$(command -v mktemp)" >"$T/bin/mktemp"
+chmod +x "$T/bin/git" "$T/bin/mktemp"
+# landed19 <n>: n earlier landings of the issue, each a row and a brief, S1's change (on master) under n other shas
+landed19() {
+  local i s; reset; : >"$T/git.log"; echo '[]' >"$T/s/asks.json"; echo '{"lanes": []}' >"$T/s/lanes.json"
+  for ((i = 1; i <= $1; i++)); do
+    s=$("${G[@]}" -C "$T/repo" commit-tree "$S1^{tree}" -p "$S1^" -m "round $i") && lrow "$OLD" "$s" feed "c003-spl77-land-${s:0:8}"
+    printf '# Lane brief: LAND SPL-77\n\nhead %s\n' "$s" >"$T/s/dispatch/briefs/c003-spl77-land-${s:0:8}.md"
+  done
+}
+# c19 <master reads> <shas asked> <new rows> <why> <case> [VAR=value]...
+c19() {
+  local m a n0 q w c="$5" want="$1 $2 $3 [$4] 0"; shift 5; n0=$(rows)
+  run "${SHA19:-$S6}" review/c-222-dry PATH="$T/bin:$PATH" TMPDIR="$T/tmp" GIT_LOG="$T/git.log" MK=ok "$@"
+  m=$(count "$T/git.log" origin/master) a=$(count "$T/git.log" first-parent) q=$(( $(rows) - n0 )) w=$(sed -n 's/.*action=lander-skip .* why=//p' "$T/s/dispatch/automation.log")
+  [[ "$m $a $q [$w] $(find "$T/tmp" -type f | wc -l)" == "$want" ]] && pass "19. $c" || fail "19. $c: got $m $a $q [$w] $(find "$T/tmp" -type f | wc -l), want $want; out=$(cat "$T/out")"
+}
+landed19 0; c19 1 1 1 "" "COUNT: no earlier landing -> 1 read of master, queued"
+landed19 1; c19 1 2 1 "" "COUNT: 1 earlier landing -> 1 read of master, queued"
+landed19 50; c19 1 51 1 "" "COUNT: 50 earlier landings, a row and a brief each -> 1 read of master, each sha asked once, queued"
+landed19 1; lrow; ask queued | jq -s . >"$T/s/asks.json"; c19 1 3 0 "$LIVE" "control: one landed, one waiting -> held back, the cache file gone"
+landed19 1; c19 2 2 1 "" "no cache file (mktemp fails) -> queued as before" MK=none
+SHA19="$S1"; landed19 0; c19 2 2 0 on-master "control: a cache that cannot be written never hides a landed sha" MK=nodir
+landed19 0; c19 1 1 0 on-master "a broken cache file is read as absent" MK_TEXT='{'
+SHA19=$(branch_of c-555-late g.txt "feat(orc, SPL-77): g"); "${G[@]}" -C "$T/repo" checkout -q master
+landed19 0; c19 1 1 0 "" "a dry run before the landing: not on master" DRY=1
+"${G[@]}" -C "$T/repo" checkout -q -B late19 origin/master && "${G[@]}" -C "$T/repo" commit -q --allow-empty -m other && "${G[@]}" -C "$T/repo" cherry-pick "$SHA19" >/dev/null &&
+  "${G[@]}" -C "$T/repo" push -q origin HEAD:refs/heads/master
+c19 2 2 0 on-master "the next check, landed and fetched in between, reads master anew"
 
 echo "spl-review-go-lander: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

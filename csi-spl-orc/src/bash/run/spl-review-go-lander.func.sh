@@ -150,11 +150,15 @@ _spl_lander_disc() {
   [[ -n "$d" ]] && printf '%s\n' "$d"
 }
 
-# _spl_lander_landed <repo> <sha> <k>: 0 when the sha's k commits are on
-# origin/master: an ancestor, or each by patch-id or subject and files.
+# _spl_lander_landed <repo> <sha> <k> [<cache>]: 0 when the sha's k commits are
+# on origin/master: an ancestor, or each by patch-id or subject and files. The
+# cache file keeps master's side for the next call (SPL-10397). A no from a cache
+# that holds no master (not written, broken) is asked again without it.
 _spl_lander_landed() {
   git -C "$1" merge-base --is-ancestor "$2" refs/remotes/origin/master 2>/dev/null && return 0
-  (( $3 > 0 )) && _spl_review_go_landed_match "$1" "$2" "$3" >/dev/null 2>&1
+  (( $3 > 0 )) || return 1
+  _spl_review_go_landed_match "$1" "$2" "$3" "${4:-}" >/dev/null 2>&1 && return 0
+  [[ -n "${4:-}" ]] && ! jq -es 'all(.[0][]; length > 0)' "$4" >/dev/null 2>&1 && _spl_review_go_landed_match "$1" "$2" "$3" >/dev/null 2>&1
 }
 
 # _spl_lander_state <issue> <slug> <ask id|-> <epoch s of its row or brief>:
@@ -208,15 +212,29 @@ _spl_lander_files() {
 
 # _spl_lander_skip <repo> <sha> <k> <issue> <patch-id> <log> <task> <branch>:
 # 0 and the why on stdout when no lander may be queued (see the file header).
+# One cache of master's side for this one check, never kept for the next: a
+# fetch may come between (SPL-10397). No cache (mktemp fails): slow, same answer.
 _spl_lander_skip() {
+  local cache rc
+  cache="$(mktemp 2>/dev/null)" || cache=""
+  _spl_lander_skip_why "$cache" "$@"; rc=$?
+  [[ -z "$cache" ]] || rm -f "$cache"
+  return "$rc"
+}
+
+# _spl_lander_skip_why <cache> <the arguments of _spl_lander_skip>: its answer;
+# a sha found on master is asked once (a row and a brief often name the same).
+_spl_lander_skip_why() {
+  local cache="$1" on=" "; shift
   local repo="$1" sha="$2" k="$3" issue="$4" pid="$5" log="$6" task="${7:-}" br="${8:-}" rs f s d key ts slug ask ot op r asks="" lanes="" state
-  _spl_lander_landed "$repo" "$sha" "$k" && { echo "on-master"; return 0; }
+  _spl_lander_landed "$repo" "$sha" "$k" "$cache" && { echo "on-master"; return 0; }
   [[ -z "${_spl_lander_lost:-}" ]] || return 1
   if grep -qE "^LANDER ([^ ]+ ){4}$sha " "$log" 2>/dev/null; then echo "lander-row-sha"; return 0; fi
   if [[ "$pid" != - ]] && grep -qE "^LANDER ([^ ]+ ){6}$pid " "$log" 2>/dev/null; then echo "lander-row-patch-id"; return 0; fi
   d="${SPAWN_PLACE_BRIEF_DIR:-$SPOOL_ROOT/dispatch/briefs}" key="$(tr '[:upper:]' '[:lower:]' <<<"${issue//-/}")"
   while read -r rs ts slug ask ot op; do
-    [[ -n "$rs" ]] && ! _spl_lander_landed "$repo" "$rs" 1 || continue
+    [[ -n "$rs" && "$on" != *" $rs "* ]] || continue
+    if _spl_lander_landed "$repo" "$rs" 1 "$cache"; then on+="$rs "; continue; fi
     r="$(_spl_lander_same "$repo" "$sha" "$task" "$br" "$pid" "$rs" "$ot" "$op" "$d/$slug.md")" || continue
     _spl_lander_state "$issue" "$slug" "${ask:--}" "$(date -u -d "$ts" +%s 2>/dev/null || date +%s)"
     case "$state" in live) echo "live-lander-row:${rs:0:12}${r:+:$r}"; return 0 ;; unread) echo "lander-state-unread:${rs:0:12}${r:+:$r}"; return 0 ;; esac
@@ -224,7 +242,8 @@ _spl_lander_skip() {
   for f in "$d"/*"$key"-land.md "$d"/*"$key"-land-*.md; do
     [[ -f "$f" ]] && s="$(_spl_lander_brief_sha "$f")" || continue
     grep -q "$sha" "$f" && { echo "lander-brief:${f##*/}"; return 0; }
-    if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1; then continue; fi
+    [[ "$on" != *" $s "* ]] || continue
+    if git -C "$repo" cat-file -e "$s^{commit}" 2>/dev/null && _spl_lander_landed "$repo" "$s" 1 "$cache"; then on+="$s "; continue; fi
     ot="$(sed -nE 's/^Task:[[:space:]]*([^ ]+)-land[[:space:]]*$/\1/p' "$f" | sed -n 1p)" op="$(sed -nE 's/.*Patch-id \(stable\) ([0-9a-f]+).*/\1/p' "$f" | sed -n 1p)"
     r="$(_spl_lander_same "$repo" "$sha" "$task" "$br" "$pid" "$s" "${ot:--}" "${op:--}" "$f")" || continue
     slug="${f##*/}"

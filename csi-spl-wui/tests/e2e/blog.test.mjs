@@ -207,6 +207,7 @@ async function publicSeo() {
   }
   for (const u of ['/login', '/fi/login', '/public-calendar', '/fi/public-calendar', '/help']) ok(`${u} canonical is itself on the apex`, head((await get(u)).text).canonical === apex + u)
   ok('/login holds Organization + WebSite JSON-LD', /"@type":"Organization".*"@type":"WebSite"/.test((await get('/login')).text))
+  ok('/login holds SoftwareApplication JSON-LD', /"@type":"SoftwareApplication"/.test((await get('/login')).text))
   if (posts.length) ok('a post holds BlogPosting JSON-LD', /"@type":"BlogPosting"/.test((await get(`/blog/${posts[0].id}`)).text))
   const sitemap = (await get('/sitemap.xml')).text
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])

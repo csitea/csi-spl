@@ -67,6 +67,31 @@ describe('public SEO: head', () => {
     assert.ok(meta['og:image'].startsWith(site + '/'))
     assert.match(h.script[0].innerHTML, /"@type":"Organization".*"@type":"WebSite"/)
   })
+  it('/login: SoftwareApplication says what llms.txt and LICENSE say, on every locale copy', () => {
+    const root = new URL('../../../', import.meta.url)
+    const llms = readFileSync(new URL('csi-spl-wui/src/public/llms.txt', root), 'utf8')
+    const repo = /\[source code\]\(([^)]+)\) is open under the GNU AGPL v3/.exec(llms)?.[1]
+    assert.ok(repo)
+    assert.match(readFileSync(new URL('LICENSE', root), 'utf8'), /^\s*GNU AFFERO GENERAL PUBLIC LICENSE\n\s*Version 3,/)
+    assert.match(llms, /^# spool-hub\n\n> spool-hub is a messaging hub .* in the browser/)
+    assert.match(llms, /on the agent's machine, Linux or macOS\./)
+    for (const [path, locale] of [['/login', 'en'], ['/fi/login', 'fi']]) {
+      const h = publicPageHead({ path, locale, codes, defaultLocale: 'en', siteUrl: site })
+      const apps = JSON.parse(h.script[0].innerHTML).filter((x) => x['@type'] === 'SoftwareApplication')
+      // the whole entry: a rating, a price or an uptime added later turns this red
+      assert.deepEqual(apps, [{
+        '@context': 'https://schema.org', '@type': 'SoftwareApplication', '@id': `${site}/#software`, name: 'spool-hub', url: `${site}/`,
+        applicationCategory: 'CommunicationApplication', operatingSystem: 'Web, Linux, macOS',
+        license: 'https://www.gnu.org/licenses/agpl-3.0.html', sameAs: repo, publisher: { '@id': `${site}/#organization` },
+      }])
+    }
+  })
+  it('/login: the description says open source, hosted or self-hosted and MCP, in at most 160 characters', () => {
+    const h = publicPageHead({ path: '/login', locale: 'en', codes, defaultLocale: 'en', siteUrl: site })
+    const d = h.meta.find((m) => m.name === 'description').content
+    for (const w of [/open source/, /\bhosted or self-hosted\b/, /\bMCP\b/]) assert.match(d, w)
+    assert.ok(d.length <= 160, String(d.length))
+  })
   it('/public-calendar: apex canonical per locale, hreflang per locale + x-default, og, twitter, no JSON-LD', () => {
     const h = publicPageHead({ path: '/fi/public-calendar?m=2026-10', locale: 'fi', codes, defaultLocale: 'en', siteUrl: site + '/' })
     assert.ok(h)

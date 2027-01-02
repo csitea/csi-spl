@@ -76,7 +76,8 @@ csi-spl-api/src/bash/build.sh
 csi-spl-orc/src/bash/scripts/check-disk-headroom.sh
 csi-spl-orc/src/bash/run/spl-review-line-check.func.sh
 csi-spl-orc/src/bash/run/spl-lane-issue.func.sh
-csi-spl-orc/src/bash/run/spl-box-state-backup.func.sh'
+csi-spl-orc/src/bash/run/spl-box-state-backup.func.sh
+csi-spl-iac/lib/bash/funcs/temp-box-setup.func.sh'
 # spl-desk-box: the last resort of spl_box_name itself; run.sh and
 # define-all-run-vars: HOST_NAME, the harness's own log field; satellite-
 # verify: checks the OS hostname against the box name on purpose;
@@ -84,7 +85,8 @@ csi-spl-orc/src/bash/run/spl-box-state-backup.func.sh'
 # report-box-sar: a report header; spl-self-host-up: hostname -I, addresses;
 # install.sh: the first install, before any box config exists; build.sh:
 # BOX_TAG first, in an error text; the last four read the config first and
-# fall back to the hostname only on a box with none.
+# fall back to the hostname only on a box with none; temp-box-setup:
+# runs on the temporary box, to prove which machine answered the check.
 scan() {  # <root> -> each file under <root>'s shell trees with $(hostname
   local r="$1"
   (cd "$r" && grep -rlE '\$\(hostname|`hostname' --include='*.sh' \

@@ -40,5 +40,6 @@ rc=$?
 while IFS= read -r line; do
   case "$line" in *prompts-sys-export*|*WARN*|*FATAL*) say "$line" ;; esac
 done <<<"$out"
+bash "$ORC/src/bash/scripts/cron-fail-streak.sh" prompts-sys-export "$rc"
 [ "$rc" = 0 ] || { say "WARN do_spl_prompts_sys_export rc=$rc"; exit 1; }
 exit 0

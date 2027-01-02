@@ -53,6 +53,7 @@ case "$ORC" in
 esac
 [ -x "$ORC/run" ] || { say "FATAL $ORC/run not found or not executable"; exit 2; }
 
+ran=0
 agent="${QAS_DESK_AGENT:-$(spl_role_seat 2)}"
 oa="$(basename "$ORC")"; oa="${oa%-orc}"
 rc=0
@@ -68,6 +69,9 @@ for target in ${QAS_CRON_TARGETS:-prd:t1}; do
   say "START qas ci accept ENV=$env_name TENANT_ID=$tenant DESK_AGENT=$agent"
   ( cd "$ORC" && env ENV="$env_name" TENANT_ID="$tenant" DESK_AGENT="$agent" DRY_RUN=0 ./run -a do_spl_qas_ci_accept ); r=$?
   say "STOP qas ci accept ENV=$env_name rc=$r"
+  ran=1
   [ "$r" = 0 ] || rc=1
 done
+# a box where every target was skipped ran nothing: no failure, no success
+[ "$ran" = 0 ] || bash "$ORC/src/bash/scripts/cron-fail-streak.sh" qas-ci-accept "$rc"
 exit $rc

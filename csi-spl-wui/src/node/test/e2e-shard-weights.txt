@@ -1,910 +1,609 @@
 # Median seconds per e2e file, for E2E_SHARD longest-first packing.
-# Source: workflow 10 "browser e2e" job logs, the '<file> <secs>' line the
-# runner prints after each file (first run only; a file with a RETRY in a job
-# gives no sample from that job): the 104 shard jobs of 13 green master runs
-# on GitHub-hosted runners, 2026-11-18 04:38Z..09:20Z, whose heads hold the
-# same 367 CI e2e files (e8005826a..8de44d393): 44238779971 44239511674
-# 44241151110 44246431572 44253856248 44258982546 44261383265 44263008046
-# 44265733431 44269686338 44269882493 44272833555 44274958796. 366 files
-# have 12..13 samples; the weight is the median, rounded to the nearest
-# integer and at least 1. Run 44278928457 (the newest) was held out to score
-# the refresh: its slowest shard 1,053 s on the old weights, 903 s on these.
-# A file with no line here takes the median of these weights when the runner
-# packs a shard; tests/unit/e2e-shard-pack.test.mjs allows at most
+# Source: workflow 10 "wui: browser e2e (mock, generated)" job logs, the
+# '<file> <secs>' line the runner prints after each file (first run only; a
+# retried file gives no sample from that job): the 104 shard jobs of 13 full
+# green master runs on GitHub-hosted ubuntu-latest runners,
+# 2027-01-02 10:39Z..18:59Z (4881ec9a8a..ae74e26bc8):
+# 53285814519 53287987351 53289680494 53294829038 53299172421 53299222427
+# 53306794618 53311500722 53319500130 53321998355 53325784704 53328044677
+# 53339317160.
+# Sample counts across the 581 CI e2e files (median rounded to nearest integer,
+# at least 1): 562 files have 13 samples; 3 files have 12 (channel-order,
+# archive-undo each had 1 retry; search-left changed in 5472c2064a); 2 files
+# have 11 (open-topic-title-rows had 2 retries; issue-path-links added in
+# 4ed956c87d); 6 files changed or added mid-window have 3..10 (issue-comment-order,
+# issues-crud-modal, poll-kept-on-return n=10; help n=6; blog n=4; search-recent
+# n=3); and 8 files added or changed late in the window have < 3 samples
+# (sidebar-filter n=2; desktop-hide-reply-menu, hide-keeps-pane-focus,
+# issue-comment-hide, issues-none-yet, msg-link-form-old-topic, msg-shortcuts,
+# swipe-hide n=1 each). A file changed inside the window uses only runs whose
+# head contains that change.
+# Held-out run 53341324153 (the newest, 2027-01-02 18:44Z, ae74e26bc8):
+# slowest share file sum 1,622 s (mean 1,339.6 s) on the old weights vs
+# 1,365 s (mean 1,339.6 s, -257 s / -4.28 min) on these weights. Uncovered
+# job overhead (job wall minus file sum across 108 retry-free jobs): median 28 s
+# (mean 28.8 s, range 15..46 s).
+# A file with no line here takes the median of these weights (10 s) when the
+# runner packs a shard; tests/unit/e2e-shard-pack.test.mjs allows at most
 # UNWEIGHTED_MAX such files in the CI selection.
-# A file whose test changed inside the window takes the runs whose head
-# contains that change only: invited-inactive-member (8de44d393, 4 -> 8 s)
-# from 44274958796 (n=1; the held-out run also took 8 s).
-# issue-icon-lands-top (spec 150 v3.9, SPL-10189) is new: 69 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-30, 10 files in one run), until a refresh measures CI.
-# discussion-back-to-list (spec 087 3.5, SPL-9872) is new: 73 s, its one local run on a generated
-# mock bundle (n=1, 2026-12-28, 3 cells at a time, on a loaded box), until a refresh measures CI.
-# tenant-system-badge (SPL-9006) is new: 24 s, the median of its three runner lines (24, 26, 24 s)
-# on a generated mock bundle (n=3, 2026-12-30, local), until a refresh measures CI.
-# title-bar-depth (spec 043 D12, SPL-10280) is new: 35 s, its one local run on a generated mock
-# bundle (wall time incl. the mock serve start, n=1, 2026-12-31), until a refresh measures CI.
-# topic-loops-file (spec 182 section 13, SPL-9876) is new: 5 s, its one local green run on a generated
-# mock bundle (n=1, 2026-12-30), until a refresh measures CI.
-# on-demand-words-wait (SPL-7577) is new: 14 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
-# scheduled-tasks (spec 187 S9, SPL-7603) is new: 8 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-09, the pre-push e2e part), until a refresh measures CI.
-# doc-locales-setting (spec 202 row W2, SPL-7156) is new: 17 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-31), until a refresh measures CI.
-# pause-stop-setting (spec 179 3.3.2 step 5, SPL-7187) is new: 13 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
-# monitoring-landing (spec 153 3.35, SPL-6995) is new: 15 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
-# issues-reviewer (spec 039 section Reviewer, SPL-7206) is new: 5 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
-# search-is-archived (SPL-7592) is new: 23 s, its one local run on a generated mock
-# bundle (wall time incl. the mock serve start, n=1, 2026-12-09), until a refresh measures CI.
-# search-is-paused (SPL-7627) is new: 11 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-10), until a refresh measures CI.
-# my-computer (SPL-7851) is new: 12 s, NOT measured on a bundle: agent-keys' weight (the
-# same /settings/keys page at 1280 and 390), until a refresh measures CI.
-# search-content-marks (spec 197, SPL-8860) is new: 8 s, its wall time on a generated mock
-# bundle with the workspace-document case (incl. the mock serve start, 7.5 and 8.1 s, n=2,
-# 2026-12-21), until a refresh measures CI.
-# search-archive-panel (spec 022 section 12, SPL-7280) is new: 15 s, NOT measured on a bundle:
-# search-panel's weight (the same panel, fewer steps), until a refresh measures CI.
-# ai-vendors (spec 192 row L6, SPL-7060) is new: 13 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
-# topic-list-sort-unread (spec 150 v2.5, SPL-9666) is new: 31 s, its one local run on a
-# generated mock bundle (`date` around the file, n=1, 2026-12-26), until a refresh measures CI.
-# topic-list-priority-whole (spec 150 v2.6, SPL-9668) is new: 20 s, its one local run on a
-# generated mock bundle (`date` around the file, n=1, 2026-12-27), until a refresh measures CI.
-# issue-mirrored-comments (spec 212 row M4, SPL-9441) is new: 6 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-24), until a refresh measures CI.
-# issues-paused-alias (spec 179 section 10, SPL-6895) is new: 19 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
-# phone-topic-head-compact (spec 150, SPL-7320) is new: 17 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-05), until a refresh measures CI.
-# open-topic-title-rows (spec 150 3.3, SPL-9331) is new: 25 s, its one local run on a
-# generated mock bundle (`date` around it, n=1, 2026-12-26), until a refresh measures CI.
-# open-issue-title (spec 039, SPL-9793, SPL-9841): 85 s, its one local run on a
-# generated mock bundle (load 15, n=1, 2026-12-28), until a refresh measures CI.
-# tab-page-name (spec 079 FR-015, SPL-10214) is new: 15 s, its one local run on a
-# generated mock bundle (`date` around it, n=1, 2026-12-30), until a refresh measures CI.
-# topic-tags-editor (spec 196 row T6, SPL-7138) is new: 16 s, its one local run on
-# a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-03), until a refresh measures CI.
-# omnibox-tag-values (spec 196 row T8, SPL-7387) is new: 5 s, its one local run on
-# a generated mock bundle (`date` around the file, n=1, 2026-12-06), until a refresh measures CI.
-# topic-tag-card-drop (spec 196 3.3, SPL-8105) is new: 6 s, its one local run on a generated mock
-# bundle (run-e2e-tests.mjs timing, n=1, 2026-12-22), until a refresh measures CI.
-# phone-card-header (spec 086, SPL-10216) is new: 45 s, one local run on a generated mock bundle.
-# phone-topic-title-gap (spec 043, SPL-9798) is new: 43 s, its one local run on a generated mock
-# bundle (run-e2e-tests.mjs timing, n=1, 2026-12-27, a loaded box), until a refresh measures CI.
-# feed-header-title-bar (spec 150 3.3, SPL-9801) is new: 28 s, its one local run on a generated mock
-# bundle (wall time, n=1, 2026-12-28), until a refresh measures CI.
-# issues-overdue-row (spec 039 deadline row, SPL-8739) is new: 21 s, its one local run on
-# a generated mock bundle (`date` around the file, n=1, 2026-12-20), until a refresh measures CI.
-# topic-tag-bulk (spec 196 3.3, SPL-8048) is new: 26 s, its one local run on a generated mock
-# bundle (wall time incl. the mock serve start, n=1, 2026-12-15), until a refresh measures CI.
-# topic-tags-page (spec 196 row T5b, SPL-6959) is new: 9 s, its one local run on
-# a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-01), until a refresh measures CI.
-# topic-tags-new-total (spec 196 3.1, SPL-8193) is new: 9 s, its one local run on
-# a generated mock bundle (run-e2e-tests.mjs timing, n=1, 2026-12-16), until a refresh measures CI.
-# topic-tags-sidebar (spec 196 row T5a, SPL-6936) is new: 16 s, its one local run
-# on a generated mock bundle (`time`, n=1, 2026-12-01), until a refresh measures CI.
-# page-size (SPL-6933) is new: 13 s, its one local run on a generated mock
-# bundle (`time`, n=1, 2026-12-01), until a refresh measures CI.
-# composer-notice-close (spec 022 section 11, SPL-6905) is new: 18 s, its one local run
-# on a generated mock bundle (`time`, n=1, 2026-11-30), until a refresh measures CI.
-# monitoring-lanes-state-paused (spec 179 3.4, SPL-7196) is new: 7 s, its two
-# runner lines on a generated mock bundle (6 s and 7 s, n=2, 2026-12-03), until a
-# refresh measures CI.
-# monitoring-lanes-default-view (spec 153 3.37, SPL-7079) is new: 9 s, its one
-# runner line on a generated mock bundle (n=1, 2026-12-02), until a refresh
-# measures CI.
-# blog-tables (SPL-9796) is new: 17 s, its one timed run on a generated mock
-# bundle (n=1, 2026-12-27), until a refresh measures CI.
-# blog-lightbox (spec 111 3.3, SPL-7028) is new: 15 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-30), until a refresh measures CI.
-# monitoring-lanes-queue (spec 153 3.31, SPL-6817) is new: 13 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
-# channel-title-new-topic (spec 189 section 9, SPL-6883) is new: 24 s, its one local run
-# on a generated mock bundle (`time`, n=1, 2026-11-30), until a refresh measures CI.
-# monitoring-lanes-live-prio (spec 153 3.34, SPL-6994) is new: 20 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-01), until a refresh measures CI.
-# monitoring-lanes-queue-ask (spec 153 3.31, SPL-8677) is new: 3 s, its runner lines on a
-# generated mock bundle (3 s twice, n=2, 2026-12-20), until a refresh measures CI.
-# monitoring-lanes-columns (spec 153 3.36, SPL-6996) is new: 15 s, its two local runs
-# on a generated mock bundle (16 s and 13 s, n=2, 2026-12-02), until a refresh measures CI.
-# monitoring-lanes-windows (spec 153 3.41, SPL-9611) is new: 15 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
-# monitoring-lanes-box-report (spec 153 3.41, SPL-9611) is new: 18 s, its one local run on a
-# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
-# monitoring-lanes-pipeline (spec 153 3.32, SPL-6827) is new: 6 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-29), until a refresh measures CI.
-# events-log-scope (spec 162 row B8, SPL-6766) is new: 28 s, its one local run (84 s
-# beside events-monitoring-tab's 159 s against its 53, scaled by that ~3x, n=1,
-# 2026-11-28), until a refresh measures CI.
-# agent-models (spec 184 row W1, SPL-6725) is new: 16 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
-# hours-workspace (spec 107 T086, SPL-6759) is new: 6 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
-# flow-line-open-in-place (SPL-6781) is new: 50 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
-# hours-week-strip (spec 107 T083, SPL-6647) is new: 19 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-27), until a refresh measures CI.
-# composer-multi-file-drop (SPL-6595) is new: 28 s, its one runner line on a generated
-# mock bundle (n=1, 2026-11-26), until a refresh measures CI.
-# reporting-costs-taxes (SPL-6438) is new: 19 s, its one local run (57 s on a loaded
-# box where labels took 214 s and project 130 s against their 62 / 45: scaled
-# by that ~3x, n=1, 2026-11-25), until a refresh measures CI.
-# reporting-costs-project (spec 123 P05, SPL-6117) is new: 45 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-21), until a refresh measures CI.
-# box-summary-table (spec 071 row T9, SPL-6239) is new: 6 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-22), until a refresh measures CI.
-# box-refresh (spec 071 row T15, SPL-6239) is new: 13 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-30), until a refresh measures CI.
-# box-live-snapshot (spec 071 row T16a, SPL-6318) is new: 12 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-30), until a refresh measures CI.
-# palette-contacts (spec 154 row B10, SPL-6254) is new: 14 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-22), until a refresh measures CI.
-# settings-contacts-mobile (spec 154, SPL-6284) is new: 12 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-23), until a refresh measures CI.
-# checkout-private-workspace (spec 181 row B3, SPL-6338) is new: 4 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-23), until a refresh measures CI.
-# monitoring-invoices (spec 181 row B13, SPL-6341) is new: 29 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-23), until a refresh measures CI.
-# visitor-composer (specs/025 section 14, SPL-9220) is new: 8 s, its one local run
-# on a generated mock bundle (n=1, 2026-12-23), until a refresh measures CI.
-# phone-back-section-top (spec 087 FR-009, SPL-6356) is new: 182 s, its one local run
-# of the CI default on a generated mock bundle (n=1, 2026-11-24), until a refresh measures CI.
-# login-no-workspace-dropdown (SPL-6413) is new: 12 s, its one local run
-# topic-select-phone (spec 186 row M3, SPL-6395) is new: 13 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-24), until a refresh measures CI.
-# perf-typing-layouts (p19-01, SPL-6418) is new: 25 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-24), until a refresh measures CI.
-# calendar-desk-bars (SPL-6491) is new: 14 s, its local run (20 s alone) scaled by
-# calendar-desk-views on the same box (27..30 s local, 12 s here), until a refresh measures CI.
-# notes-delete-key (spec 155 2.10, SPL-6542) is new: 11 s, its one local run
-# on a generated mock bundle (n=1, 2026-11-25), until a refresh measures CI.
-# multicast-composer-order (SPL-6603) is new: 21 s, its one runner line on a generated
-# mock bundle (n=1, 2026-11-26), until a refresh measures CI.
-# multicast-prompt (SPL-6607) is new: 27 s, its one runner line on a generated
-# mock bundle (n=1, 2026-11-26), until a refresh measures CI.
-# topic-title-filter (SPL-6613) is new: 11 s, its one runner line on a generated
-# mock bundle (n=1, 2026-11-26), until a refresh measures CI.
-# composer-text-room (SPL-9878) is new: 5 s, its one local run on a generated
-# mock bundle (n=1, 2026-12-28), until a refresh measures CI.
-# composer-wrap-font-change (SPL-6654) is new: 32 s, its one local run (the mock
-# serve's start included) on a generated mock bundle (n=1, 2026-11-27), until a refresh measures CI.
-# channel-workspace-move (spec 169 T19, SPL-6730) is new: 4 s, its one runner line on a
-# generated mock bundle (n=1, 2026-11-28), until a refresh measures CI.
-# multicast-omnibox (SPL-6741) is new: 17 s, its one runner line on a generated
-# mock bundle (n=1, 2026-11-28), until a refresh measures CI.
-# workspace-doc-media (spec 190 W1, SPL-6152) is new: 3 s, the median of its three runner
-# lines (3, 2, 5 s) on a generated mock bundle (n=3, 2026-11-29), until a refresh measures CI.
-# workspace-doc-media-view (spec 190 W2, SPL-6152) is new: 2 s, the median of its three runner
-# lines (2, 3, 2 s) on a generated mock bundle (n=3, 2026-11-29), until a refresh measures CI.
-# workspace-doc-media-access (spec 190 E1, SPL-6152) is new: 1 s, its one runner line
-# (no browser, a mock hub; n=1, 2026-11-30), until a refresh measures CI.
-# multicast-phone (SPL-6815) is new: 10 s, its one runner line on a generated
-# mock bundle (n=1, 2026-11-29), until a refresh measures CI.
-# workspace-doc-file-card (spec 190 W4, SPL-6152) is new: 4 s, the median of its three runs
-# (4, 5, 4 s wall) on a generated mock bundle (n=3, 2026-11-30), until a refresh measures CI.
-# pane-width-per-section (SPL-6821) is new: 16 s, its one local runner line (49 s on a
-# generated mock bundle, n=1, 2026-11-29) scaled by the ~3x of events-log-scope above,
-# until a refresh measures CI.
-# workspace-doc-media-print (spec 190 W3, SPL-6152) is new: 5 s, the median of its three runner
-# lines (5, 5, 5 s) on a generated mock bundle (n=3, 2026-11-30), until a refresh measures CI.
-# right-pane-open-collapsed (SPL-6889) is new: 13 s, its one local runner line (31 s on a
-# generated mock bundle, n=1, 2026-11-30) scaled by the ~3x of events-log-scope above,
-# until a refresh measures CI; +3 s for the R1..R3 reload cases (R7 W1, 5 more checks);
-# +10 s for X1..X4 and W1, W2 (R7 re-review: 6 more page loads at ~1.6 s each, 13 s / 8 loads).
-# +10 s for Y1..Y3 (SPL-6930: 3 page loads, each with a reload, 6 loads at ~1.6 s; the file ran
-# 72 s locally on a generated mock bundle, n=1, 2026-12-01).
-# collapsed-strip-visible (SPL-6894) is new: 80 s, an estimate from its 38 page loads at the
-# ~1.6 s per load of right-pane-open-collapsed above plus 84 probe rounds of ~0.25 s, until a
-# refresh measures CI.
-# issues-col-order (SPL-8734) is new: 9 s, its one runner line on a generated mock bundle
-# (local, n=1, 2026-12-20), until a refresh measures CI.
-# Refresh: the same lines of >= 5 green runs that hold the same e2e files
-# (perf round 17 row 01, p17-01, 2026-11-18; earlier: L5 spec 133 action 6,
-# rounds 22..47, 2026-10-16).
-# topic-select-bulk (SPL-6983) is new: 5 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-01), until a refresh measures CI.
-# topic-select-issues (SPL-9430) is new: 10 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
-# qto-copy-text-md (spec 113, SPL-7067) is new: 10 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-02), until a refresh measures CI.
-# qto-doc-mobile-layout (SPL-7384) is new: 18 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-06), until a refresh measures CI.
-# qto-doc-sheet (SPL-7178) is new: 23 s, the median of its two runner lines (25, 21 s)
-# on a generated mock bundle (n=2, 2026-12-03), until a refresh measures CI.
-# qto-doc-title (SPL-7215) is new: 40 s, its one runner line on a generated mock bundle
-# (n=1, 2026-12-03), until a refresh measures CI.
-# qto-dot-diagram (SPL-7596) is new: 31 s, its one local run on a generated mock bundle
-# (`date +%s` around it, n=1, 2026-12-09), until a refresh measures CI.
-# qto-doc-zoom (SPL-7594) is new: 9 s, the median of its three runner lines (20, 9, 9 s)
-# on a generated mock bundle (n=3, 2026-12-09), until a refresh measures CI.
-# qto-grid-alternating-rows (SPL-7507) is new: 43 s, its one local run on a generated
-# mock bundle (`date +%s` around it, n=1, 2026-12-08), until a refresh measures CI.
-# qto-grid-column-filters (SPL-7509) is new: 12 s, its one local run on a generated
-# mock bundle (`date +%s` around it, n=1, 2026-12-08), until a refresh measures CI.
-# qto-grid-meta-edit (SPL-7512) is new: 19 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-08), until a refresh measures CI.
-# qto-grid-meta-sort (SPL-7584) is new: 6 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-09), until a refresh measures CI.
-# multicast-draft (spec 186 4.10, SPL-7208) is new: 16 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
-# qto-outline-doc-open (SPL-7277) is new: 4 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-04), until a refresh measures CI.
-# qto-tree-headings-capped (SPL-7286) is new: 4 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-04), until a refresh measures CI.
-# doc-tags (spec 196 section 9, SPL-7830) is new: 35 s, the median of its two runner lines
-# (37, 32 s) on a generated mock bundle (n=2, 2026-12-13), until a refresh measures CI.
-# docs-head-bar (SPL-8073) is new: 20 s, its runner line in CI run 49624549901
-# (n=1, 2026-12-15), until a refresh measures CI.
-# qto-tree-rename-capped (SPL-7249) is new: 13 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-04), until a refresh measures CI.
-# topic-menu-jump-lane (SPL-7228) is new: 4 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-04), until a refresh measures CI.
-# topic-card-space-select (SPL-7140) is new: 5 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-03), until a refresh measures CI.
-# topic-free (spec 186 7.1.9, SPL-7064) is new: 22 s, its one local run on a generated
-# mock bundle (`date +%s` around it, n=1, 2026-12-02), until a refresh measures CI.
-# titles-no-moved-note (SPL-7586) is new: 11 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-09), until a refresh measures CI.
-# qto-doc-export-pdf-markdown (SPL-7692) is new: 16 s, its one local run on a generated
-# mock bundle (`date +%s` around it, n=1, 2026-12-10), until a refresh measures CI.
-# multicast-leftover (SPL-7796) is new: 24 s, the median of its three runs (27, 22, 24 s wall)
-# on a generated mock bundle (n=3, 2026-12-15), until a refresh measures CI.
-# titles-inline-markdown (SPL-8870) is new: 8 s, the median of its three runs
-# (8, 8, 8 s) on a generated mock bundle (n=3, 2026-12-21), until a refresh measures CI.
-# prompt-markdown (SPL-8580) is new: 5 s, its runner line on a generated mock
-# bundle (5 s on each of its two first runs, n=2, 2026-12-19), until a refresh measures CI.
-# msg-link-issue-topic (SPL-8717) is new: 10 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-20, local), until a refresh measures CI.
-# promote-leaves-pane (SPL-9390) is new: 11 s, its one runner line on a generated
-# mock bundle (n=1, 2026-12-31, local), until a refresh measures CI.
-# pane-arrange (SPL-8708) is new: 11 s, the median of its three runner lines (13, 11, 11 s)
-# on a generated mock bundle (n=3, 2026-12-20), until a refresh measures CI.
-# topic-box-pins-badge (spec 164 row D6 part 2, SPL-10223) is new: 68 s, its one
-# timed local run on a generated bundle (2026-12-30).
-# topic-box-pins (spec 164 row D6, SPL-10183) is new: 54 s, its one local run on a
-# generated mock bundle (n=1, 2026-12-30, local), until a refresh measures CI.
-# topic-pane-line (SPL-9805) is new: 13 s, the median of three runner lines (13, 12, 14 s)
-# on a generated mock bundle (n=3, 2026-12-28, local), until a refresh measures CI.
-# qto-prompt-doc-read-only (SPL-8920) is new: 9 s, the median of three local runs of the
-# runner on a generated mock bundle (9, 11, 9 s by `date +%s`, n=3, 2026-12-21), until a refresh measures CI.
-# issues-newrow-desc (SPL-8976) is new: 37 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-22, local, the box loaded), until a refresh measures CI.
-# vendor-limits (SPL-9190) is new: 8 s, its one runner line on a generated mock bundle
-# (n=1, 2026-12-23), until a refresh measures CI.
-# issue-dialog-collapse (SPL-9230) is new: 22 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-23, local), until a refresh measures CI.
-# search-url (spec 197 HC2, SPL-9203) is new: 16 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-23, the pre-push e2e part), until a refresh measures CI.
-# tenant-host-hop-csp (SPL-9407) is new: 4 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-24), until a refresh measures CI.
-# poll-kept-on-return (SPL-10405) is new: 39 s, its one local run on a generated mock bundle
-# (wall time incl. the mock serve start, n=1, 2027-01-02), until a refresh measures CI.
-# sidebar-filter (SPL-10439) is new: 10 s, its one runner line on a generated mock bundle
-# (n=1, 2027-01-02), until a refresh measures CI.
-# poll-click-kept (SPL-9247) is new: 45 s, its one runner line on a generated mock
-# bundle (n=1, 2026-12-23), until a refresh measures CI.
-# issue-path (SPL-9283) is new: 19 s, its one runner line on a generated mock bundle
-# (n=1, 2026-12-24, local), until a refresh measures CI.
-# issue-attachments (SPL-9233) is new: 20 s, estimated from issue-dialog-collapse, until a
-# refresh measures CI.
-# message-tags-filter (spec 212 M3, SPL-9440) is new: 10 s with the R7 W1-W4 checks, its one runner line on a generated mock
-# bundle (n=1, 2026-12-24), until a refresh measures CI.
-# topic-select-read-first (SPL-9743) is new: 20 s, its local runs on a generated mock bundle
-# (n=2, 2026-12-28), until a refresh measures CI.
-# topic-mark-read (SPL-9447) is new: 27 s, its local runs on a generated mock bundle
-# (n=3, 2026-12-25), until a refresh measures CI.
-# issue-attach-phone (SPL-9505) is new: 47 s, its one run on a generated mock bundle
-# (n=1, 2026-12-25, local, the red control), until a refresh measures CI.
-# issue-create-steady-phone (SPL-9548) is new: 29 s, its one local run on a generated mock bundle
-# (n=1, 2026-12-27, the red control), until a refresh measures CI.
-# issue-phone-folds (SPL-9794) is new: 10 s, its runner line on a generated mock bundle
-# (n=2, 2026-12-27, local), until a refresh measures CI.
-# issue-fields (SPL-9355) is new: 26 s, its runner line on a generated mock bundle
-# (n=2, 2026-12-29, local), until a refresh measures CI.
-# issue-fields-edit (SPL-9355) is new: 22 s, its one local run on a generated mock bundle
-# (n=1, 2026-12-29), until a refresh measures CI.
-# issue-path-links (SPL-10408) is new: 8 s, its one local run on a generated mock bundle
-# (n=1, 2027-01-02), until a refresh measures CI.
-# poll-answer-kept-topic (SPL-8687) is new: 13 s, its one local run on a generated mock
-# bundle (wall time incl. the mock serve start, n=1, 2026-12-20), until a refresh measures CI.
-# issues-unread-tags (spec 039, spec 079 FR-014, SPL-9453) is new: 5 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-26), until a refresh measures CI.
-# topic-list-time-or-prio (spec 150 B8a, SPL-9665) is new: 6 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-26, the red control), until a refresh measures CI.
-# views-default-unanswered-polls (spec 209 row E2, SPL-8772) is new: 5 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-27), until a refresh measures CI.
-# issue-slash-comment (SPL-10412) is new: 3 s, its one runner line on a generated mock bundle (n=1, 2027-01-02, local), until a refresh measures CI.
-# issues-bulk-fields (SPL-9423) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-25, local), until a refresh measures CI.
-# views-section (spec 209 row E1, SPL-8771) is new: 9 s, the median of its three runner lines (9, 9, 10 s) on a
-# generated mock bundle (local, 2026-12-27), until a refresh measures CI.
-# topic-issue-row-archived (spec 039, SPL-9716, SPL-9725, SPL-9810): 87 s, its one runner line on a
-# generated mock bundle (n=1, 2026-12-28, on a loaded box), until a refresh measures CI.
-# issues-none-yet (SPL-10440) is new: 17 s, its one runner line on a generated mock bundle (n=1, 2027-01-02, local), until a refresh measures CI.
-# issues-enter-on-buttons (SPL-9437) is new: 15 s, its one runner line on a generated mock bundle (n=1, 2026-12-27, local), until a refresh measures CI.
-# topic-close-x-bar (spec 150, SPL-9804) is new: 38 s, its one runner line on a generated mock bundle (n=1, 2026-12-28, on a box),
-# until a refresh measures CI.
-# qto-doc-lock (SPL-9823) is new: 6 s, its one runner line on a generated mock bundle (n=1, 2026-12-28, local), until a refresh measures CI.
-# issue-comment-hide (SPL-10430) is new: 39 s, its one timed local run on a generated mock bundle
-# issue-comment-newest (SPL-9244 part 2a) is new: 12 s, issue-comment-order (part 2b)
-# 45 s: their runner lines on a generated mock bundle (n=1, 2027-01-01, local), until a refresh measures CI.
-tests/e2e/about-page.test.mjs 7
-tests/e2e/act-as.test.mjs 13
-tests/e2e/add-to-note.test.mjs 138
-tests/e2e/agent-at-box.test.mjs 16
-tests/e2e/agent-id-mention.test.mjs 8
+tests/e2e/about-page.test.mjs 8
+tests/e2e/act-as.test.mjs 12
+tests/e2e/add-to-note.test.mjs 134
+tests/e2e/agent-at-box.test.mjs 14
+tests/e2e/agent-id-mention.test.mjs 6
 tests/e2e/agent-keys.test.mjs 12
-tests/e2e/agent-models.test.mjs 16
-tests/e2e/agent-senders.test.mjs 21
-tests/e2e/ai-marker.test.mjs 24
-tests/e2e/ai-vendors.test.mjs 13
+tests/e2e/agent-models.test.mjs 5
+tests/e2e/agent-senders.test.mjs 12
+tests/e2e/ai-marker.test.mjs 20
+tests/e2e/ai-vendors.test.mjs 15
 tests/e2e/archive-close-pane.test.mjs 5
 tests/e2e/archive-close-rail.test.mjs 8
 tests/e2e/archive-notes.test.mjs 4
 tests/e2e/archive-undo.test.mjs 8
-tests/e2e/archived-badge-unarchive.test.mjs 13
-tests/e2e/at-send.test.mjs 14
-tests/e2e/attach-only-send.test.mjs 11
-tests/e2e/attachment-remove.test.mjs 17
-tests/e2e/avatars-visible.test.mjs 21
-tests/e2e/await-reply.test.mjs 65
-tests/e2e/blocker-issue-setting.test.mjs 25
-tests/e2e/blog-lightbox.test.mjs 15
+tests/e2e/archived-badge-unarchive.test.mjs 14
+tests/e2e/at-send.test.mjs 8
+tests/e2e/attach-only-send.test.mjs 10
+tests/e2e/attachment-remove.test.mjs 8
+tests/e2e/avatars-visible.test.mjs 18
+tests/e2e/await-reply.test.mjs 63
+tests/e2e/blocker-issue-setting.test.mjs 23
+tests/e2e/blog-lightbox.test.mjs 5
 tests/e2e/blog-share.test.mjs 4
-tests/e2e/blog-tables.test.mjs 17
-tests/e2e/blog.test.mjs 12
-tests/e2e/box-live-snapshot.test.mjs 12
-tests/e2e/box-refresh.test.mjs 13
+tests/e2e/blog-tables.test.mjs 7
+tests/e2e/blog.test.mjs 37
+tests/e2e/box-live-snapshot.test.mjs 14
+tests/e2e/box-refresh.test.mjs 7
 tests/e2e/box-seat-counts.test.mjs 20
-tests/e2e/box-summary-table.test.mjs 6
-tests/e2e/boxes-three-panes.test.mjs 12
-tests/e2e/build-watch.test.mjs 29
-tests/e2e/calendar-day-order.test.mjs 11
-tests/e2e/calendar-desk-bars.test.mjs 14
-tests/e2e/calendar-desk-views.test.mjs 12
-tests/e2e/calendar-drag.test.mjs 8
-tests/e2e/calendar-event-fields.test.mjs 4
-tests/e2e/calendar-event-issue-add.test.mjs 5
-tests/e2e/calendar-events.test.mjs 20
-tests/e2e/calendar-gcal-banner.test.mjs 13
-tests/e2e/calendar-phone-day.test.mjs 63
-tests/e2e/calendar-phone-jump.test.mjs 42
-tests/e2e/calendar-phone-month.test.mjs 37
+tests/e2e/box-summary-table.test.mjs 4
+tests/e2e/boxes-three-panes.test.mjs 11
+tests/e2e/build-watch.test.mjs 26
+tests/e2e/calendar-day-order.test.mjs 10
+tests/e2e/calendar-desk-bars.test.mjs 12
+tests/e2e/calendar-desk-views.test.mjs 10
+tests/e2e/calendar-drag.test.mjs 6
+tests/e2e/calendar-event-fields.test.mjs 5
+tests/e2e/calendar-event-issue-add.test.mjs 6
+tests/e2e/calendar-events.test.mjs 18
+tests/e2e/calendar-gcal-banner.test.mjs 10
+tests/e2e/calendar-owner-name.test.mjs 2
+tests/e2e/calendar-phone-day.test.mjs 67
+tests/e2e/calendar-phone-jump.test.mjs 41
+tests/e2e/calendar-phone-month.test.mjs 34
 tests/e2e/calendar-phone-peek.test.mjs 27
-tests/e2e/calendar-phone-sheet.test.mjs 59
-tests/e2e/calendar-phone-shell.test.mjs 73
-tests/e2e/calendar-phone-week.test.mjs 53
-tests/e2e/calendar-phone.test.mjs 20
-tests/e2e/calendar-reminder.test.mjs 63
-tests/e2e/calendar-synced.test.mjs 5
+tests/e2e/calendar-phone-sheet.test.mjs 58
+tests/e2e/calendar-phone-shell.test.mjs 72
+tests/e2e/calendar-phone-week.test.mjs 52
+tests/e2e/calendar-phone.test.mjs 18
+tests/e2e/calendar-reminder.test.mjs 62
+tests/e2e/calendar-synced.test.mjs 4
 tests/e2e/calendar-undo.test.mjs 12
-tests/e2e/calendar-week-label.test.mjs 13
-tests/e2e/calendar.test.mjs 20
-tests/e2e/card-edge-inset.test.mjs 63
-tests/e2e/card-header-menu-row.test.mjs 25
-tests/e2e/card-heading-size.test.mjs 3
+tests/e2e/calendar-week-label.test.mjs 9
+tests/e2e/calendar.test.mjs 18
+tests/e2e/card-edge-inset.test.mjs 59
+tests/e2e/card-header-menu-row.test.mjs 24
+tests/e2e/card-heading-size.test.mjs 2
 tests/e2e/card-height-rows.test.mjs 12
 tests/e2e/channel-badge-on-card.test.mjs 2
 tests/e2e/channel-order-setting.test.mjs 10
-tests/e2e/channel-order.test.mjs 19
-tests/e2e/channel-people.test.mjs 6
-tests/e2e/channel-properties-esc.test.mjs 6
+tests/e2e/channel-order.test.mjs 18
+tests/e2e/channel-people.test.mjs 5
+tests/e2e/channel-properties-esc.test.mjs 5
 tests/e2e/channel-thread-unread.test.mjs 3
-tests/e2e/channel-title-new-topic.test.mjs 24
-tests/e2e/channel-workspace-move.test.mjs 4
-tests/e2e/checkout-private-workspace.test.mjs 4
-tests/e2e/chime-mute.test.mjs 15
+tests/e2e/channel-title-new-topic.test.mjs 10
+tests/e2e/channel-workspace-move.test.mjs 3
+tests/e2e/checkout-private-workspace.test.mjs 2
+tests/e2e/chime-mute.test.mjs 12
 tests/e2e/clean-list-rows.test.mjs 2
 tests/e2e/client-state-reload.test.mjs 10
 tests/e2e/close-buttons.test.mjs 22
-tests/e2e/close-pane-key.test.mjs 12
-tests/e2e/collapsed-strip-visible.test.mjs 80
-tests/e2e/command-palette.test.mjs 17
+tests/e2e/close-pane-key.test.mjs 13
+tests/e2e/collapsed-strip-visible.test.mjs 71
+tests/e2e/command-palette.test.mjs 25
 tests/e2e/commit-links.test.mjs 1
-tests/e2e/composer-buttons-bottom.test.mjs 13
-tests/e2e/composer-long-msg.test.mjs 50
-tests/e2e/composer-mode-cue.test.mjs 20
-tests/e2e/composer-multi-file-drop.test.mjs 28
-tests/e2e/composer-new-topic-hint.test.mjs 10
-tests/e2e/composer-notice-close.test.mjs 18
+tests/e2e/composer-buttons-bottom.test.mjs 12
+tests/e2e/composer-long-msg.test.mjs 49
+tests/e2e/composer-mode-cue.test.mjs 17
+tests/e2e/composer-multi-file-drop.test.mjs 13
+tests/e2e/composer-new-topic-hint.test.mjs 6
+tests/e2e/composer-notice-close.test.mjs 5
 tests/e2e/composer-target-chip.test.mjs 7
-tests/e2e/composer-text-room.test.mjs 5
-tests/e2e/composer-wrap-font-change.test.mjs 32
-tests/e2e/connect-agent.test.mjs 5
-tests/e2e/console-errors.test.mjs 24
-tests/e2e/contact-form-size.test.mjs 11
-tests/e2e/contacts-card-fields.test.mjs 8
-tests/e2e/contacts-import.test.mjs 13
-tests/e2e/cost-allocation.test.mjs 14
-tests/e2e/deadline-picker.test.mjs 10
-tests/e2e/delete-confirm-kbd.test.mjs 12
-tests/e2e/delete-confirm.test.mjs 88
+tests/e2e/composer-text-room.test.mjs 3
+tests/e2e/composer-wrap-font-change.test.mjs 8
+tests/e2e/connect-agent.test.mjs 7
+tests/e2e/console-errors.test.mjs 23
+tests/e2e/contact-form-size.test.mjs 9
+tests/e2e/contacts-card-fields.test.mjs 4
+tests/e2e/contacts-import.test.mjs 10
+tests/e2e/cost-allocation.test.mjs 25
+tests/e2e/deadline-picker.test.mjs 9
+tests/e2e/delete-confirm-kbd.test.mjs 13
+tests/e2e/delete-confirm.test.mjs 85
 tests/e2e/desktop-hide-reply-menu.test.mjs 5
 tests/e2e/dev-toolbar-login.test.mjs 11
-tests/e2e/discussion-back-to-list.test.mjs 73
+tests/e2e/discussion-back-to-list.test.mjs 35
 tests/e2e/display-name.test.mjs 5
-tests/e2e/dm-archived-mark.test.mjs 9
+tests/e2e/dm-archived-mark.test.mjs 8
 tests/e2e/dm-badge-total.test.mjs 3
 tests/e2e/dm-note-not-on-channel-topic.test.mjs 20
-tests/e2e/dm-own-unread.test.mjs 3
+tests/e2e/dm-own-unread.test.mjs 2
 tests/e2e/dm-pointer.test.mjs 4
 tests/e2e/dm-presence.test.mjs 8
 tests/e2e/dm-ref-via-dm.test.mjs 6
-tests/e2e/dm-remove-from-list.test.mjs 6
-tests/e2e/dm-reply-topic-to.test.mjs 11
+tests/e2e/dm-remove-from-list.test.mjs 5
+tests/e2e/dm-reply-topic-to.test.mjs 10
 tests/e2e/dm-start-message.test.mjs 55
-tests/e2e/doc-locales-setting.test.mjs 17
+tests/e2e/doc-locales-setting.test.mjs 10
 tests/e2e/doc-path-links.test.mjs 3
-tests/e2e/doc-tags.test.mjs 35
+tests/e2e/doc-tags.test.mjs 34
 tests/e2e/dock-buttons.test.mjs 21
+tests/e2e/docs-closes-pane.test.mjs 5
 tests/e2e/docs-dock-collapse.test.mjs 17
-tests/e2e/docs-head-bar.test.mjs 20
-tests/e2e/docs-links.test.mjs 6
-tests/e2e/docs-tree-pane.test.mjs 10
-tests/e2e/docs-ws-edit.test.mjs 12
-tests/e2e/docs.test.mjs 39
-tests/e2e/drafts-per-place.test.mjs 27
+tests/e2e/docs-head-bar.test.mjs 21
+tests/e2e/docs-links.test.mjs 5
+tests/e2e/docs-tree-pane.test.mjs 9
+tests/e2e/docs-ws-edit.test.mjs 11
+tests/e2e/docs.test.mjs 32
+tests/e2e/drafts-per-place.test.mjs 26
 tests/e2e/emoji-names.test.mjs 3
-tests/e2e/emoji-picker.test.mjs 7
-tests/e2e/events-clear-log-mobile.test.mjs 6
-tests/e2e/events-log-scope.test.mjs 28
-tests/e2e/events-monitoring-tab.test.mjs 53
-tests/e2e/feed-header-title-bar.test.mjs 28
-tests/e2e/feed-virtual-rows.test.mjs 6
+tests/e2e/emoji-picker.test.mjs 6
+tests/e2e/events-clear-log-mobile.test.mjs 5
+tests/e2e/events-log-scope.test.mjs 19
+tests/e2e/events-monitoring-tab.test.mjs 50
+tests/e2e/events-request-column-width.test.mjs 4
+tests/e2e/feed-header-title-bar.test.mjs 18
+tests/e2e/feed-virtual-rows.test.mjs 5
 tests/e2e/first-run.test.mjs 8
-tests/e2e/fleet-load.test.mjs 59
+tests/e2e/fleet-load.test.mjs 47
 tests/e2e/flow-left.test.mjs 7
-tests/e2e/flow-line-open-in-place.test.mjs 50
-tests/e2e/flow-member.test.mjs 14
-tests/e2e/flow-mine.test.mjs 8
-tests/e2e/flow-search-acceptance.test.mjs 19
-tests/e2e/footer-version-clock.test.mjs 5
-tests/e2e/hebrew-not-mirrored.test.mjs 17
+tests/e2e/flow-line-open-in-place.test.mjs 22
+tests/e2e/flow-member.test.mjs 13
+tests/e2e/flow-mine.test.mjs 7
+tests/e2e/flow-search-acceptance.test.mjs 17
+tests/e2e/footer-version-clock.test.mjs 4
+tests/e2e/hebrew-not-mirrored.test.mjs 14
 tests/e2e/help-two-panes.test.mjs 7
-tests/e2e/help.test.mjs 6
+tests/e2e/help.test.mjs 7
 tests/e2e/hidden-ui-on-demand.test.mjs 3
-tests/e2e/hide-keeps-pane-focus.test.mjs 9
-tests/e2e/hours-norm.test.mjs 10
-tests/e2e/hours-settings.test.mjs 43
+tests/e2e/hide-keeps-pane-focus.test.mjs 7
+tests/e2e/hours-norm.test.mjs 8
+tests/e2e/hours-prefill.test.mjs 21
+tests/e2e/hours-settings.test.mjs 40
 tests/e2e/hours-timer.test.mjs 7
-tests/e2e/hours-week-strip.test.mjs 19
-tests/e2e/hours-workspace.test.mjs 6
-tests/e2e/human-status.test.mjs 16
-tests/e2e/i18n-split.test.mjs 89
-tests/e2e/id-links-unloaded.test.mjs 3
+tests/e2e/hours-week-strip.test.mjs 4
+tests/e2e/hours-workspace.test.mjs 4
+tests/e2e/human-status.test.mjs 15
+tests/e2e/i18n-split.test.mjs 82
+tests/e2e/id-links-unloaded.test.mjs 2
 tests/e2e/id-links.test.mjs 10
-tests/e2e/internal-link-labels.test.mjs 3
-tests/e2e/invited-inactive-member.test.mjs 8
-tests/e2e/issue-attach-phone.test.mjs 47
-tests/e2e/issue-attachments.test.mjs 20
+tests/e2e/internal-link-labels.test.mjs 2
+tests/e2e/invited-inactive-member.test.mjs 7
+tests/e2e/issue-attach-phone.test.mjs 9
+tests/e2e/issue-attachments.test.mjs 11
 tests/e2e/issue-comment-edit.test.mjs 8
-tests/e2e/issue-comment-hide.test.mjs 39
-tests/e2e/issue-comment-newest.test.mjs 12
-tests/e2e/issue-comment-order.test.mjs 45
-tests/e2e/issue-create-steady-phone.test.mjs 29
+tests/e2e/issue-comment-hide.test.mjs 28
+tests/e2e/issue-comment-newest.test.mjs 2
+tests/e2e/issue-comment-order.test.mjs 39
+tests/e2e/issue-create-steady-phone.test.mjs 10
 tests/e2e/issue-detail-layout.test.mjs 8
-tests/e2e/issue-dialog-collapse.test.mjs 22
+tests/e2e/issue-dialog-collapse.test.mjs 17
 tests/e2e/issue-discussions.test.mjs 16
 tests/e2e/issue-dock-comment.test.mjs 15
-tests/e2e/issue-fields-edit.test.mjs 22
-tests/e2e/issue-fields.test.mjs 26
-tests/e2e/issue-icon-lands-top.test.mjs 69
-tests/e2e/issue-mirrored-comments.test.mjs 6
+tests/e2e/issue-fields-edit.test.mjs 12
+tests/e2e/issue-fields.test.mjs 17
+tests/e2e/issue-icon-lands-top.test.mjs 66
+tests/e2e/issue-mirrored-comments.test.mjs 13
 tests/e2e/issue-my-notes.test.mjs 4
 tests/e2e/issue-parent-search.test.mjs 7
-tests/e2e/issue-path-links.test.mjs 8
-tests/e2e/issue-path.test.mjs 19
-tests/e2e/issue-phone-folds.test.mjs 10
-tests/e2e/issue-slash-comment.test.mjs 3
-tests/e2e/issues-bulk-fields.test.mjs 6
+tests/e2e/issue-path-links.test.mjs 4
+tests/e2e/issue-path.test.mjs 5
+tests/e2e/issue-phone-folds.test.mjs 12
+tests/e2e/issue-slash-comment.test.mjs 2
+tests/e2e/issues-bulk-fields.test.mjs 7
 tests/e2e/issues-bulk-shift.test.mjs 6
-tests/e2e/issues-channel.test.mjs 120
-tests/e2e/issues-checkbox-header.test.mjs 4
+tests/e2e/issues-channel.test.mjs 40
+tests/e2e/issues-checkbox-header.test.mjs 3
+tests/e2e/issues-col-order.test.mjs 7
 tests/e2e/issues-col-resize.test.mjs 8
-tests/e2e/issues-col-order.test.mjs 9
-tests/e2e/issues-crud-modal.test.mjs 24
+tests/e2e/issues-crud-modal.test.mjs 25
 tests/e2e/issues-ctxmenu.test.mjs 9
-tests/e2e/issues-detail-buttons.test.mjs 10
-tests/e2e/issues-drag-to-epic.test.mjs 5
-tests/e2e/issues-enter-on-buttons.test.mjs 15
+tests/e2e/issues-detail-buttons.test.mjs 15
+tests/e2e/issues-drag-to-epic.test.mjs 2
+tests/e2e/issues-enter-on-buttons.test.mjs 11
 tests/e2e/issues-epic-close.test.mjs 2
 tests/e2e/issues-epic-edit.test.mjs 4
-tests/e2e/issues-epic-menu.test.mjs 6
-tests/e2e/issues-frow-density.test.mjs 4
-tests/e2e/issues-list-url.test.mjs 53
+tests/e2e/issues-epic-menu.test.mjs 5
+tests/e2e/issues-frow-density.test.mjs 3
+tests/e2e/issues-list-url.test.mjs 52
 tests/e2e/issues-mobile.test.mjs 12
-tests/e2e/issues-newrow-desc.test.mjs 37
-tests/e2e/issues-none-yet.test.mjs 17
-tests/e2e/issues-open-description.test.mjs 20
-tests/e2e/issues-overdue-row.test.mjs 21
-tests/e2e/issues-paused-alias.test.mjs 19
-tests/e2e/issues-phone-overlap.test.mjs 8
-tests/e2e/issues-reviewer.test.mjs 5
-tests/e2e/issues-title-wrap.test.mjs 2
+tests/e2e/issues-newrow-desc.test.mjs 35
+tests/e2e/issues-none-yet.test.mjs 11
+tests/e2e/issues-open-description.test.mjs 19
+tests/e2e/issues-overdue-row.test.mjs 20
+tests/e2e/issues-paused-alias.test.mjs 7
+tests/e2e/issues-phone-overlap.test.mjs 7
+tests/e2e/issues-reviewer.test.mjs 7
+tests/e2e/issues-title-wrap.test.mjs 3
 tests/e2e/issues-unopened.test.mjs 4
-tests/e2e/issues-unread-filter.test.mjs 6
+tests/e2e/issues-unread-filter.test.mjs 5
 tests/e2e/issues-unread-subtask.test.mjs 4
-tests/e2e/issues-unread-tags.test.mjs 5
-tests/e2e/issues-views.test.mjs 5
-tests/e2e/issues.test.mjs 16
+tests/e2e/issues-unread-tags.test.mjs 4
+tests/e2e/issues-views.test.mjs 10
+tests/e2e/issues.test.mjs 24
 tests/e2e/kb-inset.test.mjs 2
 tests/e2e/kbd-delete-undo.test.mjs 10
-tests/e2e/keyboard-lang-switch.test.mjs 9
-tests/e2e/kind-archived-topic.test.mjs 13
+tests/e2e/keyboard-lang-switch.test.mjs 8
+tests/e2e/kind-archived-topic.test.mjs 11
 tests/e2e/kind-key-focus.test.mjs 4
 tests/e2e/kind-picker-keys.test.mjs 2
-tests/e2e/last-data-clock.test.mjs 14
+tests/e2e/last-data-clock.test.mjs 11
 tests/e2e/link-preview-font.test.mjs 2
 tests/e2e/link-preview.test.mjs 19
-tests/e2e/links-open-channel-view.test.mjs 91
-tests/e2e/live-feed-transition-gate.test.mjs 6
-tests/e2e/local-time.test.mjs 10
-# login-apex-workspace (SPL-9799) is new: 6 s, its one local runner line on a
-# generated mock bundle (n=1, 2026-12-28), until a refresh measures CI.
-tests/e2e/login-apex-workspace.test.mjs 6
-tests/e2e/login-bar-tenant.test.mjs 9
-tests/e2e/login-centred.test.mjs 30
-tests/e2e/login-demo-intro.test.mjs 16
+tests/e2e/links-open-channel-view.test.mjs 92
+tests/e2e/live-feed-transition-gate.test.mjs 5
+tests/e2e/local-time.test.mjs 9
+tests/e2e/login-apex-workspace.test.mjs 5
+tests/e2e/login-bar-tenant.test.mjs 8
+tests/e2e/login-centred.test.mjs 29
+tests/e2e/login-demo-intro.test.mjs 14
 tests/e2e/login-env-hydration.test.mjs 2
-tests/e2e/login-invite-hint.test.mjs 14
-# login-landing (specs/026 section 3, SPL-9799) is new: 77 s, its one local run on a generated mock
-# bundle (`date` around the file, n=1, 2026-12-28), until a refresh measures CI.
-# msg-link-form-old-topic (SPL-10407) is new: 96 s, its one local run on a generated mock bundle
-# (n=1, 2027-01-02, a loaded box), until a refresh measures CI.
+tests/e2e/login-invite-hint.test.mjs 12
 tests/e2e/login-landing.test.mjs 77
-tests/e2e/login-no-workspace-dropdown.test.mjs 12
-tests/e2e/make-task.test.mjs 7
-tests/e2e/markdown-table.test.mjs 6
-tests/e2e/marketing-draft-handover.test.mjs 13
-tests/e2e/marketing-linkedin-page.test.mjs 12
-tests/e2e/marketing-meta-accounts.test.mjs 12
-tests/e2e/marketing-posts.test.mjs 12
+tests/e2e/login-no-workspace-dropdown.test.mjs 20
+tests/e2e/make-task.test.mjs 6
+tests/e2e/markdown-table.test.mjs 10
+tests/e2e/marketing-draft-handover.test.mjs 15
+tests/e2e/marketing-linkedin-page.test.mjs 11
+tests/e2e/marketing-meta-accounts.test.mjs 11
+tests/e2e/marketing-posts.test.mjs 11
 tests/e2e/marketing-switch.test.mjs 8
 tests/e2e/marketing-x-accounts.test.mjs 12
 tests/e2e/mention-direct.test.mjs 5
 tests/e2e/merge-by-drag.test.mjs 8
 tests/e2e/merge-by-touch-drag.test.mjs 13
 tests/e2e/message-measure.test.mjs 4
-tests/e2e/message-tags-filter.test.mjs 10
 tests/e2e/message-order.test.mjs 15
-tests/e2e/mobile-back-stuck.test.mjs 32
-tests/e2e/mobile-back-wait.test.mjs 36
-tests/e2e/mobile-go-dock.test.mjs 54
-tests/e2e/mobile-m5.test.mjs 65
-tests/e2e/mobile-messages-label.test.mjs 17
-tests/e2e/mobile-messages.test.mjs 26
+tests/e2e/message-tags-filter.test.mjs 8
+tests/e2e/mobile-back-stuck.test.mjs 33
+tests/e2e/mobile-back-wait.test.mjs 38
+tests/e2e/mobile-go-dock.test.mjs 50
+tests/e2e/mobile-m5.test.mjs 59
+tests/e2e/mobile-messages-label.test.mjs 16
+tests/e2e/mobile-messages.test.mjs 28
 tests/e2e/mobile-overlay-route.test.mjs 11
 tests/e2e/mobile-overlay.test.mjs 35
-tests/e2e/mobile-rail-whole-icons.test.mjs 66
+tests/e2e/mobile-rail-whole-icons.test.mjs 69
 tests/e2e/mobile-section-tabs.test.mjs 10
 tests/e2e/mobile-stack.test.mjs 23
 tests/e2e/mobile-status-strip.test.mjs 22
-tests/e2e/monitoring-boxes-align.test.mjs 12
-tests/e2e/monitoring-costs.test.mjs 180
-tests/e2e/monitoring-file-streams.test.mjs 32
-tests/e2e/monitoring-head-actions-row.test.mjs 104
-tests/e2e/monitoring-invoices.test.mjs 29
-tests/e2e/monitoring-landing.test.mjs 15
+tests/e2e/monitoring-boxes-align.test.mjs 10
+tests/e2e/monitoring-costs.test.mjs 174
+tests/e2e/monitoring-file-streams.test.mjs 30
+tests/e2e/monitoring-head-actions-row.test.mjs 94
+tests/e2e/monitoring-invoices.test.mjs 19
+tests/e2e/monitoring-landing.test.mjs 27
 tests/e2e/monitoring-lane-console.test.mjs 13
 tests/e2e/monitoring-lane-id-links.test.mjs 5
-tests/e2e/monitoring-lanes-box-report.test.mjs 18
-tests/e2e/monitoring-lanes-columns.test.mjs 15
-tests/e2e/monitoring-lanes-default-view.test.mjs 9
+tests/e2e/monitoring-lanes-box-report.test.mjs 12
+tests/e2e/monitoring-lanes-columns.test.mjs 5
+tests/e2e/monitoring-lanes-default-view.test.mjs 15
 tests/e2e/monitoring-lanes-like-events.test.mjs 13
-tests/e2e/monitoring-lanes-live-prio.test.mjs 20
-tests/e2e/monitoring-lanes-phone.test.mjs 12
-tests/e2e/monitoring-lanes-pipeline.test.mjs 6
-tests/e2e/monitoring-lanes-queue.test.mjs 13
+tests/e2e/monitoring-lanes-live-prio.test.mjs 3
+tests/e2e/monitoring-lanes-phone.test.mjs 11
+tests/e2e/monitoring-lanes-pipeline.test.mjs 5
 tests/e2e/monitoring-lanes-queue-ask.test.mjs 3
-tests/e2e/monitoring-lanes-state-paused.test.mjs 7
+tests/e2e/monitoring-lanes-queue.test.mjs 5
+tests/e2e/monitoring-lanes-state-paused.test.mjs 3
 tests/e2e/monitoring-lanes-url.test.mjs 18
-tests/e2e/monitoring-lanes-windows.test.mjs 15
-tests/e2e/monitoring-takeover.test.mjs 38
-tests/e2e/monitoring-tokens.test.mjs 16
+tests/e2e/monitoring-lanes-windows.test.mjs 18
+tests/e2e/monitoring-takeover.test.mjs 33
+tests/e2e/monitoring-tokens.test.mjs 14
 tests/e2e/monitoring-topics-like-lanes.test.mjs 18
 tests/e2e/move-agent-reply.test.mjs 4
-tests/e2e/move-by-drag.test.mjs 16
-tests/e2e/move-topic-all-channels.test.mjs 4
-tests/e2e/msg-ai-actions.test.mjs 29
-tests/e2e/msg-ai-issue-draft.test.mjs 10
-tests/e2e/msg-deep-links.test.mjs 42
-tests/e2e/msg-edit-empty.test.mjs 2
-tests/e2e/msg-edit.test.mjs 12
-tests/e2e/msg-link-form-old-topic.test.mjs 96
-tests/e2e/msg-link-issue-topic.test.mjs 10
-tests/e2e/msg-shortcuts.test.mjs 16
-tests/e2e/multicast-composer-order.test.mjs 21
-tests/e2e/multicast-draft.test.mjs 16
-tests/e2e/multicast-leftover.test.mjs 24
-tests/e2e/multicast-omnibox.test.mjs 17
-tests/e2e/multicast-phone.test.mjs 10
-tests/e2e/multicast-prompt.test.mjs 27
-tests/e2e/my-computer.test.mjs 12
-tests/e2e/names-not-ids.test.mjs 7
-tests/e2e/no-x-scroll.test.mjs 50
+tests/e2e/move-by-drag.test.mjs 18
+tests/e2e/move-topic-all-channels.test.mjs 3
+tests/e2e/msg-ai-actions.test.mjs 38
+tests/e2e/msg-ai-issue-draft.test.mjs 9
+tests/e2e/msg-deep-links.test.mjs 40
+tests/e2e/msg-edit-empty.test.mjs 4
+tests/e2e/msg-edit.test.mjs 10
+tests/e2e/msg-export-pdf.test.mjs 4
+tests/e2e/msg-link-form-old-topic.test.mjs 89
+tests/e2e/msg-link-issue-topic.test.mjs 15
+tests/e2e/msg-shortcuts.test.mjs 22
+tests/e2e/multicast-composer-order.test.mjs 12
+tests/e2e/multicast-draft.test.mjs 17
+tests/e2e/multicast-leftover.test.mjs 17
+tests/e2e/multicast-omnibox.test.mjs 12
+tests/e2e/multicast-phone.test.mjs 9
+tests/e2e/multicast-prompt.test.mjs 25
+tests/e2e/my-computer.test.mjs 3
+tests/e2e/names-not-ids.test.mjs 6
+tests/e2e/no-x-scroll.test.mjs 38
 tests/e2e/note-to-self.test.mjs 6
-tests/e2e/notes-delete-key.test.mjs 11
+tests/e2e/notes-delete-key.test.mjs 9
 tests/e2e/notes-design.test.mjs 13
+tests/e2e/notes-escape-list-focus.test.mjs 3
 tests/e2e/notes-link-click.test.mjs 4
 tests/e2e/notes-link-left.test.mjs 3
-tests/e2e/notes-menu.test.mjs 10
+tests/e2e/notes-menu.test.mjs 9
 tests/e2e/notes-open-focus-new.test.mjs 7
-tests/e2e/notes-open.test.mjs 59
-tests/e2e/notes-phone-long-press-drag.test.mjs 17
+tests/e2e/notes-open.test.mjs 58
+tests/e2e/notes-phone-long-press-drag.test.mjs 11
 tests/e2e/notes-rail-on.test.mjs 5
-tests/e2e/notification-open.test.mjs 15
+tests/e2e/notification-open.test.mjs 14
 tests/e2e/notify-offscreen-reply.test.mjs 7
 tests/e2e/notify-pause-status.test.mjs 10
-tests/e2e/notify-settings.test.mjs 10
-tests/e2e/offline-read.test.mjs 6
-tests/e2e/offline-send-queue.test.mjs 7
-tests/e2e/omnibox-attach.test.mjs 9
-tests/e2e/omnibox-bottom.test.mjs 19
-tests/e2e/omnibox-caret-color.test.mjs 5
-tests/e2e/omnibox-focus-ring.test.mjs 8
-tests/e2e/omnibox-grip.test.mjs 27
-tests/e2e/omnibox-multiline.test.mjs 12
-tests/e2e/omnibox-tag-values.test.mjs 5
+tests/e2e/notify-settings.test.mjs 9
+tests/e2e/offline-read.test.mjs 5
+tests/e2e/offline-send-queue.test.mjs 11
+tests/e2e/omnibox-attach.test.mjs 8
+tests/e2e/omnibox-bottom.test.mjs 17
+tests/e2e/omnibox-caret-color.test.mjs 4
+tests/e2e/omnibox-focus-ring.test.mjs 7
+tests/e2e/omnibox-grip.test.mjs 29
+tests/e2e/omnibox-multiline.test.mjs 10
 tests/e2e/omnibox-phone-zoom.test.mjs 14
-tests/e2e/omnibox-resize-align.test.mjs 14
-tests/e2e/on-demand-words-wait.test.mjs 14
-tests/e2e/one-entry-stylesheet.test.mjs 10
+tests/e2e/omnibox-resize-align.test.mjs 13
+tests/e2e/omnibox-tag-values.test.mjs 3
+tests/e2e/on-demand-words-wait.test.mjs 11
+tests/e2e/one-entry-stylesheet.test.mjs 6
 tests/e2e/open-channel-prompt.test.mjs 6
 tests/e2e/open-in-channels-from-flow.test.mjs 9
 tests/e2e/open-in-dm-view.test.mjs 11
-tests/e2e/open-in-place.test.mjs 11
-tests/e2e/open-issue-title.test.mjs 85
+tests/e2e/open-in-place.test.mjs 9
+tests/e2e/open-issue-title.test.mjs 68
 tests/e2e/open-parent-section.test.mjs 2
-tests/e2e/open-topic-title-rows.test.mjs 25
-tests/e2e/operator-console.test.mjs 12
-tests/e2e/own-picture.test.mjs 8
+tests/e2e/open-topic-title-rows.test.mjs 192
+tests/e2e/operator-console.test.mjs 10
+tests/e2e/own-picture.test.mjs 7
 tests/e2e/page-never-scrolls.test.mjs 4
-tests/e2e/page-size.test.mjs 13
-tests/e2e/palette-contacts.test.mjs 14
+tests/e2e/page-size.test.mjs 2
+tests/e2e/palette-contacts.test.mjs 8
 tests/e2e/pane-arrange.test.mjs 11
 tests/e2e/pane-keys.test.mjs 9
-tests/e2e/pane-width-per-section.test.mjs 16
-tests/e2e/panel-collapse.test.mjs 18
-tests/e2e/pause-stop-setting.test.mjs 13
-tests/e2e/people-contacts.test.mjs 28
-tests/e2e/people-email.test.mjs 6
+tests/e2e/pane-width-per-section.test.mjs 27
+tests/e2e/panel-collapse.test.mjs 16
+tests/e2e/pause-stop-setting.test.mjs 4
+tests/e2e/people-contacts.test.mjs 27
+tests/e2e/people-email.test.mjs 5
 tests/e2e/people-remove.test.mjs 4
 tests/e2e/perf-rum.test.mjs 10
-tests/e2e/perf-typing-layouts.test.mjs 25
-tests/e2e/person-hours-norm.test.mjs 12
-tests/e2e/phone-back-matrix.test.mjs 136
-tests/e2e/phone-back-section-top.test.mjs 182
-tests/e2e/phone-card-header.test.mjs 45
-tests/e2e/phone-card-menu.test.mjs 33
-tests/e2e/phone-composer-target.test.mjs 105
-tests/e2e/phone-dock-geometry.test.mjs 17
-tests/e2e/phone-drafts.test.mjs 70
-tests/e2e/phone-kind-key-host-gate.test.mjs 15
-tests/e2e/phone-longpress-select.test.mjs 8
-tests/e2e/phone-message-link-tap.test.mjs 12
-tests/e2e/phone-stack-mount.test.mjs 10
+tests/e2e/perf-typing-layouts.test.mjs 24
+tests/e2e/person-hours-norm.test.mjs 11
+tests/e2e/phone-back-matrix.test.mjs 130
+tests/e2e/phone-back-section-top.test.mjs 166
+tests/e2e/phone-card-header.test.mjs 20
+tests/e2e/phone-card-menu.test.mjs 31
+tests/e2e/phone-composer-target.test.mjs 101
+tests/e2e/phone-dock-geometry.test.mjs 16
+tests/e2e/phone-drafts.test.mjs 68
+tests/e2e/phone-export-pdf.test.mjs 5
+tests/e2e/phone-kind-key-host-gate.test.mjs 14
+tests/e2e/phone-longpress-select.test.mjs 12
+tests/e2e/phone-message-link-tap.test.mjs 11
+tests/e2e/phone-stack-mount.test.mjs 9
 tests/e2e/phone-stale-login-popstate.test.mjs 10
 tests/e2e/phone-tab-panels.test.mjs 8
-tests/e2e/phone-top-chevron.test.mjs 29
-tests/e2e/phone-topic-head-compact.test.mjs 17
-tests/e2e/phone-topic-header-width.test.mjs 33
-tests/e2e/phone-topic-title-gap.test.mjs 43
-tests/e2e/phone-topic-link.test.mjs 7
-tests/e2e/phone-topics-back-to-channels.test.mjs 30
-tests/e2e/plain-error-screens.test.mjs 18
-tests/e2e/poll-answer-kept-topic.test.mjs 13
-tests/e2e/poll-answer-no-scroll.test.mjs 55
-tests/e2e/poll-card-clip.test.mjs 11
-tests/e2e/poll-click-kept.test.mjs 45
-tests/e2e/poll-end-time.test.mjs 38
-tests/e2e/poll-form-one-answer.test.mjs 13
-tests/e2e/poll-kept-on-return.test.mjs 39
-tests/e2e/poll-option-links.test.mjs 11
+tests/e2e/phone-top-chevron.test.mjs 28
+tests/e2e/phone-topic-head-compact.test.mjs 9
+tests/e2e/phone-topic-header-width.test.mjs 30
+tests/e2e/phone-topic-link.test.mjs 6
+tests/e2e/phone-topic-title-gap.test.mjs 40
+tests/e2e/phone-topics-back-to-channels.test.mjs 113
+tests/e2e/plain-error-screens.test.mjs 15
+tests/e2e/poll-answer-kept-topic.test.mjs 11
+tests/e2e/poll-answer-no-scroll.test.mjs 54
+tests/e2e/poll-card-clip.test.mjs 10
+tests/e2e/poll-click-kept.test.mjs 34
+tests/e2e/poll-end-time.test.mjs 30
+tests/e2e/poll-form-one-answer.test.mjs 12
+tests/e2e/poll-kept-on-return.test.mjs 15
+tests/e2e/poll-option-links.test.mjs 7
+tests/e2e/poll-state-shared.test.mjs 4
 tests/e2e/prio-cardsize-scroll-hide.test.mjs 10
 tests/e2e/promote-by-drag.test.mjs 5
-tests/e2e/promote-leaves-pane.test.mjs 11
+tests/e2e/promote-leaves-pane.test.mjs 8
 tests/e2e/prompt-markdown.test.mjs 5
 tests/e2e/public-calendar.test.mjs 6
-tests/e2e/pwa-resume-reload.test.mjs 6
-tests/e2e/qto-copy-text-md.test.mjs 10
+tests/e2e/pulse-field.test.mjs 11
+tests/e2e/pwa-resume-reload.test.mjs 5
+tests/e2e/qto-copy-text-md.test.mjs 7
 tests/e2e/qto-doc-background.test.mjs 10
-tests/e2e/qto-doc-export-pdf-markdown.test.mjs 16
-tests/e2e/qto-doc-export-pdf.test.mjs 11
+tests/e2e/qto-doc-export-pdf-markdown.test.mjs 6
+tests/e2e/qto-doc-export-pdf.test.mjs 13
+tests/e2e/qto-doc-lang.test.mjs 19
 tests/e2e/qto-doc-lock.test.mjs 6
-tests/e2e/qto-doc-lang.test.mjs 35
-tests/e2e/qto-doc-mobile-layout.test.mjs 18
-tests/e2e/qto-doc-sheet.test.mjs 23
-tests/e2e/qto-doc-title.test.mjs 40
-tests/e2e/qto-dot-diagram.test.mjs 31
-tests/e2e/qto-doc-zoom.test.mjs 9
-tests/e2e/qto-grid-alternating-rows.test.mjs 43
-tests/e2e/qto-grid-column-filters.test.mjs 12
-tests/e2e/qto-grid-meta-edit.test.mjs 19
-tests/e2e/qto-grid-meta-sort.test.mjs 6
-tests/e2e/qto-mobile-docs-head.test.mjs 20
-tests/e2e/qto-prompt-doc-read-only.test.mjs 9
-tests/e2e/qto-outline-doc-open.test.mjs 4
+tests/e2e/qto-doc-mobile-layout.test.mjs 42
+tests/e2e/qto-doc-sheet.test.mjs 19
+tests/e2e/qto-doc-title.test.mjs 10
+tests/e2e/qto-doc-zoom.test.mjs 8
+tests/e2e/qto-dot-diagram.test.mjs 12
+tests/e2e/qto-grid-alternating-rows.test.mjs 5
+tests/e2e/qto-grid-column-filters.test.mjs 6
+tests/e2e/qto-grid-meta-edit.test.mjs 3
+tests/e2e/qto-grid-meta-sort.test.mjs 3
+tests/e2e/qto-mobile-docs-head.test.mjs 19
+tests/e2e/qto-outline-doc-open.test.mjs 3
+tests/e2e/qto-prompt-doc-read-only.test.mjs 7
 tests/e2e/qto-sidebar-entry.test.mjs 23
-tests/e2e/qto-tree-headings-capped.test.mjs 4
-tests/e2e/qto-tree-rename-capped.test.mjs 13
-tests/e2e/qto-tree-reorder.test.mjs 31
-tests/e2e/qto-unified-explorer.test.mjs 11
-tests/e2e/rail-docs-label.test.mjs 59
+tests/e2e/qto-tree-headings-capped.test.mjs 5
+tests/e2e/qto-tree-rename-capped.test.mjs 7
+tests/e2e/qto-tree-reorder.test.mjs 28
+tests/e2e/qto-unified-explorer.test.mjs 9
+tests/e2e/rail-docs-label.test.mjs 58
 tests/e2e/rail-help-settings-label.test.mjs 58
 tests/e2e/rail-only-sidebar-unmounted.test.mjs 2
-tests/e2e/rail-order-default.test.mjs 69
-tests/e2e/reaction-pane-visible.test.mjs 4
-tests/e2e/reaction-titles-view.test.mjs 30
+tests/e2e/rail-order-default.test.mjs 62
+tests/e2e/reaction-pane-visible.test.mjs 5
+tests/e2e/reaction-titles-view.test.mjs 29
 tests/e2e/release-back-phone.test.mjs 6
 tests/e2e/release-commit-links.test.mjs 5
 tests/e2e/release-note-links.test.mjs 2
 tests/e2e/release-note-signed-out.test.mjs 4
-tests/e2e/release-notes.test.mjs 28
-tests/e2e/releases-desktop-density.test.mjs 9
-tests/e2e/releases-project-picker.test.mjs 18
-tests/e2e/releases-row-alternate.test.mjs 12
-tests/e2e/repo-edit-status.test.mjs 21
-tests/e2e/repo-edit.test.mjs 6
-tests/e2e/reporting-costs-labels.test.mjs 62
-tests/e2e/reporting-costs-project.test.mjs 45
-tests/e2e/reporting-costs-taxes.test.mjs 19
-tests/e2e/reporting.test.mjs 75
-tests/e2e/responsible-seat.test.mjs 9
-tests/e2e/right-pane-open-collapsed.test.mjs 33
-tests/e2e/roadmap-goals.test.mjs 28
-tests/e2e/roadmap.test.mjs 7
-tests/e2e/row-muted-mark.test.mjs 5
-tests/e2e/scheduled-tasks-usage.test.mjs 15
-tests/e2e/scheduled-tasks.test.mjs 8
-tests/e2e/search-archive-panel.test.mjs 15
-tests/e2e/search-budget-message.test.mjs 8
-tests/e2e/search-channel-name.test.mjs 10
-tests/e2e/search-content-marks.test.mjs 8
+tests/e2e/release-notes.test.mjs 26
+tests/e2e/releases-desktop-density.test.mjs 7
+tests/e2e/releases-project-picker.test.mjs 44
+tests/e2e/releases-row-alternate.test.mjs 10
+tests/e2e/repo-edit-status.test.mjs 20
+tests/e2e/repo-edit.test.mjs 5
+tests/e2e/reporting-costs-labels.test.mjs 74
+tests/e2e/reporting-costs-project.test.mjs 30
+tests/e2e/reporting-costs-taxes.test.mjs 17
+tests/e2e/reporting.test.mjs 65
+tests/e2e/responsible-seat.test.mjs 8
+tests/e2e/right-pane-open-collapsed.test.mjs 55
+tests/e2e/roadmap-goals.test.mjs 21
+tests/e2e/roadmap.test.mjs 5
+tests/e2e/row-muted-mark.test.mjs 4
+tests/e2e/scheduled-tasks-usage.test.mjs 9
+tests/e2e/scheduled-tasks.test.mjs 6
+tests/e2e/search-archive-panel.test.mjs 9
+tests/e2e/search-budget-message.test.mjs 7
+tests/e2e/search-channel-name.test.mjs 9
+tests/e2e/search-content-marks.test.mjs 6
 tests/e2e/search-help-start.test.mjs 3
-tests/e2e/search-help-tap.test.mjs 92 # SPL-9802, new: one local run (n=1, 2026-12-28)
-tests/e2e/search-in-contacts.test.mjs 9
-tests/e2e/search-is-archived.test.mjs 23
-tests/e2e/search-is-paused.test.mjs 11
-tests/e2e/search-left.test.mjs 6
-tests/e2e/search-original.test.mjs 7
-tests/e2e/search-panel.test.mjs 15
-tests/e2e/search-recent.test.mjs 19 # SPL-10436, new: one local run (n=1, 2027-01-02)
+tests/e2e/search-help-tap.test.mjs 69
+tests/e2e/search-in-contacts.test.mjs 8
+tests/e2e/search-is-archived.test.mjs 5
+tests/e2e/search-is-paused.test.mjs 7
+tests/e2e/search-left.test.mjs 23
+tests/e2e/search-original.test.mjs 8
+tests/e2e/search-panel.test.mjs 12
+tests/e2e/search-recent.test.mjs 13
 tests/e2e/search-type-calendar.test.mjs 9
-tests/e2e/search-url.test.mjs 16
-tests/e2e/section-closes-pane.test.mjs 15
+tests/e2e/search-url.test.mjs 10
+tests/e2e/section-closes-pane.test.mjs 14
 tests/e2e/section-exit.test.mjs 21
 tests/e2e/section-search.test.mjs 17
-tests/e2e/section-strip-back-keeps-scroll.test.mjs 19
-tests/e2e/section-strip-every-level.test.mjs 135
-tests/e2e/section-strip-kbd-fold.test.mjs 7
-tests/e2e/section-strip-mobile.test.mjs 54
-tests/e2e/section-strip-scroll-hide.test.mjs 215
-tests/e2e/selected-card-raised.test.mjs 18
+tests/e2e/section-strip-back-keeps-scroll.test.mjs 10
+tests/e2e/section-strip-every-level.test.mjs 120
+tests/e2e/section-strip-kbd-fold.test.mjs 6
+tests/e2e/section-strip-mobile.test.mjs 53
+tests/e2e/section-strip-scroll-hide.test.mjs 214
+tests/e2e/selected-card-raised.test.mjs 20
 tests/e2e/selected-topic-card.test.mjs 6
-tests/e2e/send-network-drop.test.mjs 47
+tests/e2e/send-network-drop.test.mjs 30
 tests/e2e/send-survives-max-life.test.mjs 3
-tests/e2e/settings-calendar-google.test.mjs 14
-tests/e2e/settings-contacts-mobile.test.mjs 12
-tests/e2e/settings-contacts-switch.test.mjs 14
-tests/e2e/settings-lang-width.test.mjs 18
-tests/e2e/settings-modal.test.mjs 28
-tests/e2e/settings-notes.test.mjs 7
-tests/e2e/sheet-lang-width.test.mjs 21
-tests/e2e/shift-k-middle.test.mjs 10
+tests/e2e/settings-calendar-google.test.mjs 13
+tests/e2e/settings-contacts-mobile.test.mjs 11
+tests/e2e/settings-contacts-switch.test.mjs 18
+tests/e2e/settings-lang-width.test.mjs 16
+tests/e2e/settings-modal.test.mjs 26
+tests/e2e/settings-notes.test.mjs 6
+tests/e2e/sheet-lang-width.test.mjs 19
+tests/e2e/shift-k-middle.test.mjs 9
 tests/e2e/shift-r-menu.test.mjs 5
-tests/e2e/sidebar-filter.test.mjs 10
-tests/e2e/sidebar-footer.test.mjs 16
-tests/e2e/signed-out-member-pages.test.mjs 24
+tests/e2e/sidebar-filter.test.mjs 6
+tests/e2e/sidebar-footer.test.mjs 14
+tests/e2e/signed-out-member-pages.test.mjs 22
 tests/e2e/snackbar-top-mobile.test.mjs 5
-tests/e2e/stable-chunk-names.test.mjs 5
-tests/e2e/status-prompt-phone-bulk.test.mjs 37
+tests/e2e/stable-chunk-names.test.mjs 3
+tests/e2e/status-prompt-phone-bulk.test.mjs 7
 tests/e2e/submit-key-default.test.mjs 15
-tests/e2e/swipe-archive.test.mjs 19
-tests/e2e/swipe-hide.test.mjs 10
-tests/e2e/tab-page-name.test.mjs 15
-tests/e2e/tenant-channel-box-pins.test.mjs 7
-tests/e2e/tenant-combobox.test.mjs 5
-tests/e2e/tenant-cycle-phone.test.mjs 18
-tests/e2e/tenant-host-hop-csp.test.mjs 4
-tests/e2e/tenant-keyboard.test.mjs 10
-tests/e2e/tenant-list-inset.test.mjs 8
-tests/e2e/tenant-measure-no-forced-layout.test.mjs 6
-tests/e2e/tenant-settings.test.mjs 54
+tests/e2e/swipe-archive.test.mjs 18
+tests/e2e/swipe-hide.test.mjs 9
+tests/e2e/tab-page-name.test.mjs 10
+tests/e2e/tenant-channel-box-pins.test.mjs 15
+tests/e2e/tenant-combobox.test.mjs 4
+tests/e2e/tenant-cycle-phone.test.mjs 17
+tests/e2e/tenant-host-hop-csp.test.mjs 3
+tests/e2e/tenant-keyboard.test.mjs 9
+tests/e2e/tenant-list-inset.test.mjs 7
+tests/e2e/tenant-measure-no-forced-layout.test.mjs 4
+tests/e2e/tenant-settings.test.mjs 50
 tests/e2e/tenant-switcher.test.mjs 2
-tests/e2e/tenant-system-badge.test.mjs 24
+tests/e2e/tenant-system-badge.test.mjs 18
 tests/e2e/tenant-text-measure.test.mjs 2
-tests/e2e/thread-arrow-autoscroll.test.mjs 20
-tests/e2e/thread-dock-target.test.mjs 21
+tests/e2e/thread-arrow-autoscroll.test.mjs 29
+tests/e2e/thread-dock-target.test.mjs 19
 tests/e2e/thread-jump-edit.test.mjs 3
-tests/e2e/thread-jump.test.mjs 7
-tests/e2e/title-bar-depth.test.mjs 35
-tests/e2e/titles-inline-markdown.test.mjs 8
-tests/e2e/titles-no-moved-note.test.mjs 11
-tests/e2e/top-bar-mobile.test.mjs 14
-tests/e2e/top-bar-tenant.test.mjs 11
-tests/e2e/topic-archive-any-message.test.mjs 21
-tests/e2e/topic-archive-policy.test.mjs 14
-tests/e2e/topic-archived-state.test.mjs 12
-tests/e2e/topic-box-pins-badge.test.mjs 68
-tests/e2e/topic-box-pins.test.mjs 54
+tests/e2e/thread-jump.test.mjs 6
+tests/e2e/title-bar-depth.test.mjs 23
+tests/e2e/titles-inline-markdown.test.mjs 6
+tests/e2e/titles-no-moved-note.test.mjs 6
+tests/e2e/top-bar-mobile.test.mjs 10
+tests/e2e/top-bar-tenant-scroll.test.mjs 6
+tests/e2e/top-bar-tenant.test.mjs 8
+tests/e2e/topic-archive-any-message.test.mjs 20
+tests/e2e/topic-archive-policy.test.mjs 12
+tests/e2e/topic-archived-state.test.mjs 75
+tests/e2e/topic-box-pins-badge.test.mjs 48
+tests/e2e/topic-box-pins.test.mjs 53
 tests/e2e/topic-card-countless-mark.test.mjs 5
-tests/e2e/topic-card-space-select.test.mjs 5
-tests/e2e/topic-close-x-bar.test.mjs 38
-tests/e2e/topic-free.test.mjs 22
-tests/e2e/topic-header-archive-pause.test.mjs 12
-tests/e2e/topic-list-control.test.mjs 14
-tests/e2e/topic-list-new-end.test.mjs 20
-tests/e2e/topic-list-priority-whole.test.mjs 20
-tests/e2e/topic-list-sort-unread.test.mjs 31
-tests/e2e/topic-list-time-or-prio.test.mjs 6
-tests/e2e/topic-loops-dialog.test.mjs 10
-tests/e2e/topic-loops-file.test.mjs 5
-tests/e2e/topic-loops-phone.test.mjs 12
-tests/e2e/topic-issue-row-archived.test.mjs 87
-tests/e2e/topic-issue-row-close-x.test.mjs 24
-tests/e2e/topic-loops-silent.test.mjs 10
-tests/e2e/topic-mark-read.test.mjs 27
-tests/e2e/topic-menu-jump-lane.test.mjs 4
+tests/e2e/topic-card-space-select.test.mjs 3
+tests/e2e/topic-close-x-bar.test.mjs 25
+tests/e2e/topic-free.test.mjs 9
+tests/e2e/topic-header-archive-pause.test.mjs 4
+tests/e2e/topic-issue-row-archived.test.mjs 65
+tests/e2e/topic-issue-row-close-x.test.mjs 6
+tests/e2e/topic-list-control.test.mjs 19
+tests/e2e/topic-list-new-end.test.mjs 11
+tests/e2e/topic-list-priority-whole.test.mjs 11
+tests/e2e/topic-list-sort-unread.test.mjs 17
+tests/e2e/topic-list-time-or-prio.test.mjs 5
+tests/e2e/topic-loops-dialog.test.mjs 16
+tests/e2e/topic-loops-file.test.mjs 3
+tests/e2e/topic-loops-phone.test.mjs 28
+tests/e2e/topic-loops-silent.test.mjs 7
+tests/e2e/topic-mark-read.test.mjs 20
+tests/e2e/topic-menu-jump-lane.test.mjs 3
 tests/e2e/topic-menu-open-pane.test.mjs 7
-tests/e2e/topic-menu-parity.test.mjs 15
-tests/e2e/topic-moved-link.test.mjs 134
-tests/e2e/topic-page-open-in-channels.test.mjs 12
-tests/e2e/topic-pane-close-x.test.mjs 36
-tests/e2e/topic-pane-line.test.mjs 13
+tests/e2e/topic-menu-parity.test.mjs 14
+tests/e2e/topic-moved-link.test.mjs 133
+tests/e2e/topic-page-open-in-channels.test.mjs 11
+tests/e2e/topic-pane-close-x.test.mjs 10
+tests/e2e/topic-pane-line.test.mjs 9
 tests/e2e/topic-pane-locale-live.test.mjs 5
-tests/e2e/topic-pane-single.test.mjs 16
-tests/e2e/topic-pane-title-fits.test.mjs 18
-tests/e2e/topic-pause.test.mjs 36
-tests/e2e/topic-priority-badge.test.mjs 4
-tests/e2e/topic-priority-phone.test.mjs 22
+tests/e2e/topic-pane-single.test.mjs 15
+tests/e2e/topic-pane-title-fits.test.mjs 23
+tests/e2e/topic-pause.test.mjs 10
+tests/e2e/topic-priority-badge.test.mjs 22
+tests/e2e/topic-priority-phone.test.mjs 19
 tests/e2e/topic-priority.test.mjs 6
 tests/e2e/topic-select-bulk.test.mjs 5
-tests/e2e/topic-select-issues.test.mjs 10
-tests/e2e/topic-select-phone.test.mjs 13
-tests/e2e/topic-select-read-first.test.mjs 20
-tests/e2e/topic-send-target.test.mjs 57
-tests/e2e/topic-tag-bulk.test.mjs 26
-tests/e2e/topic-tag-card-drop.test.mjs 6
-tests/e2e/topic-tags-editor.test.mjs 16
-tests/e2e/topic-tags-new-total.test.mjs 9
-tests/e2e/topic-tags-page.test.mjs 9
-tests/e2e/topic-tags-sidebar.test.mjs 16
-tests/e2e/topic-title-filter.test.mjs 11
-tests/e2e/topic-unread-count.test.mjs 7
-tests/e2e/topic-unread-live.test.mjs 28
+tests/e2e/topic-select-issues.test.mjs 7
+tests/e2e/topic-select-phone.test.mjs 20
+tests/e2e/topic-select-read-first.test.mjs 5
+tests/e2e/topic-send-target.test.mjs 53
+tests/e2e/topic-tag-bulk.test.mjs 18
+tests/e2e/topic-tag-card-drop.test.mjs 5
+tests/e2e/topic-tags-editor.test.mjs 7
+tests/e2e/topic-tags-new-total.test.mjs 1
+tests/e2e/topic-tags-page.test.mjs 5
+tests/e2e/topic-tags-sidebar.test.mjs 109
+tests/e2e/topic-title-filter.test.mjs 6
+tests/e2e/topic-unread-count.test.mjs 6
+tests/e2e/topic-unread-live.test.mjs 26
 tests/e2e/topic-view-door.test.mjs 5
 tests/e2e/typed-by.test.mjs 2
 tests/e2e/ui-micro-animations.test.mjs 24
 tests/e2e/undo-snackbar-mobile.test.mjs 37
-tests/e2e/unread-divider.test.mjs 10
-tests/e2e/unread-drops-on-read.test.mjs 26
+tests/e2e/unread-divider.test.mjs 9
+tests/e2e/unread-drops-on-read.test.mjs 144
 tests/e2e/unread-first-order.test.mjs 3
 tests/e2e/unread-on-row.test.mjs 2
-tests/e2e/unread-open-at-first-unseen.test.mjs 14
+tests/e2e/unread-open-at-first-unseen.test.mjs 12
 tests/e2e/unread-sum.test.mjs 2
-tests/e2e/upload-hub-down.test.mjs 17
-tests/e2e/user-menu-lazy-mount.test.mjs 7
-tests/e2e/users-admin.test.mjs 17
-tests/e2e/vendor-limits.test.mjs 8
-tests/e2e/version-pop.test.mjs 11
+tests/e2e/upload-hub-down.test.mjs 281
+tests/e2e/user-menu-lazy-mount.test.mjs 6
+tests/e2e/users-admin.test.mjs 16
+tests/e2e/vendor-limits.test.mjs 5
+tests/e2e/version-pop.test.mjs 10
 tests/e2e/version-v-prefix.test.mjs 2
-tests/e2e/views-default-unanswered-polls.test.mjs 5
-tests/e2e/views-favorites.test.mjs 120
-tests/e2e/views-hits.test.mjs 60
-tests/e2e/views-phone.test.mjs 20
-tests/e2e/views-rail.test.mjs 90
-tests/e2e/views-section.test.mjs 9
-tests/e2e/views-unanswered-polls.test.mjs 60
-tests/e2e/visitor-composer.test.mjs 8
+tests/e2e/views-default-unanswered-polls.test.mjs 3
+tests/e2e/views-favorites.test.mjs 74
+tests/e2e/views-hits.test.mjs 18
+tests/e2e/views-phone.test.mjs 9
+tests/e2e/views-rail.test.mjs 57
+tests/e2e/views-section.test.mjs 5
+tests/e2e/views-unanswered-polls.test.mjs 21
+tests/e2e/visitor-composer.test.mjs 5
 tests/e2e/workspace-doc-author-outline.test.mjs 2
-tests/e2e/workspace-doc-file-card.test.mjs 4
+tests/e2e/workspace-doc-file-card.test.mjs 2
 tests/e2e/workspace-doc-media-access.test.mjs 1
-tests/e2e/workspace-doc-media-print.test.mjs 5
+tests/e2e/workspace-doc-media-print.test.mjs 2
 tests/e2e/workspace-doc-media-view.test.mjs 2
-tests/e2e/workspace-doc-media.test.mjs 3
+tests/e2e/workspace-doc-media.test.mjs 2
 tests/e2e/workspace-doc-preamble.test.mjs 2
-tests/e2e/workspace-doctree.test.mjs 87
+tests/e2e/workspace-doctree.test.mjs 91
 tests/e2e/workspace-link-names.test.mjs 2

@@ -106,11 +106,12 @@ run() {  # [VAR=value]... -> "<exit code> <the translation's state> <writes aske
     AGENT_ID=c-900 DOC="$S" DOC_LANG="fi" DRY_RUN=0 LANG_GCT_OUT_DIR="$T/out" LANG_GCT_ENDPOINT="http://127.0.0.1:$(cat "$T/port")" "$@" </dev/null >"$T/o" 2>&1
   rc=$?; echo "$rc $(jq -r '.translations[0].state // "none"' "$HUB/$S.json") $(grep -cvE '^(head|read) ' "$HUB/calls")"
 }
-quiet() { grep -qiE "guide|intro|save|secret|word|two l|Traceback|$TOKEN" "$T/o" && fail "$1: no text, no token printed: $(cat "$T/o")" || pass "$1: no text, no token printed"; }
+# the random name of $T is taken out first: it may hold one of the words
+quiet() { grep -qiE "guide|intro|save|secret|word|two l|Traceback|$TOKEN" <<<"$(sed "s|$T||g" "$T/o")" && fail "$1: no text, no token printed: $(cat "$T/o")" || pass "$1: no text, no token printed"; }
 
 # 1. the first run: the add, the title, 5 texts, the check, the publish
 hub; eq "1. a first run is published" "0 published 9" "$(run)"; quiet "1"
-eq "1. ... made by gct" "translation-add $S fi gct" "$(grep add "$HUB/calls")"
+eq "1. ... made by gct" "translation-add $S fi gct" "$(grep '^translation-add ' "$HUB/calls")"
 eq "1. ... the titles" "IT'S A GUIDE|SAVE {name}" "$(jq -r '.title + "|" + .items[1].title' "$HUB/$F.json")"
 sed -e 's/^Run/RUN/; s/see \[this/SEE [THIS/; s/End/END/; s/one$/ONE/; s/two /TWO /; s/| a/| A/; s/| c | d/| C | D/; s/,$/, ON TWO LINES./; /^on /d' "$T/body" >"$T/want"
 jq -rj '.items[1].body' "$HUB/$F.json" >"$T/got"

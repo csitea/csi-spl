@@ -216,6 +216,7 @@ on a box (an agent's machine):
   fleet-load          print the instance's fleet load target (get): the band and the box fill order
   fleet-tokens        push the box collector's token burn buckets (push --json <file|->)
   file-streams        send the box file follower's announce or lines (push --json <file|->)
+  agent-split         print this workspace's vendor split per task kind (get [--kind <k>]: the LANE_MIX_SPLIT_KIND line)
   agent-models        report a live model list of a vendor CLI to the hub (report --vendor --cli-version, models on stdin), or print this workspace's model cells (map)
   ask                 list, record (put) or work (ack|done|decline) the asks to the orchestrator
   claim               a peer seat locks (--poll), keeps (--renew), gives back (--release) or closes (--done) messages
@@ -325,10 +326,10 @@ func run(args []string) int {
 	case "watchdog": // SPL-8806: no box config, it reads the tick's files
 		return cmdWatchdog(rest)
 	}
-	if cmd == "agent-models" && os.Getenv("SPOOL_HUB_URL") != "" && os.Getenv("SPOOL_BOX_ID") == "" {
+	if (cmd == "agent-models" || cmd == "agent-split") && os.Getenv("SPOOL_HUB_URL") != "" && os.Getenv("SPOOL_BOX_ID") == "" {
 		// Spec 184 row H2: a box with no box id is not in hub mode for this
 		// report, so it is off (3) as in A1, not a config error (1).
-		fmt.Fprintln(os.Stderr, "spool: agent-models: off, no box id ($SPOOL_BOX_ID is not set)")
+		fmt.Fprintln(os.Stderr, "spool: "+cmd+": off, no box id ($SPOOL_BOX_ID is not set)")
 		return 3
 	}
 
@@ -411,7 +412,7 @@ func runBoxCmd(cfg *config.Config, cmd string, rest []string) int {
 		return cmdLane(cfg, rest)
 	case "box-stats", "caps", "box-beat", "fleet-load", "fleet-tokens", "file-streams", "box-presence", "channel-pins",
 		"fleet-workspaces", "fleet-enrol", // spec 158 4.3.1, row T8
-		"agent-models", "agent-invites-drop", "auth-replica":
+		"agent-models", "agent-split", "agent-invites-drop", "auth-replica":
 		return runFleetCmd(cfg, cmd, rest)
 	case "lifecycle": // spec 063 sections 11 + 12
 		return cmdLifecycle(cfg, rest)
@@ -457,6 +458,8 @@ func runFleetCmd(cfg *config.Config, cmd string, rest []string) int {
 		return cmdFileStreams(cfg, rest)
 	case "agent-models": // spec 184 row H2, rdb 0309
 		return cmdAgentModels(cfg, rest)
+	case "agent-split": // SPL-10431, spec 115 section 14
+		return cmdAgentSplit(cfg, rest)
 	case "fleet-workspaces": // spec 158 4.3.1, row T8
 		return cmdFleetWorkspaces(cfg, rest)
 	case "fleet-enrol": // spec 158 4.3.1, row T8

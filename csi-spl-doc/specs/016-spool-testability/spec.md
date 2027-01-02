@@ -28,6 +28,7 @@ Re-measured on that tree, n=1 per count. The 2026-09-19 inventory at `35ed54c` i
 | WUI unit | `csi-spl-wui/tests/unit/*.test.mjs` | 87 files | **yes** — `wui-suite` |
 | WUI typecheck | `pnpm run typecheck` | — | **yes** |
 | WUI browser e2e | job `wui-e2e` runs `pnpm run test:e2e` (`run-e2e-tests.mjs`: every `tests/e2e/*.test.mjs`, minus the files `tests/e2e/ci-skip.txt` names with a reason) | every discovered file | **yes** — T021, since widened |
+| WUI fixed waits | `tests/unit/e2e-fixed-waits.test.mjs`: the fixed waits (`sleep(N)` and the like, not a polling loop) of each file under `tests/e2e`, against `tests/unit/e2e-fixed-waits-baseline.json`. A number may only go down; a file that is not listed may hold 2 (SPL-10443) | 2483 waits in 537 files on 2027-01-02 | **yes** — `wui-suite` |
 | WUI live-interop | `tests/e2e/live-interop.test.mjs` | 1 | **no** — not a job. `CI=1` and unset `HUB_URL` exits 1 (T006) |
 | IAC bash | `csi-spl-iac/src/bash/tests/*.tst.sh` (one directory) | 36 | **yes** — `iac-suite` |
 | ORC bash | `csi-spl-orc/src/bash/tests/*.tst.sh` (one directory) | 56 | **yes** — `orc-suite` |

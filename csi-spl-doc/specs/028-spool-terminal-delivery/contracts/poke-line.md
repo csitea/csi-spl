@@ -126,7 +126,7 @@ case for the one- and two-line messages agents actually send.
 |---|---|---|
 | `0` | typed into the pane | delivered and visible |
 | `5` | no live window carries `<TO>`; a role seat id (`[acgmq]-00[1-3]`) with no window rings the seat its leases name for that number only when that seat reads `<TO>`'s inbox (no spool entry of its own, or one dir with `<TO>`); two real dirs are two inboxes, so nothing is rung (SPL-1692, SPL-8642) | delivered; read on the next `spool recv` |
-| `6` | REFUSED: the pane holds unsent typed text, or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-send.sh` queue the line, and `spool-poke-retry.sh` offers it every 2 s until the box is empty; `spool-send.sh` also logs `refused-<kind>` in `lifetime/input.log` and still exits 6 (SPL-9410) |
+| `6` | REFUSED: the pane holds unsent typed text, stands in a tmux mode that is not left, or took no keystroke (§3.3), or HELD: its poke lock stayed busy (§3.1) | delivered; never clobbered; it waits in the inbox. `spool-notify.sh` (the desk sidecar) and `spool-send.sh` queue the line, and `spool-poke-retry.sh` offers it every 2 s until the box is empty; `spool-send.sh` also logs `refused-<kind>` in `lifetime/input.log` and still exits 6 (SPL-9410) |
 | `7` | the pane runs only shells, or sits at a bare shell prompt (the agent has exited) | delivered |
 
 Every one of them means the file was written: the notification is the second
@@ -193,6 +193,31 @@ A human paste with no matching `last_poke`, a stale record, text beside the
 placeholder, or human client activity at paste time stays `poke=0` and is never
 cleared. By design, "human" means an attached client: a paste typed by a process
 (with no attached client active) within the window counts as ours.
+
+### 3.3 A pane that stands in a tmux mode (SPL-10429)
+
+While a pane stands in a tmux mode (the window list `tree-mode`, `copy-mode`,
+`client-mode`, `view-mode`, ...) tmux takes the keys itself and the agent gets
+none. A pane left in the window list lost every ring for 24 minutes, each one
+reported as rung (2027-01-02, one pane). In `copy-mode` with a client attached
+the line's `:` opens tmux's goto prompt, and `send-keys` then waited for its
+answer for good, under the pane's lock. So, inside the pane's lock and before
+anything is typed, `spool_notify_refuse_unsent` reads `#{pane_in_mode}` and
+`#{window_active_clients}` in the same tmux call as the screen:
+
+| the pane | the poke |
+|---|---|
+| in no mode, or a tmux without the field | rings as always |
+| in a mode, no client has that window as its current one | `copy-mode -q` leaves the mode (every kind, nested ones too), the pane is read again, then it rings; prints `poke: <pane> stood in <mode> with nobody looking: left it` |
+| in a mode, a client looks at the window, or tmux cannot say | code `6`, the mode stays on: `poke: REFUSED - <TO> pane <pane> stands in <mode> and somebody may be looking at it; ...` |
+| still in a mode after that | code `6`: `poke: REFUSED - <TO> pane <pane> stands in <mode> and did not leave it; ...` |
+
+A client of the same session that shows another window does not count as
+looking. A line tmux refuses to type (the pane closed after the check) is code
+`6` too, `... took no keystroke (closed?) ...`: a poke never reports a ring
+when nothing was typed. Not covered: a person who opens a mode in the instant
+between the check and the `Enter`. Test:
+`csi-spl-orc/src/bash/features/spawn-agents/tests/test-poke-pane-mode.sh`.
 
 ## 4. What it must never do
 

@@ -58,6 +58,10 @@
 #      once after seat_fail_action=respawn; none with no model, with
 #      SPAWN_MODEL_WATCH=0, in a dry run or with no pane. A watcher an
 #      earlier start left running is stopped before the new one starts.
+#  12. SPL-10389: the real model-call-watch.sh finds the log of the session
+#      the restart started (its first line is spl_lane_restart_seed's) and
+#      stops it on another model; the last call of the session before the
+#      restart, on another model, never stops the new one.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -113,6 +117,8 @@ case "$cmd" in
     [ "$mode" = refuse ] && exit 1
     [ "$mode" = refuse-once ] && { echo ok >"$T/respawn.mode"; exit 1; }
     [ "$mode" = nostart-once ] && { echo ok >"$T/respawn.mode"; mode=nostart; }
+    date +%s >"$T/respawn.at"
+    [ ! -e "$T/old.log" ] || sed "s/NOW/$(date -u +%FT%T.500Z)/" "$T/old.log" >"$T/home/.claude/projects/p/old.jsonl"
     old="$(awk -F'\t' -v p="$tgt" '$1 == p {print $2}' "$P")"; rm -rf "$T/proc/$old"
     if [ "$mode" = nostart ]; then printf '%s\t3001\n' "$tgt" >"$P"
     else "$T/bin/proc" 2001 0; printf '%s\t2001\n' "$tgt" >"$P"; fi ;;
@@ -491,6 +497,9 @@ act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
 world; echo refuse-once >"$T/respawn.mode"
 act DRY_RUN=0 SEAT_FAIL_ACTION=respawn SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 0 ]] && wait_event 10 w11 1 && pass "11. seat_fail_action=respawn: one watcher for the one claude that came up" || fail "11. respawn: rc=$rc $(cat "$WL" 2>&1)"
+# calls count from after the respawn: the last one of the ended session does not
+at="$(cat "$T/respawn.at")" since="$(sed -n 's/.*since=//p' "$WL")"
+(( since > at )) && pass "11. the watcher counts calls from after the respawn only" || fail "11. since=$since, respawned at $at"
 # none: no model (the shipped cnf), the switch off, a dry run, no pane; the pid
 # file is written in the action itself, so its absence after the run is final
 for c in "none" "off SPAWN_MODEL_WATCH=0 SPOOL_AGENT_MODEL_CNF=$T/model.yaml" "dry DRY_RUN=1 SPOOL_AGENT_MODEL_CNF=$T/model.yaml" "nopane SPOOL_AGENT_MODEL_CNF=$T/model.yaml"; do
@@ -506,7 +515,32 @@ echo "$old" >"$WP"; wait_event 10 grep -qs '^c-900 claude old ' "$WL"
 act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" >"$T/o" 2>&1; rc=$?
 [[ $rc -eq 0 ]] && wait_event 10 pid_gone "$old" && wait_event 10 w11 1 && [[ "$(cat "$WP")" != "$old" ]] &&
   pass "11. the watcher of the earlier start is stopped before the new one starts" || fail "11. old: rc=$rc $(cat "$WL" 2>&1)"
-kill "$old" 2>/dev/null; rm -f "$S/c-900/lifetime/category.json"
+kill "$old" 2>/dev/null
+
+# --- 12. the real watcher on the restarted session's own log (SPL-10389) --------------
+P="$T/home/.claude/projects/p" MC="$S/c-900/lifetime/model-check.txt"; mkdir -p "$P"
+printf '#!/usr/bin/env bash\necho "$*" >>"$T/stop.log"\n' >"$T/bin/stop"; chmod +x "$T/bin/stop"
+# slog SEED MODEL TS: a session log: the typed seed, one model call
+slog() {
+  jq -nc --arg s "$1" --arg m "$2" --arg t "$3" \
+    '{type: "user", message: {content: $s}}, {type: "assistant", timestamp: $t, message: {model: $m}}'
+}
+seed="$(source "$PROJ_ROOT/src/bash/run/spl-lane-restart.func.sh"; LANE_DISTIL="$DIST" spl_lane_restart_seed)"
+for c in "opus 0 ok opus" "sonnet 1 wanted opus, got claude-sonnet-5-5"; do
+  read -r m stops want <<<"$c"
+  world; rm -f "$P"/* "$MC"
+  # the tmux stub writes it at the respawn, NOW: the old session's last call
+  slog "Read and follow your seed: $S/c-900/lifetime/prompt.txt" claude-haiku-5-5 NOW >"$T/old.log"
+  act DRY_RUN=0 SPOOL_AGENT_MODEL_CNF="$T/model.yaml" SPOOL_AGENT_HOME="$T/home" MODEL_WATCH_CMD= MODEL_WATCH_STOP_CMD="$T/bin/stop" \
+    MODEL_WATCH_POLL_S=0.2 MODEL_WATCH_WAIT_S=20 >"$T/o" 2>&1; rc=$?
+  slog "$seed" "claude-$m-5-5" "$(date -u -d '+3 seconds' +%FT%TZ)" >"$T/new.log"
+  # a live log is written at its call: same mtime, in place at once
+  touch -d '+3 seconds' "$T/new.log"; mv "$T/new.log" "$P/new.jsonl"
+  wait_event 30 test -s "$MC"
+  [[ $rc -eq 0 && -s "$P/old.jsonl" ]] && grep -q "$want" "$MC" && [[ "$(cat "$T/stop.log" 2>/dev/null | wc -l)" == "$stops" ]] &&
+    pass "12. the new session ran $m: $want" || fail "12. $m: rc=$rc $(cat "$MC" "$T/stop.log" 2>&1)"
+done
+rm -f "$T/old.log" "$S/c-900/lifetime/category.json"
 
 echo
 [[ $fails -eq 0 ]] && { echo "lane-restart: all passed"; exit 0; } || { echo "lane-restart: $fails failed"; exit 1; }

@@ -11,7 +11,7 @@
 # else lifetime/model.txt; "cli-default" there = nothing to check, exit 0.
 #
 # It polls the seat's own log (spool_model_seat_log: the newest log under the
-# agent home whose head names /<SEAT>/lifetime/) every MODEL_WATCH_POLL_S
+# agent home whose head holds a seed typed to SEAT) every MODEL_WATCH_POLL_S
 # (default 2) for up to MODEL_WATCH_WAIT_S (default 900). The first call at or
 # after the start decides, so a seat costs at most that one call (agy writes
 # the step when the call returns; the next is not sent before the tool runs):

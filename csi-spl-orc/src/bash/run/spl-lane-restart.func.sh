@@ -232,7 +232,7 @@ spl_lane_restart_respawn() {
   t0=$SECONDS since="$(date +%s)"
   while (( SECONDS - t0 < LANE_START_WAIT )); do
     for p in $(spl_rotate_pids "$ID"); do
-      [[ "$p" != "$LANE_RESTART_PID" && "$(spl_rotate_pane_of_pid "$p")" == "$pane" ]] && { LANE_NEW_PID="$p"; spl_lane_restart_watch "$pane"; return 0; }
+      [[ "$p" != "$LANE_RESTART_PID" && "$(spl_rotate_pane_of_pid "$p")" == "$pane" ]] && { LANE_NEW_PID="$p"; spl_lane_restart_watch "$pane" "$((since + 1))"; return 0; }
     done
     sleep "$ROTATE_POLL"
   done
@@ -243,13 +243,15 @@ spl_lane_restart_respawn() {
   return 1
 }
 
-# spl_lane_restart_watch PANE: once the new claude is up, the first-call
+# spl_lane_restart_watch PANE SINCE: once the new claude is up, the first-call
 # watcher of spec 184 section 11 on LANE_RESTART_MODEL, as after a spawn and a
 # restore (spool_model_watch_start: SPAWN_MODEL_WATCH=0 or no model, none).
 # Called once per claude that came up: the first respawn or the fallback's.
+# SINCE, the second after the respawn: the last call of the session it ended
+# never counts as this one's.
 spl_lane_restart_watch() {
   declare -F spool_model_watch_start >/dev/null || source "$ROTATE_FEAT/lib/model-guard.inc.sh" || return 0
-  spool_model_watch_start "$ID" claude "${LANE_RESTART_MODEL:-}" "$1" "${LANE_RESTART_TASK:-}"
+  MODEL_WATCH_SINCE="$2" spool_model_watch_start "$ID" claude "${LANE_RESTART_MODEL:-}" "$1" "${LANE_RESTART_TASK:-}"
 }
 
 # seat_fail_action (spec 063 section 11): env, else the lifecycle config when

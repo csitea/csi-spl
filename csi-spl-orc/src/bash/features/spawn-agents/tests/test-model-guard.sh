@@ -9,7 +9,9 @@
 #   2  claude: a cnf alias (opus) matches its full id, another alias does
 #      not; the <synthetic> entry is no model call
 #   3  the seat's own log: found by its seed line under the agent home,
-#      never another seat's; SINCE drops an older one
+#      never another seat's; SINCE drops an older one. claude (SPL-10389): a
+#      spawn, restore or lane restart seed typed to THIS seat names it; the
+#      same paths in any other text or in a tool's output do not
 #   4  the agy live list is read as the AGENT user (spool_agent_exec): the
 #      box user's agy is not signed in (2026-12-11, the cause no spawn ever
 #      checked an agy model)
@@ -65,6 +67,27 @@ SPOOL_AGENT_HOME="$H" spool_model_seat_log agy a-136 "$(date -d '2026-12-11 21:0
 eq "3. SINCE after a-136's log: none (rc 4)" 4 "$rc"
 SPOOL_AGENT_HOME="$H" spool_model_seat_log agy a-999 >/dev/null; rc=$?
 eq "3. a seat with no log: rc 4" 4 "$rc"
+
+# claude, by what was typed: the restart seed is made by spl_lane_restart_seed
+P="$H/.claude/projects/p"; mkdir -p "$P"
+rseed() { ( . "$T_FEAT/../../run/spl-lane-restart.func.sh"; LANE_DISTIL="/h/hold/t-1/$1.md" spl_lane_restart_seed ); }
+typed() { jq -nc --arg c "$1" '{type: "user", message: {role: "user", content: $c}}'; }
+clog() { SPOOL_AGENT_HOME="$H" spool_model_seat_log claude "$@"; }
+typed "$(rseed c-900)" >"$P/restart.jsonl"; touch -d '2026-12-11 20:00' "$P/restart.jsonl"
+eq "3. claude: a restarted lane's log is found by its restart seed" "$P/restart.jsonl" "$(clog c-900 0)"
+clog c-90 0 >/dev/null; rc=$?
+eq "3. ...c-90 does not take the log of c-900 (rc 4)" 4 "$rc"
+# a dispatcher, newer: it was sent the seeds of c-900 and its tool read them
+{ typed "Read and follow your seed: /s/c-002/lifetime/prompt.txt"; typed "$(printf 'c-900 was told:\n%s\n%s' "$(rseed c-900)" "Read and follow your seed: /s/c-900/lifetime/prompt.txt")"
+  jq -nc --arg c "$(rseed c-900)" '{type: "user", message: {role: "user", content: [{type: "tool_result", content: $c}]}}'; } >"$P/dispatcher.jsonl"
+eq "3. ...a newer log of another seat that names its paths is not its own" "$P/restart.jsonl" "$(clog c-900 0)"
+eq "3. ...and stays that seat's" "$P/dispatcher.jsonl" "$(clog c-002 0)"
+typed "Read and follow your seed: /s/c-900/lifetime/prompt.txt" >"$P/spawn.jsonl"; touch -d '2026-12-11 19:00' "$P/spawn.jsonl"
+eq "3. ...its older spawn log loses to the restart's" "$P/restart.jsonl" "$(clog c-900 0)"
+touch -d '2026-12-11 21:00' "$P/spawn.jsonl"
+eq "3. ...CONTROL: the newer one wins, a spawn seed too" "$P/spawn.jsonl" "$(clog c-900 0)"
+{ typed "hello"; typed "Read and follow your restore note: /s/c-901/lifetime/kick.txt"; } >"$P/restore.jsonl"
+eq "3. ...a session restored with a restore note is found" "$P/restore.jsonl" "$(clog c-901 0)"
 
 # --- 4. the agy list, read as the agent user -------------------------------------
 . "$T_FEAT/lib/agent-models.inc.sh"

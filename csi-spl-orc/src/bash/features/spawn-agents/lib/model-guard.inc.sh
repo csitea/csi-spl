@@ -11,9 +11,9 @@
 #       "<vendor> model mismatch: wanted <WANT>, got <id>" on stdout; 4 no
 #       call yet; 2 no reader for VENDOR.
 #   spool_model_seat_log VENDOR SEAT [SINCE]
-#       the session log of SEAT (the newest one whose head names
-#       /<SEAT>/lifetime/, its seed line, changed at or after SINCE, an
-#       epoch); exit 4 when none, 2 when VENDOR has no reader.
+#       the session log of SEAT (the newest one whose head holds a seed
+#       typed to SEAT, _mg_seeded, changed at or after SINCE, an epoch);
+#       exit 4 when none, 2 when VENDOR has no reader.
 #   spool_model_refusal VENDOR WANT LIST
 #       the one line a start prints when the CLI's live list (LIST, one id
 #       per line) does not offer WANT: the wanted id, the list, what to do.
@@ -79,6 +79,19 @@ spool_model_call_check() {  # VENDOR WANT LOG [SINCE]
   return 3
 }
 
+# 0 when a user input in the head of LOG STARTS with a seed of SEAT: a spawn's
+# or a restore's (.../<SEAT>/lifetime/...) or a lane restart's
+# (spl_lane_restart_seed: .../<SEAT>.md). The same paths later in a text or in
+# a tool's output are another seat reading about SEAT (SPL-10389). The grep
+# spares a jq per foreign log.
+_mg_seeded() {  # SEAT LOG
+  head -c 65536 "$2" 2>/dev/null | grep -qF -e "/$1/lifetime/" -e "/$1.md, then continue the task" || return 1
+  head -c 65536 "$2" 2>/dev/null | jq -R -r --arg s "$1" 'fromjson? | select(.type == "user" or .type == "USER_INPUT")
+    | (.message.content? // .content) | if type == "array" then map(.text? // "") | join("\n") else . end | strings
+    | select(test("^(<USER_REQUEST>\\s*)?Read (and follow your (seed|restore note): \\S*/\($s)/lifetime/|\\S*/\($s)\\.md, then continue the task)"))
+    | "seeded"' 2>/dev/null | grep -c seeded >/dev/null
+}
+
 spool_model_seat_log() {  # VENDOR SEAT [SINCE]
   local home pat f t since="${3:-0}" best="" bt=0
   home="$(_mg_home)"
@@ -91,7 +104,7 @@ spool_model_seat_log() {  # VENDOR SEAT [SINCE]
     [ -r "$f" ] || continue
     t="$(stat -c %Y "$f" 2>/dev/null)" || continue
     (( t >= since && t >= bt )) || continue
-    head -c 65536 "$f" 2>/dev/null | grep -qF -- "/${2}/lifetime/" || continue
+    _mg_seeded "$2" "$f" || continue
     best="$f" bt="$t"
   done
   [ -n "$best" ] || return 4
@@ -108,8 +121,8 @@ spool_model_refusal() {  # VENDOR WANT LIST
 # spool_model_watch_start SEAT VENDOR WANT PANE [TASK]: spec 184 section 11
 # (SPL-7759), the one starter of model-call-watch.sh after a restore or a
 # lane restart: detached, its output in <spool root>/<SEAT>/lifetime/
-# model-watch.log, MODEL_WATCH_SINCE = now - 5 s. agy and claude only;
-# SPAWN_MODEL_WATCH=0, no WANT or no PANE: nothing. The watcher an earlier
+# model-watch.log, MODEL_WATCH_SINCE the caller's, else now - 5 s. agy
+# and claude only; SPAWN_MODEL_WATCH=0, no WANT or no PANE: nothing. The watcher an earlier
 # start of SEAT left running (lifetime/model-watch.pid, still that script
 # for SEAT) is stopped first, so it never stops this session (SPL-10389).
 # MODEL_WATCH_CMD (tests) stands in for the script.
@@ -124,7 +137,7 @@ spool_model_watch_start() {  # SEAT VENDOR WANT PANE [TASK]
     kill -TERM "$old" 2>/dev/null || true
   fi
   # exec setsid in a non-leader subshell keeps its pid: $! is the watcher
-  ( MODEL_WATCH_SINCE="$(( $(date +%s) - 5 ))" exec setsid bash "$w" "$1" "$2" "$3" "$4" ${5:+"$5"} ) \
+  ( MODEL_WATCH_SINCE="${MODEL_WATCH_SINCE:-$(( $(date +%s) - 5 ))}" exec setsid bash "$w" "$1" "$2" "$3" "$4" ${5:+"$5"} ) \
     </dev/null >>"$life/model-watch.log" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   printf '%s\n' "$!" >"$life/model-watch.pid" 2>/dev/null || true
 }

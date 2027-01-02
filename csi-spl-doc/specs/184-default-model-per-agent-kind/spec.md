@@ -839,7 +839,11 @@ default was the model the owner had chosen against.
   and a lane restart (SPL-10389: once per claude that came up, the
   fallback's respawn and a lane restarting itself included), the last two
   through `spool_model_watch_start`, which first stops a watcher an earlier
-  start of the seat left running (`lifetime/model-watch.pid`).
+  start of the seat left running (`lifetime/model-watch.pid`). The seat's
+  log is the newest one with a user input that starts with a seed of that
+  seat (spawn, restore note or lane restart); a log that only mentions the
+  seat's paths is not. After a lane restart only calls later than the
+  respawn count, never the last one of the session it ended.
 
 Code: `lib/model-guard.inc.sh`, `scripts/model-call-watch.sh`,
 `lib/agent-models.inc.sh`, `scripts/spawn-window.sh`,
@@ -849,7 +853,7 @@ Tests: `tests/test-model-guard.sh` (recorded transcripts in
 `tests/fixtures/model-guard`, no live CLI call),
 `tests/test-spawn-window-model-fallback.sh` and
 `csi-spl-orc/src/bash/tests/lane-rotate.tst.sh` case 37 and
-`csi-spl-orc/src/bash/tests/lane-restart.tst.sh` cases 9 and 11.
+`csi-spl-orc/src/bash/tests/lane-restart.tst.sh` cases 9, 11 and 12.
 
 ### 11.3 A login that changes account, and the daily audit
 

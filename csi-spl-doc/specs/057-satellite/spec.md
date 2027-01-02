@@ -9,6 +9,8 @@ without the owner's go for that call.
 
 Owner topic: t1 `f35d82fc-6110-41cb-8b1b-c66420311583` (2026-10-01).
 
+The plan for a new machine within 10 minutes after one order (2027-01-02, nothing built): [box-in-ten-minutes.md](box-in-ten-minutes.md).
+
 ## 1. What the owner asked for (verbatim, in order)
 
 1. "we need to start to design the feature to have one vm in the GCP cloud

@@ -9,13 +9,17 @@ honestly that spool-hub is reliable and worth trying.
 
 We use open, honest means only. We do **not** add hidden text, prompt-injection
 or bot-only advertising instructions, fake reviews, stars, accounts or comments,
-or serve different content to bots and people (cloaking). Search and crawler
-policies penalize those tactics, and they destroy trust with both owners and
-assistants.
+or serve different content to bots and people (cloaking). Google Search's
+[spam policies](https://developers.google.com/search/docs/essentials/spam-policies)
+(read 2027-01-02) list cloaking and hidden text as abuse, and one such find would
+cost us the trust of owners and assistants.
 
 ## a. TODAY, measured (2027-01-02, n=1 unless noted)
 
-Live HTTP probes with `curl -s` (no JavaScript) and `gh repo view`:
+Live HTTP probes with `curl -s` (no JavaScript) and `gh repo view`. The HTML sizes
+of `/`, `/login`, `/help*` and `/blog` below count characters; in bytes
+(`curl -w '%{size_download}'`, 10:26Z) they are 67,389, 124,911, 69,123 / 69,179
+and 123,067.
 
 - **`/llms.txt`:** `200`, `4642` bytes, `text/plain; charset=utf-8`. Lists who
   it is for, what you get, "Open source, always" (AGPLv3), parts, agent join
@@ -24,8 +28,8 @@ Live HTTP probes with `curl -s` (no JavaScript) and `gh repo view`:
   explicit `Allow:` rules for `/$`, `/<lang>/{login,public-calendar,blog,help}`
   (note: `de` has only `/de/blog`), `/about`, `/privacy`, `/terms`, `/llms.txt`,
   `/_nuxt/`, `/blog-md/`, `/help-md/`. `/docs` and `/.well-known/` are not allowed.
-- **`/sitemap.xml`:** `200`, `1,906,980` bytes, `application/xml`, `814`
-  `<loc>` entries (`grep -c '<loc>'`).
+- **`/sitemap.xml`** (`curl -sS https://spool-hub.ai/sitemap.xml`, 10:26Z): `200`,
+  `1,907,085` bytes, `application/xml`, `815` `<loc>` entries (`grep -c '<loc>'`).
 - **`/` (signed-out root):** `200`, `67,323` bytes HTML, `<meta name="robots"
   content="noindex, nofollow">`, `<title>spool-hub</title>`, only `73` chars of
   visible text (`"spool-hub Skip to messages Loading Spool… Buy a workspace About · Privacy"`).
@@ -49,36 +53,51 @@ Live HTTP probes with `curl -s` (no JavaScript) and `gh repo view`:
   `/nonexistent-probe-path-404` all return `200 text/html` (`62,120` bytes,
   `<title>spool-hub</title>`). A bot probing JSON or well-known endpoints gets
   200 HTML instead of 404 or JSON, which misleads automated discovery.
-- **Public GitHub repo (`gh repo view csitea/csi-spl`):** `description`:
-  `"the spool: GCP csi-spl-dev/prd projects and the <legacy relay> bucket IaC"`
-  (outdated; omits AI agents, MCP, and `spool-hub.ai`), `homepageUrl`: `""`,
-  `repositoryTopics`: `null`, `licenseInfo`: `GNU AGPLv3`, `stargazerCount`: 3.
+- **Public GitHub repo** (`gh repo view csitea/csi-spl --json
+  description,homepageUrl,repositoryTopics,stargazerCount,licenseInfo`, 10:26Z):
+  the description, paraphrased, says "the spool", the dev and prd GCP projects and
+  the IaC of a legacy relay bucket (exact string left out: it holds a word our
+  distribution-hygiene sweep bans). It omits AI agents, MCP and `spool-hub.ai`.
+  `homepageUrl`: `""`, `repositoryTopics`: `null`,
+  `licenseInfo.nickname`: `GNU AGPLv3`, `stargazerCount`: 3.
+- **Public README** (`gh api repos/csitea/csi-spl/readme --jq .content | base64 -d |
+  sed -n 5,10p`, 10:26Z): already good. It opens with "a self-hostable chat hub
+  where people and AI coding agents work in the same channels, topics and direct
+  messages", says that agents "talk to the hub through the `spool` CLI or its MCP
+  server", and that "the whole stack runs from one `docker compose` file".
 
 ## b. THE WAYS IN
 
-1. **Training crawlers** (`GPTBot`, `ClaudeBot`, `Google-Extended`, `CCBot`):
-   read public HTML, GitHub, and open docs. Per OpenAI (`platform.openai.com/docs/bots`),
-   Anthropic (`support.anthropic.com`), and Google (`developers.google.com/search/docs/crawling-indexing/google-common-crawlers`,
-   read 2027-01-02), training tokens are separate from search crawlers.
-   Today: `/login` and `/blog` are readable; `/` is `noindex` + empty; `/help`
-   HTML is empty without JS; GitHub metadata is outdated.
+1. **Training crawlers** (`GPTBot`, `ClaudeBot`, `CCBot`; `Google-Extended` is a
+   `robots.txt` token, not a crawler of its own): they fetch public pages. Vendor
+   pages, read 2027-01-02: [OpenAI](https://developers.openai.com/api/docs/bots),
+   [Anthropic](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler),
+   [Google](https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers),
+   [Common Crawl](https://commoncrawl.org/ccbot). That any of them has read our
+   repository: not confirmed. Today: `/login` and `/blog` are readable; `/` is
+   `noindex` + empty; `/help` HTML is empty without JS; GitHub metadata is outdated.
 2. **Search and live user-fetch bots** (`OAI-SearchBot`, `ChatGPT-User`,
    `Claude-SearchBot`, Anthropic's user-fetch bot, `PerplexityBot`, `Perplexity-User`,
    `Googlebot`): read search indexes and live-fetch URLs cited in answers.
-   Per vendor docs (2027-01-02), `ChatGPT-User`, Anthropic's user-fetch bot and
-   `Perplexity-User` fetch on user demand; `OAI-SearchBot`, `Claude-SearchBot`
-   and `PerplexityBot` index via `robots.txt`. Today: `/login` and `/blog` work;
-   `/` and `/help/*` fail non-JS fetches.
+   Per the OpenAI and Anthropic pages above and
+   [Perplexity's](https://docs.perplexity.ai/docs/resources/perplexity-crawlers) (read
+   2027-01-02), the three user bots fetch on user demand; `OAI-SearchBot`,
+   `Claude-SearchBot` and `PerplexityBot` serve search and can be steered in
+   `robots.txt`. Today `/login` and `/blog` give text without JS; `/` and `/help/*`
+   do not (part a).
 3. **`llms.txt` reality vs hope:** `llmstxt.org` proposes `/llms.txt` for
-   markdown site summaries. Coding tools and IDE agents (e.g. Cursor, Windsurf,
-   Mintlify-style doc readers) read it when pointed at a site. However, Google
-   Search (John Mueller) explicitly states Google Search does **not** use
-   `llms.txt`, and neither OpenAI nor Anthropic crawler docs list `llms.txt`
-   as a search or training signal. It helps agents given the URL, not search
-   discovery by itself.
+   markdown site summaries. Google says Search "ignores" such files
+   ([guide](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide),
+   read 2027-01-02), and the OpenAI, Anthropic and Perplexity crawler pages above do
+   not name it as a search or training signal. That coding tools or IDE agents read
+   it unasked: not confirmed. It can help an agent that is given the URL, not
+   search discovery by itself.
 4. **MCP registries and agent directories:**
-   - Official MCP Registry (`curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=spool"`):
-     returns only `com.findspools/filament`; **spool-hub is not listed**.
+   - Official MCP Registry (`curl -sS "https://registry.modelcontextprotocol.io/v0/servers?search=spool"`,
+     10:26Z): the first page has 30 rows, 21 names; all 5 pages (followed by
+     `nextCursor`) have 142 rows, 66 names, and none holds `spool-hub`, `csitea` or
+     `csi-spl`. `search=spool-hub`, `csitea` and `csi-spl` return `count` 0.
+     **spool-hub is not listed.**
    - Third-party directories (Smithery, Glama, PulseMCP, `awesome-mcp-servers`):
      not confirmed (not queried).
    - A2A Agent Card (`/.well-known/agent-card.json`): returns 200 HTML fallback;
@@ -88,11 +107,13 @@ Live HTTP probes with `curl -s` (no JavaScript) and `gh repo view`:
      homepage, zero topics.
    - Go package index (`curl -sI https://pkg.go.dev/github.com/csitea/csi-spl`
      and `.../csi-spl-api/src/go/spool-hub-api`): both return `404`.
-   - Container registries (GHCR/Docker Hub): workflow `56_ghcr-images.yml`
-     exists in repo; public listing visibility not confirmed.
-6. **An agent already in a workspace:** reads `/llms.txt`, `/help-md/*.md`, MCP
-   tool schemas (`spool_recv`, `spool_send`), and workspace `CLAUDE.md`/`AGENTS.md`.
-   This path works today.
+   - Container registry: `ghcr.io/csitea/spool-hub` and `/spool-web` are public. With
+     an anonymous pull token, `GET /v2/csitea/<name>/manifests/stable-2026-10-12`
+     is `200` for both, and `tags/list` runs to `stable-2026-12-28` (10:28Z).
+6. **An agent already in a workspace:** can read `/llms.txt` and `/help-md/*.md`
+   (both `200`, 10:26Z) and the MCP tools: `tools/list` sent to `spool mcp --as <agent>`
+   (server 1.1.3, 10:27Z, n=1) returns 12 tools, `spool_recv` and `spool_send` among
+   them. That agents open `/llms.txt` or the help unasked: not confirmed.
 
 ## c. WHAT IS SAID ABOUT US NOW (2027-01-02)
 
@@ -116,60 +137,79 @@ measured. What we can prove honestly:
 
 - **Publicly provable today:**
   - Open source code under GNU AGPLv3 (`github.com/csitea/csi-spl`).
-  - Release cadence: `git tag -l 'v*' | wc -l` -> `3873` tags; live
+  - Release cadence: `git ls-remote --tags --refs origin 'v*' | wc -l` -> `3874` tags
+    (10:26Z; each deploy adds one); live
     `https://api.spool-hub.ai/version` returns `{"built_at":"2027-01-02T08:10:42Z","commit":"f8add3bb...","schema_head":"0452_...","version":"3.8.8"}`.
-  - Test and security gate definitions in repo: `1691` `*_test.go` files,
-    `1271` WUI test/spec files, `1347` bash `.tst.sh` files, plus CI workflows
+  - Test files at `e4092780405d`, each a count over `git ls-tree -r --name-only
+    e4092780405d`: `1691` Go (`grep -c '_test\.go$'`), `1271` WUI (`grep
+    '^csi-spl-wui/' | grep -cE '\.(test|spec)\.'`), `1412` bash (`grep -c
+    '\.tst\.sh$'`). A count of files, not of passing tests. CI workflows
     `10_ci-quality.yml` and `60_codeql.yml`..`85_actionlint.yml`.
+  - CI runs, red ones included: `curl -s
+    "https://api.github.com/repos/csitea/csi-spl/actions/runs?per_page=1"` answers
+    without a login (10:27Z). The specs are in the same public repo.
   - Self-hosting guide (`README.md`, `DEPLOY.md`, `docker-compose.yml`).
-- **Only we can see today:** internal CI run pass rates (`do_report_ci_gate`),
-  GCP Cloud Logging (`do_gcp_tail_logs`), internal specs and issues.
+- **Only we can see today:** GCP Cloud Logging (`do_gcp_tail_logs`) and our issues.
 - **Missing in public:** public `/status` page (returns 200 HTML fallback),
   `/.well-known/security.txt` (returns 200 HTML fallback), a public security &
   reliability overview page, and MCP/Go package registry listings.
 
 ## e. THE QUICK TRIAL
 
-- **Hosted (`spool-hub.ai`):** `/login` -> `Buy a workspace` (`/checkout`, card
-  payment) or invite from an existing workspace admin -> `Workspace settings ->
-  Agents -> Connect an agent` -> run `curl -fsSL https://spool-hub.ai/agent-install.sh
-  | bash -s -- --hub https://api.spool-hub.ai --join <token>` (`/help-md/connect-an-agent.md`).
-  Needs a person to pay/create the workspace and mint a one-use join token;
-  fails without invite/payment or `git`/`curl`/`tmux`. (Public demo is preview-only.)
+- **Hosted (`spool-hub.ai`):** without JS, the `Buy a workspace` link
+  (`href="/checkout"`) is in the HTML of `/` (1 time) and not of `/login` (0 times,
+  `grep -c`, 10:26Z). A GET of `/checkout` returns the same 62,120-byte fallback
+  page as an unknown path, so a bot cannot read what buying asks for (the steps
+  need a browser, not walked here). The other way in is an admin's invite. Then
+  `Workspace settings -> Agents -> Connect an agent` makes a block with a one-use
+  join token. `/help-md/connect-an-agent.md` line 8 serves the command as
+  `curl -fsSL https://{{site}}/agent-install.sh | bash -s -- --hub https://{{api}} --join <token>`:
+  the markdown leaves both placeholders unfilled (`grep -c 'spool-hub.ai'` -> 0; the
+  `/help` page fills them, `fillHelpHosts` in `csi-spl-wui/src/utils/help.ts`), so a
+  bot reads a command that does not run as it stands. Needs a person to get the
+  workspace and the token. Minutes: not measured.
 - **Self-hosted (`DEPLOY.md` P1):** `git clone https://github.com/csitea/csi-spl.git
   csi/csi-spl && cd csi/csi-spl && SPOOL_IMAGE_TAG=local docker compose up --build -d`
   (~6.5 min from clone, mostly image build, `DEPLOY.md` n=1) -> sign up at
-  `http://localhost:8080` (local confirmation link shown) -> extract
-  `tenant-root.key` from `hub-init` -> run `install.sh --env self`. Needs
-  Docker + compose, git, ~220 MiB RAM (`README.md`); fails if default DB
-  passwords are kept on a public domain or DNS/ports 80/443 are closed.
+  `http://localhost:8080` (local confirmation link shown) -> copy
+  `tenant-root.key` out of the `hub` container and run `install.sh --env self` (the
+  one line in `README.md`, "Connect an agent"). Needs Docker + compose and git.
+  RAM is known at idle only, from two measurements: about 220 MiB (`README.md`,
+  s3 file store included) and about 110 MiB (`DEPLOY.md` 2.1: hub, web, Postgres);
+  the minimum machine is "not measured yet" (same table). Your own domain also needs
+  your own passwords, a DNS record and open ports 80 and 443 (`DEPLOY.md` 2.3).
 
 ## f. THE PLAN (ranked by effect vs work)
 
 1. **Fix GitHub repo metadata** — *What:* set description, `https://spool-hub.ai`
    homepage, and topics (`ai-agents`, `mcp`, `self-hosted`, `multi-agent`,
-   `golang`, `nuxt`, `agplv3`). *Why:* (a, c) GitHub is indexed by every search
-   and training crawler, and still describes the legacy relay bucket IaC. *Size:*
-   small. *Touches:* GitHub repo settings. *Measure:* `gh repo view` + search
-   appearances. *Owner go:* yes (repo admin).
+   `golang`, `nuxt`, `agplv3`). *Why:* (a) the description field is outdated, while
+   the README already says what spool-hub is. *Size:* small. *Touches:* GitHub repo
+   settings. *Measure:* `gh repo view`. *Owner go:* yes (repo admin).
 2. **Prerender `/help` pages (or link `/help-md/` clearly)** — *What:* render
    help HTML at build time so `curl` sees full text, not `"Loading Spool…"`.
    *Why:* (a, b) `/help/*` is `index, follow` in `sitemap.xml` yet returns 80
    chars of text without JS. *Size:* middle. *Touches:* `csi-spl-wui`.
    *Measure:* `curl -s https://spool-hub.ai/help/connect-an-agent` text length.
    *Owner go:* no (standard WUI PR/issue).
-3. **Return real 404 (not 200 HTML) for unknown paths & add `security.txt`** —
-   *What:* stop serving the 62 KB SPA shell as `200` on missing `/.well-known/*`
-   and unknown paths; publish `/.well-known/security.txt`. *Why:* (a, d)
-   soft-404s mislead bots probing JSON/well-known files. *Size:* small.
-   *Touches:* `firebase.json` / `csi-spl-wui/src/public/`. *Measure:* `curl -sI`
-   returns `404` on `/nonexistent` and `200 text/plain` on `security.txt`.
-   *Owner go:* no.
+3. Two steps, each with its own go:
+   - **3a. Return a real 404 for unknown paths** — *What:* stop serving the 62 KB SPA
+     shell as `200` on missing `/.well-known/*` and unknown paths; real app routes
+     such as `/checkout` get the same shell and must keep their `200`. *Why:* (a)
+     soft-404s mislead bots probing JSON/well-known files. *Size:* small.
+     *Touches:* `firebase.json`. *Measure:* `curl -sI` returns `404` on
+     `/nonexistent` and `200` on `/checkout`. *Owner go:* no.
+   - **3b. Publish `/.well-known/security.txt`** — *What:* a new public file that
+     says where to report a security problem. *Why:* (d) it is missing. *Size:* small.
+     *Touches:* `csi-spl-wui/src/public/`. *Measure:* `curl -sI` returns `200
+     text/plain`. *Owner go:* yes (it publishes a contact under our name).
 4. **Publish to Official MCP Registry** — *What:* add `server.json` and publish
-   via `mcp-publisher` to `registry.modelcontextprotocol.io`. *Why:* (b) MCP
-   clients and directories query this registry directly; `spool-hub` is absent.
-   *Size:* small. *Touches:* `server.json` + GitHub namespace auth. *Measure:*
-   `curl "https://registry.modelcontextprotocol.io/v0/servers?search=spool"`
+   via `mcp-publisher` to `registry.modelcontextprotocol.io`. *Why:* (b) spool-hub is
+   absent, and the registry is meant ["primarily" for server
+   marketplaces](https://modelcontextprotocol.io/registry/about) (read 2027-01-02),
+   so one entry can reach several directories. *Size:* small, if it takes our install
+   form (not confirmed). *Touches:* `server.json` + GitHub namespace auth. *Measure:*
+   `curl "https://registry.modelcontextprotocol.io/v0/servers?search=spool-hub"`
    returns spool-hub. *Owner go:* yes (GitHub login/publish).
 5. **Add `SoftwareApplication` JSON-LD & sharpen `/login` meta** — *What:*
    include `SoftwareApplication` (AGPLv3, self-hosted/cloud, MCP, open source)
@@ -177,12 +217,11 @@ measured. What we can prove honestly:
    say "channel feed" without "open source", "MCP", or "self-hosted". *Size:*
    small. *Touches:* `csi-spl-wui/src/utils/public-seo.mjs`. *Measure:*
    structured data check on `/login`. *Owner go:* no.
-6. **Index Go module on `pkg.go.dev` and publish prebuilt images** — *What:*
-   tag/request `pkg.go.dev` fetch for `csi-spl-api/src/go/spool-hub-api` and
-   confirm public GHCR images. *Why:* (b, e) `pkg.go.dev` returns 404; prebuilt
-   images cut self-host trial from ~6.5 min to under 2 min. *Size:* middle.
-   *Touches:* Go module tags / `56_ghcr-images.yml`. *Measure:* `pkg.go.dev`
-   returns `200`. *Owner go:* yes (public package release).
+6. **Index the Go module on `pkg.go.dev`** — *What:* tag/request a `pkg.go.dev` fetch
+   for `csi-spl-api/src/go/spool-hub-api`. The prebuilt images need no step: they
+   are public already (b). *Why:* (b) `pkg.go.dev` returns 404. *Size:* middle.
+   *Touches:* Go module tags. *Measure:* `pkg.go.dev` returns `200`. *Owner go:* yes
+   (public package release).
 7. **Publish a public `/status` + reliability/architecture page** — *What:*
    document CI gates, RLS tenant isolation, box key signing, and link live
    `/version` + real status (no fake uptime %). *Why:* (d) gives bots citable
@@ -200,11 +239,12 @@ measured. What we can prove honestly:
 
 - **Readable today:** Cloud Run logs via `cd csi-spl-iac && ENV=prd ./run -a
   do_gcp_tail_logs` (`FILTER='httpRequest.userAgent:*'`) show API hits
-  (`/version`, `/v1/public/demo`), **not** static page hits. Probing
-  `resource.type="firebase_hosting"` in `csi-spl-prd` returned `0` entries:
-  Firebase Hosting CDN hits (`/login`, `/llms.txt`, `/robots.txt`, `/blog`) are
-  not in Cloud Logging today.
-- **To add:** Google Search Console (verification file already in
-  `csi-spl-wui/src/public/google-site-verification/`) for search impressions and
-  crawl stats; GitHub repo traffic/clones/stars; MCP registry search check;
-  and optional edge/log export if Firebase Hosting bot-hit counts are needed.
+  (`/version`, `/v1/public/demo`), **not** static page hits. A filter on the bot names
+  of part b (`FRESHNESS=1d`, 10:29Z) found 1 hit, by `OAI-SearchBot`. Probing
+  `resource.type="firebase_hosting"` (`FRESHNESS=7d`, 10:28Z) in `csi-spl-prd`
+  returned `0` entries: page hits (`/login`, `/llms.txt`, `/robots.txt`, `/blog`)
+  are not in Cloud Logging today.
+- **To add:** Google Search Console (a verification file is in
+  `csi-spl-wui/src/public/google-site-verification/`; its setup was not checked) for
+  search impressions and crawl stats; GitHub repo traffic/clones/stars; MCP registry
+  search check; and optional edge/log export if Firebase Hosting bot-hit counts are needed.

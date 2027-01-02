@@ -37,6 +37,8 @@
 #      by the whole gate): the sleep held the lock, the next push refused
 #   9. a worker SIGKILLed while it holds the lock -> the lock is free: its
 #      holder process ends with it
+#  10. the lane id reaches the gate slot (SPL-8958): the worker's own gate and
+#      the hook's gate inside the push see SPL_GATE_SLOT_AGENT, no AGENT_ID
 #   Case 2 also checks the red gate's output reached the worker log (W2).
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -66,6 +68,7 @@ if [ "\${STUB_IN_HOOK:-0}" = 0 ]; then
 fi
 tree="\$(git rev-parse 'HEAD^{tree}')"
 echo "call in_hook=\${STUB_IN_HOOK:-0}" >>"$T/gate.calls"
+echo "slot_agent=\${SPL_GATE_SLOT_AGENT:-none} agent_id=\${AGENT_ID:-none} in_hook=\${STUB_IN_HOOK:-0}" >>"$T/gate.agent"
 if [ "\${PRE_PUSH_SKIP_PASSED:-0}" = 1 ] && grep -qxF "\$tree" "\${PRE_PUSH_PASS:-/nonexistent}" 2>/dev/null; then
   echo "INFO pre-push: PASS -- this exact tree already passed every part above"; exit 0
 fi
@@ -220,6 +223,15 @@ wait_event 10 flock -n "$W/lock" true; free=$?
 [ "$busy" -eq 0 ] && [ "$free" -eq 0 ] \
   && pass "9. the worker is SIGKILLed while its holder holds the lock -> the lock is free (the holder ends with it)" \
   || fail "9. killed worker (held while alive: $busy, free after the kill: $free)"
+
+# 10
+rm -f "$T/gate.agent" "$T/gate.calls" "$T/waited-in-hook"; echo ok >"$T/gate.mode"
+commit ten
+( cd "$L" && unset AGENT_ID && PUSH_WT="$L" PUSH_STATE="$S" _SPL_PUSH_GATE_AGENT=c-777 SPL_PREPUSH_LOG_DIR="$T/pp10" bash -c '
+    source "$1" && _spl_push_master_pregate_run review/c-777-gate "$2/o10a" && _spl_push_master_git_push origin review/c-777-gate "$2/o10b" "$(git rev-parse HEAD)"' _ "$F" "$T" ) >/dev/null 2>&1
+got="$(paste -sd';' "$T/gate.agent" 2>/dev/null)"
+[ "$got" = "slot_agent=c-777 agent_id=none in_hook=0;slot_agent=c-777 agent_id=none in_hook=1" ] \
+  && pass "10. the lane id reaches both gates as SPL_GATE_SLOT_AGENT, AGENT_ID stays unset" || fail "10. gate agent (got: $got)"
 
 echo "spl-push-master-pregate: $fails failure(s)"
 [ "$fails" -eq 0 ]

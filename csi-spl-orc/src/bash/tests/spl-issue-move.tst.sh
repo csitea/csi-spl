@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #------------------------------------------------------------------------------
-# Purpose: do_spl_issue_move, part 2 of SPL-10083: the complete read, dry run
-# only. The hub is a fake: issues as JSON files per workspace, a discussion's
+# Purpose: do_spl_issue_move, part 2 of SPL-10083: the complete read, the
+# dry run. The hub is a fake: issues as JSON files per workspace, a discussion's
 # posts as the hub holds them ($H/hub/<task>) and as the desk's box reads them
 # ($H/box/<task>). The count is parsed by the real code (sim_agent_count and
 # issue-move.py agent-count) from what the stubbed reader prints. Invented
@@ -120,9 +120,9 @@ if wait_event 20 test -s "$T/pid" && ls "$T"/tmpd/*/SPL-2.json >/dev/null 2>&1; 
   [[ -z "$(ls -A "$T/tmpd")" ]] && pass "6. TERM: the temp dir with the issue text is gone" || fail "6. left: $(find "$T/tmpd")"
 else kill "$bg"; fail "6. the read never held"; fi
 
-# 7. DRY_RUN=0 is refused in one line, nothing read.
-: >"$H/calls.log"; run ISSUE_KEY=SPL-2 DRY_RUN=0
-[[ $rc -ne 0 && ! -s "$H/calls.log" && "$(wc -l <"$T/o")" == 1 ]] && grep -q 'part 3' "$T/o" &&
-  pass "7. DRY_RUN=0: refused in one line, nothing read" || fail "7. (rc=$rc): $(cat "$T/o")"
+# 7. Neither 0 nor 1 is refused in one line, nothing read (DRY_RUN=0: spl-issue-move-copy.tst.sh).
+: >"$H/calls.log"; run ISSUE_KEY=SPL-2 DRY_RUN=no
+[[ $rc -ne 0 && ! -s "$H/calls.log" && "$(wc -l <"$T/o")" == 1 ]] && grep -q 'DRY_RUN must be 0 or 1' "$T/o" &&
+  pass "7. DRY_RUN=no: refused in one line, nothing read" || fail "7. (rc=$rc): $(cat "$T/o")"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

@@ -489,9 +489,9 @@ each with a control.
 ### 5.7 Moving issues to another workspace (SPL-10083)
 
 `ISSUE_KEY=<k1,k2> TO_TENANT=<ws> [FROM_TENANT=<ws>] [TO_EPIC=<key>] ./run -a do_spl_issue_move`
-(csi-spl-orc) plans the move of issues into another workspace. Part 2 of 4:
-it reads and plans, and writes nothing to any hub; `DRY_RUN=0` is refused in
-one line until part 3 (the copy) lands.
+(csi-spl-orc) plans the move of issues into another workspace and writes
+nothing to any hub; with `DRY_RUN=0` it makes the copies (part 3 of 4). The
+old issue is not touched: its note and close, epics and features are part 4.
 
 - **The read is whole.** Every field of the issue, the six Definition of Done
   fields (`dod_ac`, `dod_review`, `dod_go`, `dod_checks`, `dod_trace`,
@@ -517,14 +517,30 @@ one line until part 3 (the copy) lands.
   (`csi-spl-orc/lib/bash/funcs/spl-desk-agents.func.sh`).
 - **`TO_EPIC`** is read in `TO_TENANT` first: no such issue, not an epic or
   a feature, or closed (`done`, `diss`, archived): refused, no issue read.
+- **The copy is made once.** One lock (`<journal>.lock`) for the whole run on
+  the box: a second `DRY_RUN=0` run is refused before it reads. The journal
+  `<spool root>/dispatch/issue-moves.tsv` has one row per step (`creating`
+  with the topic it links, `created`, `comment`, `copied`), so a stopped run
+  resumes. Before any create every issue of `TO_TENANT`, archived ones too,
+  is matched by the head of its description ("Moved from workspace t1 as
+  SPL-12. "); a list that cannot be read, or a copy the journal does not
+  know, refuses the key.
+- **The copy loses nothing it read.** The six `dod_*` fields go with the
+  create; then every comment in order, headed by author and time; then the
+  status. The description's head names every field the copy does not carry. A
+  text over the room is cut and says so. Attached files stay on the old issue.
+- **Not checked**: posts tagged with the key in other discussions. A box
+  cannot read them, every run says so, and they stay in `FROM_TENANT`.
+- Refused by `DRY_RUN=0`: an epic or a feature; an issue under an epic with
+  no `TO_EPIC`. The hub refuses a create whose required attributes are unset.
 - `TO_TENANT` needs a box-map row (section 5); `FROM_TENANT` uses its row,
   else the lease's desk.
 - The issue text sits in one temp dir, removed on every exit, a TERM
   included.
 
 Code: `spl-issue-move.func.sh`, `spl-issue-move-read.func.sh`,
-`csi-spl-orc/src/bash/scripts/issue-move.py`. Test:
-`spl-issue-move.tst.sh` (invented issues only), each case with a red control.
+`spl-issue-move-copy.func.sh`, `csi-spl-orc/src/bash/scripts/issue-move.py`. Test:
+`spl-issue-move.tst.sh`, `spl-issue-move-copy.tst.sh` (invented issues only), each case with a red control.
 
 <a id="ws-doc-762a542f-cde2-4349-b6be-e7da90a3ce9a"></a>
 ## 6. One issue line per instruction to a lane (spec 206 F7, R15)

@@ -73,6 +73,8 @@
 #  20. (SPL-9889) LOGIN_CLAUDE_BIN: a failing claude first in the system part of
 #      the PATH is started 0 times, the named one proves; no executable file ->
 #      FATAL, exit 1, nothing written
+#  21. (SPL-10288) the cost: a call's shell carries at most 1500 functions, so
+#      it sourced IN_ORC_RUN's two run files, not all of them
 #   CONTROL (red): cases 1, 2, 3, 4, 5, 10, 11, 13, 14 and 16 each FAIL on a copy of the action with
 #   that guard taken out
 #------------------------------------------------------------------------------
@@ -104,6 +106,10 @@ reset() { local h b; rm -rf "$HH" "$PH" "$PLOG"; : > "$PLOG"
 P1='-p Reply with the single word ok.' 
 PENV="$T/peer-box.env"; : > "$PENV"
 PCMD="f() { echo \"\$2\" >> $T/peer-ops; LOGIN_BOX_ENV=$PENV PROBE_AT=box-b LOGIN_AGENT_USER=$ME LOGIN_AGENT_HOME=$PH LOGIN_SUDO= bash $CRED \"\${@:2}\"; }; f"
+# SPL-10288: every in_orc call sources these two run files only, not all of
+# them: each process an action starts copies its shell's functions first (case 21).
+# shellcheck disable=SC2034 # read by in_orc (test-lib.inc.sh), which shellcheck does not follow
+IN_ORC_RUN="spl-agent-cred-sync spl-agent-login2-sync"
 # runner: PROJ (the orc tree) VAR=value...
 runner() { local p="$1"; shift; PROJ_ROOT="$p" SNIPPET='do_spl_agent_cred_sync' in_orc SPOOL_AGENT_USER="$ME" SPOOL_ROOT="$T/spool" \
   SPOOL_BOX_ENV="$T/spool/box.env" SPOOL_BOX_TAG=box-a CRED_PEERS=box-b=peer-dest CRED_PEER_CMD="$PCMD" CRED_AGENT_HOME="$HH" CRED_SUDO= \
@@ -577,6 +583,9 @@ chk c19_fault run && pass "19. each step of the copy and the put back fails once
 chk c20_bin run && pass "20. LOGIN_CLAUDE_BIN: that program alone proves, the failing claude of the PATH starts 0 times; no executable: FATAL" || fail "20. $(cat "$T/msg")"
 
 chk c5_quiet "$ALL" && pass "5. every output: sha prefixes and labels only, no token, path or account id" || fail "5. $(cat "$T/msg")"
+n="$(SNIPPET='declare -F | wc -l' in_orc)"
+[[ "$n" -gt 100 && "$n" -le 1500 ]] && pass "21. a call's shell carries $n functions (at most 1500)" ||
+  fail "21. a call's shell carries $n functions, at most 1500: every process it starts copies them (IN_ORC_RUN)"
 
 # ---- red controls: a copy of the orc tree whose action lost one guard
 broken() { local d="$T/ctl-$1/csi-spl-orc"; mkdir -p "$d/src/bash"

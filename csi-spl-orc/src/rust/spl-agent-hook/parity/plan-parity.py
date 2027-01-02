@@ -1,11 +1,14 @@
 """plan-parity.py <hook.sh> <binary>: `plan <event>` against what the hook itself writes"""
 
-import concurrent.futures, itertools, json, os, subprocess, sys, tempfile
+import concurrent.futures, contextlib, itertools, json, os, select, subprocess, sys
+import tempfile
 from pathlib import Path
 
 HOOK, BIN, NOW, jobs = sys.argv[1], sys.argv[2], 1798400000, []
 BASE = {"SPOOL_AGENT_ID": "c-900", "SPOOL_BOX_ID": "box.x", "HOOK_NOW": str(NOW)}
 BASE |= {"HOOK_PID": "77", "PATH": os.environ["PATH"], "HOOK_ERR_FALLBACK": "TOP/err"}
+BASE |= {"HANDOFF_WORKDIR": "TOP"}  # the compose the hook starts reads no git history
+LIMIT = 60  # s, a cap on the wait for what the hook starts detached
 
 
 def tree(top, dirs):
@@ -14,6 +17,23 @@ def tree(top, dirs):
     text = lambda p: "<dir>" if p.is_dir() else read(p) if os.access(p, 4) else "-"
     names = [p for d in dirs for p in Path(top, d).iterdir()]
     return {str(p): (text(p), p.stat().st_mtime_ns) for p in names}
+
+
+def left(gone):
+    """Wait until every process that inherited the pipe's write end has ended: the pids
+    still there after LIMIT s, killed so that the folder can go."""
+    if select.select([gone], [], [], LIMIT)[0]:  # the end of the pipe
+        return []
+    pipe, pids = f"pipe:[{os.fstat(gone).st_ino}]", set()
+    for fd in Path("/proc").glob("[0-9]*/fd/*"):
+        with contextlib.suppress(OSError):  # ended, or another user's
+            if os.readlink(fd) == pipe and fd.parts[2] != str(os.getpid()):
+                pids.add(int(fd.parts[2]))
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, 9)
+    select.select([gone], [], [], 5)
+    return [f"pid {pid} still runs after {LIMIT} s" for pid in sorted(pids)] or ["?"]
 
 
 def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
@@ -37,7 +57,11 @@ def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
         opt = {"input": pay.replace("TOP", top).encode(), "env": env, "stdout": -1}
         plan = subprocess.run([BIN, "plan", event], **opt)
         wrote = tree(top, dirs) != before
-        hook = subprocess.run(["bash", HOOK, event], **opt, stderr=-3)
+        gone, held = os.pipe()  # held: also by each process the hook leaves behind
+        hook = subprocess.run(["bash", HOOK, event], **opt, stderr=-3, pass_fds=[held])
+        os.close(held)
+        late = left(gone)
+        os.close(gone)
         after = tree(top, dirs)
         os.chmod(top + "/c-900", 0o755)
     end = {p: t for p, (t, _) in before.items()}
@@ -50,8 +74,8 @@ def run(event, want, pay="{}", kind="grok", files=(), mode=0o755, ro=(), **env):
     diff = [(end.get(p), got.get(p)) for p in beat if end.get(p) != got.get(p)]
     last = "written" if len(lines[-1]) == 3 else lines[-1][-1]
     ok = last == want and plan.returncode == hook.returncode == 0
-    why = (event, kind, pay[:60], want, lines, wrote, diff)
-    return ok and not wrote and not diff, why
+    why = (event, kind, pay[:60], want, late, lines, wrote, diff)
+    return ok and not late and not wrote and not diff, why
 
 
 def case(*a, **k):

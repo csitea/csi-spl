@@ -11,7 +11,9 @@
 //      Nuxt's error page renders a client-side 404. A missing /_nuxt/ file is
 //      the exception: a /_nuxt/** rewrite to a missing sentinel answers 404
 //      first (SPL-2770), so an old tab's lost chunk is a 404, not the shell.
-//      A missing picture, font or manifest 404s the same way (SPL-5012).
+//      A missing picture, font or manifest 404s the same way (SPL-5012), and
+//      so does /.well-known/** and a missing .json, .txt, .xml, .php or .yaml,
+//      the tag pages excepted (SPL-10424).
 //      The one stand-in: a blog picture its index names. do_copy_blog_media
 //      brings those at deploy and refuses a missing one, and no bundle holds
 //      them, so they answer a placeholder. Any other /blog/img/ path 404s.
@@ -60,6 +62,12 @@ const TYPES = {
 /** render-wui-firebase-json.sh ends with `"source": "**" -> /200.html`;
  *  `/_nuxt/**` and a missing media file go to a missing sentinel (404) before it. */
 const MEDIA_PATH = /\.(?:avif|webp|png|jpg|jpeg|gif|svg|ico|woff2|webmanifest)$/
+/** Its TAG_PAGES, /.well-known/** and NO_PAGE_GLOB (SPL-10424). */
+const TAG_PAGE = /^\/(?:[a-z]+\/)?(?:tag|views)\//
+const NO_PAGE = /^\/\.well-known\/|\.(?:json|txt|xml|php|yaml|yml)$/
+/** Written beside the bundle by the deploy, read by every page; a bundle that
+ *  holds none answers an empty one, which the page reads as "no file". */
+const DEPLOY_FILES = new Set(['/config.json', '/build.json'])
 const SPA_FALLBACK = [/^\/(?!_nuxt\/)/]
 const BLOG_IMG = '/blog/img/'
 const PICTURE_PLACEHOLDER = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675"><rect width="100%" height="100%" fill="#888"/></svg>'
@@ -137,7 +145,13 @@ createServer(async (req, res) => {
     res.end(PICTURE_PLACEHOLDER)
     return
   }
-  if (!MEDIA_PATH.test(path) && SPA_FALLBACK.some((re) => re.test(path))) {
+  if (DEPLOY_FILES.has(path)) {
+    res.writeHead(200, { 'Content-Type': TYPES['.json'] })
+    res.end('{}')
+    return
+  }
+  const noPage = MEDIA_PATH.test(path) || (NO_PAGE.test(path) && !TAG_PAGE.test(path))
+  if (!noPage && SPA_FALLBACK.some((re) => re.test(path))) {
     const shell = await readIfFile(join(ROOT, '200.html'))
     if (shell) {
       res.writeHead(200, { 'Content-Type': TYPES['.html'] })

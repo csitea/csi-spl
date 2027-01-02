@@ -278,6 +278,12 @@ graphviz_worker_csp = "; ".join([
 # One list for the media cache header and the missing-media rewrite below: a
 # type that gets the hour of caching can never be answered with the HTML page.
 MEDIA_GLOB = "**/*.@(avif|webp|png|jpg|jpeg|gif|svg|ico|woff2|webmanifest)"
+# SPL-10424: what can never be a page of the app, so a missing one is a 404.
+# No .md: /docs/<path>.md is a page (src/utils/docs.mjs docsRoute). A topic tag
+# may hold a dot (store NormalizeTopicTag), so the tag pages come before the endings.
+# serve-generated.mjs and both Caddyfiles hold the same kinds.
+TAG_PAGES = ("/tag/**", "/*/tag/**", "/views/**", "/*/views/**")
+NO_PAGE_GLOB = "**/*.@(json|txt|xml|php|yaml|yml)"
 doc = {
   "hosting": {
     "site": site_id,
@@ -385,6 +391,11 @@ doc = {
       # same way as /_nuxt/ above. A file that exists is served before any
       # rewrite. No app route ends in one of these types.
       {"source": MEDIA_GLOB, "destination": "/__missing-media-404__"},
+      # SPL-10424: the same for an agent card, a security.txt, a feed or a
+      # probe for a .php that is not there. A file added later is served first.
+      {"source": "/.well-known/**", "destination": "/__missing-file-404__"},
+      *[{"source": src, "destination": "/200.html"} for src in TAG_PAGES],
+      {"source": NO_PAGE_GLOB, "destination": "/__missing-file-404__"},
       {"source": "**", "destination": "/200.html"},
     ],
   }

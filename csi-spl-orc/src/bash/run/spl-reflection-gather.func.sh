@@ -70,7 +70,12 @@
 # @description no hour arithmetic here), only on the box of the dispatch lease
 # @description holder, and once a night (a stamp holding the night's date, as
 # @description row B6 names it: spl_zombie_night). REFLECTION_FORCE=1 skips
-# @description those three. DRY_RUN=1 (default) writes the gathered file,
+# @description those three. After the discussion check and before gathering or
+# @description judging, a DRY_RUN=0 run puts a claim ask (reflection-claim:<night>)
+# @description on the hub and closes it at once (SPL-9734 step 1): only one run
+# @description gets created: true; any other stops with one OK line unless the
+# @description claim is 60 minutes old or older with no queued ask for the night.
+# @description DRY_RUN=1 (default) writes the gathered file,
 # @description prints the brief, reads the cnf's discussion without the hub and queues nothing; switching it off on a box is
 # @description the orchestrator holder's call (REFLECTION_DRY_RUN=0 in the
 # @description dispatch lease.conf, read by reflection-cron.sh).
@@ -118,6 +123,11 @@ do_spl_reflection_gather() {
   export TENANT_ID="${TENANT_ID:-$(spl_owner_digest_lease_conf "$root" LEASE_TENANT "")}"
   export DESK_AGENT="${DESK_AGENT:-${holder%@*}}"
   disc="$(spl_reflection_discussion "$night" "$dry" "$root" "$holder")" || return 1
+  if ((dry == 0)); then
+    local crc=0
+    spl_reflection_claim "$night" "$disc" || crc=$?
+    if ((crc == 2)); then return 0; elif ((crc != 0)); then return 1; fi
+  fi
   until="$(date -u -d "${RHYTHM_NOW:-now}" +%s)" || { do_log "FATAL reflection: RHYTHM_NOW is not a date"; return 1; }
   since=$((until - 86400))
   dir="${REFLECTION_DIR:-$root/dispatch/reflection}"
@@ -905,11 +915,54 @@ spl_reflection_vendor() {
   return 0
 }
 
-# spl_reflection_ask_id <night>: a UUID from its sha1, so a replay is the same ask.
+# spl_reflection_ask_id <night> [prefix]: a UUID from its sha1, so a replay is the same ask.
 spl_reflection_ask_id() {
   local h
-  h="$(printf 'reflection:%s' "$1" | sha1sum | cut -c1-32)"
+  h="$(printf '%s:%s' "${2:-reflection}" "$1" | sha1sum | cut -c1-32)"
   printf '%s-%s-5%s-a%s-%s' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
+}
+
+# spl_reflection_claim <night> <discussion>: one gather per night across boxes
+# and OS users (spec 166 9.4, SPL-9734 step 1). Puts a claim ask whose id is
+# made from reflection-claim:<night> and closes it at once. rc 0 = go on
+# (created: true, or an existing claim >= 60 min old whose night has no queued
+# ask); rc 2 = already claimed, one OK line on stdout; rc 1 = hub failed.
+spl_reflection_claim() {
+  local night="$1" disc="$2" cid from out who age asks aid
+  spl_spawn_q_init || return 1
+  cid="$(spl_reflection_ask_id "$night" reflection-claim)"
+  from="$(spl_spawn_place_dispatch)"; from="${from:-$(spl_asks_holder)}"
+  [[ -n "$from" ]] || { do_log "FATAL reflection: no seat (dispatch holder or orch) to put the claim for the night of $night"; return 1; }
+  out="$(spl_asks_hub put --fleet "$LANE_FLEET" --id "$cid" --kind task --role reflection-claim --from "$from" \
+    --topic "reflection-claim-$night" ${disc:+--discussion "$disc"} \
+    --summary "REFLECTION CLAIM night of $night (spec 166 9.4)" 2>&1)" || {
+    do_log "FATAL reflection: the hub did not take the claim for the night of $night: $(tail -1 <<<"$out" | cut -c1-200)"
+    return 1
+  }
+  if ! jq -e '(.created | type == "boolean") and (.asks[0] | type == "object")' >/dev/null 2>&1 <<<"$out"; then
+    do_log "FATAL reflection: the hub's claim answer for the night of $night could not be read: $(tail -1 <<<"$out" | cut -c1-200)"
+    return 1
+  fi
+  if jq -e '.created == true' >/dev/null 2>&1 <<<"$out"; then
+    spl_asks_hub "done" --fleet "$LANE_FLEET" --id "$cid" --by "$from" --reason "claimed by $from" >/dev/null 2>&1 ||
+      do_log "WARN reflection: claim ${cid:0:8} for the night of $night was not closed: kept open on the hub" >&2
+    return 0
+  fi
+  who="$(jq -r '.asks[0] | (.closed_by // "") | if . == "" then (.from // "unknown") else . end' <<<"$out")"
+  age="$(jq -r '.asks[0].age_s // ""' <<<"$out")"
+  if [[ "$age" =~ ^[0-9]+$ ]] && ((age >= 3600)); then
+    aid="$(spl_reflection_ask_id "$night")"
+    asks="$(ASKS_ROLE=orch spl_asks_hub_list 2>/dev/null)" || {
+      do_log "FATAL reflection: the hub did not answer the asks list while checking the 60-minute claim of $night (held by $who)"
+      return 1
+    }
+    if ! jq -e --arg i "$aid" 'any(.[]; .ask_id == $i and ((.state != "open" and .state != "acked") or (.enqueued_at // "") != ""))' >/dev/null 2>&1 <<<"$asks"; then
+      do_log "INFO reflection: claim for the night of $night by $who is $((age / 60)) min old and no ask is queued: retrying" >&2
+      return 0
+    fi
+  fi
+  echo "OK reflection: the night of $night is already claimed by $who"
+  return 2
 }
 
 # spl_reflection_queue <night> <brief> <root> <discussion>: the brief file, the ask, the enqueue.

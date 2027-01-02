@@ -612,7 +612,7 @@ after 1, 6 after point 3 of 9.5. Tests: `csi-spl-orc/src/bash/tests/`.
 
 | step | change | red test |
 |---|---|---|
-| **1 `s166-l1-reflection-night-claim`** | `run/spl-reflection-gather.func.sh`: the claim, after the discussion is read, before the gathering | `spl-reflection-gather.tst.sh`: a second run with another `REFLECTION_STATE` queues nothing and gathers nothing. Today it does both |
+| **1 `s166-l1-reflection-night-claim`** (**built**, SPL-9734) | `run/spl-reflection-gather.func.sh`: the claim, after the discussion is read, before the gathering | `spl-reflection-gather.tst.sh` (case 27): a second run with another `REFLECTION_STATE` queues nothing and gathers nothing (red on `origin/master`) |
 | **2 `s166-l2-reflection-loop-run`** | same file: `REFLECTION_LOOP=1`, and `REFLECTION_DISCUSSION` in place of the cnf key, checked on the hub the same way | same test: a loop run at 15:00 with a stamp queues the row in the given discussion. Today: exit 0, nothing queued |
 | **3 `s166-l3-reflection-forward-rule`** | `brief-reflection.tpl.md`, edited in its Qto document and exported: a message starting `Loop prompt (background;` goes unchanged to the dispatch holder | same test: the rendered brief holds the rule. Today it does not |
 | **4 `s166-l4-zombie-keeps-loops`** | `zombieTopicsWhere` (`store/zombie_topics_postgres.go`): a topic with an `on` loop is no zombie, so the sweep does not archive it | `hub/zombie_topics_test.go`: an idle topic with an `on` loop is not listed, with a paused one it is. Today both are |

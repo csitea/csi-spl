@@ -334,17 +334,46 @@ spl_reflection_wip_read() { cat "$T/wip.json"; }
 spl_reflection_lanes_read() { cat "${LANES_JSON:-$T/lanes.json}"; }
 spl_reflection_asks_read() { cat "$T/asks.json"; }
 spl_spawn_q_init() { LANE_FLEET=main LANE_MODE=hub ASKS_BOX=box-a; }
-spl_asks_hub() { echo "hub $*" >>"$STUB_LOG"; local d="" i="" v=""
-  if [[ "$1" == list ]]; then cat "$T/ask.json" 2>/dev/null || echo "{\"asks\": []}"; return 0; fi
-  [[ "$1" == put ]] || return 0
-  for v in "$@"; do case "$i" in --id) d="$v|$d";; --discussion) d="${d%%|*}|$v";; esac; i="$v"; done
-  jq -nc --arg i "${d%%|*}" --arg d "${d#*|}" "{asks: [{ask_id: \$i, discussion: \$d, state: \"open\"}]}" | tee "$T/ask.json"; }
+spl_asks_hub() { echo "hub $*" >>"$STUB_LOG"; local op="$1" d="" i="" r="orch" f="" b="" t="" all=0 k="" v=""
+  shift
+  for v in "$@"; do
+    case "$k" in --id) i="$v";; --discussion) d="$v";; --role) r="$v";; --from) f="$v";; --by) b="$v";; --topic) t="$v";; esac
+    [[ "$v" == --all ]] && all=1; k="$v"
+  done
+  ( flock 9
+    local db="$T/hub-asks.json" row created=false
+    [[ -s "$db" ]] || echo "{}" >"$db"
+    case "$op" in
+      list)
+        [[ "${HUB_LIST_FAIL:-0}" == 1 ]] && { echo "hub: 503" >&2; exit 1; }
+        jq -c --arg r "$r" --argjson all "$all" "{asks: [.[] | select((\$r == \"\" or .role == \$r) and (\$all == 1 or .state == \"open\" or .state == \"acked\" or .state == \"queued\"))]}" "$db" ;;
+      put)
+        [[ "${HUB_PUT_FAIL:-0}" == 1 ]] && { echo "hub: 503" >&2; exit 1; }
+        [[ "${HUB_PUT_BAD:-0}" == 1 ]] && { echo "not json"; exit 0; }
+        if jq -e --arg i "$i" "has(\$i)" "$db" >/dev/null 2>&1; then
+          row="$(jq -c --arg i "$i" --arg age "${CLAIM_AGE:-}" ".[\$i] | if \$age != \"\" then .age_s = (\$age | tonumber) else . end" "$db")"
+        else
+          created=true
+          row="$(jq -nc --arg i "$i" --arg r "$r" --arg f "$f" --arg t "$t" --arg d "$d" \
+            "{ask_id: \$i, role: \$r, from: \$f, topic: \$t, discussion: \$d, state: \"open\", closed_by: \"\", age_s: 0, enqueued_at: \"\"}")"
+          jq -c --arg i "$i" --argjson row "$row" ".[\$i] = \$row" "$db" >"$db.$$" && mv "$db.$$" "$db"
+        fi
+        jq -nc --argjson c "$created" --argjson row "$row" "{created: \$c, asks: [\$row]}" | tee "$T/ask.json" ;;
+      done)
+        jq -c --arg i "$i" --arg b "$b" "if has(\$i) then .[\$i].state = \"done\" | .[\$i].closed_by = \$b else . end" "$db" >"$db.$$" && mv "$db.$$" "$db"
+        jq -nc --arg i "$i" --argjson r "$(cat "$db")" "{asks: (if \$r[\$i] then [\$r[\$i]] else [] end)}" ;;
+    esac
+  ) 9>"$T/hub.lock"; }
 spl_asks_discussion_ok() { :; }
 spl_asks_by() { echo c-001@box-a; }
 spl_asks_holder() { echo c-001@box-a; }
 spl_spawn_place_dispatch() { echo c-002@box-a; }
 spl_spawn_q_resolve() { echo "$ASK_ID"; }
-spl_spawn_q_op() { echo "qop $*" >>"$STUB_LOG"; echo "{\"position\": 1, \"queue_len\": 1, \"summary\": \"x\"}"; }
+spl_spawn_q_op() { echo "qop $*" >>"$STUB_LOG"
+  if [[ "$1" == queue && -s "$T/hub-asks.json" ]]; then
+    ( flock 9; jq -c --arg i "$2" "if has(\$i) then .[\$i].state = \"queued\" | .[\$i].enqueued_at = \"2026-01-15T19:30:01Z\" else . end" "$T/hub-asks.json" >"$T/hub-asks.json.$$" && mv "$T/hub-asks.json.$$" "$T/hub-asks.json" ) 9>"$T/hub.lock"
+  fi
+  echo "{\"position\": 1, \"queue_len\": 1, \"summary\": \"x\"}"; }
 spl_spawn_q_reply() { :; }
 do_spl_topic_list() { echo "topics $CHANNEL as $DESK_AGENT dry=$DRY_RUN" >>"$STUB_LOG"; [[ "${TOPICS_FAIL:-0}" != 1 ]] || { do_log "FATAL no desk for $DESK_AGENT"; return 1; }; cat "$T/topics.json"; }
 do_spl_desk_post() { echo "post $DESK_CHANNEL as $DESK_AGENT dry=$DRY_RUN $DESK_BODY" >>"$STUB_LOG"; echo "{\"send\": {\"task_id\": \"$NEWT\"}}"; }
@@ -364,7 +393,7 @@ run() {
     LI_SPEC_REPO="$R" LI_SPEC_FETCH_TIMEOUT=5 ENV= TENANT_ID= DESK_AGENT= "$@" >"$T/out" 2>&1
   rc=$?
 }
-reset() { rm -rf "$T/stamp" "$T/reads" "$T/briefs" "$T/spool/dispatch/reflection"; : >"$T/calls.log"; }
+reset() { rm -rf "$T/stamp" "$T/reads" "$T/briefs" "$T/spool/dispatch/reflection" "$T/ask.json" "$T/hub-asks.json"; : >"$T/calls.log"; }
 snap() { { git -C "$R" for-each-ref --format='%(refname) %(objectname)'; git -C "$R" status --porcelain; git -C "$APP_ROOT" status --porcelain; } 2>&1; }
 GF="$T/spool/dispatch/reflection/$NIGHT.md"
 
@@ -470,8 +499,9 @@ reset; rm -f "$T"/unarchived.*; cnf_id "$OLD"; night_row
   grep -q '^qop queue ' "$T/calls.log" && ! grep -q '^send ' "$T/calls.log" && grep -q "OK reflection: the discussion $OLD of #reports was archived at 2026-01-14T00:00:00Z: opened again as c-002" "$T/out" &&
   pass "12e. an archived discussion is opened again once and named" || fail "12e. archived: rc=$rc '$got' posts=$posts $(cat "$T/calls.log") $(tail -3 "$T/out")"
 cnf_id "$DISC"
-reset; night_row; id1="$(grep -o '^hub put .*--id [0-9a-f-]*' "$T/calls.log" | grep -o '[0-9a-f-]*$')"
-rm -f "$T/stamp"; night_row; id2="$(grep -o '^hub put .*--id [0-9a-f-]*' "$T/calls.log" | grep -o '[0-9a-f-]*$')"
+reset; night_row; id1="$(sed -n 's/^hub put .*--id \([0-9a-f-]*\).*--role orch .*/\1/p' "$T/calls.log")"
+reset; night_row BREAK='spl_reflection_gather_md() { return 1; }'
+rm -f "$T/stamp"; CLAIM_AGE=3600 night_row; id2="$(sed -n 's/^hub put .*--id \([0-9a-f-]*\).*--role orch .*/\1/p' "$T/calls.log")"
 [[ $rc == 0 && "$got" == "$DISC" && "$posts" == 0 && -n "$id1" && "$id1" == "$id2" ]] &&
   pass "12e. a retry the same night posts nothing and puts the same ask (${id1:0:8})" || fail "12e. retry: rc=$rc '$got' posts=$posts '$id1' '$id2'"
 NIGHT2=2026-01-16
@@ -481,6 +511,7 @@ jq -c --arg d "$DISC" '.lanes += [{agent_id: "c-6", agent_box: "box-a", branch: 
 night2 LANES_JSON="$T/lanes-done.json"
 [[ $rc == 0 && "$got" == "$DISC" && "$posts" == 0 && "$(cat "$T/stamp")" == "$NIGHT2" ]] && grep -q "^qop queue .* claude:reflection-$NIGHT2 refactor" "$T/calls.log" &&
   pass "12e. the next night, the first one done, is queued in the same discussion as reflection-$NIGHT2" || fail "12e. night 2: rc=$rc '$got' posts=$posts $(cat "$T/calls.log") $(tail -3 "$T/out")"
+rm -f "$T/hub-asks.json"
 jq -c '.result.issues += [{key: "SPL-950", title: "the night'"'"'s reflection, night of 2026-01-15 (refactor)", status: "wip"}]' "$T/wip.json" >"$T/wip.keep2" && cp "$T/wip.json" "$T/wip.orig" && cp "$T/wip.keep2" "$T/wip.json"
 jq -c '.lanes |= map(if .issue_key == "SPL-950" then .state = "live" else . end)' "$T/lanes-done.json" >"$T/lanes-live.json"
 night2 LANES_JSON="$T/lanes-live.json"
@@ -545,7 +576,7 @@ grep -qxF '(not read: the diss issues were not listed: 💣 [FATAL] no desk for 
 
 # --- 10. no vendor fit for private data ---------------------------------------------
 reset; run "$NIGHT_NOW" DRY_RUN=0 PICK=qwen
-[[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub\|^post' "$T/calls.log" && grep -q 'no vendor for private data' "$T/out" &&
+[[ $rc != 0 && ! -e "$T/stamp" ]] && ! grep -q '^qop\|^hub put .*--role orch\|^post' "$T/calls.log" && grep -q 'no vendor for private data' "$T/out" &&
   pass "10. the mix picks qwen for private data: not queued, nothing posted, rc $rc, no stamp (agy may take it since SPL-7604)" || fail "10. vendor: rc=$rc $(grep '^post' "$T/calls.log") $(cat "$T/out")"
 
 # --- 10b. a run that fails posts nothing (SPL-9733: no topic per night) ------------
@@ -1231,6 +1262,7 @@ cat >"$T/asks23.json" <<'EOF'
  {"ask_id": "a9", "state": "placing", "summary": "REFLECTION night of 2026-01-14", "topic": "reflection-2026-01-14", "placement": "claude:reflection-2026-01-14"}]}
 EOF
 STUBS23="${STUBS%do_spl_reflection_gather}"'
+spl_reflection_claim() { :; }
 spl_reflection_wip_read() { jq ".result.issues |= map(select(.status == \"wip\"))" "$T/store.json"; [[ -z "${STORE_SLOW:-}" || " ${FUNCNAME[*]} " != *" spl_reflection_stale "* ]] || sleep "$STORE_SLOW"; }
 spl_reflection_asks_read() { cat "$T/asks23.json"; }
 spl_desk_issue_run() {
@@ -1375,6 +1407,83 @@ gate 1000; got="$(sec1g CI_GATE_RUNS=120)"
 [[ "$dirnames" -gt 0 && "$dirnames" -le 30 ]] && pass "26. a dry run started $dirnames dirname (bound 30): only the run files it needs are loaded" ||
   fail "26. a dry run started $dirnames dirname (bound 30): is IN_ORC_RUN set?"
 [[ ! -s "$T/missing" ]] && pass "26. no run called a function that IN_ORC_RUN does not load" || fail "26. not loaded: $(sort -u "$T/missing" | tr '\n' ' ')"
+
+# --- 27. the night claim on the hub (SPL-9734 step 1) ----------------------------
+CLAIM_ID="$(fn spl_reflection_ask_id "$NIGHT" reflection-claim)"
+# 27a. first DRY_RUN=0 run puts reflection-claim:<night> and closes it at once
+reset
+run "$NIGHT_NOW" DRY_RUN=0
+[[ $rc == 0 ]] && grep -q "^hub put .*--id $CLAIM_ID .*--role reflection-claim " "$T/calls.log" &&
+  grep -q "^hub done .*--id $CLAIM_ID " "$T/calls.log" &&
+  [[ "$(jq -r --arg i "$CLAIM_ID" '.[$i] | "\(.state) \(.closed_by)"' "$T/hub-asks.json")" == "done c-002@box-a" ]] &&
+  pass "27a. first DRY_RUN=0 run puts claim ${CLAIM_ID:0:8} (reflection-claim:$NIGHT) and closes it done" ||
+  fail "27a. claim: rc=$rc $(cat "$T/calls.log") $(cat "$T/hub-asks.json" 2>/dev/null)"
+
+# 27b. second DRY_RUN=0 run with another REFLECTION_STATE: stops with OK, gathers nothing, judges nothing, queues nothing
+: >"$T/calls.log"; rm -f "$T/reads"; rm -rf "$T/spool/dispatch/reflection" "$T/briefs"
+run "$NIGHT_NOW" DRY_RUN=0 REFLECTION_STATE="$T/stamp2" BREAK='spl_reflection_stale() { echo stale >>"$T/reads"; }'
+[[ $rc == 0 && ! -e "$T/reads" && ! -e "$GF" && ! -e "$T/briefs/$SLUG.md" && ! -e "$T/stamp2" ]] &&
+  ! grep -q '^qop ' "$T/calls.log" && [[ "$(grep -c '^OK reflection: ' "$T/out")" == 1 ]] &&
+  grep -q "the night of $NIGHT is already claimed by c-002@box-a" "$T/out" &&
+  pass "27b. second run with another REFLECTION_STATE: one OK line naming night and holder, nothing gathered/judged/queued" ||
+  fail "27b. second run: rc=$rc reads=$(cat "$T/reads" 2>/dev/null) $(cat "$T/out")"
+
+# 27c. DRY_RUN=1 writes no claim
+reset
+run "$NIGHT_NOW" DRY_RUN=1
+[[ $rc == 0 ]] && ! grep -q '^hub ' "$T/calls.log" &&
+  pass "27c. DRY_RUN=1 writes no claim" || fail "27c. dry: rc=$rc $(cat "$T/calls.log")"
+
+# 27d. hub failure / bad answer at claim: clear FATAL before any gathering, nothing queued
+for mode in "HUB_PUT_FAIL=1" "HUB_PUT_BAD=1"; do
+  reset; rm -f "$T/reads"
+  run "$NIGHT_NOW" DRY_RUN=0 "$mode"
+  [[ $rc != 0 && ! -e "$T/reads" && ! -e "$GF" && ! -e "$T/stamp" ]] && ! grep -q '^qop ' "$T/calls.log" &&
+    grep -q '^FATAL reflection:' "$T/out" &&
+    pass "27d. $mode: clear FATAL before any gathering, no claim assumed" ||
+    fail "27d. $mode: rc=$rc $(cat "$T/out")"
+done
+
+# 27e. claim < 60 min old with NO queued ask: still stops; >= 60 min old with NO queued ask: goes on
+reset
+run "$NIGHT_NOW" DRY_RUN=0 BREAK='spl_reflection_gather_md() { return 1; }'
+[[ $rc != 0 ]] || fail "27e. setup failed"
+: >"$T/calls.log"; rm -f "$T/reads" "$T/stamp" "$GF"
+run "$NIGHT_NOW" DRY_RUN=0 CLAIM_AGE=3599 REFLECTION_STATE="$T/stamp2"
+[[ $rc == 0 && ! -e "$T/reads" && ! -e "$GF" ]] && ! grep -q '^qop ' "$T/calls.log" &&
+  grep -q "the night of $NIGHT is already claimed by c-002@box-a" "$T/out" &&
+  pass "27e. claim < 60 min old (3599 s) and nothing queued: stops with OK, gathers and queues nothing" ||
+  fail "27e. <60m: rc=$rc $(cat "$T/out")"
+
+: >"$T/calls.log"; rm -f "$T/reads"
+run "$NIGHT_NOW" DRY_RUN=0 CLAIM_AGE=3600 ASKS_HUB_TRIES=1 HUB_LIST_FAIL=1 REFLECTION_STATE="$T/stamp2"
+[[ $rc != 0 && ! -e "$T/reads" && ! -e "$GF" ]] && grep -q '^FATAL reflection:' "$T/out" &&
+  pass "27e. claim >= 60 min old but asks list unreachable: FATAL before gathering" ||
+  fail "27e. list fail: rc=$rc $(cat "$T/out")"
+
+: >"$T/calls.log"; rm -f "$T/reads"
+run "$NIGHT_NOW" DRY_RUN=0 CLAIM_AGE=3600 REFLECTION_STATE="$T/stamp2"
+[[ $rc == 0 && -s "$GF" ]] && grep -q '^qop queue ' "$T/calls.log" &&
+  pass "27e. claim >= 60 min old (3600 s) and no queued ask: failed run retried, gathers and queues" ||
+  fail "27e. >=60m retry: rc=$rc $(cat "$T/out")"
+
+# 27f. claim >= 60 min old WITH a queued ask for the night: stops
+: >"$T/calls.log"; rm -f "$T/reads" "$T/spool/dispatch/reflection/$NIGHT.md"
+run "$NIGHT_NOW" DRY_RUN=0 CLAIM_AGE=3600 REFLECTION_STATE="$T/stamp3"
+[[ $rc == 0 && ! -e "$T/reads" && ! -e "$GF" ]] && ! grep -q '^qop ' "$T/calls.log" &&
+  grep -q "the night of $NIGHT is already claimed by c-002@box-a" "$T/out" &&
+  pass "27f. claim >= 60 min old with queued ask: stops with OK, gathers and queues nothing" ||
+  fail "27f. >=60m queued: rc=$rc $(cat "$T/out")"
+
+# 27g. two concurrent DRY_RUN=0 runs in the same second (two OS users / state files): exactly one gathers and queues
+reset
+( run "$NIGHT_NOW" DRY_RUN=0 REFLECTION_STATE="$T/stamp-u1" REFLECTION_DIR="$T/d1"; echo "$rc" >"$T/rc1" ) & p1=$!
+( run "$NIGHT_NOW" DRY_RUN=0 REFLECTION_STATE="$T/stamp-u2" REFLECTION_DIR="$T/d2"; echo "$rc" >"$T/rc2" ) & p2=$!
+wait "$p1" "$p2"
+[[ "$(cat "$T/rc1")" == 0 && "$(cat "$T/rc2")" == 0 && "$(grep -c '^qop queue ' "$T/calls.log")" == 1 ]] &&
+  { [[ -s "$T/d1/$NIGHT.md" && ! -e "$T/d2/$NIGHT.md" ]] || [[ -s "$T/d2/$NIGHT.md" && ! -e "$T/d1/$NIGHT.md" ]]; } &&
+  pass "27g. two concurrent DRY_RUN=0 runs: both rc 0, exactly one gathers and queues" ||
+  fail "27g. concurrent: rc=$(cat "$T/rc1")/$(cat "$T/rc2") qops=$(grep -c '^qop queue ' "$T/calls.log")"
 
 echo "---"
 [[ $fails == 0 ]] && echo "spl-reflection-gather: all passed" || echo "spl-reflection-gather: $fails FAILED"

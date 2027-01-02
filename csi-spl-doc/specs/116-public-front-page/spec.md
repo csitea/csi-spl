@@ -4,6 +4,8 @@ Status: draft 6 (c-650: draft 5 of c-697 with the panel folded, section 8,
 and the owner's picks and three new requirements, quotes 8-13). Doc only.
 116-T7 has landed (section 6); the rest waits for the direction (section 7).
 AI bot discovery analysis (SPL-10418): [ai-bots-discovery.md](ai-bots-discovery.md).
+Its step 2 is built (SPL-10421): the prerendered document of `/help` and of every help page holds
+the article and the page list, readable without JavaScript (`csi-spl-wui/src/node/help/help-document.ts`).
 
 ## 0. Owner words
 

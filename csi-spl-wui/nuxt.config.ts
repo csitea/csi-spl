@@ -23,6 +23,8 @@ import { llmsBlocks } from "./src/node/landing/llms-blocks.mjs"
 import { writePublicCalendar } from "./src/node/pubcal/public-calendar-data.mjs"
 import { blogExtraLocales } from "./src/node/blog/sync-blog.mjs"
 import { appFrameGroups } from "./src/node/chunks/app-frame-groups.mjs"
+import { addHelpArticle, helpArticleHtml } from "./src/node/help/help-document"
+import { helpPageListed } from "./src/utils/rail-order"
 import { prerenderHeapProbeModule } from "./src/node/heap/prerender-heap-probe.mjs"
 import { testBuildWritesBlog, testPagesOnly } from "./src/node/test/test-build-pages.mjs"
 import { oneEntryCssPlugin } from "./src/node/css/one-entry-css.mjs"
@@ -511,13 +513,46 @@ const SITE_URL = (process.env.NUXT_PUBLIC_SITE_URL || "").replace(/\/+$/, "")
 if (SEO_INDEX && !/^https:\/\/[^/]+$/.test(SITE_URL)) {
   throw new Error("NUXT_PUBLIC_SEO_INDEX=1 needs NUXT_PUBLIC_SITE_URL = the apex https://<fqdn> (canonical, hreflang, sitemap)")
 }
-function helpSlugs(): string[] {
+const HELP_MD = join(dirname(fileURLToPath(import.meta.url)), "src/public/help-md")
+function helpPages(): Array<{ slug: string, title: string }> {
   try {
-    const list = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "src/public/help-md/pages.json"), "utf8"))
-    return (list?.pages || []).map((p: { slug?: string }) => String(p?.slug || "")).filter((s: string) => /^[a-z0-9][a-z0-9-]*$/.test(s))
+    const list = JSON.parse(readFileSync(join(HELP_MD, "pages.json"), "utf8"))
+    return (list?.pages || []).map((p: { slug?: string, title?: string }) => ({ slug: String(p?.slug || ""), title: String(p?.title || "") }))
+      .filter((p: { slug: string }) => /^[a-z0-9][a-z0-9-]*$/.test(p.slug))
   } catch {
     return []
   }
+}
+const helpSlugs = () => helpPages().map((p) => p.slug)
+
+// ── The help text in the document (SPL-10421) ──────────────────────────
+// /help/** holds its article without JavaScript (src/node/help/help-document.ts).
+// No help-md copy = the app's empty frame, as before; a listed page with no
+// text fails the generate. The api host is the auth base's: the build bakes
+// no api base (spec 072 A3), and both are the one api host (specs/026).
+function helpArticlesModule(_: unknown, nuxt: import("@nuxt/schema").Nuxt) {
+  const failed: string[] = []
+  const site = {
+    apiBase: apiBase || authBase, siteUrl: SITE_URL,
+    repoWebUrl: process.env.NUXT_PUBLIC_REPO_WEB_URL || "", repoHelpPath: process.env.NUXT_PUBLIC_REPO_HELP_PATH || "",
+  }
+  nuxt.hook("nitro:init", (nitro) => {
+    nitro.hooks.hook("prerender:generate", (route) => {
+      const m = /^\/help(?:\/([a-z0-9-]+))?$/.exec(route.route)
+      const pages = helpPages()
+      if (!m || !pages.length || typeof route.contents !== "string") return
+      try {
+        const labels = JSON.parse(readFileSync(join(nuxt.options.rootDir, "i18n/locales", `${DEFAULT_LOCALE}.json`), "utf8")).help
+        const md = readFileSync(join(HELP_MD, `${m[1] || "index"}.md`), "utf8")
+        route.contents = addHelpArticle(route.contents, helpArticleHtml(m[1] || "", md, pages.filter((p) => helpPageListed(p.slug)), site, labels))
+      } catch (e) {
+        failed.push(`${route.route}: ${e}`)
+      }
+    })
+    nitro.hooks.hook("prerender:done", () => {
+      if (failed.length) throw new Error(`help articles (SPL-10421) failed for ${failed.length} documents:\n${failed.join("\n")}`)
+    })
+  })
 }
 // a /de/blog document is public too: strip a blog-only prefix like a locale's
 const SEO_CODES = [...LOCALE_CODES, ...BLOG_EXTRA_LOCALES]
@@ -764,7 +799,7 @@ export default defineNuxtConfig({
 
   css: ["@/assets/css/main.css", "@/assets/css/tap-anim.css"],
 
-  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, oneEntryCssModule, blogDocumentsModule, publicCalendarModule, llmsSectionModule, publicSeoModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
+  modules: ["@nuxtjs/i18n", "@pinia/nuxt", localeRouteCopiesModule, i18nClientLoaderRowsModule, i18nSplitModule, firstScreenHintsModule, entitiesBrowserModule, oneEntryCssModule, blogDocumentsModule, publicCalendarModule, llmsSectionModule, publicSeoModule, helpArticlesModule, asyncErrorComponentModule, directAppImportsModule, prerenderHeapProbeModule],
 
   hooks: {
     // Nuxt hints EVERY lazy chunk as <link rel="prefetch">, and Chrome fetches

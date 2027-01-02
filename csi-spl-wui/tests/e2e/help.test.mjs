@@ -6,6 +6,9 @@
 //
 // Control: before W14 there is no [data-testid=help-open] (0 clicks reach help).
 //
+// SPL-10421: a generated document holds the whole article without JavaScript,
+// and with it the reader sees that text once, never an empty pane in between.
+//
 // Run:
 //   pnpm run test:e2e help
 //   BASE_URL=<generated bundle> pnpm run test:e2e help
@@ -42,9 +45,62 @@ async function launch() {
 const rendered = (p) => p.waitForSelector('[data-test=help-content] [data-testid=md-block][data-rendered=true]', { timeout: 15000 }).then(() => true, () => false)
 const content = (p) => p.$eval('[data-test=help-content]', (el) => ({ page: el.getAttribute('data-page'), h1: el.querySelector('h1')?.textContent || '', text: el.textContent || '' }))
 
+/** A document as a reader with no JavaScript gets it: no head, script or style, no tags. */
+const plain = (html) => html.replace(/<(head|script|style|noscript|template)\b[\s\S]*?<\/\1>|<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+
+async function staticDocuments(base) {
+  const doc = async (path) => (await fetch(base + path)).text()
+  const agent = await doc('/help/connect-an-agent')
+  ok('no JavaScript: the first heading', /<h1[^>]*>Connect an Agent<\/h1>/.test(agent))
+  ok('no JavaScript: a sentence of the last section', plain(agent).includes('act as the agent user ('))
+  ok('no JavaScript: its table, its code and a link', /<table>/.test(agent) && /<pre[^>]*><code/.test(agent) && agent.includes('href="/help/how-to-post"'))
+  ok('no JavaScript: no host token left', !/\{\{(api|site)\}\}/.test(agent))
+  const { pages } = await (await fetch(base + '/help-md/pages.json')).json()
+  const index = await doc('/help')
+  ok('no JavaScript: /help links every page the app lists', pages.filter((p) => p.slug !== 'notes').every((p) => index.includes(`href="/help/${p.slug}"`)), pages.length)
+  const bare = []
+  for (const p of pages) if (!/<article><h1/.test(await doc('/help/' + p.slug))) bare.push(p.slug)
+  ok('no JavaScript: every page has its article', !bare.length, bare)
+}
+
+/** With JavaScript: each frame shows the article, at the end once, and the scroll offset stays. */
+async function takeover(browser, base, viewport) {
+  const p = await browser.newPage()
+  const noise = []
+  p.on('console', (m) => { if (/hydrat|mismatch/i.test(m.text())) noise.push(m.text()) })
+  await p.setViewport(viewport)
+  await p.evaluateOnNewDocument(() => {
+    window.frames_ = []
+    const tick = () => {
+      const old = document.querySelector('#help-static article')
+      const own = document.querySelector('[data-test=help-content] h1')
+      if (old && !window.scrolled_) { window.scrolled_ = true; for (const el of [old, old.parentElement]) el.scrollTop = 400 }
+      if (document.querySelector('#teleports')) window.frames_.push(Number(Boolean(old)) + Number(Boolean(own)))
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+  await p.goto(base + '/help/connect-an-agent', { waitUntil: 'networkidle2', timeout: NAV_TIMEOUT })
+  await rendered(p)
+  const at = await p.evaluate(() => {
+    const own = document.querySelector('[data-test=help-content]')
+    return { frames: [...new Set(window.frames_)], left: Boolean(document.querySelector('#help-static')), y: Math.max(own.scrollTop, own.closest('.feed-body').scrollTop) }
+  })
+  ok(`${viewport.width} px: every frame shows the article exactly once`, at.frames.length === 1 && at.frames[0] === 1 && !at.left, at)
+  ok(`${viewport.width} px: the scroll offset stays`, at.y === 400, at.y)
+  ok(`${viewport.width} px: no hydration warning`, !noise.length, noise)
+  await p.close()
+}
+
 const server = await startServer()
 const browser = await launch()
 try {
+  if (!server.started) { /* `nuxi dev` prerenders nothing */
+    console.log('-- the generated documents')
+    await staticDocuments(server.base)
+    await takeover(browser, server.base, { width: 1280, height: 800 })
+    await takeover(browser, server.base, { width: 390, height: 740, isMobile: true, hasTouch: true })
+  }
   console.log('-- 1280x800')
   const p = await browser.newPage()
   await p.setViewport({ width: 1280, height: 800 })

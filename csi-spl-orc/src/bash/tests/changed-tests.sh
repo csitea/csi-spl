@@ -78,6 +78,10 @@
 # A crate, or a file in one, that no row covers is `full`, also when a test
 # names its basename (main.rs, Cargo.toml). --ext-paths leaves these rows out:
 # the gate's orc part has all of csi-spl-orc.
+# THE BOX KEYS (SPL-10398): case 7 of spl-box-config-apply.tst.sh fails on a
+# box.env key that src/bash/run or lib names and the schema does not have. A
+# changed file there that names a key the base names nowhere there selects that
+# test. The pattern is read from case 7 itself, so the two cannot drift apart.
 #------------------------------------------------------------------------------
 set -uo pipefail
 ext=(
@@ -219,6 +223,15 @@ scoped_keys() {
   printf '%s\n' "${!ch[@]}" | sort
 }
 
+# box_keys: the box.env key names in stdin, by the pattern of case 7
+keys_t=spl-box-config-apply.tst.sh base_keys=""
+box_keys() { grep -oE -- "$key_rx" | awk '{ print $2 }' | sort -u; }
+if [[ -f "$dir/$keys_t" ]]; then
+  key_rx=$(sed -nE "s/^.*grep -rhoE '([^']+)' .*$/\1/p" "$dir/$keys_t")
+  [[ -n "$key_rx" ]] || full "no box.env key pattern in $keys_t"
+  base_keys=$(git -C "$top" grep -hE -e "$key_rx" "$base" -- "${orc}src/bash/run" "${orc}lib" | box_keys)
+fi
+
 declare -A why=()
 add() { [[ -n "${why[$1]:-}" ]] || why[$1]="$2"; }
 kf=$(mktemp); trap 'rm -f "$kf"' EXIT
@@ -229,6 +242,10 @@ while IFS= read -r f; do
   if [[ "$f" == "$tests_rel"* && "$t" == *.tst.sh && "$t" != */* ]]; then
     if [[ -f "$dir/$t" ]]; then add "$t" "changed itself"; else printf 'ignore\t%s\t%s\n' "$f" "deleted test"; fi
     continue
+  fi
+  if [[ -n "${key_rx:-}" && -f "$top/$f" && ( "$f" == "$orc"src/bash/run/* || "$f" == "$orc"lib/* ) ]]; then
+    new=$(box_keys <"$top/$f" | grep -vxF -f <(echo "$base_keys") | paste -sd' ')
+    [[ -z "$new" ]] || add "$keys_t" "$f names a new box.env key: $new"
   fi
   hits="" reason="names $f"
   scoped_keys "$f" >"$kf"

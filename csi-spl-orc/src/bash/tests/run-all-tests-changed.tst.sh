@@ -63,6 +63,11 @@
 #      --ext-paths lists no orc path; CONTROLS: a new crate (also its main.rs,
 #      which a test names), a file of a crate no row covers and any other
 #      unnamed orc file stay `full`, each with its reason
+#  18. (SPL-10398) a run/ or lib/ file that reads a box.env key the base reads
+#      nowhere selects spl-box-config-apply.tst.sh, also a new file and a
+#      comment (its case 7 counts both); CONTROLS: a known key, a moved or a
+#      removed read and a file under scripts/ do not. The pattern comes from the
+#      real case 7; `full` when it is not found there
 #------------------------------------------------------------------------------
 set -uo pipefail
 # the map reads these: a caller's (the pre-push orc part, rc01) must not steer the cases
@@ -310,6 +315,28 @@ full17() { local p; p=$(cd "$R" && ORC_TEST_BASE=master ORC_TEST_FILES="$2" bash
 for f in spl-new/src/zz.rs spl-new/src/main.rs spl-agent-hook/build.rs; do full17 "$f" "$rs17/$f" "no crate row for $rs17/$f"; done
 full17 "an unnamed orc file beside a crate file" "$rs17/spl-agent-hook/src/zz.rs csi-spl-orc/src/zz-made-up.py" "no test names csi-spl-orc/src/zz-made-up.py"
 ! bash "$D/changed-tests.sh" --ext-paths | grep '^csi-spl-orc/' >/dev/null && pass "17 --ext-paths lists no orc path" || fail "17 --ext-paths"
+g reset -q --hard master; g clean -qfd
+# 18
+k18=spl-box-config-apply.tst.sh; r18=csi-spl-orc/src/bash/run
+mkdir -p "$R/$r18"; cp "$PROJ_ROOT/src/bash/tests/$k18" "$D/"
+for f in a b; do printf 'x="$(spl_box_key OLD_%s)"\n' "${f^}" >"$R/$r18/spl-key-$f.func.sh"; done
+printf '# names spl-key-a spl-key-b spl-key-new spl-key-scr foo.func.sh\n' >"$D/named18.tst.sh"
+g add -A; g commit -qm 'two key readers, the schema test'
+is18() { # <yes|no> <what> <repo path> <text>: append the text, ask the map
+  local p w=no; mkdir -p "$(dirname "$R/$3")"; printf '%s\n' "$4" >>"$R/$3"; p=$(cd "$R" && ORC_TEST_BASE=HEAD ORC_TEST_ALWAYS='' bash "$D/changed-tests.sh")
+  grep -qx "run"$'\t'"$k18"$'\t'"$3 names a new box.env key: NEW_K" <<<"$p" && w=yes
+  [ "$w" = no ] && grep -q "$k18" <<<"$p" && w=other
+  [ "$w" = "$1" ] && grep -q named18 <<<"$p" && pass "18 $2: $1" || fail "18 $2" "$p"; reset_tree; }
+is18 yes "an added key read" "$r18/spl-key-a.func.sh" 'y="$(spl_box_key NEW_K)"'
+is18 yes "the other reader, in lib/" csi-spl-orc/lib/bash/funcs/foo.func.sh 'spl_file_stream_boxenv NEW_K'
+is18 yes "a new file" "$r18/spl-key-new.func.sh" 'spl_box_key NEW_K'
+is18 yes "a comment case 7 counts" "$r18/spl-key-a.func.sh" '# spl_box_key NEW_K'
+is18 no "CONTROL a key the base reads" "$r18/spl-key-a.func.sh" 'spl_file_stream_boxenv OLD_B'
+is18 no "CONTROL a file case 7 does not read" csi-spl-orc/src/bash/scripts/spl-key-scr.sh 'spl_box_key NEW_K'
+g mv "$r18/spl-key-b.func.sh" "$r18/spl-key-new.func.sh"; is18 no "CONTROL a moved read" "$r18/spl-key-new.func.sh" ''; g reset -q --hard; g clean -qfd
+: >"$R/$r18/spl-key-a.func.sh"; is18 no "CONTROL a removed read" "$r18/spl-key-a.func.sh" ''
+sed -i 's/grep -rhoE/grep -rohE/' "$D/$k18"; p18=$(plan)
+[ "$p18" = "full"$'\t'"no box.env key pattern in $k18" ] && pass "18 a case 7 the map cannot read is full" || fail "18 unreadable" "$p18"
 g reset -q --hard master; g clean -qfd
 # 8
 printf 'do_foo() { echo foo4; }\n' >"$O/lib/bash/funcs/foo.func.sh"

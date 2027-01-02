@@ -113,6 +113,10 @@ The tenant display name (the tenant switcher and the tab title) and the default 
 19 WUI locales, or unset = the hub default). The default locale is the language of the invite mail
 when the admin's own locale is not sent.
 
+### 4.6 Interface (plan)
+
+Workspace left-panel order, hidden items, and moved UI settings: [interface-configurator-plan.md](interface-configurator-plan.md).
+
 ## 5. Proof
 
 - Hub: per-route tests, including a developer control that gets 403 on every 046 route.

@@ -313,15 +313,16 @@ send_note() {
 # pp_pid RUNDIR -> check-pre-push.func.sh _pp_pidfile: "<pid> <start>" keyed by
 # the tree it gates, under the cache of the user that runs the gate: one line
 # from the tick's user's cache, one from the owner's (its ~/.cache, 0700, read
-# as that owner) when the owner is another user (SPL-8296).
+# as that owner) when the owner is another user (SPL-8296). One that is there
+# and could not be read: a line "unread <why>", which only busy_why live takes.
 pp_pid() {
-  local d="$1" o f home
+  local d="$1" o f x home gone='^cat: .*: No such file or directory$'
   f="csi-spl/pre-push.$(printf '%s' "$d" | sha1sum | cut -c1-12).pid"
-  cat "${XDG_CACHE_HOME:-$HOME/.cache}/$f" 2>/dev/null && echo
-  o="$(stat -c %U "$d")" || return 0
+  if x="$(cat "${XDG_CACHE_HOME:-$HOME/.cache}/$f" 2>&1)"; then echo "$x"; elif ! [[ "$x" =~ $gone ]]; then echo "unread as $me"; fi
+  o="$(stat -c %U "$d")" || { echo "unread: its folder's owner is unknown"; return 0; }
   [ "$o" != "$me" ] || return 0
-  home="$(getent passwd "$o" | cut -d: -f6)"
-  [ -z "$home" ] || as_owner "$d" cat "$home/.cache/$f" 2>/dev/null || true
+  home="$(getent passwd "$o" | cut -d: -f6)" && [ -n "$home" ] || { echo "unread: $o has no home"; return 0; }
+  if x="$(as_owner "$d" env LC_ALL=C cat "$home/.cache/$f" 2>&1)"; then echo "$x"; elif ! [[ "$x" =~ $gone ]]; then echo "unread as $o"; fi
 }
 
 # pp_start LINE -> the start time in a pidfile line: the gate writes
@@ -338,7 +339,19 @@ pp_start() {
 # lock_held LOCK [live] -> rc 0 when locked; live: read, never taken from a push that starts now.
 lock_held() {
   if [ -z "${2:-}" ]; then ! flock -n "$1" true 2>/dev/null; return; fi
-  [ ! -r /proc/locks ] || grep -q ":$(stat -c %i "$1" 2>/dev/null || echo '.*') " /proc/locks
+  local rc=0
+  grep -qs ":$(stat -c %i "$1" 2>/dev/null || echo '.*') " /proc/locks || rc=$?
+  [ "$rc" != 1 ]
+}
+
+# closed PATH -> rc 0 when it is there and the tick's user may not read it, or
+# a folder above it is shut, so nobody can tell whether it is there.
+closed() {
+  local p="$1"
+  while [ ! -e "$p" ] && [ ! -L "$p" ] && [[ "$p" == /*/* ]]; do
+    p="${p%/*}"; [ ! -d "$p" ] || { [ ! -x "$p" ]; return; }
+  done
+  { [ -e "$p" ] || [ -L "$p" ]; } && { [ ! -r "$p" ] || { [ -d "$p" ] && [ ! -x "$p" ]; }; }
 }
 
 # busy_why RUNDIR ID [live] -> why a rebase must wait this tick; rc 1 = free.
@@ -346,13 +359,14 @@ lock_held() {
 busy_why() {
   local d="$1" id="$2" live="${3:-}" gd pid start cur lk line st
   gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || { echo "no git dir"; return 0; }
-  for lk in ${live:+"$gd" "$gd/spl-busy" "$gd"/spl-busy/* "$R/$id" "$R/$id/lifetime" "$R/$id/lifetime/push-master"}; do
-    [ ! -e "$lk" ] || { [ -r "$lk" ] && { [ ! -d "$lk" ] || [ -x "$lk" ]; }; } || { echo "$lk could not be read"; return 0; }
+  for lk in ${live:+"$gd" "$gd/spl-busy" "$gd"/spl-busy/* "$R/$id" "$R/$id/lifetime" "$R/$id/lifetime/push-master" "$gd/spl-push-master"}; do
+    ! closed "$lk" || { echo "$lk could not be read"; return 0; }
   done
   # the busy marker of a gate or a review-ready self-check (SPL-8458)
   # shellcheck disable=SC2317,SC2329 # tree_busy_why calls this rm
   ( [ -z "$live" ] || rm() { :; }; tree_busy_why "$d" ) && return 0
   while read -r line; do
+    [[ -z "$live" || "$line" != unread* ]] || { echo "its pre-push pid file could not be read (${line#unread})"; return 0; }
     pid="${line%% *}"; start="$(pp_start "$line")" || start=""
     [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/stat" ] || continue
     cur="$(cat "/proc/$pid/stat" 2>/dev/null || true)"; cur="${cur##*) }"; cur="$(awk '{ print $20 }' <<<"$cur")"
@@ -374,14 +388,23 @@ busy_why() {
 }
 
 # live_snap: what live_why reads once per tick, at the first live lane behind.
-idle_s=""; ps_all=""; slots=""; declare -A cwds=()
+idle_s=""; ps_all=""; slots=""; panes_bad=""; declare -A cwds=()
 live_snap() {
-  local f l
+  local f l dir="${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}"
   [ -z "$idle_s" ] || return 0
   idle_s="$(cnf_box lane_rebase_idle_s)"
   [[ "$idle_s" =~ ^[0-9]+$ ]] || { echo "WARN env.box.lane_rebase_idle_s is '$idle_s', not whole seconds: 120 is used" >&2; idle_s=120; }
   ps_all="$(ps -eo pid=,ppid=,comm= 2>/dev/null)" || ps_all=""
-  for f in "${SPL_GATE_SLOT_DIR:-/var/tmp/csi-spl-gate-slots}"/*.who; do
+  # no pid 1: /proc hides the other users' processes (hidepid), a gate's too
+  [[ $'\n'"$ps_all" =~ $'\n'\ *1\  ]] || ps_all=""
+  # no pane at all: no tmux server, or one that could not be read
+  if [ -z "$panes_all" ] && [ -z "${LANE_REBASE_PANES+x}" ]; then
+    spool_tmux_argv
+    l="$("${SPOOL_TM[@]}" list-panes -a 2>&1)" || [[ ! "$l" =~ ^no\ server\ running|No\ such\ file\ or\ directory\)$ ]] || panes_bad=no
+    [ "$panes_bad" = no ] && panes_bad="" || panes_bad=1
+  fi
+  ! closed "$dir" || slots="unread $dir"$'\n'
+  for f in "$dir"/*.who; do
     l=""; { read -r l <"$f"; } 2>/dev/null || [ -n "$l" ] || [ ! -s "$f" ] || l="unread $f"
     slots+="$l"$'\n'
   done
@@ -411,10 +434,10 @@ live_tool() {
 # live_why ID RUNDIR: why = the first reason why a live agent's folder may not be
 # moved now, else "ready" (SPL-9520). Read only; in the tick's shell (its caches).
 live_why() {
-  local id="$1" d="$2" rd users u x="" pid st ag lab vendor="" pane="" t=0 h
+  local id="$1" d="$2" rd users u o x="" pid st ag lab vendor="" pane="" t=0 h
   live_snap
   why="$(busy_why "$d" "$id" live)" && return 0
-  rd="$(realpath "$d")" && users="$(printf '%s\n' "$me" "$(stat -c %U "$d")" "${SPOOL_AGENT_USER:-}" | awk 'NF && !s[$0]++')" ||
+  rd="$(realpath "$d")" && o="$(stat -c %U "$d")" && users="$(printf '%s\n' "$me" "$o" "${SPOOL_AGENT_USER:-}" | awk 'NF && !s[$0]++')" ||
     { why="its folder could not be read"; return 0; }
   while read -r pid st _ ag _ lab; do
     [ "$pid" != unread ] || { why="a gate slot could not be read ($st)"; return 0; }
@@ -430,11 +453,16 @@ live_why() {
   # active: the later of its window's last output and its claude transcript (a subagent's too)
   IFS=$'\t' read -r vendor pane < <(awk -F'\t' -v id="$id" 'NF >= 5 && $1 == id { r = $2 "\t" $3 } END { print r }' "$R/registry.tsv") || true
   [[ -z "$pane" || ! $'\n'"$panes_all" =~ $'\n'"$pane "([0-9]+) ]] || t="${BASH_REMATCH[1]}"
+  [ -z "$panes_bad" ] || { why="the tmux panes could not be read"; return 0; }
   [ "$vendor" = claude ] || users=""
   for u in $users; do
-    h="$HOME"; [ "$u" = "$me" ] || h="$(getent passwd "$u" | cut -d: -f6)"
-    x="$(as_user "$u" find "$h/.claude/projects/${rd//[^A-Za-z0-9]/-}" -name '*.jsonl' -printf '%T@\n' 2>/dev/null | sort -n | tail -1 || true)"
-    x="${x%.*}"; [ "${x:-0}" -le "$t" ] || t="$x"
+    h="$HOME"; [ "$u" = "$me" ] || h="$(getent passwd "$u" | cut -d: -f6)" || h=""
+    # what is not there (or went while find ran) says nothing; any other error does
+    x="$(as_user "$u" env LC_ALL=C find "$h/.claude/projects/${rd//[^A-Za-z0-9]/-}" -name '*.jsonl' -printf '%T@\n' 2>&1 |
+      awk '/^[0-9.]+$/ { if ($0 > t) t = $0 + 0; next } !/^find: .*: No such file or directory$/ { bad = 1 }
+           END { printf "%s", bad ? "unread" : sprintf("%d", t) }' || true)"
+    [ -n "$h" ] && [[ "$x" =~ ^[0-9]+$ ]] || { why="its claude transcript could not be read as $u"; return 0; }
+    [ "$x" -le "$t" ] || t="$x"
   done
   if [ "$t" = 0 ]; then why="its idle time could not be read (no transcript, no pane)"
   elif [ $((now - t)) -lt "$idle_s" ]; then why="its agent is not idle (active $((now - t))s ago, under ${idle_s}s)"

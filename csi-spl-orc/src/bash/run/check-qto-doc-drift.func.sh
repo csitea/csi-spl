@@ -47,9 +47,9 @@
 #   live compare of only the exported files in that list (the files a push
 #   changes). One that differs is a FAIL naming the file, its doc id and the
 #   two commands (edit the doc, export); on the known-drift list, a WARN. One
-#   that was not compared (no hub, no desk, a time limit) is a WARN that says
-#   NOT RUN. No exported file in the list: no hub call. It never prints text
-#   of a doc.
+#   that was not compared (no hub, no desk or seat, a time limit) is a WARN
+#   that says NOT RUN. No exported file in the list: no hub call. It never
+#   prints text of a doc.
 #   Read-only. A failure names the file and the rule.
 # @param QTO_DRIFT_TREE (optional) - default: $APP_PATH, the checkout to read
 # @param QTO_MAP (optional) - default <tree>/csi-spl-doc/doc/md/qto-docs.tsv
@@ -66,7 +66,7 @@
 # @param QTO_DRIFT_FILES (optional) - repo-relative paths, one per line: also
 #   the push check over them (set but empty: none of them, no hub call)
 # @param QTO_DRIFT_SEAT (optional) - push check: the desk seat that reads;
-#   default the box's role seat 1
+#   default the box's role seat 1; neither readable: NOT RUN, no hub call
 # @param QTO_DRIFT_TIMEOUT (optional) - push check: seconds for all its hub
 #   reads, default 60; a file not reached by then is NOT RUN
 # @example ./run -a do_check_qto_doc_drift
@@ -133,14 +133,20 @@ _qdd_live() {
 # QTO_DRIFT_FILES. The verdict per file is read from the export's own lines, so
 # a file it never reached is NOT RUN, whatever its exit code was.
 _qdd_push() {
-  local tree="$1" map="$2" known="$3" tmp doc rel fs erc=0 rc=0
+  local tree="$1" map="$2" known="$3" tmp doc rel fs seat why erc=0 rc=0
   tmp="$(mktemp -d)" || return 1
   _qdd_push_rows "$tree" "$map" "$tmp"
   if [[ ! -s "$tmp/files" ]]; then
     _qdd_log "OK qto push check: no exported file changed, the hub was not asked"
     rm -rf "$tmp"; return 0
   fi
-  _qdd_push_export "$tree" "$tmp/map" >"$tmp/out" 2>&1 || erc=$?
+  seat="$(_qdd_push_seat "$tree")"
+  if [[ -n "$seat" ]]; then
+    _qdd_push_export "$tree" "$tmp/map" "$seat" >"$tmp/out" 2>&1 || erc=$?
+    why="the hub or this box's desk gave no answer (exit $erc$( ((erc == 124)) && echo ', time limit'))"
+  else
+    : >"$tmp/out"; why="no desk seat could be read on this box (set QTO_DRIFT_SEAT)"
+  fi
   while IFS=$'\t' read -r doc rel fs; do
     if grep -qF "FAIL $rel differs from qto doc " "$tmp/out"; then
       if [[ -r "$known" ]] && grep -qxF -- "$rel" <<<"$(cut -f1 "$known")"; then
@@ -151,7 +157,7 @@ _qdd_push() {
     elif grep -qF "OK $rel unchanged (qto doc " "$tmp/out"; then
       _qdd_log "OK $rel equals the export of qto doc $doc"
     else
-      _qdd_log "WARN qto push check NOT RUN for $rel (qto doc $doc): the hub or this box's desk gave no answer (exit $erc$( ((erc == 124)) && echo ', time limit')); a hand edit of it would not be seen. See why: $(_qdd_push_cmd "$doc" QTO_CHECK=1)"
+      _qdd_log "WARN qto push check NOT RUN for $rel (qto doc $doc): $why; a hand edit of it would not be seen. See why: $(_qdd_push_cmd "$doc" QTO_CHECK=1)"
     fi
   done <"$tmp/files"
   rm -rf "$tmp"
@@ -179,14 +185,19 @@ _qdd_push_rows() {
       else if ($2 in changed) print $1, $2, $3 >map }' "$3/changed" "$2"
 }
 
-# _qdd_push_export <tree> <map>: that tree's own export in compare mode over
-# the map, in its own process (the gate sources this file without ./run).
+# _qdd_push_seat <tree>: the desk seat that reads: QTO_DRIFT_SEAT, else the
+# box's role seat 1; nothing when neither can be read.
+_qdd_push_seat() {
+  if [[ -n "${QTO_DRIFT_SEAT:-}" ]]; then printf '%s' "$QTO_DRIFT_SEAT"; return 0; fi
+  (source "$1/csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh" && spl_role_seat 1) 2>/dev/null || true
+}
+
+# _qdd_push_export <tree> <map> <seat>: that tree's own export in compare mode
+# over the map, in its own process (the gate sources this file without ./run).
 _qdd_push_export() {
-  local seat="${QTO_DRIFT_SEAT:-}"
-  [[ -n "$seat" ]] || seat="$(source "$1/csi-spl-orc/src/bash/features/spawn-agents/lib/spool-env.inc.sh" && spl_role_seat 1)" || seat=""
   cd "$1/csi-spl-orc" &&
     env -u PROJ_PATH -u APP_PATH -u ORG_PATH -u BASE_PATH -u VAR_DIR -u QTO_DOC -u QTO_MAP_SEED -u DESK_BOX \
-      ENV=prd TENANT_ID=t1 DESK_AGENT="${seat:-c-001}" QTO_CHECK=1 QTO_MAP="$2" \
+      ENV=prd TENANT_ID=t1 DESK_AGENT="$3" QTO_CHECK=1 QTO_MAP="$2" \
       timeout -k 5 "${QTO_DRIFT_TIMEOUT:-60}" ./run -a do_spl_doctree_export_md
 }
 

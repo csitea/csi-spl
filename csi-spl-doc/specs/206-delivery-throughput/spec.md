@@ -720,16 +720,22 @@ the other boxes' in-flight branches.
   push worker, gate slot or tool of the seat, a git operation, a detached HEAD,
   an uncommitted or untracked file, or an agent active within
   `env.box.lane_rebase_idle_s` (120) seconds. It writes nothing in the lane.
-- **A ready live lane is checked again under its lock** (SPL-9520 part 2) only
-  with cnf `env.box.lane_rebase_live` 1 (default 0: the tick writes nothing in a
-  live lane, as above). The replay is the one below. Then the tick takes the
-  lane's `index.lock` the way git does (`O_EXCL`), so the agent's own git refuses
+- **A ready live lane is moved** (SPL-9520 part 2) only with cnf
+  `env.box.lane_rebase_live` 1 (default 0: the tick writes no live lane, as
+  above). The replay is the one below. Then the tick takes the lane's
+  `index.lock` the way git does (`O_EXCL`), so the agent's own git refuses
   meanwhile, and reads the whole check above again under it, plus: HEAD and
   branch are still the old ones, every commit is kept (`git cherry`; a branch
   with a merge commit is not moved), nothing ignored is in the way, every
   directory is writable. Any "no": the lock goes, one `SKIP` (`PERM`) line,
-  nothing written. The move itself is not built yet. The lock of a tick killed
-  outright is removed by the next tick.
+  nothing written. The move is `read-tree -m -u OLD NEW` on a copy of the
+  index, `update-ref <branch> NEW OLD`, then the copy renamed over the index. A
+  step that fails, or a tick stopped by a signal, takes the move back; what
+  cannot be put back is named in the line and in one `REBASE-STOPPED` note. The
+  lock of a tick killed outright is removed, and its move taken back, by the
+  next tick. `REBASED <lane> <old>..<new> behind=<n>`; the last line gets
+  `live_rebased=<n>`, a part of `rebased=`. Not covered: an ignored file made
+  in the instant between its check and git's write (git overwrites it).
   Test: `spawn-agents/tests/test-lane-rebase-live-move.sh`, a case per check.
 - **The move**: `git reset --keep <rebased commit>`, as the worktree's
   owner, only when, right before it, the folder is fully clean (`git status

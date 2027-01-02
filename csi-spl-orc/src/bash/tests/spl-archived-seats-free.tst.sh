@@ -51,11 +51,20 @@
 # frees nothing (WARN); done, diss or archived issues and a shared issue still
 # linked to the archived topic free it. RED CONTROL: on origin/master
 # ddb3dc2a39 18a, 18b, 18d, 18g and 18h fail (the lanes are freed), 18k (no read).
+# SPL-10288 (case 19): the cost, counted in processes: a run loads only the run
+# files of IN_ORC_RUN and none it needs is missing. CONTROL: every run file (RED).
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# Only the run files the action reaches, in every in_orc shell: all of them cost
+# about 1 s per shell (SPL-10288). IN_ORC_RUN="" = every run file. A function
+# none of them has is written to $MISSING (case 19). spl-desk-check-mutes sources
+# spool-env.inc.sh at load (spl_is_role_seat), as many run files do under ./run.
+export IN_ORC_RUN="spl-archived-seats-free spl-lane-map spl-archived-queue-park spl-desk-check-mutes" MISSING="$T/missing"
+command_not_found_handle() { [[ "$1" != @(_spl|spl|spool|do|li|wr)_* ]] || echo "$1" >>"$MISSING"; return 127; }
+export -f command_not_found_handle
 
 SP="$T/spool"
 LOG="$T/calls.log"
@@ -614,6 +623,17 @@ done
   pass "18k one links read per lane about to be freed, none for a lane bound elsewhere" || fail "18k reads: $(grep '^istatus' "$LOG")"
 : >"$T/iss/SPL-9103"; cp "$T/iss/SPL-9102" "$T/iss/SPL-9103"; sed -i 's/9102/9103/' "$T/iss/SPL-9103"
 out="$(run DRY_RUN=0)"; [[ "$(closed c-803)" == 1 ]] && pass "18e a later run with the read back frees it" || fail "18e: $(grep c-803 <<<"$out")"
+
+# 19. SPL-10288: the cost, counted in processes, never seconds
+[[ ! -s "$MISSING" ]] && pass "19a no function is missing from IN_ORC_RUN" || fail "19a add the run file of: $(sort -u "$MISSING" | xargs)"
+# a run file forks dirname at load: a shim counts the starts of one dry run with no lane to read
+: >"$T/archived.ids"
+mkdir -p "$T/shim"
+printf '#!/bin/sh\necho dirname >>"%s/starts"\nexec "%s" "$@"\n' "$T" "$(command -v dirname)" >"$T/shim/dirname"; chmod +x "$T/shim/dirname"
+cost() { : >"$T/starts"; out="$(run DRY_RUN=1 PATH="$T/shim:$PATH")"; rc=$?; n="$(grep -c . "$T/starts")"; }
+cost; ((rc == 0 && n <= 10)) && pass "19b one run starts $n dirname (at most 10)" || fail "19b rc $rc, $n dirname (at most 10): are all run files loaded again? $out"
+IN_ORC_RUN="" cost
+((rc == 0 && n > 10)) && pass "19c CONTROL: every run file loaded -> $n dirname (red)" || fail "19c CONTROL rc $rc, $n dirname: $out"
 
 echo "spl-archived-seats-free: $fails failure(s)"
 [[ $fails -eq 0 ]]

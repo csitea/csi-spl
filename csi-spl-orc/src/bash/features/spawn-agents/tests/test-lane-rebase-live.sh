@@ -23,8 +23,8 @@ lane() {  # NAME [VENDOR [PANE-AGE]]: a live lane NAME.fx (no real seat's id)
   panes+="$p:$((t0 - ${3:-600})) "
 }
 : >"$SPOOL_ROOT/registry.tsv"
-for n in ready unstaged staged untracked lock rebase merge pick revert bisect detached check push slot tool call status marker dark; do lane "$n"; done
-lane busy agy 10; lane script claude; lane nopane grok; panes="${panes% * } "
+for n in ready unstaged staged untracked lock rebase merge pick revert bisect detached check push slot tool call status marker dark darkgpush darkpp unheld; do lane "$n"; done
+lane busy agy 10; lane script claude; lane cldir claude; lane clsub claude; lane clold claude; lane clnone claude; lane nopane grok; panes="${panes% * } "
 commit "$T_TMP/seed" trunk && g -C "$T_TMP/seed" push -q origin master
 lane level  # not behind
 g -C "$W/level" push -q origin level-work:review/level && g -C "$W/level" reset -q --hard HEAD~1 && commit "$W/level" own2
@@ -41,6 +41,16 @@ echo "$$ $st tester slot.fx $t0 pre-push orc" >"$SPL_GATE_SLOT_DIR/slot-1.who"
 ts="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$W/script")/s/subagents"
 mkdir -p "$SPOOL_ROOT/dark.fx/lifetime" "$SPOOL_ROOT/push.fx/lifetime/push-master" "$ts"; touch -d "@$((t0 - 10))" "$ts/a.jsonl"
 chmod 000 "$SPOOL_ROOT/dark.fx/lifetime"
+# sources that are there and cannot be read (takeover r1: W1, W2)
+tr_of() { echo "$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$W/$1")"; }
+for n in cldir clsub clold; do mkdir -p "$(tr_of $n)/s"; touch -d "@$((t0 - 600))" "$(tr_of $n)/b.jsonl"; done
+for n in cldir clsub; do touch -d "@$((t0 - 10))" "$(tr_of $n)/s/a.jsonl"; done
+touch -d "@$((t0 - 10))" "$(tr_of clsub)/b.jsonl"  # a fresh file beside the shut folder
+chmod 000 "$(tr_of cldir)" "$(tr_of clsub)/s"
+mkdir "$W/darkgpush/.git/spl-push-master" "$W/unheld/.git/spl-push-master"; : >"$W/unheld/.git/spl-push-master/lock"
+: >"$W/darkgpush/.git/spl-push-master/lock"; chmod 000 "$W/darkgpush/.git/spl-push-master"
+mkdir -p "$XDG_CACHE_HOME/csi-spl"; pf="$XDG_CACHE_HOME/csi-spl/pre-push.$(printf %s "$W/darkpp" | sha1sum | cut -c1-12).pid"
+echo "$$ 1 $st $W/darkpp" >"$pf"; chmod 000 "$pf"
 exec 9>"$SPOOL_ROOT/push.fx/lifetime/push-master/lock"; flock 9
 # processes: bash children that name themselves (never a copied program), each
 # the next one's parent, all but su in the lane; the last one's pid in up.<lane>
@@ -49,7 +59,7 @@ d="$1" up="$2" fifo="$3"; printf %s "$4" >/proc/self/comm; [ "$4" = su ] || cd "
 if [ "$#" -gt 0 ]; then bash "$0" "$d" "$up" "$fifo" "$@" & wait; else echo "$$" >"$up.t"; mv "$up.t" "$up"; read -r _ <>"$fifo"; fi
 EOF
 play() { bash "$T_TMP/play" "$W/$1" "$T_TMP/up.$1" "$T_TMP/fifo" "${@:2}" 9>&- & until [ -s "$T_TMP/up.$1" ]; do kill -0 $! || break; sleep 0.05; done; }
-trap 'printf "\n\n\n\n" 1<>"$T_TMP/fifo"' EXIT
+trap 'printf "\n\n\n\n" 1<>"$T_TMP/fifo"; chmod -R u+rwX "$T_TMP"' EXIT
 play ready su agy; play tool su make; play call su agy bash  # the agent alone; its tool; its tool call
 SPOOL_AGENT_ID=nopane.fx play "" agy  # alive by its environment, no pane
 declare -A was; for d in "$W"/*; do was[$d]="$(snap "$d")"; done
@@ -61,6 +71,8 @@ why revert "REVERT_HEAD in"; why bisect "BISECT_LOG in"; why detached "detached 
 why push "its land push runs"; why slot "its gate slot is held (pid $$)"; why tool "a tool runs in it (pid $(cat "$T_TMP/up.tool") make)"; why call "a tool runs in it (pid $(cat "$T_TMP/up.call") bash)"
 why dark "$SPOOL_ROOT/dark.fx/lifetime could not be read"; why status "its git status could not be read"; why busy "its agent is not idle (active 10s ago, under 120s)"
 why script "its agent is not idle (active 10s ago"; why nopane "its idle time could not be read"
+for n in cldir clsub; do why $n "its claude transcript could not be read as $(id -un)"; done; for n in clold clnone unheld; do why $n ready; done
+why darkgpush "$W/darkgpush/.git/spl-push-master could not be read"; why darkpp "its pre-push pid file could not be read ( as $(id -un))"
 has "level is in the tick" "SKIP level.fx" "$out"; hasnt "a lane that is not behind has no line" "BEHIND level.fx" "$out"
 for d in "$W"/*; do eq "${d##*/}: HEAD, index, files and git dir unchanged" "${was[$d]}" "$(snap "$d")"; done
 mkdir "$T_TMP/cnf"; echo 'env: {box: {lane_rebase_idle_s: soon}}' >"$T_TMP/cnf/all.env.yaml"
@@ -69,6 +81,22 @@ dry LANE_REBASE_CNF_DIR="$T_TMP/cnf"
 eq "a bad idle time is said once" 1 "$(grep -c "WARN env.box.lane_rebase_idle_s" <<<"$out")"; why busy "its agent is not idle (active 10s ago, under 120s)"
 B="$T_TMP/bin"; mkdir "$B" "$T_TMP/slots2"; printf '#!/bin/sh\nexit 1\n' >"$B/ps"; chmod +x "$B/ps"; dry PATH="$B:$PATH"; why ready "its processes could not be read as $(id -un)"
 echo x >"$T_TMP/slots2/slot-1.who"; chmod 000 "$T_TMP/slots2/slot-1.who"; dry SPL_GATE_SLOT_DIR="$T_TMP/slots2"; why ready "a gate slot could not be read"
+chmod 600 "$T_TMP/slots2/slot-1.who"; for m in 000 400; do chmod $m "$T_TMP/slots2"; dry SPL_GATE_SLOT_DIR="$T_TMP/slots2"; why ready "a gate slot could not be read ($T_TMP/slots2)"; done
+stub() { printf '#!/bin/bash\nreal=%s\n%s\n' "$(command -v "$1")" "$2" >"$B/$1"; chmod +x "$B/$1"; }
+# shellcheck disable=SC2016 # the stubs expand them
+{
+  stub ps '"$real" "$@" | sed "/^ *1 /d"'; dry PATH="$B:$PATH"; why ready "its processes could not be read as"; rm "$B/ps"  # hidepid
+  stub grep '[ "${!#}" = /proc/locks ] && exit 2; exec "$real" "$@"'; dry PATH="$B:$PATH"; why unheld "its land push runs"; rm "$B/grep"
+  stub find '"$real" "$@"; [[ "$1" != */.claude/* ]] || { echo "find: x: No such file or directory" >&2; exit 1; }'
+  dry PATH="$B:$PATH"; why clold ready; rm "$B/find"  # a folder that went while it was read
+  stub sudo 'shift 3; exec "$@"'; stub getent 'echo "$2:x:1:1:::/bin/sh"'; dry PATH="$B:$PATH" SPOOL_AGENT_USER=ghost; why clold "its claude transcript could not be read as ghost"
+  stub stat '[ "$2" != %U ] || { echo "$OWNER"; exit; }; exec "$real" "$@"'; dry PATH="$B:$PATH" OWNER=ghost; why clold "its pre-push pid file could not be read (: ghost has no home)"
+  rm "$B/getent"; stub sudo 'echo "sudo: a password is required" >&2; exit 1'; dry PATH="$B:$PATH" OWNER=daemon; why clold "its pre-push pid file could not be read ( as daemon)"
+  rm "$B/stat" "$B/sudo"; stub tmux 'echo "error connecting to s ($TM)" >&2; exit 1'
+  for m in "Permission denied:the tmux panes could not be read" "No such file or directory:ready"; do
+    out="$(env -u LANE_REBASE_PANES TM="${m%%:*}" PATH="$B:$PATH" bash "$R" --dry-run 2>&1)"; why clold "${m#*:}"
+  done
+}
 
 # the cost, counted by stubs: 20 live lanes, 1 behind, then 2
 : >"$SPOOL_ROOT/registry.tsv"; panes=""

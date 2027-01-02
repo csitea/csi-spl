@@ -8,7 +8,7 @@ org         = "{{ ORG }}"
 app         = "{{ APP }}"
 env         = "{{ ENV }}"
 gcp_project = "{{ steps.get("063-gcp-vm-temp-box", {}).get("gcp_project", gcp["gcp_project"]) }}"
-gcp_region  = "{{ gcp["gcp_region"] }}"
-{% for key, value in steps.get("063-gcp-vm-temp-box", {}).items() if key not in ("tf_key_project", "tf_state_bucket", "gcp_project") %}
+gcp_region  = "{{ steps.get("063-gcp-vm-temp-box", {}).get("gcp_region", gcp["gcp_region"]) }}"
+{% for key, value in steps.get("063-gcp-vm-temp-box", {}).items() if key not in ("tf_key_project", "tf_state_bucket", "gcp_project", "gcp_region") %}
 {{ key }} = {{ value | tojson }}
 {%- endfor %}

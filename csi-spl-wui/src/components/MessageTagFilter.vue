@@ -9,7 +9,14 @@
         <button type="button" class="mtf__x" data-testid="msg-tag-filter-remove" :aria-label="t('message_tags.remove_aria', { tag })" :title="t('message_tags.remove_aria', { tag })" @click="store.remove(tag)">×</button>
         <NuxtLink v-if="issueHrefOf(tag)" class="mtf__issue" data-testid="msg-tag-open-issue" :data-tag="tag" :to="issueHrefOf(tag)" :aria-label="openIssueName(tag)">{{ t('message_tags.open_issue') }}</NuxtLink>
       </span>
-      <button type="button" class="mtf__clear" data-testid="msg-tag-filter-clear" :title="t('message_tags.clear_hint')" @click="store.clear()">{{ t('message_tags.clear') }}</button>
+      <button
+        type="button"
+        class="mtf__clear"
+        data-testid="msg-tag-filter-clear"
+        :aria-label="t('message_tags.clear')"
+        :title="t('message_tags.clear_hint')"
+        @click="store.clear()"
+      ><UiIcon name="filter-x" :size="14" /></button>
     </div>
     <p v-if="store.failed" class="mtf__note" role="alert" data-testid="msg-tag-filter-failed">{{ t('message_tags.failed') }}</p>
     <p v-else-if="store.loading && !store.rows.length" class="mtf__note" data-testid="msg-tag-filter-loading">{{ t('message_tags.loading') }}</p>
@@ -84,12 +91,16 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 .mtf__label { color: var(--color-muted); font-size: 0.75rem; }
 .mtf__chip {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 6px;
   border-radius: var(--radius-pill);
   background: var(--color-selected);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 .mtf__x, .mtf__clear, .mtf__more {
   border: 0;
@@ -99,14 +110,41 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
   cursor: pointer;
 }
 .mtf__x { min-width: 24px; min-height: 24px; }
-.mtf__clear, .mtf__more { padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); font-size: 0.75rem; }
+/* SPL-10484: round filter-x icon button so it fits beside the chip at 390 px;
+   ::after holds the 44 px phone touch target without stretching the bar */
+.mtf__clear {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  color: var(--color-muted);
+}
+.mtf__clear:hover { color: var(--color-fg); border-color: var(--color-fg); background: var(--color-surface-hover); }
+.mtf__more { padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); font-size: 0.75rem; }
 .mtf__issue { font-size: 0.75rem; }
 .mtf :is(.mtf__x, .mtf__clear, .mtf__more, .mtf__issue, .mtf__source):focus-visible { outline: var(--focus-ring-w) solid var(--focus-ring); outline-offset: var(--focus-offset); }
 .mtf__note { margin: 0; padding: 0 8px; color: var(--color-muted); }
 .mtf__rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mtf__row { min-width: 0; }
 .mtf__source { display: inline-block; margin-inline-start: 8px; color: var(--color-muted); font-size: 0.75rem; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse), (max-width: 820px) {
+  .mtf__clear::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, var(--tap, 44px));
+    height: max(100%, var(--tap, 44px));
+    transform: translate(-50%, -50%);
+  }
+}
 @media (pointer: coarse) {
-  .mtf__x, .mtf__clear { min-width: 44px; min-height: 44px; }
+  .mtf__x { min-width: 44px; min-height: 44px; }
 }
 </style>

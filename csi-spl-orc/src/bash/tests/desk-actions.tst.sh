@@ -205,16 +205,30 @@ done
 [[ -s "$T/calls.log" ]] && pass "CONTROL the stub log records a real call" || fail "CONTROL the stub log stayed empty"
 
 # --- 3. the reply leg's own arguments ----------------------------------------------
-for bad in "DESK_KIND=shout" "DESK_TO=CLE-00" "DESK_TO=HUM-1'--" "DESK_TASK=not-a-uuid" "DESK_BODY=" \
-           "DESK_FILES=$T/no-such-file"; do
-  if SNIPPET=do_spl_desk_reply in_orc TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_BODY='hi' DRY_RUN=0 "$bad" \
-       >"$T/o" 2>&1; then
-    fail "do_spl_desk_reply refuses $bad: $(cat "$T/o")"
+# Each wrong input names the FATAL of its OWN check (SPL-10288): any FATAL
+# also passed with that check off, as a later "no desk for CLE-00" refused
+# the run. An input two checks refuse names the one that comes first.
+# refuses_own <action> <VAR=value> <its own FATAL text> [<VAR=value> of the call...]
+refuses_own() {
+  local act="$1" bad="$2" want="$3"
+  shift 3
+  if SNIPPET="$act" in_orc TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_BODY='hi' DRY_RUN=0 "$@" "$bad" >"$T/o" 2>&1; then
+    fail "$act refuses $bad: $(cat "$T/o")"
   else
-    grep -q FATAL "$T/o" && pass "do_spl_desk_reply refuses $bad" ||
-      fail "do_spl_desk_reply refuses $bad without saying why: $(cat "$T/o")"
+    grep -F -q "FATAL $want" "$T/o" && pass "$act refuses $bad" ||
+      fail "$act refuses $bad without its own FATAL ($want): $(cat "$T/o")"
   fi
-done
+}
+while IFS='|' read -r bad want; do
+  refuses_own do_spl_desk_reply "$bad" "$want"
+done <<ROWS
+DESK_KIND=shout|DESK_KIND must be result, reject, blocker, msg or
+DESK_TO=CLE-00|DESK_TO must be a human id (HUM-...), got: 'CLE-00'
+DESK_TO=HUM-1'--|DESK_TO must be a human id (HUM-...), got: 'HUM-1'--'
+DESK_TASK=not-a-uuid|DESK_TASK must be a lowercase task UUID or an 8-hex topic prefix, got: 'not-a-uuid'
+DESK_BODY=|DESK_BODY must carry the answer text
+DESK_FILES=$T/no-such-file|DESK_FILES entry is not a readable file: '$T/no-such-file'
+ROWS
 
 # 2026-10-03: the dispatchers' one-command form reads the body from
 # DESK_BODY_FILE; both sources, or an unreadable file, are refused.
@@ -599,16 +613,20 @@ else
 fi
 
 # --- 8. the post leg (specs/038) ----------------------------------------------------
-for bad in "DESK_CHANNEL=" "DESK_CHANNEL=no spaces" "DESK_CHANNEL=x;rm" "DESK_KIND=reject" "DESK_KIND=bogus" "DESK_BODY=" \
-           "DESK_FILES=$T/no-such-file" "DESK_TYPED_BY=CLE-01" "DESK_TYPED_BY=HUM-1;x"; do
-  if SNIPPET=do_spl_desk_post in_orc TENANT_ID=t1 DESK_AGENT=CLE-00 DESK_BODY='hi' DESK_CHANNEL=ops DRY_RUN=0 "$bad" \
-       >"$T/o" 2>&1; then
-    fail "do_spl_desk_post refuses $bad: $(cat "$T/o")"
-  else
-    grep -q FATAL "$T/o" && pass "do_spl_desk_post refuses $bad" ||
-      fail "do_spl_desk_post refuses $bad without saying why: $(cat "$T/o")"
-  fi
-done
+# Each wrong input names the FATAL of its own check (refuses_own, section 3).
+while IFS='|' read -r bad want; do
+  refuses_own do_spl_desk_post "$bad" "$want" DESK_CHANNEL=ops
+done <<ROWS
+DESK_CHANNEL=|DESK_CHANNEL must be a channel id (e.g. spool-hub-devel), got: ''
+DESK_CHANNEL=no spaces|DESK_CHANNEL must be a channel id (e.g. spool-hub-devel), got: 'no spaces'
+DESK_CHANNEL=x;rm|DESK_CHANNEL must be a channel id (e.g. spool-hub-devel), got: 'x;rm'
+DESK_KIND=reject|DESK_KIND must be task, result, blocker, msg or
+DESK_KIND=bogus|DESK_KIND must be task, result, blocker, msg or
+DESK_BODY=|DESK_BODY must carry the post text
+DESK_FILES=$T/no-such-file|DESK_FILES entry is not a readable file: '$T/no-such-file'
+DESK_TYPED_BY=CLE-01|DESK_TYPED_BY must be a HUM-<n> id, got: 'CLE-01'
+DESK_TYPED_BY=HUM-1;x|DESK_TYPED_BY must be a HUM-<n> id, got: 'HUM-1;x'
+ROWS
 # A fake spool that records its arguments: put-file answers a file_id (the
 # desk no longer calls it, SPL-1776; kept so a regression is logged), send
 # answers a delivery - or, with FAKE_REFUSE, the hub's non-member refusal.

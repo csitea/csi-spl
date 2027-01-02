@@ -32,6 +32,9 @@
 #      (LIVE_REPO, LANE_*) go along by name (SPL-5824, the post too in 7).
 #      RED CONTROL: before SPL-4938
 #      the first case read "FATAL no desk" and the stub case hopped nowhere
+#  16. the cost, counted in processes, never seconds (SPL-10288): the in_orc
+#      shells source only the run files the cases reach (IN_ORC_RUN) and none
+#      they call is missing. CONTROL: one shell with every run file is counted
 # The scripts run from a sandbox copy of the feature tree, so their default
 # orc (<copy>/run, a stub that logs its user and HOME) is the one called and
 # the hop is the real one. sudo is a stub that logs its arguments and exits 99;
@@ -202,6 +205,28 @@ chmod +x "$T/stub2/sudo" "$T/stub2/getent"
 eq "5. the agent user's root not enterable: its sudo test -d finds the desk -> the agent user" \
   "sudo|-n|-u|$DU|env|HOME=$T/hidden|" "$(hop5 "$T/box.env.agent" PATH="$T/stub2:$T/stub:$PATH" -- 'li_desk_hop h prd ws-a box-x')"
 
+# The 30 run files the in_orc cases below reach (an xtrace of all 83 calls: the
+# same commands as with every run file, bar the LANE_MIX_* globals only all of
+# them define, which case 9's hop then no longer forwards). All 883 cost about
+# 0.5 s in each of those shells (SPL-10288); IN_ORC_RUN="" = every run file. A
+# function no sourced file has goes to $T/missing, a run file's load-time
+# dirname to $T/dirname (16).
+IN_ORC_RUN="spl-alert-issue-tick spl-asks-open spl-asks-tick spl-desk-edit
+  spl-desk-issue-link-check spl-desk-live-proof spl-desk-placed-check
+  spl-desk-planned-ask spl-desk-poll-ack spl-desk-poll-check spl-desk-post
+  spl-desk-quiet-hours spl-desk-reply spl-desk-running-ask spl-desk-up
+  spl-desk-waits-zero spl-dispatch-lease spl-epic-reopen spl-issue-reviewer-set
+  spl-lane-issue spl-lane-issue-topic-ws spl-post-time spl-reflection-gather
+  spl-spawn-fill spl-spawn-place spl-spawn-placed spl-take spl-topic-archive
+  spl-topic-list spl-topic-pause"
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/stub/dirname"
+chmod +x "$T/stub/dirname"
+eval "$(declare -f in_orc | sed '1s/^in_orc/dh_in_orc/')"
+in_orc() {
+  SNIPPET="command_not_found_handle() { [[ \$1 != @(_spl|spl|do|li)_* ]] || echo \"\$1\" >>'$T/missing'; echo \"\$1: command not found\" >&2; return 127; }
+$SNIPPET" dh_in_orc "$@"
+}
+
 # 6. do_spl_desk_reply follows a desk moved under another root (SPL-4938). The
 # real action in in_orc; SPL_DESK_AS_CMD is a stub that runs a root's probe and
 # logs the hop instead of running it.
@@ -298,7 +323,8 @@ cat >"$T/reply6" <<'EOF2'
 #!/usr/bin/env bash
 do_log() { echo "$*"; }
 do_require_bin() { return 0; }
-for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+for f in ${IN_ORC_RUN:-$(cd "$PROJ_PATH/src/bash/run" && ls | sed "s/\.func\.sh$//")}; do source "$PROJ_PATH/src/bash/run/$f.func.sh"; done
 do_spl_desk_cnf() { SPL_HUB_URL=https://hub.invalid; }
 do_spl_desk_reply
 EOF2
@@ -694,6 +720,20 @@ out="$(act15 DRY_RUN=0)"
 has "15. do_spl_issue_reviewer_set DRY_RUN=0: written as the desk" "WROTE-HERE as c-002 update --ref SPL-71 --reviewer c-9@box-x" "$(cat "$T/as.log")"
 has "15. do_spl_issue_reviewer_set DRY_RUN=0: rc 0" "rc=0" "$out"
 has "15. do_spl_issue_reviewer_set: a bad key is refused" "FATAL ISSUE_REF" "$(act15 ISSUE_REF=nope DRY_RUN=0)"
+
+# 16. The cost (SPL-10288): other_runs -> the load-time dirname starts of run
+# files that are not in IN_ORC_RUN, nor sourced by spl-asks-open and
+# spl-reflection-gather as they load
+other_runs() {
+  grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" |
+    grep -cvE "/($(xargs <<<"$IN_ORC_RUN spl-zombie-topics spl-lane-map" | tr ' ' '|'))\.func\.sh$"
+}
+[[ ! -s "$T/missing" ]] && pass "16. no run file is missing from IN_ORC_RUN" || fail "16. add to IN_ORC_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+eq "16. no in_orc shell sourced another run file (dirname starts)" "0" "$n"
+SNIPPET=: in_orc IN_ORC_RUN=; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "16. CONTROL: one shell with every run file: $n such starts" || fail "16. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || echo "$fails FAILED"
 exit $((fails > 0))

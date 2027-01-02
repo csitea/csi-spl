@@ -750,6 +750,7 @@ spl_spawn_q_p1_hold_class() {  # WHY
     *" could not read the lane map,"*) echo "lane map unread" ;;  # SPL-9887
     *"no reply from "*) echo "silent box" ;;
     "its start failed on "*) echo "failed start" ;;  # SPL-9542
+    "workspace agy: "*) echo "workspace box rule" ;;  # SPL-10382: only the box that hosts it may start it
     "placed as agy, and "*|*"stays cross-vendor (SPL-2942), and "*|*"agy on "*" quota limit"*|*"agy is out of quota"*|*"agy program or its login is missing"*) echo "agy" ;;
     *" weekly "*"not picked"*) echo "vendor quota" ;;
   esac

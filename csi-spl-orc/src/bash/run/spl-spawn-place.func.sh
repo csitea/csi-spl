@@ -426,6 +426,7 @@ declare -F spl_spawn_place_floor_pick >/dev/null || source "$(dirname "${BASH_SO
 declare -F spl_spawn_place_flight_left >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-flight.func.sh"
 declare -F spl_spawn_place_clock >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-round.func.sh"
 declare -F spl_spawn_place_reason >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-reasons.func.sh"
+declare -F spl_spawn_place_ws_hold >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-ws.func.sh"
 declare -F spl_spawn_place_failed_hold >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-failed.func.sh"
 declare -F spl_spawn_place_acked_free >/dev/null ||
   source "$(dirname "${BASH_SOURCE[0]}")/spl-spawn-place-acked.func.sh"
@@ -617,6 +618,7 @@ spl_spawn_place_tick() {  # HOLDER [home]
   rows="$(spl_spawn_place_work_window_hold "$rows")"
   rows="$(spl_spawn_place_home_hold "$rows")"
   rows="$(spl_spawn_place_review_vendor "$rows")"
+  rows="$(spl_spawn_place_ws_hold "$rows")"
   rows="$(spl_spawn_place_agy_hold "$rows")"
   rows="$(spl_spawn_place_away_hold "$rows")"
   rows="$(spl_spawn_place_pin_hold "$rows")"
@@ -1759,7 +1761,7 @@ spl_spawn_place_pin_seat_full() {  # BOX VENDOR OVF [PICK_OUT]
 spl_spawn_place_pin_fallover() {  # VENDOR BOX OVF [SLUG]
   local pick st
   [[ -n "$1" && -z "${SPAWN_PLACE_ONLY_BOX:-}" ]] || return 1  # a home placer: no other box (SPL-8809)
-  st="$(spl_spawn_place_pin_stays "${4:-}")"
+  st="$(spl_spawn_place_pin_stays "${4:-}" "$1")"
   [[ -z "$st" ]] || { do_log "INFO no fall-over from $2 for a review seat: $st, so it holds on its pin" >&2; return 1; }
   pick="$(BOX_PICK_KIND="$1" BOX_PICK_REVIEW_SEAT=1 BOX_PICK_OVERFLOW="$3" spl_spawn_place_pick)"
   pick="${pick%% *}"
@@ -1782,9 +1784,10 @@ spl_spawn_place_agy_not_in() {  # VENDOR BOX [SLUG]
 # case) or is under the data rule (spl_spawn_place_data_rule: Kind: secret,
 # Data: secret, Data rule:). Before, c-433 fell over from its box on 12-03
 # though its brief said "Box: <box> ONLY" and Kind: secret (ask ad96ff71).
-# A "Box-only: <box>" line (spl_spawn_place_box_only_r) keeps it too.
-spl_spawn_place_pin_stays() {  # SLUG
-  local brief dr
+# A "Box-only: <box>" line (spl_spawn_place_box_only_r) keeps it too, and so
+# does a hosted workspace for a seat of VENDOR agy (SPL-10382).
+spl_spawn_place_pin_stays() {  # SLUG [VENDOR]
+  local brief dr w
   [[ -n "$1" ]] || return 0
   spl_spawn_place_box_only_r "$1"
   [[ -z "$REPLY" ]] || { printf 'its brief says "Box-only: %s"' "$REPLY"; return 0; }
@@ -1793,6 +1796,9 @@ spl_spawn_place_pin_stays() {  # SLUG
   if grep -qiE '^[-*_ ]*Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only\b' "$brief"; then
     printf 'its brief says "%s"' "$(grep -m1 -oiE 'Box:[*_ ]*[a-z0-9][a-z0-9.-]*[*_ ]+only' "$brief")"
     return 0
+  fi
+  if [[ "${2:-}" == agy ]] && w="$(spl_spawn_place_ws_of "$brief")" && [[ -n "$w" && "$(spl_spawn_place_ws_box "$w")" != ours ]]; then
+    printf 'that box hosts its workspace (SPL-10382)'; return 0
   fi
   declare -F spl_lane_mix_brief_kind >/dev/null || source "$PROJ_PATH/src/bash/run/spl-lane-mix.func.sh"
   dr="$(spl_spawn_place_data_rule "$brief" "$(spl_lane_mix_brief_kind "$brief")")"
@@ -1881,6 +1887,7 @@ spl_spawn_place_hold_class() {  # WHY
     "work window "*": placed from the window's end"*) echo "work window, no opening" ;;  # SPL-10344: no next edge known
     "work window "*) echo "work window" ;;
     "held: its brief"*) echo "brief not readable" ;;
+    "workspace agy: "*) echo "workspace box rule" ;;  # SPL-10382
     "this box is full: "*) echo "window ceiling" ;;
     "its start failed on "*) echo "failed start" ;;
     *"no reply from"*|"it goes to "*" has not answered"*) echo "silent box" ;;
@@ -4152,12 +4159,18 @@ spl_spawn_place_agy_first_keep() {  # KEY...
 
 # The lane map's JSON ({load: [...]}), or nothing when the hub is silent.
 spl_spawn_place_agy_load() {
+  local f="" out
+  # read once a run: the agy state and the workspace rows (SPL-10382) ask it
+  [[ ! -d "${SPAWN_PLACE_RUN_DIR:-}" ]] || f="$SPAWN_PLACE_RUN_DIR/agy-load"
+  if [[ -s "$f" ]]; then printf '%s\n' "$(<"$f")"; return 0; fi
   if [[ -n "${SPAWN_PLACE_LOAD_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
-    $SPAWN_PLACE_LOAD_CMD 2>/dev/null
+    out="$($SPAWN_PLACE_LOAD_CMD 2>/dev/null)"
   else
-    LANE_FORMAT=json timeout "${SPAWN_SHARE_TIMEOUT:-90}" bash "$PROJ_PATH/run" -a do_spl_lane_map 2>/dev/null | grep -E '^\{' | tail -1
+    out="$(LANE_FORMAT=json timeout "${SPAWN_SHARE_TIMEOUT:-90}" bash "$PROJ_PATH/run" -a do_spl_lane_map 2>/dev/null | grep -E '^\{' | tail -1)"
   fi
+  [[ -z "$f" || -z "$out" ]] || printf '%s\n' "$out" >"$f"
+  printf '%s\n' "$out"
 }
 
 # Each box's agy, one "<box>\t<in|out>\t<why>" line (SPL-5078): judged per
@@ -4311,7 +4324,7 @@ spl_spawn_place_agy_hold() {  # MARKED ROWS
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
     held+=("$id")
-  done < <(jq -r '.[] | select(.state == "queued" and ._l and ((.placement // "") | test("^(mistral|agy):")))
+  done < <(jq -r '.[] | select(.state == "queued" and ._l and (._ws | not) and ((.placement // "") | test("^(mistral|agy):")))
     | "\(.ask_id)\t\(.placement | sub(":.*$"; ""))\t\(.placement | sub("^[^:]*:"; ""))"' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "(placed as agy|stays cross-vendor \\(SPL-2942\\)), and "
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" '[.[] | select(.ask_id as $i | $h | index($i) | not)]' <<<"$1"
@@ -4422,7 +4435,7 @@ spl_spawn_place_pin_hold() {  # MARKED ROWS
       why="$(spl_spawn_place_box_only_why "$slug" "$box" "${outs[$key]}")" ||
       { why="$(spl_spawn_place_home_over "$(jq -c --arg i "$id" 'first(.[] | select(.ask_id == $i))' <<<"$1")" "$seat" "${outs[$key]}")" && pre="no room"; } || continue
     stay=""
-    (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug")"
+    (( rseat == 0 )) || [[ "$why" != *"past its overflow mark"* ]] || stay="$(spl_spawn_place_pin_stays "$slug" "$vendor")"
     [[ -z "$stay" ]] || why+="; no fall-over: $stay"
     if (( rseat == 1 )) && [[ -z "$stay" && "$why" == *"past its overflow mark"* ]]; then
       ak="$vendor:$box"; [[ "$vendor" != mistral ]] || ak+=":$slug"
@@ -4526,7 +4539,7 @@ spl_spawn_place_agy_box_hold() {  # MARKED ROWS
     spl_spawn_place_wait "$id" "$why"
     do_log "INFO hold: ask ${id:0:8}: $why; it stays queued" >&2
     held+=("$id")
-  done < <(jq -r '.[] | select(.state == "queued" and ._l and ((.placement // "") | test("^(mistral|agy):")))
+  done < <(jq -r '.[] | select(.state == "queued" and ._l and (._ws | not) and ((.placement // "") | test("^(mistral|agy):")))
     | [.ask_id, (.placement | sub(":.*$"; "")), (.placement | sub("^[^:]*:"; "")), ._b // "", (._pb // [] | join(" "))] | join("\u001f")' <<<"$1")
   spl_spawn_place_wait_keep held "$(printf '%s\n' "${held[@]}")" "$rx"
   jq -c --argjson h "$(spl_spawn_place_json_ids "${held[@]}")" --argjson to "$to" \
@@ -4634,7 +4647,7 @@ spl_spawn_place_ws_refused() {  # BRIEF ROW
 # start on, a pinned one included, is measured without the program) holds the
 # same way, its reason in .place.wait (SPL-5397): no gap slot, no blocker.
 spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
-  local holder="$1" id rc=0 seat=0 ovf="${BOX_PICK_OVERFLOW:-}" fly
+  local holder="$1" id rc=0 seat=0 ovf="${BOX_PICK_OVERFLOW:-}" fly REPLY ws
   id="$(jq -er '.ask_id' <<<"$2")" || return 1
   if [[ "$(spl_spawn_place_seats "[$2]")" != '[]' ]]; then
     if spl_spawn_place_seat_pass "$5"; then
@@ -4645,7 +4658,9 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
       do_log "WARN ask ${id:0:8} is logged as a review seat by its slug ($4), but its brief's first heading does not say review: it launches on the weekly mark"
     fi
   fi
-  (( seat == 0 )) || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || return 0
+  spl_spawn_place_ws_launch "$holder" "$id" "$3" "$5" "${6:-}" || return 10  # SPL-10382
+  ws="$REPLY"
+  (( seat == 0 )) || [[ -n "$ws" ]] || ! spl_spawn_place_standing "$holder" "$2" "$3" "$4" "$5" || return 0
   if spl_spawn_place_last_look "$holder" "$id" "$3" "$seat" "$ovf" "${6:-}" "$2" || spl_spawn_place_full_launch_hold "$holder" "$id" "${6:-}" ||
     spl_spawn_place_closed_hold "$id" "${6:-}" "$holder"; then return 10; fi  # SPL-9529, SPL-9352, SPL-10341
   local -x BOX_PICK_HIGH=""  # SPL-10222: the launcher's own pick keeps an author row off a box over its high mark
@@ -4669,10 +4684,10 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
   ( spl_spawn_place_flight_fds
     if [[ -n "${SPAWN_PLACE_LAUNCH_CMD:-}" ]]; then
       # shellcheck disable=SC2086 # a command line, split on purpose
-      SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" $SPAWN_PLACE_LAUNCH_CMD "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" || rc=$?
+      SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" $SPAWN_PLACE_LAUNCH_CMD "$3" auto "${ws:-${SPAWN_PLACE_WORKDIR:-$APP_PATH}}" "$5" "$4" || rc=$?
     else
       SPAWN_ASK_ID="$id" SPAWN_ASKED_BY="$(spl_spawn_place_asker "$2")" SPAWN_BOX="${6:-}" BOX_PICK_REVIEW_SEAT="$seat" BOX_PICK_OVERFLOW="$ovf" SPOOL_AGENT_ID="${holder%@*}" bash "$PROJ_PATH/src/bash/features/spawn-agents/scripts/spawn-window.sh" \
-        "$3" auto "${SPAWN_PLACE_WORKDIR:-$APP_PATH}" "$5" "$4" || rc=$?
+        "$3" auto "${ws:-${SPAWN_PLACE_WORKDIR:-$APP_PATH}}" "$5" "$4" || rc=$?
     fi
     echo "$rc" >"$fly/rc" ) >"$fly/out" 2>"$fly/err" </dev/null &
   echo $! >"$fly/pid"

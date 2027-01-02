@@ -272,9 +272,10 @@ has one, never as the fleet's agent user:
   desk. It never sends the key.
 - If W has a key, the lane runs on one of those boxes, launched through
   127's `spool-key-exec` (or the claude `apiKeyHelper`) as W's OS user,
-  with W's worktree in W's home. If W has no key, the brief runs on our
-  login as today, with `key_source = hub` (7); see 12.3 for what the
-  owner's Q-4 means for that case.
+  with W's worktree in W's home. If W has no key and a fleet box hosts W, the
+  brief waits and says why: nothing of a customer runs on our credentials
+  (12.3). Only a workspace of our own, which no box hosts (no claim file),
+  runs on our login as today, with `key_source = hub` (7).
 - If W has a key but no box with W's desk is online (none enrolled yet, or
   all offline), the placer holds the row as `waiting_key_host`: it never
   runs the lane as the fleet's agent user with W's key (L19), nor on our
@@ -319,13 +320,23 @@ message to the orchestrator, and `<id>/lifetime/ws-wait` in the fleet's spool
 root. After the sign-in, `do_spl_ws_vendor_restart` brings it back, run as the
 box user on the fleet's spool root; the message holds the command.
 
-Not built yet: the placer (row T4) does not choose the box that hosts `<W>` or
-name `<W>`'s checkout. The restart that `<W>`'s own desk runs after a sign-in
+The placer (row T4, for agy; SPL-10382) starts such a queued lane only on the
+box that hosts `<W>`, with `<W>`'s home as its WORKDIR, so the session runs in
+that directory without a worktree. It reads `hosts` of the lane map (below).
+The row waits, and holds no other row, while `<W>` has no agy sign-in there or
+it could not be read, that box is away or takes no lane, two boxes claim `<W>`,
+the row is pinned to another box, or no box claims `<W>` and one did not say
+what it hosts. The reason is the row's wait line, `workspace agy: ...`; no
+line names `<W>`. No box hosts `<W>` and every box said so: our own workspace,
+placed as before. Code: `csi-spl-orc/src/bash/run/spl-spawn-place-ws.func.sh`;
+test: case 23 of `csi-spl-orc/src/bash/tests/spl-spawn-place-cross-box.tst.sh`.
+
+Not built yet: the placer does not name a checkout of `<W>`. The restart that `<W>`'s own desk runs after a sign-in
 reads `<W>`'s spool root, so it does not see the fleet's lanes: that command is
 run by hand. Nothing rings the pane when a message
-lands in `<W>`'s spool root. A `Workspace:` lane on a box that does not host
-`<W>` runs on our sign-in as before (12.3), and the other agent kinds are not
-checked. Code:
+lands in `<W>`'s spool root. A lane a person starts by hand, past the queue, on a
+box that does not host `<W>` still runs on our sign-in (12.3), and the other
+agent kinds are not checked. Code:
 `csi-spl-orc/src/bash/features/spawn-agents/lib/ws-lane-user.inc.sh`; test:
 `spawn-agents/tests/test-ws-lane-login.sh`.
 
@@ -798,8 +809,9 @@ What it means elsewhere. This spec names these and changes neither; their
 owners decide:
 
 - **SPL-3528 fleet lanes doing customer work** (2, the `Workspace: <tenant>`
-  brief line): today such a lane runs on our own subscription logins when W
-  has no key (5.3). Under Q-4 that is the case to end.
+  brief line): such a lane ran on our own subscription logins when W had
+  no key. Under Q-4 that is the case to end: ended for a queued agy lane of a
+  workspace a box hosts (5.3), open for the other agent kinds.
 - **Spec 121's `metered` plan**: gone (spec 181 Q-10 A; spec 121 v1.5).
 
 ## 13. Not in scope
@@ -851,5 +863,7 @@ owners decide:
   starts as the workspace's own OS user; what is not built yet.
 - v0.3 + the agy lane restore (2027-01-02, c-511, SPL-10383): 5.3, such a lane
   comes back after a restart of the box, or waits for the sign-in.
+- v0.3 + the agy lane's box (2027-01-02, c-439, SPL-10382): 5.3, a workspace a
+  box hosts never runs on our login, and the placer's agy rule; 12.3 follows.
 
 <!-- version: 0.3.0 · updated: 2026-11-21 · last-edit: 2026-11-21T03:00:00Z -->

@@ -146,6 +146,9 @@
 #      (e) box-b did not take it in 30 min: it starts there
 #  21. SPL-10179: with env.box.intake reasons on, each round writes one ROUND line
 #      and, for each row it did not start, the reason the placer decided by
+#  23. SPL-10382: an agy row whose brief has a `Workspace:` line goes only to the
+#      box that hosts it, in that workspace's home, and waits with the reason when
+#      that cannot be (RED on a5d91a3f58: it started on another box, on our sign-in)
 #  0. SPL-10288: a row is put in line by one process (line_up), as the real
 #      do_spl_spawn_enqueue leaves it: the hub row, the journal file and the brief
 #      are compared with one real enqueue; that and a launching tick are counted in
@@ -1120,6 +1123,57 @@ p22() { rm -f "$T"/high*; cnf18 "$1"; one18 a-row; queue15 box-a "$G2" claude so
 p22 ''; held22 "f a priority 1 author row waits too" box-a "no room: box box-a at 85%"
 grep -q "waits on a capacity hold (pinned to box-a: box box-a at 85% is at or over its high mark (80%)): pausing" <<<"$out" && pass "22f ... and asks for the pause (SPL-9736)" || fail "22f pause: $out"
 out="$(tick box-a "${E22[@]}" 2>&1)"; went22 "f the next tick starts a review seat past it (SPL-9429)" "box-a - some-reviewer"
+
+# 23. SPL-10382: an agy lane of a hosted workspace -------------------------------
+printf '#!/usr/bin/env bash\necho "$LOAD23"\n' >"$T/bin/load23"
+printf '#!/usr/bin/env bash\necho "$SPOOL_DESK_BOX ${SPAWN_BOX:--} $1 $3 $5" >>"$LAUNCH_LOG"\necho "a-281${SPAWN_BOX:+@$SPAWN_BOX} %%42"\n' >"$T/bin/launch23"
+chmod +x "$T/bin/load23" "$T/bin/launch23"
+H23="$(printf %s ws-x | sha256sum | cut -c1-12)" HOME23="$T/fleet/ws-x/ws-x"
+map23() {  # A B [LIVE_B]: what each box says it hosts (JSON, "-" = no hosts entry)
+  jq -nc --arg a "$1" --arg b "$2" --argjson up "${3:-true}" '{hub: "ok", load: [{box: "box-a", live: true, clis: ["claude", "agy"]}, {box: "box-b", live: $up, clis: ["claude", "agy"]}],
+    hosts: [["box-a", $a], ["box-b", $b] | select(.[1] != "-") | {box: .[0], age_s: 1200, ws: (.[1] | fromjson), unread: false}]}'
+}
+E23=("${ENV15[@]}" SPAWN_PLACE_LOAD_CMD="$T/bin/load23" SPAWN_PLACE_LAUNCH_CMD="$T/bin/launch23" SPL_FLEET_WS_BASE="$T/fleet" "SPAWN_PLACE_BOXES=box-a box-b")
+run23() {  # VENDOR SLUG WORKSPACE MAP [env...]: one row on box-a, the holder; its tick
+  local v="$1" s="$2" w="$3"; export LOAD23="$4"; shift 4; fresh15; queue15 box-a "$G1" "$v" "$s"
+  [[ -z "$w" ]] || sed -i "1i Workspace: $w" "$T/box-a/briefs/$s.md"
+  [[ "$s" != *-reviewer ]] || sed -i '1i # Lane brief: review the fix' "$T/box-a/briefs/$s.md"
+  out="$(tick box-a "${E23[@]}" "$@" 2>&1)"
+}
+went23() { [[ "$(cat "$T/launch.log")" == "$2" ]] && pass "23$1" || fail "23$1: $out | $(cat "$T/launch.log") | $(waits15 box-a "")"; }  # NAME LAUNCH
+held23() {  # NAME LINE
+  [[ ! -s "$T/launch.log" && "$(field "$G1" state)" == queued && -n "$(waits15 box-a "workspace agy: $2")" && "$out$(cat "$T/box-a/spool/asks/.place.wait")" != *ws-x* ]] &&
+    pass "23$1" || fail "23$1: $out | $(cat "$T/launch.log") | $(waits15 box-a "")"
+}
+Y="{\"$H23\":\"y\"}" N="{\"$H23\":\"n\"}" Q="{\"$H23\":\"?\"}"
+run23 agy a-row ws-x "$(map23 '{}' "$Y")"; went23 "a box-b hosts it and has its sign-in, the pick says box-a: box-b, in its home" "box-a box-b agy $HOME23 a-row"
+[[ "$(field "$G1" reason)" == "placed: a-281@box-b" ]] && pass "23a ... closed as placed there" || fail "23a close: $(hubrow "$G1")"
+run23 agy a-row ws-x "$(map23 '{}' "$Y" | jq -c '.load[].clis = ["claude"]')"; went23 "a OUR agy is in on no box: its own sign-in counts, it starts" "box-a box-b agy $HOME23 a-row"
+run23 agy a-row ws-x "$(map23 '{}' "$N")"; held23 "b no agy sign-in there: held" "its workspace has no agy sign-in on box-b"
+run23 agy a-row ws-x "$(map23 '{}' "$Q")"; held23 "b its sign-in could not be read: held" "box-b hosts its workspace and could not read"
+run23 agy a-row ws-x "$(map23 "$Y" "$Y")"; held23 "b two boxes claim it: held" "box-a and box-b both say they host its workspace"
+run23 agy a-row ws-x "$(map23 '{}' "$Y" false)"; held23 "b the hosting box is silent: held" "box-b hosts its workspace and is away, its last load row is 20 min old"
+run23 agy a-row ws-x "$(map23 '{}' null)"; held23 "b no claim, box-b's row does not say: held" "no box says it hosts its workspace, and box-b did not say"
+run23 agy a-row ws-x "$(map23 '{}' -)"; held23 "b ... nor has it a row at all: held" "no box says it hosts its workspace, and box-b did not say"
+run23 agy a-row ws-x ""; held23 "b no lane map: held" "the lane map did not say which box hosts its workspace"
+run23 agy hand-box-a-a-row ws-x "$(map23 '{}' "$Y")"; held23 "b pinned by hand to another box: held" "it is pinned to box-a, and box-b hosts its workspace"
+run23 agy a-row ws-x "$(map23 '{}' "$Y")" B15="10%  band 50..75  CORDONED until 12:00Z"
+[[ ! -s "$T/launch.log" && -n "$(waits15 box-a "pinned to box-b: box box-b is CORDONED")" ]] && pass "23c the hosting box is cordoned: held, no other box" || fail "23c: $out | $(cat "$T/launch.log") | $(waits15 box-a "")"
+run23 agy a-row-reviewer ws-x "$(map23 '{}' "$Y")" B15="400%  band 50..75  lanes 1/40"
+[[ ! -s "$T/launch.log" && -n "$(waits15 box-a "no fall-over: that box hosts its workspace")" ]] && pass "23c a review seat, the hosting box full: no fall-over to another" || fail "23c review: $out | $(cat "$T/launch.log")"
+run23 agy a-row-reviewer ws-x "$(map23 '{}' "$Y")"; went23 "c CONTROL with room it starts there" "box-a box-b agy $HOME23 a-row-reviewer"
+run23 agy a-row ws-x "$(map23 '{}' "$N")"; jq -c '.[0].priority = 1' "$T/hub/main.json" >"$T/h23" && mv "$T/h23" "$T/hub/main.json"
+queue15 box-a "$G2" claude b-row; out="$(tick box-a "${E23[@]}" 2>&1)"; went23 "d held, a priority 1 row: the priority 3 row behind it starts" "box-a - claude $T b-row"
+look23() { on box-a 'spl_asks_init; spl_spawn_place_ws_launch c-001@box-a "$G1" '"$1"' "$SPAWN_PLACE_BRIEF_DIR/a-row.md" "$B23"; echo "rc=$? $REPLY"' "${E23[@]}" G1="$G1" B23="$2" 2>&1 | tail -1; }  # VENDOR BOX
+run23 agy a-row ws-x "$(map23 '{}' "$Y")" SPAWN_PLACE_WINDOWS_CMD=false
+[[ "$(look23 agy box-b)|$(look23 claude box-a)" == "rc=0 $HOME23|rc=0 " && "$(look23 agy box-a)|$(look23 agy "")" == "rc=1 |rc=1 " ]] && [[ -n "$(waits15 box-a "workspace agy: box-b hosts its workspace, and this start names no box")" ]] &&
+  pass "23d the last check before a launch: agy on the hosting box only, a seat that fell over to agy too" || fail "23d last check: $(look23 agy box-b)|$(look23 agy box-a)|$(look23 agy "")|$(look23 claude box-a) | $(waits15 box-a "")"
+fresh15; queue15 box-b "$G1" agy a-row; sed -i '1i Workspace: ws-x' "$T/box-b/briefs/a-row.md"
+LOAD23="$(map23 "$Y" '{}')" tick box-b "${E23[@]}" >/dev/null 2>&1; [[ ! -s "$T/launch.log" && -n "$(waits15 box-b "workspace agy: box-a hosts its workspace: it starts there, not on box-b")" ]] && pass "23d box-b's own run never starts box-a's row" || fail "23d own run: $(cat "$T/launch.log") | $(waits15 box-b "")"
+LOAD23="$(map23 '{}' "$Y")" tick box-b "${E23[@]}" >/dev/null 2>&1; went23 "d ... and starts its own" "box-b box-b agy $HOME23 a-row"
+run23 agy a-row ws-x "$(map23 '{}' '{}')"; went23 "e CONTROL no box hosts it: our own workspace, placed as before" "box-a - agy $T a-row"
+run23 agy a-row "" "$(map23 '{}' null)"; went23 "e CONTROL no Workspace line: placed as before" "box-a - agy $T a-row"
+run23 claude a-row ws-x "$(map23 '{}' "$Y")"; went23 "e CONTROL another vendor: placed as before" "box-a - claude $T a-row"
 
 echo "spl-spawn-place-cross-box: $fails failure(s)"
 (( fails == 0 ))

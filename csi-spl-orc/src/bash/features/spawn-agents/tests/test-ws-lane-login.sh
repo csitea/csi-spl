@@ -100,6 +100,13 @@ hasnt "1 ... and no sudo to the box user" "sudo -u boxusr" "$PR"
 has "1 ... the launch points at that seed" "$HA/spool/a-077/lifetime/prompt.txt" "$(cat "$T_TMP/plan/launch.cmd")"
 lane fleetusr wsb; eq "1 the fleet starts wsb's lane as wsb's user on wsb's login" "$LOGIN_B" "$RAN"
 
+# the WORKDIR the placer names (SPL-10382): wsa's home itself, no git checkout
+W0="$WD"; WD="$HA"; lane fleetusr wsa
+eq "1 WORKDIR = wsa's home: the lane runs as wsa's user on wsa's login" "$LOGIN_A" "$RAN"
+has "1 ... in that directory, with no worktree" "as usra: none, the session runs in $HA" "$OUT"
+WD="$HB"; lane fleetusr wsa; eq "1 ... and never on wsb's login, whatever WORKDIR says" "$LOGIN_A" "${RAN:-$LOGIN_A}"
+WD="$W0"
+
 # ---- 2. never on another login ------------------------------------------------
 lane usrb wsa; refused "2 wsa's lane as wsb's user" "never as 'usrb'"
 users "$HF"; lane usra wsa; refused "2 wsa's user with the fleet's HOME" "does not have the home of workspace 'wsa'"

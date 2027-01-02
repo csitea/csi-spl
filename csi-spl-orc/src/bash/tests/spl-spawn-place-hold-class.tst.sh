@@ -163,6 +163,9 @@ is "5. a start that failed on its pinned box" "failed start" 15 30 "its start fa
 wrote "${failed/\"\$ID\"/other}" ID="$ID" QUIET=box-b R="$PB"
 is "5. a box that did not answer a start" "silent box" 15 30 "it goes to box-b, which has not answered"
 
+wrote 'spl_spawn_place_ws_box() { echo "wait its workspace has no agy sign-in on box-b"; }; spl_spawn_place_ws_of() { echo ws-x; }; spl_spawn_place_ws_hold "$R"' R="$(row agy:gone)"
+is "5. an agy row of a hosted workspace (SPL-10382)" "workspace box rule" 15 30 "workspace agy: its workspace has no agy sign-in on box-b"
+
 # 6. the room holds -------------------------------------------------------------------
 room() { L="$(place 'spl_spawn_place_no_room' "$@" 2>/dev/null)"; }
 WINDOWS=40 room SPAWN_PLACE_ONLY_BOX=box-a; is "6. every window taken" "window ceiling" 60 60 "agent windows 40 >= the ceiling"

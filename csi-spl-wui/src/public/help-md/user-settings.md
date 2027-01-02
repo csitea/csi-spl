@@ -393,7 +393,10 @@ permission. Its sections are:
   these with their load figures every 5 minutes; no token, key or email
   address is ever sent or shown. A row whose OS user reads *(from AI
   vendors)* comes from that box's last sign-in status on **AI vendors**, for
-  a box that does not report the vendor itself.
+  a box that does not report the vendor itself. An **agy** row shows the
+  weekly limit from the box's last agy quota reading, taken when an agy agent
+  starts (so its *Last read* can be hours old), and no token expiry: agy's
+  login renews itself, so it reads *unknown*.
 - **Agent keys** (`/tenant-settings/agent-keys`): the workspace's own API key
   for each kind of agent, so the agents working for this workspace run on its
   own vendor account. Only admins and business owners see it. Each kind reads

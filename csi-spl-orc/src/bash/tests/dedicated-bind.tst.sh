@@ -18,6 +18,9 @@
 # means "not made", not "not recorded").
 # Red control (the commit body): drop the agent_seats WHEN in the action's
 # SQL and case 5 prints "FAIL: 5. an agent not seated ...".
+#   6. the cost, counted in processes, never seconds (SPL-10288): every shell
+#      sources only the run files in DB_RUN, and none it needs is missing.
+#      CONTROL: a shell that sources every run file is counted
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -64,19 +67,29 @@ printf 'psql PGOPTIONS=[%s]' "${PGOPTIONS:-}" >>"$STUB_LOG"; printf ' [%s]' "$@"
 [[ -t 0 ]] || cat >>"$T_STDIN"
 printf '%b' "${PSQL_OUT-VERDICT ok\n}"
 EOF
+# dirname: a run file that forks it as it loads is counted in $T/dirname (6)
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/stub/dirname"
 chmod +x "$T/stub/"*
 
-# in_orc <snippet> [VAR=val ...]: the snippet in a shell that sourced every
-# orc function, the proxy stubbed (PG_DSN set = a real local Postgres).
+# The run files the action's functions live in; all ~880 of them cost about
+# 0.4 s in each of some 45 shells below (SPL-10288). DB_RUN="" = every run
+# file. A function that no sourced file has goes to $T/missing (6).
+DB_RUN="spl-dedicated-bind"
+
+# in_orc <snippet> [VAR=val ...]: the snippet in a shell that sourced the orc
+# libs and the DB_RUN run files, the proxy stubbed (PG_DSN set = a real local Postgres).
 in_orc() {
   local snip="$1"; shift
   : >"$T/calls.log"; : >"$T/stdin"
   env -u CLOUDSDK_CONFIG -u ACCOUNT -u GCP_ACCOUNT -u DRY_RUN -u DEDICATED_CMD HOME="$T/home" PATH="$T/stub:$PATH" \
     STUB_LOG="$T/calls.log" T_STDIN="$T/stdin" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state" \
-    ENV=dev SNIPPET="$snip" "$@" bash -c '
+    ENV=dev DB_RUN="$DB_RUN" T_MISSING="$T/missing" SNIPPET="$snip" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$T_MISSING"; echo "$1: command not found" >&2; return 127; }
+    runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+    [[ -z "$DB_RUN" ]] || { read -ra runs <<<"$DB_RUN"; runs=("${runs[@]/#/$PROJ_PATH/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     if [[ -n "${PG_DSN:-}" ]]; then
@@ -242,6 +255,16 @@ SQL
   in_orc do_spl_dedicated_bind "${U[@]}" DRY_RUN=0 "${PGR[@]}"; rc=$?
   [[ $rc -eq 0 && "$(rows "WHERE agent_id = 'c-123'")" == 0 && "$(rows)" == 1 ]] && pass "5. unbind DRY_RUN=0 removes only that agent's row" || fail "5. unbind: rc=$rc rows=$(rows)"
 fi
+
+# --- 6. the cost (SPL-10288) ----------------------------------------------------------
+# other_runs -> how many dirname starts came from a run file not in DB_RUN
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" 2>/dev/null | grep -cvE "/(${DB_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "6. no run file is missing from DB_RUN" || fail "6. add to DB_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "6. no shell sourced another run file" || fail "6. $n dirname starts from other run files, want 0: are all run files sourced again?"
+in_orc : DB_RUN=; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "6. CONTROL: one shell with every run file: $n such starts" || fail "6. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 echo "dedicated-bind: $fails failure(s)"
 [[ $fails -eq 0 ]]

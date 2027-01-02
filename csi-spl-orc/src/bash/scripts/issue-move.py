@@ -13,10 +13,13 @@ csi-spl-orc/src/bash/run/spl-issue-move*.func.sh). SPL_RSP_AGENT: the responder'
   plan ISSUE COMMENTS TO TO_EPIC   the dry run's lines: the issue, then one per post
   topics ISSUE       the topic ids the issue names, its own discussion left out
   desc ISSUE FROM OUT              the copy's description: where it came from, then the old text
-  create-args ISSUE full|bare EPIC the create's flags, NUL-separated; bare: no people, no labels
+  create-args ISSUE full|bare EPIC the create's flags, NUL-separated; bare: no people, no labels;
+                     with its status, and the kind of an epic or a feature
   newkey             stdin: a create answer -> its key; rc 1: none
   copy-of FROM KEY   stdin: a list answer -> the key of KEY's copy, "" for none; rc 1: no whole list
   comment COMMENTS I KEY OUT       post I as the copy carries it
+  noted TAIL LINE    hub-tail NDJSON of the old issue -> how many agent posts are LINE and nothing else
+  open-keys          stdin: a list answer -> the keys not done or diss; rc 1: no whole list
   copied TAIL KEY    hub-tail NDJSON of the copy -> how many of KEY's comments it holds
 """
 
@@ -221,7 +224,9 @@ def cmd_create_args(path, mode, epic):
     names = ["title", "priority", "deadline"]
     names += ["assignee", "reviewer", "labels"] if mode == "full" else []
     args = {k: i.get(k) for k in names}
-    args.update(status="todo", epic=epic)
+    args.update(status=i.get("status"), epic=epic)
+    if i.get("kind") in ("epic", "feature"):
+        args["kind"] = i["kind"]
     for k, v in i.items():
         if k.startswith(("attr_", "dod_")) and v.strip().lower() != UNSET:
             args[k.replace("attr_", "").replace("_", "-")] = v
@@ -236,12 +241,30 @@ def cmd_newkey():
     return 0
 
 
-def cmd_copy_of(src, key):
+def whole_list():
     r = last_json(sys.stdin.read()).get("result")
     if not isinstance(r, dict) or "issues" not in r or r.get("next_cursor"):
-        return 1
+        sys.exit(1)
+    return r["issues"]
+
+
+def cmd_open_keys():
+    rows = whole_list()
+    print(" ".join(i["key"] for i in rows if i.get("status") not in ("done", "diss")))
+    return 0
+
+
+def cmd_noted(tail, line):
+    cmd_comments(tail, tail + ".json")
+    posts = [m for m in load(tail + ".json") if counted(m.get("from") or "")]
+    print(sum(1 for m in posts if (m.get("body") or "").strip() == line))
+    return 0
+
+
+def cmd_copy_of(src, key):
+    rows = whole_list()
     head = moved_head(src, key)
-    hit = [i for i in r["issues"] if (i.get("description") or "").startswith(head)]
+    hit = [i for i in rows if (i.get("description") or "").startswith(head)]
     print(hit[0]["key"] if hit else "")
     return 0
 
@@ -280,6 +303,8 @@ CMDS = {
     "copy-of": cmd_copy_of,
     "comment": cmd_comment,
     "copied": cmd_copied,
+    "noted": cmd_noted,
+    "open-keys": cmd_open_keys,
 }
 
 if __name__ == "__main__":

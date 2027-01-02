@@ -490,8 +490,8 @@ each with a control.
 
 `ISSUE_KEY=<k1,k2> TO_TENANT=<ws> [FROM_TENANT=<ws>] [TO_EPIC=<key>] ./run -a do_spl_issue_move`
 (csi-spl-orc) plans the move of issues into another workspace and writes
-nothing to any hub; with `DRY_RUN=0` it makes the copies (part 3 of 4). The
-old issue is not touched: its note and close, epics and features are part 4.
+nothing to any hub; with `DRY_RUN=0` it moves them: every copy, then a note on
+every old issue, then their close.
 
 - **The read is whole.** Every field of the issue, the six Definition of Done
   fields (`dod_ac`, `dod_review`, `dod_go`, `dod_checks`, `dod_trace`,
@@ -520,26 +520,46 @@ old issue is not touched: its note and close, epics and features are part 4.
 - **The copy is made once.** One lock (`<journal>.lock`) for the whole run on
   the box: a second `DRY_RUN=0` run is refused before it reads. The journal
   `<spool root>/dispatch/issue-moves.tsv` has one row per step (`creating`
-  with the topic it links, `created`, `comment`, `copied`), so a stopped run
+  with the topic it links, `created`, `comment`, `copied`, `noted`, `closed`), so a stopped run
   resumes. Before any create every issue of `TO_TENANT`, archived ones too,
   is matched by the head of its description ("Moved from workspace t1 as
   SPL-12. "); a list that cannot be read, or a copy the journal does not
   know, refuses the key.
 - **The copy loses nothing it read.** The six `dod_*` fields go with the
-  create; then every comment in order, headed by author and time; then the
-  status. The description's head names every field the copy does not carry. A
+  create, and so does the status: an update to `done` would close the epic it
+  hangs under there (SPL-1729), a create does not. Then every comment in
+  order, headed by author and time. The description's head names every field the copy does not carry. A
   text over the room is cut and says so. Attached files stay on the old issue.
+- **One note, then the close.** The old issue gets one comment, "Moved to
+  workspace <to> as <KEY>" and nothing else; only an agent's post that is
+  exactly that line counts as the note, never one that quotes it. An open old
+  issue then goes to `diss`; a `done` or `diss` one keeps its status. Nothing
+  is closed while a key of the run has no copy or no note: one FATAL line
+  names it, and the next run goes on.
+- **An epic and a feature take the same path**: copied first, closed last. An
+  issue hangs under `TO_EPIC`, else under the copy of its own epic. The hub
+  closes and archives an epic by itself when its last open issue closes
+  (SPL-1729), and an archived issue takes no comment, so all notes come before
+  the first close, and an old epic the hub closed counts as closed. With open
+  issues left under it an old epic stays open with its note, and a WARN names
+  them: closing it would close them (SPL-1643), so `--cascade` is never sent.
+  Run again with the same keys once they are closed or moved.
+- **What the hub does besides**: a closed epic's `done` and `diss` issues are
+  archived with it, listed or not. An old epic that is not in `ISSUE_KEY`
+  closes too, with no note, when its last open issue is moved away; an INFO
+  line says so. A comment written on the old issue after its copy stays there.
 - **Not checked**: posts tagged with the key in other discussions. A box
   cannot read them, every run says so, and they stay in `FROM_TENANT`.
-- Refused by `DRY_RUN=0`: an epic or a feature; an issue under an epic with
-  no `TO_EPIC`. The hub refuses a create whose required attributes are unset.
+- Refused by `DRY_RUN=0`: an issue archived in `FROM_TENANT` (it can take no
+  note: unarchive it first); an issue under an epic that has no copy, with no
+  `TO_EPIC`. The hub refuses a create whose required attributes are unset.
 - `TO_TENANT` needs a box-map row (section 5); `FROM_TENANT` uses its row,
   else the lease's desk.
 - The issue text sits in one temp dir, removed on every exit, a TERM
   included.
 
 Code: `spl-issue-move.func.sh`, `spl-issue-move-read.func.sh`,
-`spl-issue-move-copy.func.sh`, `csi-spl-orc/src/bash/scripts/issue-move.py`. Test:
+`spl-issue-move-copy.func.sh`, `spl-issue-move-close.func.sh`, `csi-spl-orc/src/bash/scripts/issue-move.py`. Test:
 `spl-issue-move.tst.sh`, `spl-issue-move-copy.tst.sh` (invented issues only), each case with a red control.
 
 <a id="ws-doc-762a542f-cde2-4349-b6be-e7da90a3ce9a"></a>

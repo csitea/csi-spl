@@ -661,6 +661,14 @@ usually has no controller files of its own.
 - PSI override: `psi_mem_avg10 > 5.0` or `psi_cpu_avg10 > 15.0` answers
   `THROTTLE` at once with `hw_load_pct = max(ema, 86)`. The 86 is not fed into
   the EMA; the `THROTTLE` it sets is released by the same `< 75` rule.
+- **A lane at its own memory limit does not throttle the box** (SPL-10455,
+  `lanes.go`): `psi_mem_avg10` over its mark is not counted when the box has
+  8 GiB `MemAvailable` or more (the value of cnf `pick.room.min_avail_gb`),
+  every lane scope that itself stalls over the mark stands at 95 % or more of
+  its own `memory.high`, and the stall those lanes do not explain is not over the
+  mark. `own_limit_lanes` names them, and the log line says "lane <ID> stands
+  at its own memory limit". In doubt (no lane scope, a file that does not read:
+  `lane_err`) it is `THROTTLE` as before; the cpu mark is untouched.
 - Before its first reading a governor answers `THROTTLE`: nothing spawns on a
   blind start.
 
@@ -672,7 +680,8 @@ prints one JSON line per reading (numbers rounded to 0.1):
     {"hw_load_pct":76.4,"cpu_pct":76.4,"ram_pct":68.1,"psi_cpu_avg10":1.2,"psi_mem_avg10":0,"action":"HOLD"}
 
 With `-n > 1` the readings go through one governor, so later lines carry the
-EMA and the hysteresis. Exit 0 with output, 1 when a source cannot be read,
+EMA and the hysteresis. `own_limit_lanes` and `lane_err` (section 15.2) are
+there only when set. Exit 0 with output, 1 when a source cannot be read,
 2 on a bad flag. It only reads; it never writes a cgroup file.
 
 ### 15.4 First measurement (2026-12-22, n=1)

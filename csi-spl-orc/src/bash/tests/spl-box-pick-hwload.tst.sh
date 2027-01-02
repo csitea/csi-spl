@@ -34,6 +34,8 @@
 #          19. cpu pressure 18, 14, 18 a minute apart: held on each; 14, 14 ends it.
 #          20. no review-seat mark in the cnf: a seat holds at the ordinary
 #              mark, and keeps its pass of the free-capacity hold.
+#          21. SPL-10455: a lane at its own memory limit is named in the log and
+#              the load note, and is no reason of a cpu THROTTLE beside it.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -349,6 +351,20 @@ p="$(placer 'spl_spawn_place_seat_past claude:r7-reviewer "the fleet load target
 [[ "$p" == box-a* ]] && pass "20. it keeps its pass of the free-capacity hold (SPL-9429)" || fail "20. pass: '$p' / $(cat "$T/err")"
 [[ "$(yq '.env.box.fleet_load | has("review_seat_overflow_pct")' "$REPO_ROOT/csi-spl-cnf/csi-spl/all.env.yaml")" == false ]] &&
   pass "20. the live cnf sets no review-seat mark" || fail "20. the live cnf still sets review_seat_overflow_pct"
+
+# 21. a lane at its own memory limit (own_limit_lanes of hwload)
+own() { line "$1" "$2" 20 | jq -c --argjson c "$3" '. + {psi_cpu_avg10: $c, own_limit_lanes: ["c-700"]}'; }
+cnf "$ON"; lanes "hw=SCALE_UP:40@$NOW"
+out="$(run HW_LINES="$(own SCALE_UP 40 1)")"
+want "21. the box still takes the lane, one line names who stands at its limit" box-a \
+  '^INFO hwload: lane c-700 stands at its own memory limit \(memory pressure 20\): not a stall of the box$'
+n="$(HWLOAD_CACHE="$T/hwload.json" bash -c 'source "'"$PROJ_ROOT"'/lib/bash/funcs/spl-box-hwload.func.sh"; spl_box_hwload_note')"
+[[ "$n" == *"memory pressure 20 (lane c-700 stands at its own memory limit), read"* ]] && pass "21. the load note names it" || fail "21. note: $n"
+run HW_LINES="$(own THROTTLE 86 18 | jq -c '.cpu_pct = 40')" >/dev/null
+jq -e '.by == "cpu:18>15" and .cpu_only == true' "$T/hwload.json" >/dev/null &&
+  pass "21. cpu pressure beside it: the cpu mark alone is the reason" || fail "21. by: $(cat "$T/hwload.json")"
+out="$(run HW_LINES="$(line THROTTLE 86 20 | jq -c '.lane_err = "memory.high: bad value"')")"
+want "21. a lane scope that does not read: THROTTLE, one WARN says why" box-b '^WARN hwload: no lane can be named for memory pressure 20, .*: memory.high: bad value$'
 
 echo "spl-box-pick-hwload: $fails failure(s)"
 exit $((fails > 0))

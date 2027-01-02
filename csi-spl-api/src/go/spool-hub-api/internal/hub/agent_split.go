@@ -273,6 +273,41 @@ func splitKindPatch(w http.ResponseWriter, in map[string]json.RawMessage) (store
 	return p, true
 }
 
+// boxSplitKindJSON is one kind of the box read: the row only, no member
+// name and no time.
+type boxSplitKindJSON struct {
+	Kind    string         `json:"kind"`
+	Weights map[string]int `json:"weights"`
+	Backup  string         `json:"backup"`
+	Set     bool           `json:"set"`
+}
+
+// GET /v1/boxes/{box}/agent-split -> {kinds: [{kind, weights, backup, set}]}
+// (SPL-10431, spec 115 section 14): the rows of the token's own workspace,
+// read-only, for the box's vendor picker (spool agent-split get). set=false
+// is the section 2 default, not a saved row. One token, one workspace: the
+// tenant is the token's, never one the caller names.
+func (s *Server) handleBoxAgentSplit(w http.ResponseWriter, r *http.Request) {
+	tenant, _, ok := s.ownBox(w, r)
+	if !ok {
+		return
+	}
+	sk, ok := s.splitKindsStore(w)
+	if !ok {
+		return
+	}
+	rows, err := sk.SplitKinds(r.Context(), tenant)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "agent split unavailable")
+		return
+	}
+	out := make([]boxSplitKindJSON, 0, len(rows))
+	for _, k := range rows {
+		out = append(out, boxSplitKindJSON{Kind: k.Kind, Weights: k.Weights, Backup: k.Backup, Set: k.Set})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kinds": out})
+}
+
 func (s *Server) agentSplitPreflight(w http.ResponseWriter, r *http.Request) {
 	if s.allowOrigin(w, r) {
 		h := w.Header()
@@ -287,4 +322,5 @@ func (s *Server) routeAgentSplit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/agent-split", s.handleAgentSplit)
 	mux.HandleFunc("PATCH /v1/agent-split", s.handlePatchAgentSplit)
 	mux.HandleFunc("OPTIONS /v1/agent-split", s.agentSplitPreflight)
+	mux.HandleFunc("GET /v1/boxes/{box}/agent-split", s.handleBoxAgentSplit)
 }

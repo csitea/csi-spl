@@ -713,6 +713,12 @@ the other boxes' in-flight branches.
   change of the agent's lost in the window between the tick's checks and
   its write. A tick that never writes a live agent's tree has no such
   window; the agent rebases itself every 5 minutes (F9).
+- **Could a live lane be moved now** (SPL-9520 part 1, owner msg f02ac0f0): each
+  lane behind whose agent is alive also gets `BEHIND <lane> <branch> behind=<n>
+  why=<ready | the first reason>`: something unreadable, a gate, self-check,
+  push worker, gate slot or tool of the seat, a git operation, a detached HEAD,
+  an uncommitted or untracked file, or an agent active within
+  `env.box.lane_rebase_idle_s` (120) seconds. It writes nothing in the lane.
 - **The move**: `git reset --keep <rebased commit>`, as the worktree's
   owner, only when, right before it, the folder is fully clean (`git status
   --porcelain --untracked-files=all` empty, the index equal to HEAD), HEAD

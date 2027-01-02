@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Saatleri s:dd (ör. 7:30) ya da sayı olarak (ör. 7,5) yazın, en fazla 24:00.",
     "split_kinds_title": "Görev türüne göre satıcı dağılımı",
     "split_kinds_hint": "Her görev türü, 100 üzerinden yeni aracı çalışmasını paylaşır. En yüksek paya sahip olan satıcı asıldır; yedek, iki başarısız denemeden sonra devralır.",
+    "saved_not_used": "Buradaki seçimleriniz kaydedilir, ancak aracılar bunları henüz kullanmıyor.",
     "split_kind_col": "Görev türü",
     "split_main": "Asıl",
     "split_backup": "Yedek",

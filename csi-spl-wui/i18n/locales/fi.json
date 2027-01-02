@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Kirjoita tunnit muodossa h:mm (esim. 7:30) tai lukuna (esim. 7,5), enintään 24:00.",
     "split_kinds_title": "Toimittajajako tehtävätyypeittäin",
     "split_kinds_hint": "Jokainen tehtävätyyppi jakaa uuden agentin työn sadasta. Suurimman osuuden omaava toimittaja on päätoimittaja; varatoimittaja ottaa ohjat kahden epäonnistuneen yrityksen jälkeen.",
+    "saved_not_used": "Tässä tekemäsi valinnat tallennetaan, mutta agentit eivät vielä käytä niitä.",
     "split_kind_col": "Tehtävätyyppi",
     "split_main": "Pää",
     "split_backup": "Vara",

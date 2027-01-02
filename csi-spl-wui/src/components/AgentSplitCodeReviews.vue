@@ -11,6 +11,7 @@
      plan. tenant.settings. -->
 <template>
   <SettingsSection id="tenant-split-reviews" :title="t('tenant_settings.split_reviews_title')" data-test="split-reviews">
+    <p class="muted ts-hint" data-test="split-reviews-not-used">{{ t('tenant_settings.saved_not_used') }}</p>
     <p v-if="loading" class="muted">{{ t('common.loading') }}</p>
     <p v-else-if="loadError" class="ts-error" role="alert">{{ loadError }}</p>
     <form v-else-if="row" class="ts-form" @submit.prevent="save">

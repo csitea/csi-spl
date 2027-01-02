@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Skriv timmarna som t:mm (t.ex. 7:30) eller som ett tal (t.ex. 7,5), högst 24:00.",
     "split_kinds_title": "Leverantörsfördelning per uppgiftstyp",
     "split_kinds_hint": "Varje typ av uppgift delar sitt nya agentarbete av 100. Leverantören med störst andel är den huvudsakliga; reserven tar över efter två misslyckade försök.",
+    "saved_not_used": "Dina val här sparas, men agenterna använder dem inte ännu.",
     "split_kind_col": "Uppgiftstyp",
     "split_main": "Huvudsaklig",
     "split_backup": "Reserv",

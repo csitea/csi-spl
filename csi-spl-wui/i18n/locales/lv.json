@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Ievadiet stundas formā h:mm (piem., 7:30) vai kā skaitli (piem., 7,5), ne vairāk kā 24:00.",
     "split_kinds_title": "Piegādātāja sadalījums pēc uzdevuma veida",
     "split_kinds_hint": "Katrs uzdevuma veids sadala sava jaunā aģenta darbu no 100. Piegādātājs ar lielāko daļu ir galvenais; rezerves pārņem pēc diviem neveiksmīgiem mēģinājumiem.",
+    "saved_not_used": "Jūsu izvēles šeit tiek saglabātas, bet aģenti tās vēl neizmanto.",
     "split_kind_col": "Uzdevuma veids",
     "split_main": "Galvenais",
     "split_backup": "Rezerves",

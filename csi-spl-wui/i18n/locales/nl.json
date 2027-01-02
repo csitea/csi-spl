@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Typ de uren als u:mm (bijv. 7:30) of als getal (bijv. 7,5), hoogstens 24:00.",
     "split_kinds_title": "Verdeling leverancier per taaktype",
     "split_kinds_hint": "Elk taaktype verdeelt het nieuwe agentwerk uit 100. De leverancier met het grootste aandeel is de hoofdleverancier; de back-up neemt het over na twee mislukte pogingen.",
+    "saved_not_used": "Uw keuzes hier worden opgeslagen, maar de agents gebruiken ze nog niet.",
     "split_kind_col": "Taaktype",
     "split_main": "Hoofd",
     "split_backup": "Back-up",

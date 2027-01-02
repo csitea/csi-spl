@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Type the hours as h:mm (e.g. 7:30) or as a number (e.g. 7.5), at most 24:00.",
     "split_kinds_title": "Vendor split per task kind",
     "split_kinds_hint": "Each kind of task shares its new agent work out of 100. The vendor with the highest share is the main; the backup takes over after two failed tries.",
+    "saved_not_used": "Your choices here are saved, and not used by the agents yet.",
     "split_kind_col": "Task kind",
     "split_main": "Main",
     "split_backup": "Backup",

@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Scrieți orele ca h:mm (de ex. 7:30) sau ca număr (de ex. 7,5), cel mult 24:00.",
     "split_kinds_title": "Distribuție furnizor per tip de sarcină",
     "split_kinds_hint": "Fiecare tip de sarcină împarte munca noului agent din 100. Furnizorul cu cea mai mare cotă este principal; cel de rezervă preia după două încercări eșuate.",
+    "saved_not_used": "Alegerile dvs. de aici sunt salvate, dar agenții nu le folosesc încă.",
     "split_kind_col": "Tip sarcină",
     "split_main": "Principal",
     "split_backup": "Rezervă",

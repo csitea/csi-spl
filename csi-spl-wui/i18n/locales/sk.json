@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Zadajte hodiny ako h:mm (napr. 7:30) alebo ako číslo (napr. 7,5), najviac 24:00.",
     "split_kinds_title": "Rozdelenie dodávateľov podľa druhu úloh",
     "split_kinds_hint": "Každý druh úlohy má podiel na práci nových agentov zo 100. Dodávateľ s najvyšším podielom je hlavný; záložný preberá úlohu po dvoch neúspešných pokusoch.",
+    "saved_not_used": "Vaše voľby sa tu ukladajú, ale agenti ich zatiaľ nepoužívajú.",
     "split_kind_col": "Druh úlohy",
     "split_main": "Hlavný",
     "split_backup": "Záložný",

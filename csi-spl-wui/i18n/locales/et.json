@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Sisesta tunnid kujul h:mm (nt 7:30) või arvuna (nt 7,5), kuni 24:00.",
     "split_kinds_title": "Pakkujate jaotus ülesande tüübi järgi",
     "split_kinds_hint": "Iga ülesande tüüp jagab uue agendi töö sajast. Suurima osakaaluga pakkuja on peamine; varupakkuja võtab üle pärast kaht ebaõnnestunud katset.",
+    "saved_not_used": "Siin tehtud valikud salvestatakse, kuid agendid neid veel ei kasuta.",
     "split_kind_col": "Ülesande tüüp",
     "split_main": "Peamine",
     "split_backup": "Varu",

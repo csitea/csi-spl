@@ -8,6 +8,7 @@
      Save. tenant.settings. -->
 <template>
   <SettingsSection id="tenant-takeover" :title="t('takeover.title')" data-test="takeover">
+    <p class="muted ts-hint" data-test="takeover-not-used">{{ t('tenant_settings.saved_not_used') }}</p>
     <p v-if="loading" class="muted">{{ t('common.loading') }}</p>
     <p v-else-if="loadError" class="ts-error" role="alert">{{ loadError }}</p>
     <form v-else class="ts-form" @submit.prevent="save">

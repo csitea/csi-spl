@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Escribe las horas como h:mm (p. ej. 7:30) o como número (p. ej. 7,5), como máximo 24:00.",
     "split_kinds_title": "División de proveedores por tipo de tarea",
     "split_kinds_hint": "Cada tipo de tarea reparte su trabajo de nuevo agente sobre 100. El proveedor con la mayor proporción es el principal; el de respaldo se hace cargo después de dos intentos fallidos.",
+    "saved_not_used": "Sus elecciones aquí se guardan, pero los agentes aún no las usan.",
     "split_kind_col": "Tipo de tarea",
     "split_main": "Principal",
     "split_backup": "Respaldo",

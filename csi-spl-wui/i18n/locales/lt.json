@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Įveskite valandas formatu h:mm (pvz., 7:30) arba skaičiumi (pvz., 7,5), daugiausia 24:00.",
     "split_kinds_title": "Tiekėjo dalis pagal užduoties tipą",
     "split_kinds_hint": "Kiekvienas užduoties tipas paskirsto savo naujo agento darbą iš 100. Tiekėjas, turintis didžiausią dalį, yra pagrindinis; atsarginis perima darbą po dviejų nesėkmingų bandymų.",
+    "saved_not_used": "Jūsų pasirinkimai čia išsaugomi, bet agentai jų dar nenaudoja.",
     "split_kind_col": "Užduoties tipas",
     "split_main": "Pagrindinis",
     "split_backup": "Atsarginis",

@@ -6,6 +6,7 @@
      default; Reset drops a set kind back to it. tenant.settings. -->
 <template>
   <SettingsSection id="tenant-split-kinds" :title="t('tenant_settings.split_kinds_title')" data-test="split-kinds">
+    <p class="muted ts-hint" data-test="split-kinds-not-used">{{ t('tenant_settings.saved_not_used') }}</p>
     <p v-if="loading" class="muted">{{ t('common.loading') }}</p>
     <p v-else-if="loadError" class="ts-error" role="alert">{{ loadError }}</p>
     <form v-else class="ts-form" @submit.prevent="save">

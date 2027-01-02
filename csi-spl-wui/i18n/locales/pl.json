@@ -2410,6 +2410,7 @@
     "hours_norm_invalid": "Wpisz godziny jako g:mm (np. 7:30) lub jako liczbę (np. 7,5), najwyżej 24:00.",
     "split_kinds_title": "Podział dostawców na rodzaj zadania",
     "split_kinds_hint": "Każdy rodzaj zadania dzieli pracę nowego agenta ze 100. Dostawca z największym udziałem jest głównym; zapasowy przejmuje po dwóch nieudanych próbach.",
+    "saved_not_used": "Twoje wybory są tu zapisywane, ale agenci jeszcze z nich nie korzystają.",
     "split_kind_col": "Rodzaj zadania",
     "split_main": "Główny",
     "split_backup": "Zapasowy",

@@ -214,6 +214,15 @@ try {
   const note = await text(p, '[data-test=tenant-split-note]')
   const sum0 = await text(p, '[data-test=tenant-split-sum]')
   ok('8c Vendor split says it is a guideline and starts at 100', note === 'guideline, not a quota' && sum0.includes('100'), { note, sum0 })
+  // SPL-10401: the per-kind split and Code reviews are saved but read by no
+  // agent program yet; each section opens with the one line that says so.
+  const notUsed = 'Your choices here are saved, and not used by the agents yet.'
+  const notUsedOf = async (tag) => {
+    await p.waitForSelector(`[data-test=${tag}-not-used]`, { visible: true, timeout: 10000 }).catch(() => null)
+    return text(p, `[data-test=${tag}-not-used]`)
+  }
+  const nuSplit = { kinds: await notUsedOf('split-kinds'), reviews: await notUsedOf('split-reviews') }
+  ok('8c1 per-kind split and Code reviews each say they are not used yet (SPL-10401)', nuSplit.kinds === notUsed && nuSplit.reviews === notUsed, nuSplit)
   const setNum = async (sel, value) => {
     await p.$eval(sel, (el, v) => {
       el.value = v
@@ -437,6 +446,8 @@ try {
     dflt: Boolean(await p.$('[data-test=takeover-simple_coding-default]')),
   }
   ok('8p Agent takeover shows the owner defaults', tk0.simple === 'mistral,agy,claude' && tk0.docs === 'agy,claude' && tk0.secret === 'claude,mistral' && tk0.failures === '2' && tk0.dflt, tk0)
+  const nuTk = await notUsedOf('takeover')
+  ok('8p0 Agent takeover says it is not used yet (SPL-10401)', nuTk === notUsed, nuTk)
   const secretAdd = await p.$$eval('[data-test=takeover-secret-add] option', (os) => os.map((o) => o.value).filter(Boolean))
   ok('8q the Secrets row offers Grok and Antigravity, never Qwen or Codex', secretAdd.join() === 'grok,agy', secretAdd)
   await p.select('[data-test=takeover-secret-add]', 'agy')

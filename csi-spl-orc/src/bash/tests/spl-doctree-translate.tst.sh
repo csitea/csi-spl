@@ -106,8 +106,12 @@ run() {  # [VAR=value]... -> "<exit code> <the translation's state> <writes aske
     AGENT_ID=c-900 DOC="$S" DOC_LANG="fi" DRY_RUN=0 LANG_GCT_OUT_DIR="$T/out" LANG_GCT_ENDPOINT="http://127.0.0.1:$(cat "$T/port")" "$@" </dev/null >"$T/o" 2>&1
   rc=$?; echo "$rc $(jq -r '.translations[0].state // "none"' "$HUB/$S.json") $(grep -cvE '^(head|read) ' "$HUB/calls")"
 }
-# the random name of $T is taken out first: it may hold one of the words
-quiet() { grep -qiE "guide|intro|save|secret|word|two l|Traceback|$TOKEN" <<<"$(sed "s|$T||g" "$T/o")" && fail "$1: no text, no token printed: $(cat "$T/o")" || pass "$1: no text, no token printed"; }
+# the random name of $T is taken out first, as plain text: it may hold one of the words. Only grep's 1, "not found", is a pass
+quiet() {
+  local o; o=$(cat "$T/o") || { fail "$1: no text, no token printed: the output cannot be read"; return; }
+  grep -qiF -e guide -e intro -e save -e secret -e word -e "two l" -e Traceback -e "$TOKEN" <<<"${o//"$T"/}"
+  [[ $? == 1 ]] && pass "$1: no text, no token printed" || fail "$1: no text, no token printed: $o"
+}
 
 # 1. the first run: the add, the title, 5 texts, the check, the publish
 hub; eq "1. a first run is published" "0 published 9" "$(run)"; quiet "1"

@@ -10,6 +10,7 @@ interface JumpFeed {
   loading?: boolean
   loadingOlder?: boolean
   holdScroll?: boolean
+  search?: string
 }
 
 /* HUM-10 (t1 36ea84a6): a link from one thread to another, on a phone, can
@@ -81,6 +82,10 @@ export function useLiveFeedMessageJump(o: {
     if (id && id !== want.value) { wantPages = 0; want.value = id }
   }, { immediate: true })
   watch(() => [want.value, wantSeq.value, props.rows.length, props.loadingOlder] as const, async ([id]) => {
+    /* SPL-10407: on a phone the jump can land on rows the channel list lent the
+       pane; its first page then replaces them and the place is lost with them.
+       Emptied under the line the address still names: it lands again. */
+    if (!props.rows.length && !props.search && route.hash === '#' + id) hashDone = ''
     if (!props.holdScroll || !id || id === hashDone) return
     if (!props.rows.some((m) => String(m.msg_id) === id)) {
       /* not held yet: read the next older page; the rows watch comes back here */

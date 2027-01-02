@@ -539,6 +539,8 @@ tests/e2e/login-env-hydration.test.mjs 2
 tests/e2e/login-invite-hint.test.mjs 14
 # login-landing (specs/026 section 3, SPL-9799) is new: 77 s, its one local run on a generated mock
 # bundle (`date` around the file, n=1, 2026-12-28), until a refresh measures CI.
+# msg-link-form-old-topic (SPL-10407) is new: 96 s, its one local run on a generated mock bundle
+# (n=1, 2027-01-02, a loaded box), until a refresh measures CI.
 tests/e2e/login-landing.test.mjs 77
 tests/e2e/login-no-workspace-dropdown.test.mjs 12
 tests/e2e/make-task.test.mjs 7
@@ -598,6 +600,7 @@ tests/e2e/msg-ai-issue-draft.test.mjs 10
 tests/e2e/msg-deep-links.test.mjs 42
 tests/e2e/msg-edit-empty.test.mjs 2
 tests/e2e/msg-edit.test.mjs 12
+tests/e2e/msg-link-form-old-topic.test.mjs 96
 tests/e2e/msg-link-issue-topic.test.mjs 10
 tests/e2e/msg-shortcuts.test.mjs 16
 tests/e2e/multicast-composer-order.test.mjs 21

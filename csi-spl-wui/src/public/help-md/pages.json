@@ -105,6 +105,10 @@
       "title": "Set the Mistral key on a box"
     },
     {
+      "slug": "website-chat",
+      "title": "Website Chat (Spool Hub + Embed)"
+    },
+    {
       "slug": "doc-media",
       "title": "Pictures, video, audio and files in a Qto doc"
     },

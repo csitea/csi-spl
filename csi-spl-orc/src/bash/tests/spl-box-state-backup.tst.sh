@@ -308,6 +308,17 @@ grep -q '^/var/tmp/box-state-pack' "$T/mk.log" && pass "9. a reader who cannot w
 run_bk DRY_RUN=0 MK_FAIL=box-state-pack; rc=$?
 [[ $rc -ne 0 ]] && none9 && grep -q 'FATAL cannot append .*cannot write the file list' "$T/out" && pass "9. a list that cannot be written is a FATAL, never an empty source" || fail "9. no list: rc=$rc $(cat "$T/out")"
 rm -f "$T/stub/mktemp"
+# SPL-9639: box.env names the folder (the cron line cannot); the environment beats it
+mkdir -p "$T/boxdisk" "$T/envdisk"; echo "BOX_STATE_WORK_DIR=$T/boxdisk" >"$T/box.env"
+printf '#!/bin/bash\necho "${*: -1}" >>"%s"\nexec %s "$@"\n' "$T/mk.log" "$(command -v mktemp)" >"$T/stub/mktemp"; chmod +x "$T/stub/mktemp"
+dirs9() { [[ -z "$(find "$T/boxdisk" "$T/envdisk" "$T/tmp" -name 'box-state-*')" ]] && grep -q "^$1/box-state-backup" "$T/mk.log" && [[ -z "$(grep 'box-state-' "$T/mk.log" | grep -v "^$1/")" ]]; }
+: >"$T/mk.log"; run_bk SPOOL_BOX_ENV="$T/box.env"; rc=$?
+[[ $rc -eq 0 ]] && dirs9 "$T/boxdisk" && pass "9. box.env names the work folder; empty after a good run" || fail "9. box.env: rc=$rc $(cat "$T/mk.log" "$T/out")"
+: >"$T/mk.log"; run_bk SPOOL_BOX_ENV="$T/box.env" BOX_STATE_WORK_DIR="$T/envdisk"; rc=$?
+[[ $rc -eq 0 ]] && dirs9 "$T/envdisk" && pass "9. ...the environment beats box.env" || fail "9. env over box.env: rc=$rc $(cat "$T/mk.log" "$T/out")"
+: >"$T/mk.log"; run_bk SPOOL_BOX_ENV="$T/box.env" DRY_RUN=0 CURL_SIZE=1; rc=$?
+[[ $rc -ne 0 ]] && grep -q 'reports size' "$T/out" && dirs9 "$T/boxdisk" && pass "9. ...empty after a failed upload" || fail "9. box.env, failed run: rc=$rc $(cat "$T/mk.log" "$T/out")"
+rm -f "$T/stub/mktemp"
 run_bk DRY_RUN=0 TMPDIR="$T/nope"; rc=$?
 [[ $rc -ne 0 ]] && none9 && grep -q "FATAL the work folder '$T/nope'" "$T/out" && pass "9. a TMPDIR that is not there is one FATAL" || fail "9. TMPDIR: rc=$rc $(cat "$T/out")"
 printf '#!/bin/sh\necho Avail; echo "${DF_FREE:-1000}"\n' >"$T/stub/df"; chmod +x "$T/stub/df"

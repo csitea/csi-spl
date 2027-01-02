@@ -44,7 +44,8 @@
 # @param BOX_STATE_UNREADABLE_MAX (optional) - unreadable files and folders a
 # @param   good run may leave out, all sources together; default 3
 # @param BOX_STATE_WORK_DIR (optional) - an existing dir on disk for the work
-# @param   folder and the packer's lists; default TMPDIR, else /var/tmp
+# @param   folder and the packer's lists; default that key in
+# @param   ${SPOOL_LIVE_ROOT:-$SPOOL_ROOT}/box.env, else TMPDIR, else /var/tmp
 # @param BOX_STATE_KEEP (optional) - a path: keep the archive there (tests, drills)
 # @example ENV=prd ./run -a do_spl_box_state_backup
 # @example ENV=prd DRY_RUN=0 ./run -a do_spl_box_state_backup
@@ -78,6 +79,9 @@ do_spl_box_state_backup() {
   # a signal ends the run when the step in hand ends: no work folder, no upload.
   # PIPE: a TERM to the whole group takes the run log's reader first
   trap 'rm -rf -- "${work:-}"; exit 143' TERM INT HUP PIPE
+  # box.env: the cron line sets no work folder, and a box may have no room in /var/tmp
+  declare -F spl_box_key >/dev/null || source "$PROJ_PATH/lib/bash/funcs/spl-cloud-cnf.func.sh"
+  BOX_STATE_WORK_DIR="$(SPOOL_LIVE_ROOT="${SPOOL_LIVE_ROOT:-${SPOOL_ROOT:-/var/spool-hub}}" spl_box_key BOX_STATE_WORK_DIR)"
   BOX_STATE_WORK_DIR="${BOX_STATE_WORK_DIR:-${TMPDIR:-/var/tmp}}"
   work="$(spl_box_state_work)" || return 1
   arch="$work/${obj##*/}"
@@ -108,7 +112,7 @@ do_spl_box_state_backup() {
 # spl_box_state_work -> a new 0700 folder in BOX_STATE_WORK_DIR, or a FATAL
 spl_box_state_work() {
   [[ "$BOX_STATE_WORK_DIR" == /* && -d "$BOX_STATE_WORK_DIR" && -w "$BOX_STATE_WORK_DIR" ]] ||
-    { do_log "FATAL the work folder '$BOX_STATE_WORK_DIR' (BOX_STATE_WORK_DIR, else TMPDIR, else /var/tmp) is no writable absolute dir" >&2; return 1; }
+    { do_log "FATAL the work folder '$BOX_STATE_WORK_DIR' (BOX_STATE_WORK_DIR of the environment or box.env, else TMPDIR, else /var/tmp) is no writable absolute dir" >&2; return 1; }
   ( umask 077 && mktemp -d "$BOX_STATE_WORK_DIR/box-state-backup.XXXXXX" )
 }
 

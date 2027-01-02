@@ -1366,7 +1366,10 @@ _pp_missing_tools() {  # <part> <tree>
 # The fleet rules drift check (csi-spl-orc, csi-spl-doc/doc/md/fleet-rules-index.md)
 # rides along: read-only, 1.0..1.7 s, red when two rule copies disagree.
 # So does the qto doc map check (SPL-2164): read-only, 0.5..0.7 s, red when an
-# exported md file and the qto doc map disagree.
+# exported md file and the qto doc map disagree. For the exported files this
+# push changes, and only those, it also compares the text with the qto doc on
+# the hub (SPL-10442): red on a hand edit, a WARN "NOT RUN" when the hub or the
+# desk does not answer (QTO_DRIFT_TIMEOUT, 60 s), no hub call when none changed.
 # The three run at once (perf round 11, row 03): three reads of one tree, and
 # none reads another's result. The two drift checks run in the background,
 # each into its own file (never the part's stdout: that is _pp_capture's tee
@@ -1398,7 +1401,10 @@ _pp_part_hygiene() {
   fi
   if [[ -r "$qto" ]]; then
     # shellcheck source=/dev/null
-    { ( source "$qto" && QTO_DRIFT_TREE="$1" QTO_DRIFT_LIVE=0 do_check_qto_doc_drift )
+    { ( unset QTO_DRIFT_FILES
+        if chg="$(_pp_changed "$1" "${PRE_PUSH_BASE:-origin/master}")"; then export QTO_DRIFT_FILES="$chg"
+        else echo "hygiene: WARN qto push check NOT RUN: no list of changed files against '${PRE_PUSH_BASE:-origin/master}'"; fi
+        source "$qto" && QTO_DRIFT_TREE="$1" QTO_DRIFT_LIVE=0 do_check_qto_doc_drift )
       echo "$?" >"$hyg_d/qto.rc"; } >"$hyg_d/qto.out" 2>&1 </dev/null &
     hyg_j2=$!
   fi

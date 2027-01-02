@@ -33,6 +33,13 @@
 #      block of the doc's Prompt section, the live compare is OK when equal;
 #      CONTROLS, each red: a missing file, a .txt path elsewhere, a hand edit
 #      in the live compare, a doc with no Prompt block (the file is untouched)
+#  12. the push check (QTO_DRIFT_FILES, SPL-10442), through the gate's own
+#      hygiene part on a git tree with the hub stubbed: RED CONTROL a line
+#      changed by hand under a correct stamp fails, naming the file, the doc
+#      id and both commands, and no text of the doc; also red: a newer doc;
+#      green: an export with its new map row, only the changed file is read;
+#      no exported file changed or a deleted one: no hub call; a listed drift
+#      is a WARN; a silent hub, a hung one and no base ref are a WARN NOT RUN
 #   Nothing outside the throwaway trees is written.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -270,6 +277,73 @@ fi_tree $'\tfi' "$B"
 expect "11c CONTROL a fi file of another source is red" 1 "FAIL a.fi.md: it must say once that it is the fi translation of qto doc $A" -- QTO_DRIFT_TREE="$F"
 fi_tree $'\tfi,xx' "$A"
 expect "11d CONTROL an unknown language is red" 1 "FAIL a.md: qto-docs.tsv:1: a row is <uuid> TAB" -- QTO_DRIFT_TREE="$F"
+
+# 12. the push check, through the gate's hygiene part
+GATE="$APP_ROOT/csi-spl-iac/src/bash/run/check-pre-push.func.sh"
+g() { git -C "$E" -c user.name=t -c user.email=t@t.invalid "$@" >/dev/null 2>&1; }
+# The fixture tree's ./run: the real export on the stubbed hub of run_export.
+mk_push_tree() {
+  mk_export_tree
+  local r="$E/csi-spl-orc/src/bash/run" f
+  mkdir -p "$r"
+  for f in check-qto-doc-drift.func.sh check-qto-doc-drift.py qto-private-index.py spl-doctree-md.py; do ln -s "$PROJ_ROOT/src/bash/run/$f" "$r/$f"; done
+  cat >"$E/csi-spl-orc/run" <<EOF
+#!/usr/bin/env bash
+[[ -z "\${HUB_HANG:-}" ]] || exec sleep 30
+export APP_PATH="$E" PROJ_PATH="$PROJ_ROOT"
+do_log() { echo "\$*"; }
+do_require_bin() { return 0; }
+do_spl_desk_doctree() {
+  read -r verb doc _ <<<"\$DOCTREE_ARGS"
+  echo "\$verb \$doc" >>"$T/calls"
+  [[ -z "\${HUB_DOWN:-}" ]] || { echo "FATAL hub unreachable"; return 1; }
+  cat "$HUB/\$doc.\$verb"
+}
+source "$PROJ_ROOT/src/bash/run/spl-doctree-export-md.func.sh"
+"\$2"
+EOF
+  chmod +x "$E/csi-spl-orc/run"
+  g init -q -b master; g add -f .; g commit -qm seed; g update-ref refs/remotes/origin/master HEAD
+}
+commit() { g add -A; g commit -qm change; : >"$T/calls"; }
+hand() { sed -i "s/^hello $2\$/hello $2 BY-HAND/" "$E/$1"; }
+# push <label> <want rc> <want substring> [VAR=value...]: the hygiene part over
+# origin/master..HEAD; its output stays in $out.
+push() {
+  local label="$1" want="$2" has="$3" rc=0
+  shift 3
+  out="$(env -u PRE_PUSH_BASE -u QTO_DRIFT_FILES QTO_DRIFT_SEAT=c-001 QTO_PRIVATE_INDEX="$T/none" "$@" bash -c '
+    do_log() { echo "$*"; }
+    source "$1"
+    do_check_dist_hygiene() { :; }
+    _pp_part_hygiene "$2"' _ "$GATE" "$E" 2>&1)" || rc=$?
+  if [[ "$rc" == "$want" && "$out" == *"$has"* ]]; then pass "$label"; else fail "$label: rc=$rc (want $want), no '$has' in: $out"; fi
+}
+calls() { [[ "$(sort "$T/calls" | tr '\n' ';')" == "$2" ]] && pass "$1" || fail "$1: $(tr '\n' ';' <"$T/calls")"; }
+
+mk_push_tree; hand a.md A; commit
+push "12a RED CONTROL a hand edit under a correct stamp fails the push" 1 "FAIL a.md is not the export of its qto doc $A"
+[[ "$out" == *"DOCTREE_ARGS='edit $A "* && "$out" == *"QTO_DOC=$A ./run -a do_spl_doctree_export_md"* ]] &&
+  pass "12b it names both commands" || fail "12b $out"
+[[ "$out" != *hello* ]] && pass "12c it prints no text of the doc" || fail "12c $out"
+calls "12d only the changed file's doc is read" "export $A;head $A;read $A;"
+printf '# Doc A\n\nby hand\n' >"$E/a.md"; printf 'a.md\tx\n' >"$E/csi-spl-doc/doc/md/qto-docs-drift-known.tsv"; commit
+push "12e a listed drift is a WARN, the push passes" 0 "WARN a.md differs from qto doc $A (known drift)"
+mk_push_tree; echo x >"$E/other.txt"; commit
+push "12f no exported file changed passes" 0 "no exported file changed"
+calls "12g and makes no hub call" ""
+mk_push_tree; rm "$E/a.md"; commit
+push "12h a deleted file is the map check's" 1 "FAIL a.md: mapped to qto doc $A, but the file does not exist"
+calls "12i and makes no hub call" ""
+mk_push_tree; g update-ref refs/remotes/origin/master "$(git -C "$E" commit-tree -m e "$(git -C "$E" mktree </dev/null)")"; g reset -q --soft origin/master; commit
+push "12j new exports with their map rows pass" 0 "OK sub/b.md equals the export of qto doc $B"
+mk_push_tree; echo >>"$E/a.md"; commit; cp "$HUB/$A.export" "$T/keep"; sed -i 's/hello A/newer/' "$HUB/$A.export"
+push "12k a doc newer than the file fails" 1 "FAIL a.md is not the export of its qto doc $A"
+mv "$T/keep" "$HUB/$A.export"
+mk_push_tree; hand a.md A; commit
+push "12l a silent hub is a WARN NOT RUN" 0 "WARN qto push check NOT RUN for a.md" HUB_DOWN=1
+push "12m a hung hub is cut and is a WARN NOT RUN" 0 "(exit 124, time limit)" HUB_HANG=1 QTO_DRIFT_TIMEOUT=1
+push "12n no base ref is a WARN NOT RUN" 0 "WARN qto push check NOT RUN: no list" PRE_PUSH_BASE=origin/none
 
 echo "check-qto-doc-drift: $passes passed, $fails failed"
 (( fails == 0 ))

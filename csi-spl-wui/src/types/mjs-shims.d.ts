@@ -912,7 +912,7 @@ declare module '~/utils/swipe-archive.mjs' {
   export function swipeThresholdPx(width: number): number
   export function swipeInBackZone(x: number, width: number, rtl?: boolean): boolean
   export type SwipeDir = 'archive' | 'hide' | 'menu'
-  export function swipeLeftAction(c: { swipeOn: boolean, starter: boolean, mayArchive: boolean, inTopicPane: boolean }): 'archive' | 'hide' | null
+  export function swipeLeftAction(c: { swipeOn: boolean, starter: boolean, mayArchive: boolean, inTopicPane: boolean, inIssue?: boolean }): 'archive' | 'hide' | null
   export function createSwipe(opts: {
     width: () => number
     rtl?: () => boolean

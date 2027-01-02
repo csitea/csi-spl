@@ -67,12 +67,15 @@ export function swipeInBackZone(x, width, rtl = false) {
  *     hidden, whatever else holds;
  *   - a reply in the topic view hides (only on this device: not archive,
  *     not delete);
+ *   - a comment in an open issue (SPL-10430) always hides, whoever wrote it
+ *     and whatever it starts elsewhere; nothing is archived there;
  *   - anything else (a reply outside the topic view) is not a left swipe.
- * @param {{ swipeOn: boolean, starter: boolean, mayArchive: boolean, inTopicPane: boolean }} c
+ * @param {{ swipeOn: boolean, starter: boolean, mayArchive: boolean, inTopicPane: boolean, inIssue?: boolean }} c
  * @returns {'archive' | 'hide' | null}
  */
 export function swipeLeftAction(c) {
   if (!c || !c.swipeOn) return null
+  if (c.inIssue) return 'hide'
   if (c.starter) return c.mayArchive ? 'archive' : null
   return c.inTopicPane ? 'hide' : null
 }

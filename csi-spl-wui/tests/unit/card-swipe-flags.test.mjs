@@ -42,9 +42,9 @@ after(() => {
 })
 
 /** A phone card in the topic view, wired as MessageCard wires it. */
-function card({ msg = {}, mayArchive = false } = {}) {
+function card({ msg = {}, mayArchive = false, inIssue } = {}) {
   const editing = ref(false)
-  const props = { msg: { msg_id: 'm-1', is_parent: 0, ...msg } }
+  const props = { msg: { msg_id: 'm-1', is_parent: 0, ...msg }, inIssue }
   const flags = mod.useCardSwipeFlags(props, { editing, rowEl: ref(null), inPane: ref(false), showTopicArchive: ref(false) }, () => mayArchive)
   flags.inTopicPane.value = true
   return { editing, flags }
@@ -66,5 +66,19 @@ describe('useCardSwipeFlags', () => {
   it('(A) in the topic view a left swipe archives only where the viewer may archive', () => {
     assert.equal(card({ mayArchive: true }).flags.swipeArchive.value, true)
     assert.equal(card({ mayArchive: false }).flags.swipeArchive.value, false)
+  })
+
+  it('(I) SPL-10430 a comment in an open issue hides, never archives, and offers it in the menu', () => {
+    const { flags } = card({ msg: { is_parent: 1 }, mayArchive: true, inIssue: true })
+    flags.inTopicPane.value = false
+    assert.equal(flags.swipeLeft.value, 'hide')
+    assert.equal(flags.swipeArchive.value, false)
+    assert.equal(flags.menuHide.value, true)
+    const sending = card({ msg: { pending: true }, inIssue: true })
+    assert.equal(sending.flags.swipeLeft.value, null)
+    assert.equal(sending.flags.menuHide.value, false)
+    const edited = card({ inIssue: true })
+    edited.editing.value = true
+    assert.equal(edited.flags.menuHide.value, false)
   })
 })

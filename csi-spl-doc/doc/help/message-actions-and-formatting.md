@@ -54,7 +54,7 @@ Every message row features a dedicated action menu. You can access it by clickin
 | **Open** | Opens the thread. A topic card opens its topic; a reply is selected in the thread. | Click the card / `Enter` / `Shift + O` |
 | **Mark as read** | On a topic card that shows new messages, right after **Open**, on a desktop and on a phone: the topic is read without opening it, and its count goes from the card, the left pane and the Flow tab, on your other devices too. A later message counts as new again. For several topics, tick them and use **Mark as read** in the [selection bar](message-levels-and-topics.md#71-selecting-topics-and-multicasting). | — |
 | **Open in channels view** / **Open in direct msg view** | On a thread line, opens the channel or the direct message the thread lives in, with the parent card selected and the thread kept open. An issue discussion keeps the words **Open parent section**. | `Shift + P` |
-| **Hide from flow** | On a reply in the topic view, hides that reply on this device only. A thicker line stands where a run of hidden replies was; tap the line to show them again. It is not an archive and not a delete. | `Shift + H` |
+| **Hide from flow** | On a reply in the topic view, or on any comment of an open issue, yours or not: hides it for you, on this device only. A thicker line stands where a run of hidden messages was; tap the line, or press `Enter` on it, to show them again. It is not an archive and not a delete. | `Shift + H` |
 | **Edit Message** | Enters inline editing mode (available on your own messages). | `Double-Click` / `e` / `Shift + E` |
 | **Copy Link to Message** | Copies a permanent direct deep-link URL to your clipboard. | `Shift + C` |
 | **Copy text** | Copies the message text. On a phone this is on the menu. It has no key: `Shift + C` copies the link. | — |
@@ -75,7 +75,7 @@ Every message row features a dedicated action menu. You can access it by clickin
 | **Archive** | Archives the topic. To bring it back, click **Undo** on the "Archived" note, or the topic's **Archived** label. On a phone it sits high in the menu, next to Edit. Archiving a topic, here, by an agent or by a scheduled task, pauses all its discussion loops; bringing it back resumes none, so resume each one in **Discussion loops…**. | `Shift + A` |
 | **Delete Message** | Removes the message, or the topic and its replies. Asks first. | `Shift + D` |
 
-On a phone the same menu is the long-press sheet. Swipe a topic card left to archive it, and swipe right to open this menu. Swipe a reply in the topic view left to hide it, as **Hide from flow** does. A swipe that starts at the screen's start edge is **Back**, not the menu.
+On a phone the same menu is the long-press sheet. Swipe a topic card left to archive it, and swipe right to open this menu. Swipe a reply in the topic view, or a comment of an open issue, left to hide it, as **Hide from flow** does. A right swipe that starts in the first half of the screen is **Back**, not the menu, when there is a level to go back to.
 
 A topic card lists every action for every viewer. One you may not use stays in the list, greyed, with the reason. **Pin to box…** and **Unpin** are the exception: they are left out for whoever may not change the workspace settings.
 

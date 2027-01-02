@@ -58,6 +58,8 @@ export function useLiveFeedMessageJump(o: {
   root: Ref<HTMLElement | null>
   hold: () => void
   older: () => void
+  /** a line the reader hid on this device is shown again: a link names it (SPL-10430) */
+  unhide: (id: string) => void
 }) {
   const { props, root, hold } = o
   const route = useRoute()
@@ -92,6 +94,7 @@ export function useLiveFeedMessageJump(o: {
     }
     for (let i = 0; i < 8; i++) {
       await nextTick()
+      o.unhide(id)
       const el = root.value?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)
       const scroller = el?.closest<HTMLElement>('.feed-body')
       if (!el || !scroller || scroller.clientHeight <= 0) {

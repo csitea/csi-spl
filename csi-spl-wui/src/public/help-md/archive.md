@@ -45,10 +45,12 @@ its topics.
 Swipe a topic card to the left and release to archive it. That is the same
 **Archive** as the menu, with the same permission, and you get an **Undo**.
 Swipe right to open the card's menu. A short drag snaps the card back. A
-swipe that starts at the screen's start edge is **Back**, not the menu.
+right swipe that starts in the first half of the screen is **Back**, not the
+menu, when there is a level to go back to.
 
 In the topic view, a swipe left on the topic's opening message archives the
-topic. A swipe left on a reply hides that reply on this device only — see
+topic. A swipe left on a reply, or on a comment of an open issue, hides it for
+you, on this device only — see
 [Message Interactions](./message-actions-and-formatting.md).
 
 ---

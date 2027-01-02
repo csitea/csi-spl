@@ -67,6 +67,11 @@ describe('swipeLeftAction', () => {
       }
     }
   })
+  it('SPL-10430 a comment in an open issue: LEFT hides, also one that starts a topic the viewer may archive', () => {
+    assert.equal(swipeLeftAction({ ...opener, inIssue: true }), 'hide')
+    assert.equal(swipeLeftAction({ ...reply, inTopicPane: false, inIssue: true }), 'hide')
+    assert.equal(swipeLeftAction({ ...reply, swipeOn: false, inIssue: true }), null)
+  })
   it('control: flipping only `starter` on the same card turns archive-or-nothing into hide', () => {
     assert.equal(swipeLeftAction({ ...opener, mayArchive: false, starter: false }), 'hide')
   })

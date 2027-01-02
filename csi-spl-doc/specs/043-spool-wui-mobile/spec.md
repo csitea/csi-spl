@@ -129,6 +129,9 @@ disagrees on one: it read the phone topic pane as full-width, but the measured w
   open a channel or DM, read, send, attach, react, the message menu, open a topic, reply, search, the issues
   list/open/edit, a new issue, settings, switch tenant, sign out.
 - **FR-012** Above 820 px the layout, the dividers and the keyboard shortcuts are unchanged (S2).
+- **FR-013** (SPL-10430) A left swipe on a reply in the topic view, or on any comment of an open issue, hides it on
+  this device, and a thicker line stands in its place; a tap on the line shows it again. In an issue the swipe never
+  archives. Nothing goes to the hub. A link straight to a hidden reply shows it again.
 
 ## 7. Acceptance
 

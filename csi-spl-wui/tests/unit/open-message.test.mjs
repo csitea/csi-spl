@@ -345,6 +345,21 @@ test('markOpened: a hidden copy is never marked; the visible one is, when it sho
   assert.equal(time.pending(), 0)
 })
 
+test('SPL-10430 markOpened: a message hidden on this device is in a line; the line opens once and the message is marked', () => {
+  globalThis.CSS = globalThis.CSS || { escape: (s) => s }
+  const set = new Set()
+  const card = { classList: { add: (c) => set.add(c), remove: (c) => set.delete(c) } }
+  const cards = []
+  let clicks = 0
+  const line = { click: () => { clicks += 1; cards.push(card) } }
+  const doc = { querySelectorAll: (sel) => (sel.includes('data-hidden-ids') ? (sel.includes(MSG) && !clicks ? [line] : []) : cards) }
+  const time = manualTime()
+  markOpened(MSG, { doc, hold: 20, every: 5, now: time.now, setTimer: time.setTimer })
+  time.advance(10)
+  assert.equal(clicks, 1)
+  assert.equal(set.has('open-focus'), true)
+})
+
 /* CLE-77909 (live dev): the DM opened, but the reply sat ~37 rows deep in a
    700-row topic and the pane reads the newest 30 - nothing to mark. The pane
    pages back toward a #<msg_id> hash, bounded. */

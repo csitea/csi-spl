@@ -8,7 +8,8 @@
  */
 import type { Ref } from 'vue'
 import { wantsEdit } from '~/utils/msg-edit.mjs'
-import { holdPanel, stepSelection, useMsgShortcuts } from '~/composables/useMsgShortcuts'
+import { shortcutFor } from '~/utils/msg-shortcuts.mjs'
+import { holdPanel, stepSelection, useMsgShortcuts, useMsgShortcutsOn } from '~/composables/useMsgShortcuts'
 import { deleteKeyAction, rowStep } from '~/utils/row-keys.mjs'
 import type { useDeleteUndo } from '~/composables/useDeleteUndo'
 import type { SpoolMessage } from '~/types/spool'
@@ -16,7 +17,7 @@ import { useAddToNote } from '~/composables/useAddToNote'
 import { msgNoteLink } from '~/utils/add-to-note.mjs'
 import { isMoreReady } from '~/utils/i18n-more-boot.mjs'
 
-type KeyProps = { msg: SpoolMessage, editable?: boolean, clickable?: boolean }
+type KeyProps = { msg: SpoolMessage, editable?: boolean, clickable?: boolean, inIssue?: boolean }
 type KeyEmit = ((e: 'open-topic', msg: SpoolMessage) => void) & ((e: 'deleted', msg: SpoolMessage) => void)
 type Flags = NonNullable<ReturnType<Parameters<typeof useMsgShortcuts>[0]['flags']>>
 type Handler = () => unknown
@@ -104,11 +105,32 @@ function shortcutFlagsOf(props: KeyProps, editing: Ref<boolean>, f: CardKeyFlags
   })
 }
 
+/* SPL-10430: an issue is a dialog on a desktop, where the window's shortcuts
+   rest (useMsgShortcuts); its comments offer Hide from flow with this key.
+   True when the key was that one. */
+function useHideKey({ props, flags, actions }: CardKeyDeps) {
+  const keysOn = useMsgShortcutsOn()
+  return (ev: KeyboardEvent): boolean => {
+    if (!props.inIssue || !flags.menuHide.value || ev.target !== ev.currentTarget) return false
+    const hit = shortcutFor({ ...keyOf(ev), target: null }, { enabled: keysOn.value })
+    if (hit?.type !== 'action' || hit.key !== 'H') return false
+    ev.preventDefault()
+    void actions.onMenuHide()
+    return true
+  }
+}
+
+/** The fields shortcutFor reads (an event's are getters, a spread drops them). */
+function keyOf({ key, code, shiftKey, ctrlKey, metaKey, altKey, isComposing, repeat, defaultPrevented }: KeyboardEvent) {
+  return { key, code, shiftKey, ctrlKey, metaKey, altKey, isComposing, repeat, defaultPrevented }
+}
+
 /** Registers the card's Shift + letter shortcuts (call once, in setup) and
     returns `onKey`, the row's own keydown handler. */
 export function useCardKeys(deps: CardKeyDeps) {
   const { props, emit, rowEl, editing, removing, startEdit, canEdit, msgDeleteOpen, deleteUndo, actions } = deps
   const { showTopicDelete, menuLocks } = deps.flags
+  const onHideKey = useHideKey(deps)
 
   /* Delete / Backspace on the selected row. A topic-level message
      (is_parent 1) asks first, with the same confirm as the menu; a reply goes
@@ -134,6 +156,7 @@ export function useCardKeys(deps: CardKeyDeps) {
   }
 
   function onKey(ev: KeyboardEvent) {
+    if (onHideKey(ev)) return
     /* `e` on the focused row opens the editor. Checked BEFORE the
        open-topic keys so a row that is editable but not clickable still takes
        it, and guarded by the same target === currentTarget rule. */

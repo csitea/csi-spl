@@ -61,6 +61,8 @@
 #          the bench removed the last box that could take the lane -> pick=hold
 #          naming the hold, never nokind or the plain overflow reason.
 #          24. time slots (rdb 0362): the band of the slot the hub answers.
+#          27. (SPL-7782) a box whose agy is at its quota limit by the queue's
+#          own reader (spl_spawn_place_agy_state) is not picked until its reset.
 #          21. a vendor's own weekly mark (SPL-5432): grok 95 -> 94 % places,
 #          95 % waits, no reading waits; RED CONTROLs without the mark (90 holds
 #          94, unknown places); grok's reading from its CLI's billing log.
@@ -1787,6 +1789,51 @@ n() { grep -cx "$1" "$T/starts"; }
 [[ "$(pick "$out")" == box-a ]] && (( $(n yq) == 0 && $(n dirname) <= 4 && $(n jq) >= 5 && $(n jq) <= 22 )) &&
   pass "26. cost: one more pick starts no yq, $(n dirname) dirname (at most 4) and $(n jq) jq (at most 22)" ||
   fail "26. cost: $(n yq) yq (want 0), $(n dirname) dirname (at most 4), $(n jq) jq (5..22): $out"
+
+# 27. SPL-7782 (2026-12-12, n=1): the watchdog had stamped agy on a box as at its
+# limit and the queue held its rows, yet the pick alone named that box. The stamp
+# of another box is its watchdog's blocker in the spool; this box's is the verdict
+# on its own lane. lim ID BOX RESET_IN_S SENT_AGO_S [BODY]; L27 = a pick of an
+# agy lane, box-a first and under its low mark.
+NOW27=$(date +%s); IN27="$T/spool/c-001/archive"
+iso() { date -u -d "@$(( NOW27 + $1 ))" +%FT%TZ; }
+lim() {
+  mkdir -p "$IN27"
+  jq -n --arg ts "$(iso "-$4")" --arg b "${5-WATCHDOG (093 S2 kind=limit): $1 is on its usage limit until $(iso "$3"): pane: Individual quota reached. Harness agy, OS user u, box $2, pane %1. No restart.}" \
+    '{v: 1, msg_id: "330da055-6a5e-48a2-b6da-6b6414f73e1a", kind: "blocker", ts: $ts, body: $b}' >"$IN27/t--c-001@$2--watchdog-093-s2-kind-limit-$1-x.json"
+}
+live27() {  # IDS_A IDS_B: the BOX-0 rows, each box's live= ids
+  printf '{"fleet":"main","lanes":[%s,%s]}\n' "$(row27 box-a "$1")" "$(row27 box-b "$2")" >"$T/lanes.json"
+}
+row27() { printf '{"agent_id":"BOX-0","agent_box":"%s","state":"live","age_s":60,"scope":"mem_kb=1 cli=%s live=%s"}' "$1" "$ALL" "$2"; }
+L27() { run LANES="$T/lanes.json" LANE_BOX=box-desk SPOOL_VENDOR_CLIS_CMD="echo $ALL" PROJ_PATH="$PROJ_ROOT" BOX_PICK_KIND=agy "$@" 2>&1; }
+is27() {  # WANT RX NAME: $out picks WANT and has a line RX
+  [[ "$(pick "$out")" == "$1" ]] && grep -qE "$2" <<<"$out" && pass "27. $3" || fail "27. $3: $out"
+}
+target 50 75 '["box-a","box-b"]'; stats "box-a:1:8" "box-b:2:8"; live27 a-501 a-502
+lim a-501 box-a 500000 60
+out="$(L27)"
+is27 box-b "^BOX box-a .*  agy on box-a is at its quota limit until $(iso 500000) \(a-501@box-a .*\): not picked$" "a live stamp on box-a, no weekly reading -> box-b, the line names stamp and reset"
+out="$(L27 BOX_PICK_KIND=grok)"; is27 box-a '^BOX box-a .*<- pick$' "another vendor on the stamped box: as before"
+out="$(L27 BOX_PICK_KIND=)"; is27 box-a '^BOX box-a .*<- pick$' "no BOX_PICK_KIND: as before"
+out="$(L27 BOX_PICK_READS_DIR=)"; is27 box-a '^BOX box-a .*<- pick$' "the placer's own pick: as before, it judges agy per row itself"
+lim a-502 box-b 400000 60
+out="$(L27)"
+is27 hold "^pick=hold reason=waiting: agy is at its quota limit on box-a, box-b, the earliest reset $(iso 400000) \[.*a-501@box-a.*; .*a-502@box-b.*\]: queue the lane" "both boxes stamped -> hold, each why, the earliest reset"
+rm -f "$IN27"/*; lim a-501 box-a -60 600
+out="$(L27)"; is27 box-a '^BOX box-a .*  agy weekly unknown  <- pick$' "a reset in the past counts for nothing"
+lim a-501 box-a 0 60 ""; lim a-503 box-a 0 60 "WATCHDOG (093 S2 kind=limit): a-503 is on its usage limit until soon, box box-a,"
+out="$(L27)"; is27 box-a '^BOX box-a .*  agy weekly unknown  <- pick$' "an empty and a broken stamp count for nothing"
+rm -f "$IN27"/*; live27 c-004 a-502; lim a-501 box-a 500000 60
+out="$(L27)"; is27 box-b '^BOX box-a .*sent 1m ago by a closed lane\): not picked$' "a closed seat's stamp, sent a minute ago, holds as in the queue"
+lim a-501 box-a 500000 90000
+out="$(L27)"; is27 box-b "^BOX box-a .*  agy on box-a may be at its quota limit until .*, a closed lane's blocker: after the others$" "a closed seat's stamp a day old only steers: box-b first"
+stats "box-a:1:8" "box-b:20:8"
+out="$(L27)"; is27 box-a '^pick=box-a ' "it holds nothing: box-b past its overflow mark -> box-a"
+rm -f "$IN27"/*; stats "box-a:1:8" "box-b:2:8"; mkdir -p "$T/spool/dispatch/wd/ctx.1/a-501"
+echo 'HIT S2 kind=limit pane: quota' >"$T/spool/dispatch/wd/ctx.1/a-501/out.s2"
+out="$(L27 LANE_BOX=box-a)"; is27 box-b '^BOX box-a .*  agy is out of quota until .*a-501 S2 kind=limit.*: not picked$' "this box's own stamp -> box-b"
+rm -rf "$T/spool/dispatch/wd" "$T/spool/c-001"
 
 echo "spl-box-pick: $fails failure(s)"
 [ "$fails" -eq 0 ]

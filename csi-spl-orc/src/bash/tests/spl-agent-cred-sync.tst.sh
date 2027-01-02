@@ -304,6 +304,25 @@ c18_readonly() { local r="$1" out rc
   [[ $rc == 0 ]] && ! hasrt "$HH/.claude/.credentials.json" && cmp -s "$T/c18" "$PH/.claude/.credentials.json" &&
     ! grep -qvxE 'fstat|fget|facct|facctget|facctmail' "$T/peer-ops" || { echo "  rc=$rc out=$out ops=$(sort -u "$T/peer-ops" | tr '\n' ' ')"; return 1; }
 }
+# 21 (SPL-10460): the source is the target's login without the renewal token
+c21_fix() { c18_fix "$1"; cp -p "$T/c18" "$PH/.claude/.credentials.json"; jq -c 'del(.claudeAiOauth.refreshToken, .claudeAiOauth.refreshTokenExpiresAt)' "$T/c18" > "$HH/.claude/.credentials.json"; }
+c21_keep() { local r="$1" out rc v
+  for v in '' SPOOL_LOGIN_RENEW=1 SPOOL_LOGIN_RENEW=0; do
+    c21_fix "$v"; out="$($r CRED_VENDOR=claude CRED_ALWAYS=1 CRED_SRC_BOX=box-a CRED_DST_BOX=box-b DRY_RUN=0)"; rc=$?; ALL+="$out"; : > "$PENV"
+    if [[ "$v" == *=0 ]]; then [[ $rc == 0 && "$out" == *"of the same expiry"*"proof is ok"* ]] && ! hasrt "$PH/.claude/.credentials.json"
+    else [[ $rc == 0 && "$out" == *"kept the target's login"* && ! -s "$PLOG" && -z "$(find "$PH/.claude" -name '.cred-in*' -o -name '*.bak-cred-*')" ]] && cmp -s "$T/c18" "$PH/.claude/.credentials.json"; fi ||
+      { echo "  '$v' rc=$rc out=$out"; return 1; }
+  done
+}
+# fput alone: a failing jq writes nothing; a broken file here, or a later expiry, is replaced
+c21_fput() { local out rc f="$PH/.claude/.credentials.json"; c21_fix ''; mkdir -p "$T/nojq21"; printf '#!/bin/sh\nexit 3\n' > "$T/nojq21/jq"; chmod +x "$T/nojq21/jq"
+  fp21() { LOGIN_BOX_ENV="$PENV" LOGIN_AGENT_USER="$ME" LOGIN_AGENT_HOME="$PH" LOGIN_SUDO="$1" bash "$CRED" fput .claude/.credentials.json 20260101T000000Z 2>&1 < "$HH/.claude/.credentials.json"; }
+  out="$(fp21 "env PATH=$T/nojq21:$PATH")"; rc=$?
+  [[ $rc == 1 && "$out" == *"cannot be told"*"nothing written"* ]] && cmp -s "$T/c18" "$f" || { echo "  no jq rc=$rc out=$out"; return 1; }
+  echo '{"cut' > "$f"; fp21 '' >/dev/null && cmp -s "$HH/.claude/.credentials.json" "$f" || { echo "  broken file"; return 1; }
+  cp "$T/c18" "$f"; jq -c '.claudeAiOauth.expiresAt += 1000' "$HH/.claude/.credentials.json" > "$T/c21" && cp "$T/c21" "$HH/.claude/.credentials.json"
+  fp21 '' >/dev/null && cmp -s "$T/c21" "$f" || { echo "  later expiry"; return 1; }
+}
 # the target's fput lands another login and answers that file's own sha
 c18_wrong() { local r="$1" out rc
   c18_fix SPOOL_LOGIN_RENEW=0; cp -p "$PH/.claude/.credentials.json" "$T/c18old"; rm -f "$T/c18landed"
@@ -572,6 +591,8 @@ chk c18_keep run && pass "18. a target with no key or =1: the same bytes, both k
 chk c18_agy run && pass "18. agy to such a target: its files as they are" || fail "18d. $(cat "$T/msg")"
 chk c18_fput run && pass "18. fput there: a cut login writes nothing, exit 1; a claude login under another name is stripped" || fail "18e. $(cat "$T/msg")"
 chk c18_readonly run && pass "18. such a target here, a source that serves the read ops alone: stripped, not FAILED" || fail "18f. $(cat "$T/msg")"
+chk c21_keep run && pass "21. the same login without its renewal token over one with it: kept on a box that renews (no key, =1), written with =0" || fail "21a. $(cat "$T/msg")"
+chk c21_fput run && pass "21. fput: a failing jq writes nothing; a broken file or an earlier login is replaced" || fail "21b. $(cat "$T/msg")"
 chk c18_wrong run && pass "18. the copy lands another login: FAILED, exit 1, the old login is back, no proof" || fail "18g. $(cat "$T/msg")"
 
 chk c19_race run && pass "19. another sign-in between the read and a write: REFUSED, exit 2, the new login untouched" || fail "19a. $(cat "$T/msg")"

@@ -13,6 +13,9 @@
 #                               the renewal token (refreshToken and
 #                               refreshTokenExpiresAt): the same login with or
 #                               without it has one id (SPL-8374)
+#   agent-login-cred.sh renewal claude only: does the login hold a renewal token
+#                               (a non-empty refreshToken): "yes", "no" or "none" (no
+#                               file); cannot be told (jq missing, no JSON) = exit 1
 #   agent-login-cred.sh probe   "<ok|expired|limited|unknown> <one short line>"
 #   agent-login-cred.sh get     the credential on stdout (only ever into a pipe)
 #   agent-login-cred.sh put     the credential from stdin: checked, the old one
@@ -69,7 +72,10 @@
 #   agent-login-cred.sh fget     FILE       the file on stdout (only into a pipe)
 #   agent-login-cred.sh fput     FILE TS    stdin -> FILE as put does (temp + mv,
 #                                600, the old one kept as FILE.bak-cred-TS); "<sha12>"
-#                                (a claude login is stripped as put does)
+#                                (a claude login is stripped as put does; on a box that
+#                                renews, one without a renewal token never replaces the
+#                                same login with one: "kept", then the sha12 of FILE,
+#                                nothing written, exit 0, SPL-10460)
 #   fput and facctput take five more args, LABEL JSON CRED SHA IN (SPL-9889): written
 #                                only while JSON's account label is LABEL and CRED's
 #                                sha12 is SHA ("none" = no file), read directly before
@@ -351,7 +357,31 @@ lc_fput_in() {
     */.credentials.json) ;;
     *) lc_as grep -q '"claudeAiOauth"' "$1" || return 0 ;;
   esac
-  lc_strip_renewal "$1"
+  lc_strip_renewal "$1" && lc_keep_renewal "$1" "$LC_FPUT"
+}
+
+# lc_renewal FILE: "yes" when the claude login FILE holds a renewal token, "no"
+# when it does not (an empty one is none); exit 1 = it cannot be told.
+lc_renewal() {
+  local r
+  r="$(lc_as jq -r '(.claudeAiOauth?.refreshToken?) // "" | if type == "string" and length > 0 then "yes" else "no" end' "$1" 2>/dev/null)" || return 1
+  case "$r" in yes | no) echo "$r" ;; *) return 1 ;; esac
+}
+
+# lc_keep_renewal TEMP FILE (SPL-10460): 3 = this box renews the login, and TEMP
+# is the login of FILE without the renewal token FILE holds: FILE must stay.
+# 0 = write TEMP; 1 = it cannot be told (jq missing): nothing may be written.
+lc_keep_renewal() {
+  local renew in a b
+  [ -z "$LC_WSDIR" ] || return 0
+  renew="$(lc_login_renew)" || return 1
+  [ "$renew" = 1 ] || return 0
+  in="$(lc_renewal "$1")" || { echo "put: refused: the input's renewal token cannot be told (jq missing or failing, or no JSON): nothing written" >&2; return 1; }
+  [ "$in" = no ] || return 0
+  # jq just read TEMP: a FILE it cannot read is a broken login, nothing to keep
+  [ "$(lc_renewal "$2")" = yes ] || return 0
+  a="$(LC_FILE="$1" lc_ident)" && b="$(LC_FILE="$2" lc_ident)" || return 1
+  [ "${a%% *}" != "${b%% *}" ] || return 3
 }
 
 # lc_guard_set [LABEL JSON CRED SHA IN]: what lc_guard asks for; no args = nothing
@@ -375,15 +405,19 @@ lc_guard() {
 lc_sha12() { lc_as bash -c 'if test -s "$1"; then sha256sum "$1"; else echo none; fi' _ "$1" 2>/dev/null | cut -c1-12 | awk '{ print $1 }'; }
 
 # lc_write FILE BAK TS [CHECK]: stdin -> a temp file next to FILE; CHECK <temp>
-# must pass (it may rewrite <temp>); mode 600; the old FILE kept as
+# must pass (it may rewrite <temp>; 3 = FILE stays: "kept" and its sha12); mode 600; the old FILE kept as
 # FILE.BAK-TS (the newest LOGIN_BAK_KEEP); then mv. Prints "<sha12>".
 lc_write() {
-  local file="$1" bak="$2" ts="$3" check="${4:-}" tmp sha=""
+  local file="$1" bak="$2" ts="$3" check="${4:-}" tmp sha="" rc=0
   tmp="$(lc_as mktemp "${file%/*}/.cred-in.XXXXXX")" || { echo "put: cannot make a temp file" >&2; return 1; }
   # shellcheck disable=SC2016  # expanded by the inner shell
   lc_as bash -c 'umask 077; cat > "$1"' _ "$tmp" || { lc_as rm -f "$tmp"; return 1; }
   if [ ${#LC_GUARD[@]} != 0 ] && [ "$(lc_sha12 "$tmp")" != "${LC_GUARD[4]}" ]; then lc_as rm -f "$tmp"; echo unread; return 1; fi
-  if [ -n "$check" ] && ! "$check" "$tmp"; then lc_as rm -f "$tmp"; return 1; fi
+  [ -z "$check" ] || "$check" "$tmp" || rc=$?
+  if [ "$rc" != 0 ]; then
+    lc_as rm -f "$tmp"; [ "$rc" = 3 ] || return 1
+    echo kept; lc_sha12 "$file"; return 0
+  fi
   lc_as chmod 600 "$tmp" || { lc_as rm -f "$tmp"; return 1; }
   # guarded: the sha of what is written, never of a login that came right after
   [ ${#LC_GUARD[@]} = 0 ] || { sha="$(lc_sha12 "$tmp")"; [ -n "$sha" ]; } || { lc_as rm -f "$tmp"; return 1; }
@@ -747,6 +781,8 @@ case "${1:-}" in
   stat)  lc_stat ;;
   ident) [ "$LC_KIND" = claude ] || { echo "usage: ident is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
          lc_ident ;;
+  renewal) [ "$LC_KIND" = claude ] || { echo "usage: renewal is claude's only, LOGIN_KIND=$LC_KIND" >&2; exit 2; }
+         if lc_as test -s "$LC_FILE"; then lc_renewal "$LC_FILE"; else echo none; fi ;;
   probe) lc_probe ;;
   get)   lc_get ;;
   put)   lc_put ;;
@@ -759,5 +795,5 @@ case "${1:-}" in
       acctget) lc_as jq -c '{oauthAccount, hasCompletedOnboarding}' "$LC_JSON" ;;
       *) lc_acctput ;;
     esac ;;
-  *) echo "usage: agent-login-cred.sh stat|ident|probe|get|put|renew|acct|acctget|acctput|usage [1|2], or an f-op (see the header)" >&2; exit 2 ;;
+  *) echo "usage: agent-login-cred.sh stat|ident|renewal|probe|get|put|renew|acct|acctget|acctput|usage [1|2], or an f-op (see the header)" >&2; exit 2 ;;
 esac

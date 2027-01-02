@@ -44,7 +44,7 @@ SECRET="fake-token-$$"
 ZLAB="acct-$(printf zed | sha256sum | cut -c1-8)"
 mkdir -p "$HH/.local/bin" "$HH/.zed" "$HH/.claude" "$T/shm" "$T/spool"; : >"$T/spool/box.env"
 printf '{"tok":"%s","until":"2030-01-01T00:00:00Z"}\n' "$SECRET" >"$HH/.zed/login.json"
-printf '{"claudeAiOauth":{"accessToken":"%s-c","expiresAt":1900000000123}}\n' "$SECRET" >"$HH/.claude/.credentials.json"
+printf '{"claudeAiOauth":{"accessToken":"%s-c","refreshToken":"made-up","expiresAt":1900000000123}}\n' "$SECRET" >"$HH/.claude/.credentials.json"
 printf '{"oauthAccount":{"accountUuid":"u-1"}}\n' >"$HH/.claude.json"
 for b in zed claude; do printf '#!/bin/bash\necho "%s $*" >>%q\necho "${FAKE_PROOF_OUT:-ok}"\n' "$b" "$T/proof.log" >"$HH/.local/bin/$b"; chmod +x "$HH/.local/bin/$b"; done
 

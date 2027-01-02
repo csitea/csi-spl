@@ -82,6 +82,7 @@ Explore the detailed guides below to master every aspect of Spool:
 | [24. Box Owner Lock](./box-owner-lock.md) | Protecting boxes with the owner lock, acquiring and releasing locks, and administrator override. |
 | [25. Reporting](./reporting.md) | The Reporting tab: releases and changelogs, SQL analytics queries, and operational reports. |
 | [26. Set the Mistral key](./set-mistral-key.md) | Setting the Mistral API key on a runner box, interactive prompts, and key verification. |
+| [27. Website Chat](./website-chat.md) | A chat button for your own website: set it up, check it, answer visitors, close or delete a chat, limits and stored data. |
 
 ---
 

@@ -89,6 +89,10 @@
 # @description installed and no seat is restarted onto it. An untrusted or
 # @description revoked answer leaves <state>/untrusted, any other removes it:
 # @description the login check starts nothing while it is there.
+# @description Every tick, however it ends, on a box that renews: a main claude
+# @description login with no renewal token is one blocker to the dispatch holder
+# @description and one to the orchestrator, with the time the login ends; again only
+# @description for another login or end time (SPL-10460, <state>/no-renewal.*).
 # @description Prints names, the account label and
 # @description times only, never a byte of the sign-in. The login is the fleet
 # @description agent user's (box.env SPOOL_AGENT_USER, passed to the sync as
@@ -129,6 +133,7 @@ do_spl_auth_replicator() { _arn_locked _ar_run; }
 _ar_run() {
   local rc AR_TRIED=0 AR_RAN=0 AR_LOOKED=0 AR_KIND=""
   _ar_tick; rc=$?
+  _ar_renewal_alarm
   _ar_resumes || return "$rc"
   # a tick for a dead login starts no seat: the cron row's own tick retries
   ((AR_TRIED)) || [[ -n "${AUTH_REPLICA_DEAD_SHA:-}" ]] || _ar_retry
@@ -255,10 +260,8 @@ _ar_ident() {
 # nothing installed.
 _ar_strip_renewal() {
   local key renew f paths ops
-  key="$(spl_auth_replica_cnf login_renew.box_env_key SPOOL_LOGIN_RENEW)"
-  [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.login_renew.box_env_key is no box.env key, got '$key'"; return 1; }
-  renew="$(spl_box_key "$key")"; [[ -n "$renew" ]] || renew="$(spl_auth_replica_cnf login_renew.default 1)"
-  [[ "$renew" == 0 || "$renew" == 1 ]] || { _ar_say "FATAL box.env $key must be 0 or 1, got '$renew'"; return 1; }
+  renew="$(_ar_renews)" || { echo "$renew"; return 1; }
+  read -r renew key <<<"$renew"
   ((renew)) && return 0
   paths="$(spl_auth_replica_slot '.strip_refresh // [] | join(", ")')" && ops="$(spl_auth_replica_slot .helper_ops)" &&
     [[ "$paths" =~ ^(\.[A-Za-z0-9_.]+(, \.[A-Za-z0-9_.]+)*)?$ && ( -n "$paths" || "$ops" != slot ) ]] ||
@@ -270,6 +273,49 @@ _ar_strip_renewal() {
     rm -f -- "$f.strip"; _ar_say "FATAL $key=0 and the fetched login's renewal token cannot be stripped (jq missing or failing): nothing installed"; return 1
   fi
   _ar_say "$key=0 (another box renews the login): the renewal token stripped before the install"
+}
+
+# _ar_renews: "<0|1> <key>", whether this box renews the login, from box.env's
+# <key> (cnf login_renew); a bad key or value = the FATAL line, exit 1.
+_ar_renews() {
+  local key renew
+  key="$(spl_auth_replica_cnf login_renew.box_env_key SPOOL_LOGIN_RENEW)"
+  [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { _ar_say "FATAL cnf env.box.auth_replicator.login_renew.box_env_key is no box.env key, got '$key'"; return 1; }
+  renew="$(spl_box_key "$key")"; [[ -n "$renew" ]] || renew="$(spl_auth_replica_cnf login_renew.default 1)"
+  [[ "$renew" == 0 || "$renew" == 1 ]] || { _ar_say "FATAL box.env $key must be 0 or 1, got '$renew'"; return 1; }
+  echo "$renew $key"
+}
+
+# _ar_renewal_alarm (SPL-10460): this box renews the claude login and the login
+# here has no renewal token: a blocker to the dispatch holder and one to the
+# orchestrator (one when they are the same). <state>/no-renewal.<role> holds the
+# "<id> <expiresAt>" last sent, written after the send: a failed send is tried
+# by the next tick. Never changes the tick's exit.
+_ar_renewal_alarm() {
+  local st user renew has id exp tag role to holder body send="${LOGIN_SEND:-$PROJ_PATH/src/bash/features/spawn-agents/scripts/spool-send.sh}"
+  [[ "$AR_KIND" == claude && "${DRY_RUN:-1}" == [01] ]] || return 0
+  renew="$(_ar_renews)" || { echo "$renew"; return 0; }
+  [[ "$renew" == 1\ * ]] || return 0
+  user="$(spl_auth_replica_agent_user 2>/dev/null)" && st="$(spl_auth_replica_state_dir 2>/dev/null)" || return 0
+  has="$(spl_auth_replica_cred "$user" renewal 2>/dev/null)" && read -r id exp < <(spl_auth_replica_cred "$user" ident 2>/dev/null) ||
+    { _ar_say "WARN the login's renewal token cannot be told (jq missing or failing)"; return 0; }
+  [[ "$has" == no ]] || return 0
+  tag="$(spl_box_key SPOOL_BOX_TAG)"
+  body="**auth-replicator@${tag:-box}**: this box renews the fleet's Claude login, and the login here has no renewal token: nothing can renew it. It ends at $(_ar_utc "$exp"). A person must sign in again on this box before then."
+  _ar_say "the login here has no renewal token and this box renews it: it ends at $(_ar_utc "$exp")"
+  declare -F _lc_alert_to >/dev/null || source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/spl-agent-login-check.func.sh"
+  _lc_deps; SPOOL_ROOT="${SPOOL_ROOT:-/var/spool-hub}"
+  holder="$(LC_TAG="$tag" _lc_alert_to)"
+  for role in holder orchestrator; do
+    to=orchestrator; [[ "$role" == orchestrator ]] || to="$holder"
+    [[ "$role" == holder && "$to" == orchestrator ]] && continue
+    [[ "$(cat "$st/no-renewal.$role" 2>/dev/null)" != "$id $exp" ]] || continue
+    [[ "${DRY_RUN:-1}" == 0 ]] || { _ar_say "PLAN a blocker to $to: the missing renewal token"; continue; }
+    if SPOOL_ROOT="$SPOOL_ROOT" SPOOL_ASKS=0 bash "$send" --from "$(_lc_alert_from)" --to "$to" --kind blocker \
+      --task dispatch-auth-replica-renewal --no-ask --body "$body" >/dev/null 2>&1; then
+      echo "$id $exp" >"$st/no-renewal.$role" || _ar_say "WARN cannot write $st/no-renewal.$role: the blocker may be sent again"
+    else _ar_say "WARN the blocker about the missing renewal token to $to was not sent: the next tick tries again"; fi
+  done
 }
 
 _ar_utc() { [[ "$1" =~ ^[0-9]+$ ]] && date -u -d "@$(($1 / 1000))" +%FT%TZ || echo '?'; }

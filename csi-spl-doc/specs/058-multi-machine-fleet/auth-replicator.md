@@ -308,7 +308,12 @@ was told. An empty `refreshToken` counts as none. Now:
   `ident`) without one. The file stays, the sync logs `kept the target's login`
   and exits 0, with no proof. A jq that cannot read the input = nothing
   written, exit 1. A later expiry or another account is written as before, also
-  with no token.
+  with no token: the alarm below then tells it.
+- **Alarm:** at every tick, also one that skips, the replicator of a box that
+  renews looks for the token. None = one blocker to the dispatch holder and one
+  to the orchestrator, with the time the login ends, and again only for another
+  login or end time (`<state>/no-renewal.holder`, `no-renewal.orchestrator`).
+  A send that failed is tried by the next tick.
 
 Tests: `spl-auth-replica.tst.sh` cases 11i and 19, `spl-agent-cred-sync.tst.sh`
 case 21.

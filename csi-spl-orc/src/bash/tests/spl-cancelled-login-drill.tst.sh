@@ -34,7 +34,7 @@ printf 'history\n────────────────\n❯ \n──�
 # login <home> <expiresAt ms> <account>
 login() {
   mkdir -p "$1/.claude"
-  printf '{"claudeAiOauth":{"accessToken":"%s-%s","expiresAt":%s}}\n' "$SECRET" "$3" "$2" >"$1/.claude/.credentials.json"
+  printf '{"claudeAiOauth":{"accessToken":"%s-%s","refreshToken":"made-up","expiresAt":%s}}\n' "$SECRET" "$3" "$2" >"$1/.claude/.credentials.json"
   jq -n --arg a "$3" '{oauthAccount: {accountUuid: $a, emailAddress: "\($a)@example.com"}, hasCompletedOnboarding: true,
     knownAccounts: ({"u-a": "o-a", "u-b": "o-b"} | with_entries(.value as $o | .value = {emailAddress: "\(.key)@example.com", organizations: {($o): {}}}))}' >"$1/.claude.json"
   chmod 600 "$1/.claude/.credentials.json" "$1/.claude.json"

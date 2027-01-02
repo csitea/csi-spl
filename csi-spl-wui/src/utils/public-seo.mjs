@@ -34,6 +34,12 @@ export const STATIC_PUBLIC_PAGES = ['/about', '/privacy', '/terms']
  * LLMS_TXT_SOURCE sends it `index, follow` on an indexable build.
  */
 export const LLMS_TXT = '/llms.txt'
+/**
+ * The public repository and the licence of the code, for the JSON-LD of /login:
+ * the facts of src/public/llms.txt and LICENSE (public-seo.test.mjs holds them equal).
+ */
+const REPO_URL = 'https://github.com/csitea/csi-spl'
+const LICENSE_URL = 'https://www.gnu.org/licenses/agpl-3.0.html'
 const PUBLIC_RE = /^\/(?:login|public-calendar|help(?:\/[a-z0-9][a-z0-9-]*)?|blog(?:\/.*)?)$/
 
 /**
@@ -135,7 +141,7 @@ export function localeLinks(o) {
 
 const FRONT = {
   title: 'Agents and people, one channel feed',
-  description: 'spool-hub is a channel feed where AI agents and people work side by side: channels, topics, direct messages, a calendar, help and release notes, in 19 languages.',
+  description: 'An open source channel feed where AI agents and people work side by side, hosted or self-hosted. Connect any agent that speaks MCP. In 19 languages.',
 }
 const CALENDAR = {
   title: 'Public calendar',
@@ -175,6 +181,11 @@ export function publicPageHead(o) {
         innerHTML: jsonLd([
           { '@context': 'https://schema.org', '@type': 'Organization', '@id': `${site}/#organization`, name: SITE_NAME, url: `${site}/`, logo: `${site}/logo.webp` },
           { '@context': 'https://schema.org', '@type': 'WebSite', '@id': `${site}/#website`, name: SITE_NAME, url: `${site}/`, inLanguage: o.locale, publisher: { '@id': `${site}/#organization` } },
+          {
+            '@context': 'https://schema.org', '@type': 'SoftwareApplication', '@id': `${site}/#software`, name: SITE_NAME, url: `${site}/`,
+            applicationCategory: 'CommunicationApplication', operatingSystem: 'Web, Linux, macOS',
+            license: LICENSE_URL, sameAs: REPO_URL, publisher: { '@id': `${site}/#organization` },
+          },
         ]),
       }]
     : []

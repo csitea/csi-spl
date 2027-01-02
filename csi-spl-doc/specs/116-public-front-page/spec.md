@@ -365,6 +365,11 @@ spool-hub."
 - **Found by crawlers:** robots.txt allows `/llms.txt`, Hosting sends it
   `index, follow` on an indexable build, and the head of `/login` links it
   (`rel="alternate"`, `type="text/plain"`).
+- **Named as software** (SPL-10425, step 5 of
+  [ai-bots-discovery.md](ai-bots-discovery.md)): the JSON-LD of `/login` also
+  holds a `SoftwareApplication` with the licence and the public repository, as
+  `llms.txt` and `LICENSE` give them, and the meta description says open source,
+  hosted or self-hosted, and MCP.
 - **English only** on every language's page (`lang="en"`, `dir="ltr"`), as
   `/about`, `/privacy` and `/terms` are: no translation keys.
 - The rule "one slogan and no more than 3 sentences" (section 2) stays true for

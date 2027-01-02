@@ -14,10 +14,17 @@ const blocks = llmsBlocks(text)
 const parts = blocks.flatMap((b) => b.lines.flat())
 
 describe('llms.txt (spec 116 section 9)', () => {
-  it('opens with its name and a one-paragraph summary, and stays within 500 words', () => {
+  it('opens with its name and a one-paragraph summary, and stays within 650 words', () => {
     assert.deepEqual(blocks.slice(0, 2).map((b) => b.tag), ['h3', 'blockquote'])
     const words = text.split(/\s+/).filter(Boolean).length
-    assert.ok(words >= 350 && words <= 500, String(words))
+    assert.ok(words >= 350 && words <= 650, String(words))
+  })
+  it('says who it is for right after the quote, then that it stays open source (SPL-10406)', () => {
+    const at = blocks.findIndex((b) => b.tag === 'blockquote')
+    const heads = blocks.filter((b) => b.tag === 'h4').map((b) => b.lines[0][0].s)
+    assert.equal(blocks[at + 1].lines[0][0].s, 'Who it is for')
+    assert.deepEqual(heads.slice(0, 3), ['Who it is for', 'Open source, always', 'What it is not'])
+    assert.deepEqual(blocks[at + 3].lines.map((l) => l[0]), ['Any vendor:', 'Your own ground:', 'Everything as code:'].map((s) => ({ s, bold: true })))
   })
   it('uses only the markdown the section renders: no mark is left in the text', () => {
     for (const p of parts) assert.doesNotMatch(p.s, /\*\*|`|\]\(|^#|^>|\{\{/, p.s)

@@ -331,6 +331,17 @@ spool-hub."
   (`src/node/landing/llms-blocks.mjs`), so the two cannot differ. To change the
   text, edit that file only; each statement in it rests on the code or a public
   page. It makes no hub call (C7) and is its own chunk (C4).
+- **Who it is for** (SPL-10406) stands right after the opening quote: the
+  owner, HUM-10, 2027-01-02, msg 76b757d4: "we need to add the target
+  audience - the spool hub is aimed for organisations which want to become
+  vendor independent in their ai stack e2e with full iac".
+- **Open source, always** (SPL-10406) stands right after it: the owner, HUM-10,
+  2027-01-02, msg 5393672a: "also provide the description is for us to keep the
+  software as open source ALWAYS and to provide only consulting services on the
+  actual operation to finance the development - so that ANY orgnaisation on any
+  size to be able to get the benefits of this software". The order page for
+  hosting stays, so the text names both services: "Keep it; then the text says
+  "consulting and hosting"" (his answer, msg 9d50d50e).
 - **Found by crawlers:** robots.txt allows `/llms.txt`, Hosting sends it
   `index, follow` on an indexable build, and the head of `/login` links it
   (`rel="alternate"`, `type="text/plain"`).

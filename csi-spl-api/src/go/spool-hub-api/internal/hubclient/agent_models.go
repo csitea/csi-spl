@@ -47,3 +47,28 @@ func (c *Client) ReportAgentModels(ctx context.Context, r AgentModelReading) (st
 	}
 	return a.Stored, nil
 }
+
+// AgentModelCell is one workspace override of the model per agent kind.
+type AgentModelCell struct {
+	Vendor string `json:"vendor"`
+	Kind   string `json:"kind"`
+	Model  string `json:"model"`
+}
+
+// AgentModels reads the cells of this box's workspace (SPL-7771):
+// GET /v1/boxes/{box}/agent-models on the box's own upload token, {box} =
+// Cfg.BoxID. A hub refusal is a *HubError (door, box_mismatch, ...).
+func (c *Client) AgentModels(ctx context.Context) ([]AgentModelCell, error) {
+	sess, err := c.Dial(ctx, wire.RoleCLI)
+	if err != nil {
+		return nil, err
+	}
+	defer sess.Close()
+	var a struct {
+		Cells []AgentModelCell `json:"agent_models"`
+	}
+	if err := sess.rest(ctx, http.MethodGet, "/v1/boxes/"+url.PathEscape(c.Cfg.BoxID)+"/agent-models", nil, &a); err != nil {
+		return nil, err
+	}
+	return a.Cells, nil
+}

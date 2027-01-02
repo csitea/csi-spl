@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -90,6 +92,45 @@ func TestAgentModelsReportStoresReading(t *testing.T) {
 	})
 	if rc != 1 || !strings.Contains(errOut, "bad_vendor") {
 		t.Fatalf("an unknown vendor: rc %d err %q, want 1 bad_vendor", rc, errOut)
+	}
+
+	// SPL-7771: map reads the workspace's cells back as the resolver's line.
+	mapLine := func() (int, string, string) {
+		return capture(t, "", func() int { return cmdAgentModels(cfg, []string{"map"}) })
+	}
+	if rc, out, errOut = mapLine(); rc != 0 || out != "SPAWN_MODEL_MAP=\n" {
+		t.Fatalf("map, no cells: rc %d out %q err %q", rc, out, errOut)
+	}
+	if err := st.SetAgentModels(ctx, "t1", store.AgentModelPatch{By: "HUM-1", Set: []store.AgentModel{
+		{Vendor: "claude", Kind: "*", Model: "sonnet"}, {Vendor: "agy", Kind: "tests", Model: "gemini-4-hydrogen-high"}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, errOut = mapLine(); rc != 0 || out != "SPAWN_MODEL_MAP=claude:*=sonnet,agy:tests=gemini-4-hydrogen-high\n" {
+		t.Fatalf("map: rc %d out %q err %q", rc, out, errOut)
+	}
+}
+
+// SPL-7771: map refuses the whole line when one cell fails the settings
+// write's check (it goes into a shell line), and is off (3) with no hub mode
+// or a hub without the route. RED CONTROL: a verb that prints the cells
+// unchecked prints the quote and the first case fails.
+func TestAgentModelsMapRefusesBadCell(t *testing.T) {
+	h := newScriptHub(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/boxes/box-a/agent-models" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"agent_models":[{"vendor":"claude","kind":"*","model":"sonnet"},{"vendor":"grok","kind":"*","model":"x'; rm -rf ~"}]}`) //nolint:errcheck
+	})
+	cfg := hubCfg(t, h.URL)
+	if rc, out, errOut := capture(t, "", func() int { return cmdAgentModels(cfg, []string{"map"}) }); rc != 1 || out != "" || !strings.Contains(errOut, "refused") {
+		t.Fatalf("a bad cell: rc %d out %q err %q, want 1, nothing printed", rc, out, errOut)
+	}
+	if rc, _, errOut := capture(t, "", func() int { return cmdAgentModels(hubCfg(t, newScriptHub(t, nil, nil).URL), []string{"map"}) }); rc != 3 || !strings.Contains(errOut, "no cells route (404)") {
+		t.Fatalf("a hub without the route: rc %d %q, want 3", rc, errOut)
+	}
+	if rc, _, _ := capture(t, "", func() int { return cmdAgentModels(testkit.NewConfig(t), []string{"map"}) }); rc != 3 {
+		t.Fatalf("no hub mode: rc %d, want 3", rc)
 	}
 }
 

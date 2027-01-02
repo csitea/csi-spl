@@ -216,7 +216,7 @@ on a box (an agent's machine):
   fleet-load          print the instance's fleet load target (get): the band and the box fill order
   fleet-tokens        push the box collector's token burn buckets (push --json <file|->)
   file-streams        send the box file follower's announce or lines (push --json <file|->)
-  agent-models        report a live model list of a vendor CLI to the hub (report --vendor --cli-version, models on stdin)
+  agent-models        report a live model list of a vendor CLI to the hub (report --vendor --cli-version, models on stdin), or print this workspace's model cells (map)
   ask                 list, record (put) or work (ack|done|decline) the asks to the orchestrator
   claim               a peer seat locks (--poll), keeps (--renew), gives back (--release) or closes (--done) messages
   doc-list            list workspace docs; an optional prefix keeps that folder
@@ -328,7 +328,7 @@ func run(args []string) int {
 	if cmd == "agent-models" && os.Getenv("SPOOL_HUB_URL") != "" && os.Getenv("SPOOL_BOX_ID") == "" {
 		// Spec 184 row H2: a box with no box id is not in hub mode for this
 		// report, so it is off (3) as in A1, not a config error (1).
-		fmt.Fprintln(os.Stderr, "spool: agent-models report: off, no box id ($SPOOL_BOX_ID is not set)")
+		fmt.Fprintln(os.Stderr, "spool: agent-models: off, no box id ($SPOOL_BOX_ID is not set)")
 		return 3
 	}
 

@@ -437,6 +437,16 @@ msg `8f132278`):
   sorted by vendor (the split order), then kind (`*` first); `[]` = none.
 - **Readings**: `GET /v1/tenant/agent-model-readings` needs
   `tenant.settings`, like the settings GET; sorted by box, then vendor.
+- **The box's read of the cells** (SPL-7771, part 1):
+  `GET /v1/boxes/{box}/agent-models` -> `{"agent_models": [{"vendor",
+  "kind", "model"}]}`, read-only, on the box's own upload token, the
+  token's workspace only (`{box}` not the token's 403 `box_mismatch`, a WUI
+  token 403 `box_only`, another workspace's host 403 `tenant_mismatch`, no
+  or an unheld token 401 `door`); no writer, time or member data.
+  `spool agent-models map` prints them as the resolver's line,
+  `SPAWN_MODEL_MAP=<vendor>:<kind>=<model>,...`; one cell that fails the
+  settings write's check refuses the whole line (exit 1), and no hub mode
+  or no route is off (exit 3). No launcher reads it yet: that is part 2.
 
 As built by row W1 (lane `c-287`, SPL-6725), the WUI side:
 

@@ -174,3 +174,74 @@ func TestAgentModelReadings(t *testing.T) {
 		}
 	}
 }
+
+// getCells reads GET /v1/boxes/{box}/agent-models at host's URL with tok.
+func getCells(t *testing.T, e *env, host, tok, box string) (int, map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, e.url(host)+"/v1/boxes/"+box+"/agent-models", nil)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out := map[string]any{}
+	json.NewDecoder(resp.Body).Decode(&out) //nolint:errcheck
+	return resp.StatusCode, out
+}
+
+// SPL-7771: GET /v1/boxes/{box}/agent-models, the box's read of its own
+// workspace's cells: vendor, kind and model only (no writer, no time).
+// RED CONTROLS: another workspace's cells are never answered (its host on
+// our token 403 tenant_mismatch; its own box reads only its own cells);
+// another box's path 403; a WUI token 403; no token, and a token this hub
+// does not hold (revoked, forgotten or forged), 401 door.
+func TestBoxAgentModels(t *testing.T) {
+	e := rbacEnv(t)
+	tid, _ := e.tenant()
+	other, _ := e.tenant()
+	admin, otherAdmin := seat(t, e, tid, rbac.Admin), seat(t, e, other, rbac.Admin)
+	for ten, who := range map[string]string{tid: admin, other: otherAdmin} {
+		model := "ours-" + ten
+		if code, body := call(t, e, ten, http.MethodPatch, "/v1/tenant/settings", who, map[string]any{"agent_models": map[string]any{
+			"claude": map[string]any{"*": model}, "agy": map[string]any{"tests": model}}}); code != 200 {
+			t.Fatalf("set %s: %d %v", ten, code, body)
+		}
+	}
+	ba, bx := e.box(tid, "box-a"), e.box(other, "box-x")
+	e.pin(tid, ba)
+	e.pin(other, bx)
+	tok, otherTok := e.uploadToken(tid, ba), e.uploadToken(other, bx)
+
+	code, body := getCells(t, e, tid, tok, "box-a")
+	if code != 200 || modelsLine(t, body) != "claude:*=ours-"+tid+",agy:tests=ours-"+tid {
+		t.Fatalf("own cells: %d %v", code, body)
+	}
+	for _, c := range body["agent_models"].([]any) {
+		if len(c.(map[string]any)) != 3 {
+			t.Fatalf("a cell holds more than vendor, kind and model: %v", c)
+		}
+	}
+	if code, body = getCells(t, e, other, otherTok, "box-x"); code != 200 || strings.Contains(modelsLine(t, body), tid) {
+		t.Fatalf("CONTROL another workspace's box read ours: %d %v", code, body)
+	}
+	wui := uploadToken(t, e, tid, admin)
+	for _, c := range []struct {
+		label, host, tok, box string
+		code                  int
+		token                 string
+	}{
+		{"another workspace's host on our token", other, tok, "box-a", 403, "tenant_mismatch"},
+		{"another workspace's token on our host", tid, otherTok, "box-x", 403, "tenant_mismatch"},
+		{"another box's path", tid, tok, "box-b", 403, "box_mismatch"},
+		{"a WUI token", tid, wui, "box-wui", 403, "box_only"},
+		{"no token", tid, "", "box-a", 401, "door"},
+		{"a token the hub does not hold", tid, tok + "x", "box-a", 401, "door"},
+	} {
+		if code, body := getCells(t, e, c.host, c.tok, c.box); code != c.code || body["error"] != c.token || body["agent_models"] != nil {
+			t.Errorf("CONTROL %s: %d %v, want %d %s and no cells", c.label, code, body, c.code, c.token)
+		}
+	}
+}

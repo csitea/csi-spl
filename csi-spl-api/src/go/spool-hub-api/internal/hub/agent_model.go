@@ -20,6 +20,7 @@ import (
 //	PATCH /v1/tenant/settings {agent_models: {"<vendor>": {"<kind>|*": "<model>" | "" | null}}}
 //	PUT   /v1/boxes/{box}/agent-models/{vendor} {cli_version, models: [...], read_at}
 //	GET   /v1/tenant/agent-model-readings -> {readings: [{box, vendor, cli_version, models, read_at}]}
+//	GET   /v1/boxes/{box}/agent-models -> {agent_models: [{vendor, kind, model}]} (box token, SPL-7771)
 //
 // agent_models in the PATCH sets the named cells; "" or null drops a cell,
 // which then reads as the cnf env.box.agent_model. An unknown vendor or
@@ -138,19 +139,29 @@ func (s *Server) agentModelsStore(w http.ResponseWriter) (store.AgentModels, boo
 	return am, ok
 }
 
-// readingBox runs the PUT's checks on the caller: a box's own token, for the
-// box it names, a known vendor. ok=false: it answered.
-func (s *Server) readingBox(w http.ResponseWriter, r *http.Request) (tenant, box, vendor string, ok bool) {
+// ownBox checks the caller is a box's own token (never a WUI socket's) for
+// the {box} it names; the tenant is the token's. ok=false: it answered.
+func (s *Server) ownBox(w http.ResponseWriter, r *http.Request) (tenant, box string, ok bool) {
 	t, tokBox, ok := s.tokenTenant(w, r)
 	if !ok {
-		return "", "", "", false
+		return "", "", false
 	}
 	if tokBox == WUIBox {
-		writeErr(w, http.StatusForbidden, "box_only", "a model reading comes only from a box's own token")
-		return "", "", "", false
+		writeErr(w, http.StatusForbidden, "box_only", "only a box's own token may call this")
+		return "", "", false
 	}
 	if r.PathValue("box") != tokBox {
-		writeErr(w, http.StatusForbidden, "box_mismatch", "a box reports only its own model readings")
+		writeErr(w, http.StatusForbidden, "box_mismatch", "a box reads and reports only as itself")
+		return "", "", false
+	}
+	return t.ID, tokBox, true
+}
+
+// readingBox runs the PUT's checks on the caller: ownBox, a known vendor.
+// ok=false: it answered.
+func (s *Server) readingBox(w http.ResponseWriter, r *http.Request) (tenant, box, vendor string, ok bool) {
+	tenant, box, ok = s.ownBox(w, r)
+	if !ok {
 		return "", "", "", false
 	}
 	vendor = r.PathValue("vendor")
@@ -158,7 +169,7 @@ func (s *Server) readingBox(w http.ResponseWriter, r *http.Request) (tenant, box
 		writeErr(w, http.StatusBadRequest, "bad_vendor", "vendor is one of "+strings.Join(store.AgentKinds, ", "))
 		return "", "", "", false
 	}
-	return t.ID, tokBox, vendor, true
+	return tenant, box, vendor, true
 }
 
 // PUT /v1/boxes/{box}/agent-models/{vendor} {cli_version, models, read_at}
@@ -224,7 +235,32 @@ func (s *Server) handleAgentModelReadings(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"readings": out})
 }
 
+// GET /v1/boxes/{box}/agent-models -> {agent_models: [{vendor, kind, model}]}
+// (SPL-7771): the cells of the token's own workspace, read-only, for the
+// box's resolver; no writer or time, no member data.
+func (s *Server) handleBoxAgentModels(w http.ResponseWriter, r *http.Request) {
+	tenant, _, ok := s.ownBox(w, r)
+	if !ok {
+		return
+	}
+	am, ok := s.agentModelsStore(w)
+	if !ok {
+		return
+	}
+	rows, err := am.AgentModels(r.Context(), tenant)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "agent models unavailable")
+		return
+	}
+	out := make([]agentModelJSON, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, agentModelJSON{Vendor: m.Vendor, Kind: m.Kind, Model: m.Model})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent_models": out})
+}
+
 func (s *Server) routeAgentModels(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/boxes/{box}/agent-models", s.handleBoxAgentModels)
 	mux.HandleFunc("PUT /v1/boxes/{box}/agent-models/{vendor}", s.handlePutAgentModelReading)
 	mux.HandleFunc("GET /v1/tenant/agent-model-readings", s.handleAgentModelReadings)
 	mux.HandleFunc("OPTIONS /v1/tenant/agent-model-readings", s.tenantSettingsPreflight)

@@ -2516,6 +2516,102 @@
         "summary": "Trust a box with the Claude Code sign-in (source or replica)"
       }
     },
+    "/v1/boxes/{box}/agent-models": {
+      "get": {
+        "operationId": "getBoxAgentModels",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantHeader"
+          },
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "agent_models": {
+                      "items": {
+                        "properties": {
+                          "kind": {
+                            "description": "a split kind or * (the vendor default)",
+                            "type": "string"
+                          },
+                          "model": {
+                            "pattern": "^[A-Za-z0-9._:/-]{1,80}$",
+                            "type": "string"
+                          },
+                          "vendor": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "vendor",
+                          "kind",
+                          "model"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "agent_models"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK: the workspace's cells, [] when none"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden: box_mismatch ({box} is not the token's box), box_only (a WUI token), tenant_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal: the reading was not saved"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "unsupported: this hub's store keeps no agent models"
+          }
+        },
+        "summary": "the model per agent kind of the box token's own workspace, read-only (SPL-7771); vendor, kind and model only",
+        "tags": [
+          "tenant"
+        ]
+      }
+    },
     "/v1/boxes/{box}/agent-models/{vendor}": {
       "put": {
         "operationId": "putAgentModelReading",

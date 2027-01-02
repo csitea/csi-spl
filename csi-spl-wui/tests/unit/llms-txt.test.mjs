@@ -14,17 +14,17 @@ const blocks = llmsBlocks(text)
 const parts = blocks.flatMap((b) => b.lines.flat())
 
 describe('llms.txt (spec 116 section 9)', () => {
-  it('opens with its name and a one-paragraph summary, and stays within 850 words', () => {
+  it('opens with its name and a one-paragraph summary, and stays within 1100 words', () => {
     assert.deepEqual(blocks.slice(0, 2).map((b) => b.tag), ['h3', 'blockquote'])
     const words = text.split(/\s+/).filter(Boolean).length
-    // 819 words with the two SPL-10417 track-record lines in "What you get"; next 50 is 850
-    assert.ok(words >= 350 && words <= 850, String(words))
+    // 1073 words with the two SPL-10427 parts, "Why you can rely on it" and "Also included"; next 50 is 1100
+    assert.ok(words >= 350 && words <= 1100, String(words))
   })
   it('says right after the quote who it is for, what you get and that it stays open source (SPL-10406)', () => {
     const at = blocks.findIndex((b) => b.tag === 'blockquote')
     const heads = blocks.filter((b) => b.tag === 'h4').map((b) => b.lines[0][0].s)
     assert.equal(blocks[at + 1].lines[0][0].s, 'Who it is for')
-    assert.deepEqual(heads.slice(0, 4), ['Who it is for', 'What you get', 'Open source, always', 'What it is not'])
+    assert.deepEqual(heads.slice(0, 6), ['Who it is for', 'What you get', 'Why you can rely on it', 'Also included', 'Open source, always', 'What it is not'])
     assert.deepEqual(blocks[at + 3].lines.map((l) => l[0]), ['Any vendor:', 'Your own ground:', 'Everything as code:'].map((s) => ({ s, bold: true })))
   })
   it('lists the 30-day track record and pace of delivery in "What you get" (SPL-10417)', () => {
@@ -35,6 +35,15 @@ describe('llms.txt (spec 116 section 9)', () => {
     const lines = ul.lines.map((l) => l.map((p) => p.s).join(''))
     assert.ok(lines.includes('Proven around the clock: spool-hub is built with spool-hub. Its own agents have worked day and night, every day, for more than 30 days.'))
     assert.ok(lines.includes('A steady pace: in the 30 days up to 2 January 2027, on average about 97 changes a day reached the main branch, about 19 of them new features, and more than 20 new versions a day were made.'))
+  })
+  it('has "Why you can rely on it" and "Also included" between "What you get" and "Open source, always" (SPL-10427)', () => {
+    const at = blocks.findIndex((b) => b.tag === 'h4' && b.lines[0][0].s === 'Why you can rely on it')
+    assert.ok(at >= 0)
+    const [why, , also] = blocks.slice(at + 1, at + 4)
+    assert.deepEqual(why.lines.map((l) => l[0].s), ['Try it first:', 'Checked before it ships:', 'Backed up:', 'Under your control:', 'Costs in view:', 'Explained in plain words:', 'Open to your visitors:'])
+    assert.deepEqual(also.lines.map((l) => l[0].s), ['19 languages:', 'Made for the phone too:', 'Working hours:', 'Expenses:', 'An API with its own description:'])
+    /* the demo asks for a sign-in (spec 077 3.4): never "without an account" */
+    assert.match(why.lines[0].map((p) => p.s).join(''), /sign in with Google, Facebook or LinkedIn/)
   })
   it('uses only the markdown the section renders: no mark is left in the text', () => {
     for (const p of parts) assert.doesNotMatch(p.s, /\*\*|`|\]\(|^#|^>|\{\{/, p.s)

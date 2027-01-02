@@ -347,6 +347,11 @@ spool-hub."
   section the fact that the spool-hub has a proven track record of operating
   24/7 for more than 30 days", and 2c45da63: "and provide some average stats
   on the commits - the most important POSITIVE ONES").
+- **Why you can rely on it** and **Also included** (SPL-10427) stand next: the
+  owner, HUM-10, 2027-01-02, msg 5d456ece: "Search the feature set doc in qto -
+  what else important did we miss", and msg 31822dfb: "Ok add those too". Each
+  line says only what the code or a run shows, so the demo line names its
+  sign-in and the expenses line says who keeps them.
 - **Open source, always** (SPL-10406) stands after that: the owner, HUM-10,
   2027-01-02, msg 5393672a: "also provide the description is for us to keep the
   software as open source ALWAYS and to provide only consulting services on the

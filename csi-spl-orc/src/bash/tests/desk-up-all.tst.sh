@@ -52,6 +52,9 @@
 #  14. SPL-8304: after a reboot a seat the boot restore still owes a window is
 #      not retired. CONTROLS: a seat with no record, one that died before the
 #      boot, a passed limit and an unreadable boot time are retired as ever
+#  15. SPL-10288: the cost, counted: a case shell loads only the run files of
+#      DUA_RUN (about 730 functions, not 7659) and no case called a function
+#      they leave out. CONTROL: every run file loaded is red
 # No real crontab, no real tmux, no cloud call: crontab and tmux are stubs.
 #------------------------------------------------------------------------------
 set -uo pipefail
@@ -101,6 +104,18 @@ cp "$PROJ_ROOT/lib/bash/funcs/spl-run-paths.func.sh" "$CO/$(basename "$PROJ_ROOT
 printf '#!/bin/sh\nexit 0\n' >"$CO/$(basename "$PROJ_ROOT")/run"
 chmod +x "$CO/$(basename "$PROJ_ROOT")/run"
 
+# DUA_RUN (SPL-10288): the run files the cases reach, in glob order. All 883 of
+# them cost about 0.4 s a shell and made every fork copy a 7600-function shell.
+# DUA_RUN="" = every run file. A function none of them has is written to
+# $MISSING (case 15), except in the $CO copy: it holds one lib file only.
+DUA_RUN="spl-box-restart-prepare spl-desk-check spl-desk-down spl-desk-install-service spl-desk-pin spl-desk-up
+  spl-desk-up-all spl-desk-up-boxes spl-desk-up-tenants spl-responder-sweep"
+export MISSING="$T/missing" DUA_CO="$CO"
+command_not_found_handle() {
+  [[ "$1" != @(_spl|spl|spool|do)_* || "${BASH_SOURCE[1]:-}" == "$DUA_CO"/* ]] || echo "$1 ${BASH_SOURCE[1]:-}" >>"$MISSING"
+  return 127
+}
+export -f command_not_found_handle
 # The default desk box comes from the box's live box.env (SPOOL_DESK_BOX=<box>
 # on a renamed box), so pin both to nothing: the tests read box-desk everywhere.
 in_orc() {
@@ -109,7 +124,7 @@ in_orc() {
       SPL_ORG_APP="$(basename "$PROJ_ROOT" | sed 's/-orc$//')" \
       SPOOL_ROOT="$T/spool" SPOOL_BOX_USER="$(id -un)" SPOOL_TMUX_SOCKET="$T/nosuch.sock" \
       SPOOL_BOX_ENV="$T/no-box.env" \
-      PATH="$T/stub:$PATH" ENV=dev "$@" bash -c '
+      PATH="$T/stub:$PATH" ENV=dev DUA_RUN="$DUA_RUN" "$@" bash -c '
     set -uo pipefail
     # This stub reproduces the ONE property of run.sh do_log that this file
     # tests: it builds its message with `echo $*` UNQUOTED (csi-spl-orc/run,
@@ -120,7 +135,9 @@ in_orc() {
     # shellcheck disable=SC2086
     do_log() { echo $*; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh; do source "$f"; done
+    if [ -z "$DUA_RUN" ]; then for f in "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    else for f in $DUA_RUN; do source "$PROJ_PATH/src/bash/run/$f.func.sh" || exit 3; done; fi
     eval "$SNIPPET"'
 }
 : >"$T/crontab.txt"
@@ -637,6 +654,15 @@ out=$(reboot 600 DRY_RUN=0); S="$BR/dev/desk/t1/box-desk/spool"
   pass "the real run: m-301 is back, m-302 (its start failed) stays, the seats nobody owes are moved out" || fail "boot owed real run: $out"
 out=$(reboot 1801 DRY_RUN=0)
 [[ -d "$S/m-301" && ! -e "$S/m-302" ]] && pass "…and past the limit m-302 is retired" || fail "limit real run: $out"
+
+# --- 15. the cost, counted, never timed (SPL-10288) --------------------------------
+[[ ! -s "$MISSING" ]] && pass "no case called a function DUA_RUN left out" ||
+  fail "add the run file of: $(sort -u "$MISSING" | xargs)"
+nfn() { SNIPPET='compgen -A function | grep -c .' in_orc "$@" 2>&1; }
+n=$(nfn); [[ "$n" =~ ^[0-9]+$ ]] && ((n <= 2500)) && pass "a case shell carries $n functions (at most 2500)" ||
+  fail "a case shell carries $n functions (at most 2500): are all run files loaded again?"
+n=$(nfn DUA_RUN=""); [[ "$n" =~ ^[0-9]+$ ]] && ((n > 2500)) && pass "CONTROL every run file loaded -> $n functions (red)" ||
+  fail "CONTROL every run file loaded -> $n functions"
 
 echo "=== $([[ $fails -eq 0 ]] && echo 'all desk-up-all.tst.sh assertions' || echo "$fails FAILED")"
 [[ $fails -eq 0 ]]

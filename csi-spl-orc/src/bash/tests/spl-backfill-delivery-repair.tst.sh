@@ -16,6 +16,8 @@
 #      rdb 0066 stamped, a seat stamped after STAMPED_BEFORE, a removed seat
 #      and a locked box all get nothing; a live queued row stays queued;
 #      BACKFILL_MAX keeps only the newest rows; a second run inserts 0
+#   4. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 # gcloud is stubbed throughout and records every call.
 # Red control (the commit body): drop the signed-channel clause from the owed
 # rule and case 3 prints "FAIL: 3. an untagged reply gets no row".
@@ -31,6 +33,9 @@ trap cleanup EXIT
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-backfill-delivery-repair"
 command -v yq >/dev/null || { echo "SKIP: no yq"; exit 0; }
 
 DEV_SA=csi-spl-dev@csi-spl-dev.iam.gserviceaccount.com
@@ -62,7 +67,7 @@ if grep -q 'INSERT INTO deliveries' <<<"$in"; then echo INSERT-SENT >>"$STUB_LOG
 EOF
 chmod +x "$T/stub/"*
 
-# in_orc [VAR=val ...]: the action in a shell that sourced every orc function,
+# in_orc [VAR=val ...]: the action in a shell with the orc lib and the run files of rl_init,
 # the proxy stubbed (PG_DSN set = a real local Postgres).
 in_orc() {
   : >"$T/calls.log"; : >"$T/stdin"
@@ -71,7 +76,7 @@ in_orc() {
     SPL_STATE_DIR="$T/state" SPOOL_ROOT="$T/spool" SPOOL_TEST=1 ENV=dev "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_via_proxy() { echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; SPL_PROXY_DSN="${PG_DSN:-postgres://u:p@127.0.0.1:1/spool}" "$@"; }
     do_spl_backfill_delivery_repair' ) >"$T/out" 2>&1 </dev/null
 }
@@ -130,6 +135,7 @@ in_orc DRY_RUN=0 'PSQL_COUNT=ws-a|3|1|2\n' 'PSQL_INS=ws-a|2\n'; rc=$?
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"
 if ! command -v docker >/dev/null || ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1 || [[ -z "$REAL_PSQL" ]]; then
   echo "SKIP: 3. no cached $PG_IMAGE image or no psql; the database part is not run"
+  rl_check "4. the cost (SPL-10288)"
   echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions (database part skipped)"; exit 0; }
   echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1
 fi
@@ -254,6 +260,8 @@ AFTER="$(rows)"
 [[ $rc -eq 0 ]] && grep -q 'OK inserted 0 back-fill delivery row(s)' "$T/out" && grep -qx 'ws-a|3|1|0' "$T/out" \
   && pass "3. a second run inserts 0 and counts 0 missing" || fail "3. second run: rc=$rc $(cat "$T/out")"
 [[ "$(rows)" == "$AFTER" ]] && pass "3. the second run changed nothing" || fail "3. second run changed rows"
+
+rl_check "4. the cost (SPL-10288)"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

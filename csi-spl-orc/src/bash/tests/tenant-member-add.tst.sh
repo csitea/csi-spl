@@ -14,6 +14,8 @@
 #      The human id and the email are -v values, not text in the script.
 #   5. the runner says so when the human is already a member, reports a
 #      marked invite, and refuses a human-count or missing-human result.
+#   6. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +25,9 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-tenant-member-add"
 command -v yq >/dev/null || { echo "FAIL: no yq"; exit 1; }
 
 DEV_SA=csi-spl-dev@csi-spl-dev.iam.gserviceaccount.com
@@ -70,7 +75,7 @@ in_orc() {
     ENV=dev SNIPPET="$snip" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     eval "$SNIPPET"' >"$T/out" 2>&1 </dev/null
@@ -230,6 +235,8 @@ in_orc 'do_spl_tenant_member_add' "${base[@]}" DRY_RUN=0 STUB_PSQL_OUT=''; rc=$?
 [[ $rc -ne 0 ]] && grep -q 'no single membership result' "$T/out" \
   && pass "5. psql output with neither added nor already is a refusal" \
   || fail "5. empty result: rc=$rc $(cat "$T/out")"
+
+rl_check "6. the cost (SPL-10288)"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

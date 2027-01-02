@@ -12,12 +12,17 @@
 #   6. SPL-5963: AUDIENCE=private with ORDERED_BY sends audience private and
 #      the read-back must hold it; any other value, or no ORDERED_BY, fails
 #      fast with no call
+#   7. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-calendar-event-update spl-calendar-event-add spl-hub-member-access-until"
 
 # STUB_CODE: the PATCH answers it; STUB_RB: the read-back body (default: the
 # PATCH body as the event); STUB_RB_CODE: the read-back status.
@@ -27,7 +32,7 @@ run() {
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { :; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     do_spl_cloud_cnf() { SPL_CNF=/dev/null SPL_PROJECT=csi-spl-$ENV SPL_FQDN=spool.invalid; }
     spl_hub_operator_url() { SPL_HUB_URL=https://hub.invalid; }
     do_gcp_pin_account() { echo "pin" >>"$CALLS"; GCP_ACCOUNT=sa@example.iam.gserviceaccount.com; }
@@ -120,5 +125,7 @@ done
 run "${SET[@]}" AUDIENCE=private DRY_RUN=0 STUB_RB="{\"event\":{\"id\":\"$A\",\"audience\":\"workspace\",\"starts_at\":\"2026-11-20T00:00:00Z\"}}"; rc=$?
 [[ $rc -ne 0 ]] && grep -q "read back with audience not as sent" "$T/o" \
   && pass "6. a read-back still shared fails" || fail "6. audience mismatch: rc=$rc $(cat "$T/o")"
+
+rl_check "7. the cost (SPL-10288)"
 
 (( fails == 0 )) && echo "ALL PASS: spl-calendar-event-update" || { echo "FAILED: $fails"; exit 1; }

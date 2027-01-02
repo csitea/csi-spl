@@ -10,6 +10,8 @@
 #      login so RLS binds (skipped without local initdb or a cached image): a
 #      seat with a roster row, another tenant's seat, a count mismatch rolling
 #      back, the dry run, and the delete of exactly the named rows
+#   5. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 # gcloud and psql are stubbed in 1-3 and record every call (an absent call
 # means "not made", not "not recorded").
 # Red control (the commit body): make the action's SQL COMMIT on a mismatch and
@@ -31,6 +33,9 @@ trap cleanup EXIT
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-agent-seats-prune spl-desk-up"
 command -v yq >/dev/null || { echo "SKIP: no yq"; exit 0; }
 
 DEV_SA=csi-spl-dev@csi-spl-dev.iam.gserviceaccount.com
@@ -63,7 +68,7 @@ if grep -q 'DELETE FROM agent_seats' <<<"$in"; then echo DELETE-SENT >>"$STUB_LO
 EOF
 chmod +x "$T/stub/"*
 
-# in_orc [VAR=val ...]: the action in a shell that sourced every orc function,
+# in_orc [VAR=val ...]: the action in a shell with the orc lib and the run files of rl_init,
 # the proxy stubbed (PG_DSN set = a real local Postgres).
 in_orc() {
   : >"$T/calls.log"; : >"$T/stdin"
@@ -72,7 +77,7 @@ in_orc() {
     SPOOL_ROOT="$T/spool" SPOOL_TEST=1 ENV=dev "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     if [[ -n "${PG_DSN:-}" ]]; then
@@ -233,6 +238,8 @@ SQL
   [[ "$(owner -c "SELECT count(*) FROM roster") $(owner -c "SELECT count(*) FROM messages") $(owner -c "SELECT count(*) FROM boxes")" == "2 1 3" ]] \
     && pass "4. roster, messages and boxes are untouched" || fail "4. a kept table changed"
 fi
+
+rl_check "5. the cost (SPL-10288)"
 
 echo "---"; (( fails == 0 )) && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

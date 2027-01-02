@@ -9,6 +9,8 @@
 #     before any cloud call; the audit row names the agent and the owner msg
 #   - ALL=1 caps the one vendor in every workspace and NOTHING of another vendor
 #   - a re-run writes nothing (an unchanged cap is no audit row)
+#   - the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#     run files in rl_init are sourced, none needed is missing
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ_ROOT="$(cd "$HERE/../../.." && pwd)"; APP_ROOT="$(cd "$PROJ_ROOT/.." && pwd)"
@@ -17,6 +19,9 @@ cleanup() { [[ -n "${PG_CTR:-}" ]] && docker rm -fv "$PG_CTR" >/dev/null 2>&1; r
 trap cleanup EXIT
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
+# shellcheck source=run-loader.inc.sh
+source "$HERE/run-loader.inc.sh"
+rl_init "spl-agent-caps-set"
 
 FUNC="$PROJ_ROOT/src/bash/run/spl-agent-caps-set.func.sh"
 [[ -f "$FUNC" ]] || { echo "FAIL: no $FUNC"; exit 1; }
@@ -28,7 +33,7 @@ act() {
     HOME="$T/home" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_STATE_DIR="$T/state" ENV=dev "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     do_gcp_pin_account() { echo "REACHED-CLOUD"; return 1; }
     do_spl_agent_caps_set' >"$T/out" 2>&1 </dev/null
 }
@@ -62,6 +67,8 @@ act "${OK[@]}" ALL=1
 grep -q REACHED-CLOUD "$T/out" && pass "CONTROL: a DRY_RUN with ALL=1 passes the guards (no AGENT_ID / ORDERED_BY / OWNER_MSG_ID needed)" || fail "dry ALL=1 refused: $(cat "$T/out")"
 act "${OK[@]}" TENANT_ID=t1 DRY_RUN=0 "${WHO[@]}" AGENT_ID=c-080@sat
 grep -q REACHED-CLOUD "$T/out" && pass "CONTROL: DRY_RUN=0 with AGENT_ID (c-080@sat), ORDERED_BY and OWNER_MSG_ID passes the guards" || fail "real refused: $(cat "$T/out")"
+
+rl_check "the cost (SPL-10288)"
 
 # --- the write against a real Postgres ---------------------------------------
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"

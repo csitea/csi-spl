@@ -18,12 +18,17 @@
 #      local pin record is reused (pinned again, no --force) when the hub pins
 #      that same key. CONTROL: a key the hub does not pin is refused and kept,
 #      never overwritten (a stub spool keeps the hub's pin in a file).
+#   7. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
 fails=0
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-db-message-show spl-box-msg-probe"
 
 mkdir -p "$T/stub"
 for b in gcloud curl docker cloud-sql-proxy; do
@@ -42,7 +47,7 @@ in_orc() {
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { return 0; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     eval "$SNIPPET"'
 }
 
@@ -191,5 +196,7 @@ rm -rf "$PD" "$T/hub.pin"
 out=$(probe_live); rc=$?
 [[ $rc -eq 0 && -s "$PD/keys/box-box-orc-probe.key" && "$(cat "$PD/pinned" 2>/dev/null)" == "$(cat "$T/hub.pin" 2>/dev/null)" ]] \
   && pass "fresh box: keygen + pin + PASS" || fail "fresh box: rc=$rc $out"
+
+rl_check "7. the cost (SPL-10288)"
 
 (( fails == 0 )) && echo "OK msg-to-db: all checks passed" || { echo "msg-to-db: $fails failure(s)"; exit 1; }

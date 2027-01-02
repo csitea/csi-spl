@@ -2,9 +2,16 @@
 #------------------------------------------------------------------------------
 # @description The vendor the next lane spawn should go to, by task kind (spec
 # @description 115). Each kind has its own row of vendor weights out of 100
-# @description and a backup, cnf env.box.agent_split_by_kind (all.env.yaml) or
-# @description LANE_MIX_SPLIT_KIND (do_spl_agent_split_show --kind); the main
-# @description is the vendor with the highest weight. APPROXIMATE, never a quota.
+# @description and a backup; the main is the vendor with the highest weight.
+# @description APPROXIMATE, never a quota. The row is the first there is of:
+# @description LANE_MIX_SPLIT_KIND given by the caller; the row the workspace
+# @description saved on its settings page (`spool agent-split get`, spec 115
+# @description section 14.3); cnf env.box.agent_split_by_kind (all.env.yaml).
+# @description The workspace is TENANT_ID, else the hub client's own
+# @description (LANE_TENANT, else lease.conf LEASE_TENANT). `row=` names the row
+# @description used; no saved row, a silent hub, a broken saved row or a
+# @description TENANT_ID this box's token cannot read -> the cnf row, and a
+# @description `row:` line says why. The bans below stay above every row.
 # @description Kinds: specs_and_docs, tests, simple_coding, complex_coding,
 # @description i18n, secret, orchestration. The old names stay as aliases: spec,
 # @description review, reviews and code_review are specs_and_docs, hard is complex_coding,
@@ -85,7 +92,7 @@
 # @param LANE_MIX_PATHS (optional) - the lane's paths, comma or space separated: one under csi-spl-wui/ makes it UI work
 # @param LANE_MIX_SPLIT_KIND (optional) - "claude=N grok=N agy=N qwen=N mistral=N codex=N
 # @param   backup=<vendor>", the kind's row (do_spl_agent_split_show --kind);
-# @param   overrides the cnf row. LANE_MIX_SPLIT is read the same way when it is
+# @param   overrides the saved and the cnf row. LANE_MIX_SPLIT is read the same way when it is
 # @param   unset; a line without backup keeps the cnf backup, one without
 # @param   mistral reads mistral=0, one without codex reads codex=0
 # @param LANE_MIX_CNF (optional) - default <checkout>/csi-spl-cnf/csi-spl/all.env.yaml
@@ -98,10 +105,11 @@
 # @param LANE_MIX_LIMIT_FRESH (optional) - s a limit verdict holds, default 21600
 # @param LANE_MIX_AUTH_FRESH (optional) - s an auth (dead key) verdict holds at
 # @param   most, default 604800; a re-key ends it sooner
-# @param LANE_MIX_INSTANCE (optional) - 0: do not read the instance setting
+# @param TENANT_ID (optional) - the workspace whose saved row to use; default the hub client's
+# @param LANE_MIX_INSTANCE (optional) - 0: read neither the instance setting nor the saved row
 # @param LANE_MIX_REPORT (optional) - 0: do not report a limit verdict to the hub
 # @param ENV (optional) - dev or prd: the hub to read, default LANE_ENV / lease.conf LEASE_ENV
-# @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `fleet-load get|pause ...`
+# @param LANE_HUB_CMD (optional, tests) - replaces the hub call: gets `fleet-load get|pause ...` or `agent-split get --kind <k>`
 # @example LANE_MIX_KIND=simple_coding LANE_MIX_TASK=<task_id> ./run -a do_spl_lane_mix
 # @example LANE_MIX_KIND=specs_and_docs ./run -a do_spl_lane_mix
 # @example LANE_MIX_KIND=simple_coding LANE_MIX_BRIEF=<brief.md> ./run -a do_spl_lane_mix
@@ -144,9 +152,9 @@ do_spl_lane_mix() {
   _spl_lane_mix_kind "${LANE_MIX_KIND:-}" "$diff" "$sens" || return 1
 
   declare -gA _LM_TGT=() _LM_EFF=() _LM_CNT=() _LM_PCT=() _LM_AVAIL=() _LM_TRIED=() _LM_FAILS=() _LM_MARKER=()
+  _spl_lane_mix_instance  # first: the saved row is read through its hub client
   _spl_lane_mix_target "$cnf" || return 1
   _spl_lane_mix_ui
-  _spl_lane_mix_instance
   _spl_lane_mix_avail "$root" "$cnf" "$reg"
   _spl_lane_mix_actual "$reg"
   _spl_lane_mix_journal "$root" "${LANE_MIX_TASK:-}"
@@ -199,25 +207,60 @@ _spl_lane_mix_cnf() {
 }
 
 # _spl_lane_mix_target <cnf> -> _LM_TGT, _LM_MAIN, _LM_BACKUP, _LM_ROW (where
-# the row came from), _LM_TOL, _LM_WIN: the kind's row from cnf, or from
-# LANE_MIX_SPLIT_KIND (else LANE_MIX_SPLIT), checked by _spl_lane_mix_row_check
+# the row came from), _LM_TOL, _LM_WIN: the kind's row from LANE_MIX_SPLIT_KIND
+# (else LANE_MIX_SPLIT), else the workspace's saved row, else cnf, checked by
+# _spl_lane_mix_row_check
 _spl_lane_mix_target() {
   local line="${LANE_MIX_SPLIT_KIND:-${LANE_MIX_SPLIT:-}}"
-  local re='^claude=([0-9]+) grok=([0-9]+) agy=([0-9]+) qwen=([0-9]+)( mistral=([0-9]+))?( codex=([0-9]+))?( backup=([a-z]+))?$'
   _spl_lane_mix_cnf "$1"
   _LM_ROW="cnf env.box.agent_split_by_kind.$_LM_KIND"
   if [[ -n "$line" ]]; then
-    [[ "$line" =~ $re ]] || {
+    _spl_lane_mix_row_read "$line" || {
       do_log "FATAL LANE_MIX_SPLIT_KIND must read 'claude=N grok=N agy=N qwen=N mistral=N codex=N backup=<vendor>', got '$line'"; return 1; }
-    _LM_TGT[claude]="${BASH_REMATCH[1]}" _LM_TGT[grok]="${BASH_REMATCH[2]}"
-    _LM_TGT[agy]="${BASH_REMATCH[3]}" _LM_TGT[qwen]="${BASH_REMATCH[4]}"
-    _LM_TGT[mistral]="${BASH_REMATCH[6]:-0}" _LM_TGT[codex]="${BASH_REMATCH[8]:-0}"
-    _LM_BACKUP="${BASH_REMATCH[10]:-$_LM_BACKUP}"
     _LM_ROW="$([[ -n "${LANE_MIX_SPLIT_KIND:-}" ]] && echo LANE_MIX_SPLIT_KIND || echo LANE_MIX_SPLIT)"
-  fi
+  else _spl_lane_mix_saved "$1"; fi
   [[ "$_LM_TOL" =~ ^[0-9]{1,2}$ && "$_LM_WIN" =~ ^[0-9]{1,3}$ && "$_LM_WIN" -gt 0 ]] || {
     do_log "FATAL agent_split tolerance/window must be whole numbers, got '$_LM_TOL'/'$_LM_WIN'"; return 1; }
   _spl_lane_mix_row_check
+}
+
+# _spl_lane_mix_row_read <line> -> _LM_TGT, _LM_BACKUP from a row line; 1 and
+# nothing set when it is no row line
+_spl_lane_mix_row_read() {
+  local re='^claude=([0-9]+) grok=([0-9]+) agy=([0-9]+) qwen=([0-9]+)( mistral=([0-9]+))?( codex=([0-9]+))?( backup=([a-z]+))?$'
+  [[ "$1" =~ $re ]] || return 1
+  _LM_TGT[claude]="${BASH_REMATCH[1]}" _LM_TGT[grok]="${BASH_REMATCH[2]}"
+  _LM_TGT[agy]="${BASH_REMATCH[3]}" _LM_TGT[qwen]="${BASH_REMATCH[4]}"
+  _LM_TGT[mistral]="${BASH_REMATCH[6]:-0}" _LM_TGT[codex]="${BASH_REMATCH[8]:-0}"
+  _LM_BACKUP="${BASH_REMATCH[10]:-$_LM_BACKUP}"
+}
+
+# _spl_lane_mix_saved <cnf> -> _LM_TGT, _LM_BACKUP, _LM_ROW from the row the
+# workspace saved for the kind (SPL-10420), else the cnf row stays and one
+# `row:` line says why: a pick is never lost over it. The box's token reads
+# its own workspace only (LANE_TENANT). A hub that did not answer
+# _spl_lane_mix_instance is not asked again: one timeout a pick, not two.
+_spl_lane_mix_saved() {
+  local own="${LANE_TENANT:-}" ws="${TENANT_ID:-${LANE_TENANT:-}}" cnf_row="$_LM_ROW" from why="" out="" rc=0
+  from="the default, no TENANT_ID given"
+  [[ -z "${TENANT_ID:-}" ]] || from="the caller's TENANT_ID"
+  if [[ -z "$_LM_INST" ]]; then why="$_LM_INST_WHY"
+  elif [[ -z "$own" ]]; then why="this box's own workspace is unknown, LANE_TENANT and LEASE_TENANT unset"
+  elif [[ "$ws" != "$own" ]]; then why="another workspace than $own, the only one this box's token reads"
+  else
+    out="$(LANE_TIMEOUT="${LANE_MIX_HUB_TIMEOUT:-15}" spl_lane_spool agent-split get --kind "$_LM_KIND" 2>&1)" || rc=$?
+    case "$rc" in
+      0) _LM_ROW="workspace $ws ($from)"
+         if ! _spl_lane_mix_row_read "$(grep -m1 '^claude=' <<<"$out")"; then why="the hub's answer is no row: ${out:0:160}"
+         else why="$(do_log() { echo "$*"; }; _spl_lane_mix_row_check)" || why="broken: ${why#FATAL }"; fi ;;
+      4) why="no saved row for $_LM_KIND" ;;
+      *) out="$(tail -n 1 <<<"$out")"; why="not read, exit $rc: ${out:0:160}" ;;
+    esac
+  fi
+  [[ -n "$why" ]] || return 0
+  [[ "$_LM_ROW" == "$cnf_row" ]] || _spl_lane_mix_cnf "$1"
+  _LM_ROW="$cnf_row"
+  printf 'row: cnf, not the saved row of workspace %s (%s): %s\n' "${ws:-unknown}" "$from" "${why//$'\n'/ }"
 }
 
 # _spl_lane_mix_row_check -> _LM_MAIN, or a FATAL for a row that breaks the

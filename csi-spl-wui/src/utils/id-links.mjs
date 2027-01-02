@@ -22,18 +22,29 @@
  * tenant_id, else the tenant of the page that loaded it. No workspace, no
  * link: the token stays text, no host is guessed.
  *
+ * `/t/<uuid>` and `/m/<uuid>`, an address with no host, always link (SPL-10408):
+ * the address alone says where it opens. The workspace is the one named right
+ * before it when the reader is a member of it, else the page's own. It reads
+ * by the discussion's title when the page holds it, else by a plain word.
+ *
  * Code fences, inline code and an existing link are not rewritten. The
  * catalog is empty until a plugin registers one, so a direct parseBody call
  * in a unit test is unchanged.
  */
 import { parentSection, parentSectionHref } from './parent-section.mjs'
-import { registerIdLinks } from './id-link-gate.mjs'
+import { idTitles, registerIdLinks } from './id-link-gate.mjs'
 import { tenantOrigin } from './tenant-host.mjs'
 
 const UUID_SRC = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const UUID_RE = new RegExp(`(?<![0-9a-fA-F-])${UUID_SRC}(?![0-9a-fA-F-])`, 'g')
 /* msg:<uuid> / topic:<uuid>, the written form of an internal object */
 const TYPED_RE = new RegExp(`(?<![0-9A-Za-z_:/-])(msg|topic):(${UUID_SRC})(?![0-9a-fA-F-])`, 'gi')
+/* /t/<uuid>, /m/<uuid>, each with an optional #<uuid>: no host, longer path,
+   query or quoted attribute value around it */
+const PATH_RE = new RegExp(`(?<![\\w/.@#?&=%~-]|=["'])/([tm])/(${UUID_SRC})(?:#(${UUID_SRC}))?(?![\\w-]|[/?#&=]\\w)`, 'gi')
+/* the word right before an address: `acme /t/..`, `acme: /t/..`, `acme (/t/..)` */
+const WORD_BEFORE_RE = /(?<![\w#@./-])([a-z0-9][a-z0-9-]*):?[ \t]+[([]?$/i
+const TITLE_MAX = 80
 const UUID_TEST = new RegExp(`^${UUID_SRC}$`, 'i')
 const HAS_HEX = /[0-9a-fA-F]{8}/
 const MD_LANG = /^(?:md|markdown)$/i
@@ -154,10 +165,11 @@ function collectRows(src, self, host) {
   function addTopic(id, row) {
     const key = norm(id)
     if (!UUID_TEST.test(key)) return
-    const prev = topicRows.get(key) || { taskId: key, channel: '', peer: '', archived: false, origin: '' }
+    const prev = topicRows.get(key) || { taskId: key, channel: '', peer: '', archived: false, origin: '', title: '' }
     const channel = prev.channel || channelOf(row)
     topicRows.set(key, {
       taskId: key,
+      title: prev.title || String((row && row.subject) || ''),
       origin: prev.origin || originOf(row, host),
       channel,
       peer: channel ? '' : (prev.peer || peerOf(row, self)),
@@ -192,8 +204,14 @@ function collectRows(src, self, host) {
   return { topicRows, messageRows }
 }
 
+/* The reader's own workspaces (claims.tenants): id -> the name they read. */
+function workspaceNames(list) {
+  return new Map((Array.isArray(list) ? list : []).map((t) => [norm(t && t.tenant_id), String((t && (t.display_name || t.name || t.tenant_id)) || '')]))
+}
+
 /* Build the id and prefix lookup maps from the collected rows. */
-function buildIndex(topicRows, messageRows, src, self, pathFor) {
+function buildIndex({ topicRows, messageRows }, src, self, host) {
+  const pathFor = src.pathFor
   const topicsById = new Map()
   const topicsByPrefix = new Map()
   const messagesById = new Map()
@@ -205,6 +223,7 @@ function buildIndex(topicRows, messageRows, src, self, pathFor) {
       label: info.peer && !info.channel ? 'direct-message' : 'topic',
       archived: Boolean(info.archived),
       origin: info.origin,
+      title: info.title,
     }
     topicsById.set(info.taskId, rec)
     pushPrefix(topicsByPrefix, info.taskId.slice(0, 8), rec)
@@ -223,7 +242,7 @@ function buildIndex(topicRows, messageRows, src, self, pathFor) {
     messagesById.set(id, rec)
     pushPrefix(messagesByPrefix, id.slice(0, 8), rec)
   }
-  return { empty: false, topicsById, topicsByPrefix, messagesById, messagesByPrefix, labels }
+  return { empty: false, topicsById, topicsByPrefix, messagesById, messagesByPrefix, labels, pathFor, host, workspaces: workspaceNames(src.workspaces) }
 }
 
 /**
@@ -232,16 +251,17 @@ function buildIndex(topicRows, messageRows, src, self, pathFor) {
  * `labels` is the translated kind words. Omit it and the link text is the id alone.
  * `tenant` is the page's workspace, `siteUrl` / `apexTenant` the env's apex and
  * its tenant: a typed token links on the row's workspace host only with them.
- * @param {{ topics?: unknown[], messages?: unknown[], self?: string, pathFor?: (path: string) => string, labels?: Record<string, string>, tenant?: string, siteUrl?: string, apexTenant?: string }} [input]
+ * `workspaces` are the reader's (claims.tenants). Given, the index links a
+ * /t/ or /m/ address also when no row is loaded.
+ * @param {{ topics?: unknown[], messages?: unknown[], workspaces?: unknown[], self?: string, pathFor?: (path: string) => string, labels?: Record<string, string>, tenant?: string, siteUrl?: string, apexTenant?: string }} [input]
  */
 export function indexCatalog(input = {}) {
   const src = input && typeof input === 'object' ? input : {}
   const self = String(src.self || '')
-  const pathFor = src.pathFor
   const host = { tenant: String(src.tenant || ''), siteUrl: String(src.siteUrl || ''), apexTenant: String(src.apexTenant || '') }
-  const { topicRows, messageRows } = collectRows(src, self, host)
-  if (topicRows.size === 0 && messageRows.size === 0) return EMPTY
-  return buildIndex(topicRows, messageRows, src, self, pathFor)
+  const rows = collectRows(src, self, host)
+  if (rows.topicRows.size === 0 && rows.messageRows.size === 0 && !src.workspaces) return EMPTY
+  return buildIndex(rows, src, self, host)
 }
 
 /**
@@ -272,8 +292,41 @@ export function resolveTyped(type, id, index) {
   return { href: rec.origin + rec.href }
 }
 
+/* What a /t/ or /m/ address reads as: the discussion's title, else a word and
+   the workspace's name, else '' (the address as written). */
+function pathText(rec, { kind, id, msg }, ws, index) {
+  const title = String((rec && rec.title) || idTitles.get(id) || '').replace(/\s+/g, ' ').trim()
+  if (title) return title.length > TITLE_MAX ? [...title].slice(0, TITLE_MAX - 1).join('') + '\u2026' : title
+  const word = String((index.labels && index.labels[kind === 'm' || msg ? 'message' : 'discussion']) || '')
+  const name = index.workspaces.get(ws || norm(index.host.tenant))
+  return word && name ? word + ' \u00b7 ' + name : word
+}
+
+/** Where a /t/ or /m/ address opens, and its text. `before` is the text in front of it. */
+function resolvePath(at, before, index) {
+  const { tenant, siteUrl, apexTenant } = index.host
+  const word = norm((WORD_BEFORE_RE.exec(before) || [])[1])
+  /* no page workspace = tenant hosts are off: one host, a relative link */
+  const ws = tenant && word !== norm(tenant) && index.workspaces.has(word) && tenantOrigin(word, siteUrl, apexTenant) ? word : ''
+  const { topicsById: topics, messagesById: messages } = index
+  let rec = null
+  if (!ws) rec = at.msg ? messages.get(at.msg) : (at.kind === 'm' && messages.get(at.id)) || topics.get(at.id)
+  const href = rec ? rec.href : pathOf(index.pathFor, `/${at.kind}/${at.id}`) + (at.msg ? '#' + at.msg : '')
+  const origin = tenant ? (rec && rec.origin) || tenantOrigin(ws || tenant, siteUrl, apexTenant) : ''
+  return { href: origin + href, text: pathText(ws ? null : topics.get(at.id), at, ws, index) }
+}
+
+function findPaths(text, index) {
+  return [...text.matchAll(PATH_RE)].map((m) => {
+    const at = { kind: m[1].toLowerCase(), id: norm(m[2]), msg: norm(m[3]) }
+    const to = resolvePath(at, text.slice(Math.max(0, m.index - 80), m.index), index)
+    return { start: m.index, end: m.index + m[0].length, href: to.href, text: to.text || m[0], path: true }
+  })
+}
+
 function findHits(text, index) {
-  const hits = []
+  const paths = findPaths(text, index)
+  const hits = [...paths]
   TYPED_RE.lastIndex = 0
   for (const m of text.matchAll(TYPED_RE)) {
     const hit = resolveTyped(m[1], m[2], index)
@@ -286,6 +339,7 @@ function findHits(text, index) {
     const end = start + m[0].length
     /* a typed token is linked whole, or stays text whole */
     if (text.slice(Math.max(0, start - 6), start).match(/(?:msg|topic):$/i)) continue
+    if (paths.some((h) => start >= h.start && end <= h.end)) continue
     const hit = resolveId(m[0], index)
     if (!hit) continue
     hits.push({ start, end, href: hit.href, label: hit.label, archived: hit.archived })
@@ -296,7 +350,7 @@ function findHits(text, index) {
 
 function kindPrefix(hit, index) {
   const labels = index && index.labels
-  if (hit.typed || !labels || typeof labels !== 'object') return ''
+  if (hit.typed || hit.path || !labels || typeof labels !== 'object') return ''
   const name = String(labels[hit.label] || '')
   if (!name) return ''
   const arch = hit.archived && labels.archived ? ' (' + String(labels.archived) + ')' : ''
@@ -320,7 +374,7 @@ export function linkifyText(text, index) {
   let last = 0
   for (const h of hits) {
     pushText(parts, s.slice(last, h.start) + kindPrefix(h, index))
-    parts.push({ type: 'link', text: s.slice(h.start, h.end), href: h.href })
+    parts.push(h.path ? { type: 'link', text: h.text, href: h.href, title: h.href } : { type: 'link', text: s.slice(h.start, h.end), href: h.href })
     last = h.end
   }
   pushText(parts, s.slice(last))
@@ -340,6 +394,11 @@ function covered(hit, ranges) {
   return ranges.some(([a, b]) => hit.start >= a && hit.end <= b)
 }
 
+/* A title a person wrote, shown as written: no character of it is markdown or HTML. */
+function mdLiteral(text) {
+  return text.replace(/[!-/:-@[-`{-~]/g, (c) => `&#${c.charCodeAt(0)};`)
+}
+
 /**
  * The same text, with a known id written as a markdown link. Code, an
  * existing link and a bare url are left as written.
@@ -355,7 +414,7 @@ export function linkifyMarkdown(src, index) {
   for (const h of hits) {
     out += s.slice(last, h.start)
     out += kindPrefix(h, index)
-    out += '[' + s.slice(h.start, h.end) + '](' + h.href + ')'
+    out += '[' + (h.path ? mdLiteral(h.text) : s.slice(h.start, h.end)) + '](' + h.href + ')'
     last = h.end
   }
   return out + s.slice(last)

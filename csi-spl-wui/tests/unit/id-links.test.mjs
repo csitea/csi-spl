@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { idTitles, noteTitles } from '../../src/utils/id-link-gate.mjs'
 import { parseBody, markdownSource } from '../../src/utils/code-blocks.mjs'
 import {
   indexCatalog,
@@ -284,6 +285,59 @@ describe('type:id links (SPL-1693, owner t1 ae38a1a6)', () => {
   it('a typed id in code stays text', () => {
     const blocks = linkifyBlocks(parseBody(`run \`msg:${MSG}\``), ws('t1'))
     assert.equal(JSON.stringify(blocks).includes('"type":"link"'), false)
+  })
+})
+
+describe('/t/<uuid> and /m/<uuid> with no host (SPL-10408)', () => {
+  const SITE = 'https://spool-hub.example'
+  const ACME = 'https://acme.spool-hub.example'
+  const page = (over = {}) => indexCatalog({
+    self: 'HUM-1', tenant: 't1', siteUrl: SITE, apexTenant: 't1',
+    labels: { topic: 'Topic', discussion: 'Discussion', message: 'Message' },
+    workspaces: [{ tenant_id: 't1', display_name: 'Home' }, { tenant_id: 'acme', display_name: 'Acme Oy' }],
+    ...over,
+  })
+  const own = (path, text = 'Discussion \u00b7 Home') => ({ ...link(text, SITE + path), title: SITE + path })
+  const acme = (path, text = 'Discussion \u00b7 Acme Oy') => ({ ...link(text, ACME + path), title: ACME + path })
+  const T = `/t/${UNKNOWN}`
+  const M = `/m/${UNKNOWN}`
+  for (const [name, text, want] of [
+    ['a workspace of the reader right before it', `discussion acme ${T}`, [txt('discussion acme '), acme(T)]],
+    ['the workspace, then the address in brackets', `see acme (${T}).`, [txt('see acme ('), acme(T), txt(').')]],
+    ['alone', T, [own(T)]],
+    ['a message', `${M}, then`, [own(M, 'Message \u00b7 Home'), txt(', then')]],
+    ['a message of a discussion', `${T}#${MSG}.`, [own(`${T}#${MSG}`, 'Message \u00b7 Home'), txt('.')]],
+    ['twice in one line', `${T} and acme: ${M}`, [own(T), txt(' and acme: '), acme(M, 'Message \u00b7 Acme Oy')]],
+    ['a workspace the reader is not in', `discussion other ${T}`, [txt('discussion other '), own(T)]],
+    ['a word that is no workspace', `Source: ${T}`, [txt('Source: '), own(T)]],
+    ['a channel named like a workspace', `#acme ${T}`, [txt('#acme '), own(T)]],
+  ]) it(`links: ${name}`, () => assert.deepEqual(linkifyText(text, page()), want))
+
+  it('stays as written: a host in front, a longer path, a query, an attribute, code, a link', () => {
+    for (const s of [`${SITE}${T}`, `host.example${T}`, `/x${T}`, `${T}/edit`, `${T}?a=1`, `${T}0`, `<td title="${T}">`, '/t/abc']) assert.deepEqual(linkifyText(s, page()), [txt(s)])
+    for (const s of [`\`${T}\``, '```\n' + T + '\n```', `[x](${T})`, `${ACME}${T}`]) assert.equal(linkifyMarkdown(s, page()), s)
+  })
+
+  it('a loaded row gives its place and its title; a title is never markup', () => {
+    const index = page({ topics: [{ task_id: OTHER, channel: 'lobby', subject: 'a [b](javascript:x) <img src=x>\n"c"' }], messages: [channelMsg] })
+    const at = `/channel/lobby?topic=${OTHER}`
+    assert.deepEqual(linkifyText(`/t/${OTHER}`, index), [own(at, 'a [b](javascript:x) <img src=x> "c"')])
+    const md = linkifyMarkdown(`/t/${OTHER}`, index)
+    assert.ok(md.endsWith(`](${SITE}${at})`) && !/[<>"]|\]\(java/.test(md), md)
+    assert.deepEqual(linkifyText(`/m/${MSG}`, index), [own(`/channel/lobby?topic=${TOPIC}#${MSG}`, 'Message \u00b7 Home')])
+    assert.equal(linkifyText(T, page({ topics: [{ task_id: UNKNOWN, channel: 'x', subject: 'y'.repeat(90) }] }))[0].text, 'y'.repeat(79) + '\u2026')
+  })
+
+  it('a title the page read names the link, also in another workspace', () => {
+    noteTitles([{ task_id: UNKNOWN, title: 'The plan' }])
+    try {
+      assert.deepEqual(linkifyText(`acme ${T}`, page()), [txt('acme '), acme(T, 'The plan')])
+    } finally { idTitles.clear() }
+  })
+
+  it('tenant hosts off: one host, a relative link, the locale kept; no words, the address', () => {
+    const off = page({ tenant: '', pathFor: (p) => '/fi' + p, labels: undefined })
+    assert.deepEqual(linkifyText(`acme ${T}`, off), [txt('acme '), { ...link(T, '/fi' + T), title: '/fi' + T }])
   })
 })
 

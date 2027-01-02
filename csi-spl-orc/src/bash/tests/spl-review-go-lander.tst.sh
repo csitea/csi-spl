@@ -451,7 +451,7 @@ run "$S6" review/c-222-dry SPAWN_ENQUEUE_PARKED=stale
 # --- 19. one read of master for one check (SPL-10397) --------------------------------
 mkdir -p "$T/bin" "$T/tmp"
 printf '#!/usr/bin/env bash\n[[ " $* " != *" log -p "* ]] || echo "$*" >>"$GIT_LOG"\nexec %q "$@"\n' "$(command -v git)" >"$T/bin/git"
-printf '#!/usr/bin/env bash\n[[ "$MK" != none ]] || exit 1\n[[ "$MK" != nodir ]] || { echo "$TMPDIR/no/x"; exit; }\nf=$(%q "$@") && echo "${MK_TEXT:-}" >"$f" && echo "$f"\n' "$(command -v mktemp)" >"$T/bin/mktemp"
+printf '#!/usr/bin/env bash\n[[ "$MK" != none ]] || exit 1\n[[ "$MK" != nodir ]] || { echo "$TMPDIR/no/x"; exit; }\n[[ "$MK" != sealed ]] || { echo /dev/fd/9; exit; }\nf=$(%q "$@") && echo "${MK_TEXT:-}" >"$f" && echo "$f"\n' "$(command -v mktemp)" >"$T/bin/mktemp"
 chmod +x "$T/bin/git" "$T/bin/mktemp"
 # landed19 <n>: n earlier landings of the issue, each a row and a brief, S1's change (on master) under n other shas
 landed19() {
@@ -475,6 +475,11 @@ landed19 1; lrow; ask queued | jq -s . >"$T/s/asks.json"; c19 1 3 0 "$LIVE" "con
 landed19 1; c19 2 2 1 "" "no cache file (mktemp fails) -> queued as before" MK=none
 SHA19="$S1"; landed19 0; c19 2 2 0 on-master "control: a cache that cannot be written never hides a landed sha" MK=nodir
 landed19 0; c19 1 1 0 on-master "a broken cache file is read as absent" MK_TEXT='{'
+# sealed: runs the check with fd 9 a sealed memory file of this text: read by all, written by nobody, root included (mode 444 does not stop root)
+sealed='import fcntl, os, sys; f = os.memfd_create("c", os.MFD_ALLOW_SEALING); os.write(f, sys.argv[1].encode()); fcntl.fcntl(f, 1033, 14); os.dup2(f, 9); os.execvp(sys.argv[2], sys.argv[2:])'
+for x in '{}' '[]'; do
+  landed19 0; c19 2 2 0 on-master "a cache of $x that cannot be written holds no master: a landed sha is still found" MK=sealed python3 -c "$sealed" "$x"
+done
 SHA19=$(branch_of c-555-late g.txt "feat(orc, SPL-77): g"); "${G[@]}" -C "$T/repo" checkout -q master
 landed19 0; c19 1 1 0 "" "a dry run before the landing: not on master" DRY=1
 "${G[@]}" -C "$T/repo" checkout -q -B late19 origin/master && "${G[@]}" -C "$T/repo" commit -q --allow-empty -m other && "${G[@]}" -C "$T/repo" cherry-pick "$SHA19" >/dev/null &&

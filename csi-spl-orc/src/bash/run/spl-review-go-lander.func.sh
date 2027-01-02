@@ -158,7 +158,7 @@ _spl_lander_landed() {
   git -C "$1" merge-base --is-ancestor "$2" refs/remotes/origin/master 2>/dev/null && return 0
   (( $3 > 0 )) || return 1
   _spl_review_go_landed_match "$1" "$2" "$3" "${4:-}" >/dev/null 2>&1 && return 0
-  [[ -n "${4:-}" ]] && ! jq -es 'all(.[0][]; length > 0)' "$4" >/dev/null 2>&1 && _spl_review_go_landed_match "$1" "$2" "$3" >/dev/null 2>&1
+  [[ -n "${4:-}" ]] && ! jq -es 'length == 1 and (.[0] | type == "array" and length == 2 and (.[0] | type == "array" and length > 0) and (.[1] | type == "object"))' "$4" >/dev/null 2>&1 && _spl_review_go_landed_match "$1" "$2" "$3" >/dev/null 2>&1
 }
 
 # _spl_lander_state <issue> <slug> <ask id|-> <epoch s of its row or brief>:

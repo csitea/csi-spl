@@ -3112,18 +3112,29 @@ spl_spawn_place_still_ours() {  # HOLDER ASK_ID HUB_PLACEMENT
 # SPAWN_PLACE_REPLY_MIN (default 240) minutes. A late reply used to reach
 # nobody: the placer had put the row back in line (spawn-window exit 8 on
 # spawn-remote exit 5), or the row stayed placing until a hand close.
+# Each file is judged by itself (SPL-10403, as SPL-10400): one that is not
+# whole JSON costs only itself and one WARN that names it. One jq for them
+# all; grep -H ends each file's last line, which jq -R would join to the next.
 spl_spawn_place_replied() {  # HOLDER
-  local me="${1%@*}" d
+  local me="${1%@*}" d line
   local -a dirs=()
   for d in inbox outbox archive; do [[ -d "$SPOOL_ROOT/$me/$d" ]] && dirs+=("$SPOOL_ROOT/$me/$d"); done
   (( ${#dirs[@]} > 0 )) || return 0
   find "${dirs[@]}" -maxdepth 1 -type f -name '*.json' -mmin "-${SPAWN_PLACE_REPLY_MIN:-240}" -print0 2>/dev/null |
     xargs -0r grep -lE 'spawn-(request|reply) v1' 2>/dev/null | tr '\n' '\0' |
-    xargs -0r -n 50 jq -r 'def f($k): map(select(startswith($k + ": "))) | (.[0] // "") | ltrimstr($k + ": ");
+    { LC_ALL=C xargs -0r grep -aH '' -- 2>/dev/null || :; } |
+    jq -Rnr 'def f($k): map(select(startswith($k + ": "))) | (.[0] // "") | ltrimstr($k + ": ");
+      reduce (inputs | split(".json:")) as $l ({}; .[$l[0] + ".json"] += [$l[1:] | join(".json:")])
+      | to_entries[] | .key as $p | (.value | map(select(test("\\S")))) as $t
+      | (try [$t | join("\n") | fromjson] catch (try [$t[] | fromjson] catch null)) as $v # one value, else one a line
+      | if $v == null or $v == [] then "BAD\t\($p)" else $v[] | try (
       ((.body // "") | split("\n")) as $l | ($l | .[0:($l | index("---") // length)]) as $h
       | if $h[0] == "spawn-request v1" then "Q\t\(.msg_id // "")\t\($h | f("ask"))"
         elif $h[0] == "spawn-reply v1" and ($h | index("status: ok")) then "R\t\($h | f("request"))\t\($h | f("agent"))"
-        else empty end' 2>/dev/null |
+        else empty end) catch empty end' 2>/dev/null |
+    while IFS= read -r line; do
+      if [[ "$line" == BAD$'\t'* ]]; then do_log "WARN ${line#*$'\t'} is not whole JSON: no spawn request or reply read from it (SPL-10403)" >&2; else printf '%s\n' "$line"; fi
+    done |
     awk -F'\t' '$2 != "" && $3 != "" { if ($1 == "Q") q[$2] = $3; else r[$2] = $3 }
       END { for (m in r) if ((m in q) && r[m] ~ /^[a-zA-Z0-9-]+@[a-z0-9][a-z0-9-]*$/) print q[m] "\t" r[m] }'
 }

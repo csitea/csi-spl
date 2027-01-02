@@ -92,6 +92,11 @@
 #      head with such a reply is closed the same way, never launched again
 #      (RED: launched a second seat); CONTROL: an open head, no reply, and a
 #      reply that is not "ok" or names another request: launched
+#      14d. SPL-10403: a file that is not whole JSON costs only itself, one
+#      WARN names it: cut first, in the middle, last, beside a zero-byte
+#      file, and among 60 more files (more than one xargs batch before);
+#      still one jq start (RED on 79c46625ad: cut first and in the middle
+#      lose the pair); CONTROL: whole files only, the same lines, no WARN
 #  15. SPL-8809: a home placer starts lanes only on its own box (any other
 #      box refuses it, spawn-window exit 8; ask e6e8a601 bounced every 10 min
 #      on 2026-12-20). The launcher stub refuses box-b's launch on another
@@ -719,6 +724,42 @@ for how in none failed other; do
     pass "14 CONTROL an open head, reply $how: launched and closed 'placed: c-118@box-a'" ||
     fail "14 control $how: $out | $(hubrow "$S1") | $(cat "$T/launch.log")"
 done
+
+# 14d. SPL-10403: one file that is not whole JSON costs only itself ----------------
+SP14="$T/box-a/spool/c-001"
+put14() {  # DIR NAME KIND: a cut request, a whole request (no newline at its end) or an ok reply
+  mkdir -p "$SP14/$1"
+  case "$3" in
+    cut) printf '{"v": 1, "msg_id": "cut", "body": "spawn-request v1\\nask: ' >"$SP14/$1/$2.json" ;;
+    req) jq -cj --arg b "$(printf 'spawn-request v1\nask: %s\n---\n# brief' "$S1")" '{v: 1, msg_id: $m, body: $b}' --arg m "$REQ" <<<null >"$SP14/$1/$2.json" ;;
+    rep) jq -n --arg b "$(printf 'spawn-reply v1\nstatus: ok\nagent: c-294@box-b\nrequest: %s' "$REQ")" '{v: 1, msg_id: "rep", body: $b}' >"$SP14/$1/$2.json" ;;
+  esac
+}
+replied14() {  # LABEL: the function's lines, its WARN lines in $T/warn14, its jq starts in $T/jq14.n
+  out="$(counted jq14 on box-a 'spl_spawn_place_replied c-001@box-a' 2>"$T/warn14")"
+  warns="$(grep -c "WARN .*/cut.json is not whole JSON" "$T/warn14")" jqs="$(grep -c '^jq$' "$T/jq14.n")"
+  [[ "$out" == "$S1"$'\t'c-294@box-b && "$warns" == 1 && "$jqs" == 1 ]] && pass "14d $1: the pair is found, one WARN names the cut file, one jq" ||
+    fail "14d $1: out=[$out] warns=$warns jq=$jqs $(cat "$T/warn14")"
+}
+for at in first middle last; do
+  rm -rf "${SP14:?}/inbox" "$SP14/outbox" "$SP14/archive"
+  case "$at" in
+    first) put14 inbox cut cut; put14 outbox r1 req; put14 archive r2 rep ;;
+    middle) put14 inbox r1 req; put14 outbox cut cut; put14 archive r2 rep ;;
+    last) put14 inbox r1 req; put14 outbox r2 rep; put14 archive cut cut ;;
+  esac
+  : >"$SP14/inbox/empty.json"
+  replied14 "cut $at, a zero-byte file beside it"
+done
+rm -rf "${SP14:?}/inbox" "$SP14/outbox" "$SP14/archive"; put14 outbox cut cut; put14 inbox r1 req; put14 archive r2 rep
+for i in $(seq 10 69); do jq -n --arg b "spawn-request v1"$'\n'"ask: 73100014-0000-4000-8000-0000000000$i" '{v: 1, msg_id: "f\($b[-2:])", body: $b}' >"$SP14/inbox/f$i.json"; done
+replied14 "the cut file, the request among 60 more in the inbox, its reply in the archive (two batches of 50 before)"
+rm -rf "${SP14:?}/inbox" "$SP14/outbox" "$SP14/archive"; put14 inbox r1 req; put14 outbox r2 rep
+S2=73100014-0000-4000-8000-000000000015 REQ2=865e7630-0000-4000-8000-0000000000a2
+mkdir -p "$SP14/archive"; sed "s/$REQ/$REQ2/; s/$S1/$S2/" "$SP14/inbox/r1.json" >"$SP14/archive/r4.json"; sed "s/$REQ/$REQ2/; s/c-294/c-295/" "$SP14/outbox/r2.json" >"$SP14/inbox/r5.json"
+out="$(on box-a 'spl_spawn_place_replied c-001@box-a' 2>"$T/warn14" | sort)"
+[[ "$out" == "$S1"$'\t'c-294@box-b$'\n'"$S2"$'\t'c-295@box-b && ! -s "$T/warn14" ]] &&
+  pass "14d CONTROL whole files only: the same line as before, no WARN" || fail "14d control: out=[$out] $(cat "$T/warn14")"
 
 # 15. SPL-8809: a home placer starts lanes only on its own box --------------------
 # The launcher: "<placer box> <SPAWN_BOX or -> <slug>" per launch; a launch by

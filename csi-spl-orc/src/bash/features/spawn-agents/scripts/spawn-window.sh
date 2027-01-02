@@ -1404,6 +1404,8 @@ sw_model_live() {
   { [ "$KIND" = claude ] && [[ "$m" == claude-* ]]; } && return 0
   sw_model_refuse "$(spool_model_refusal "$KIND" "$m" "$list")"
 }
+# SPL-7771: asked once here; the launcher gets the answer (sw_pane_cmd, the dry run)
+spool_agent_model_map_load "${2:-}" "${SPOOL_ROOT}/${TITLE}"
 sw_model_live
 
 # sw_model_quit RC WHY: the start check saw the CLI quit with a model this
@@ -1423,7 +1425,7 @@ if [ "$DRY" = 1 ]; then
   printf 'PLAN %-10s %s\n' claim "${TITLE} -> ${SPOOL_ROOT}/${TITLE}" \
     window "new-window -d -t ${sess}: -n $(spool_decorate "$TITLE") (socket ${SPOOL_TMUX_SOCKET})"
   sw_seat "$@"
-  bash "$LAUNCHER" "$TITLE" "$@" || exit $?
+  SPAWN_MODEL_MAP="${SPAWN_MODEL_MAP:-}" bash "$LAUNCHER" "$TITLE" "$@" || exit $?
   printf '%s -\n' "$TITLE"
   exit 0
 fi

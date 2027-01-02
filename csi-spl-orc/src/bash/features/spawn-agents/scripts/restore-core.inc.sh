@@ -183,9 +183,10 @@ _rs_model() {  # ID
 }
 
 _rs_model_pick() {  # ID -> RS_MODEL
-  local k="${SPAWN_TASK_KIND:-}" m list line
+  local k="${SPAWN_TASK_KIND:-}" m list line SPAWN_MODEL_MAP="${SPAWN_MODEL_MAP:-}"
   RS_MODEL=""
   [ -n "$k" ] || k="$(jq -r '.work_kind // empty' "$SPOOL_ROOT/$1/lifetime/category.json" 2>/dev/null || true)"
+  spool_agent_model_map_load "" "$SPOOL_ROOT/$1"
   m="$(spool_agent_model "$RESTORE_KIND" "$k")" || m=""
   [ -n "$m" ] || return 0
   if list="$(spool_agent_models "$RESTORE_KIND" 2>/dev/null)"; then

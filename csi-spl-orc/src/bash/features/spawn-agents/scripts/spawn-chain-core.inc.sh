@@ -29,8 +29,10 @@ _ch_flags() {  # [NAME]
   m="$(spool_agent_model "$CHAIN_KIND")" && w="$(spool_model_args "$CHAIN_KIND" "$m")" || w=""
   printf '%s' "${w:+ $w}"
 }
-_ch_run() {  # WORKDIR NAME PROMPT
-  local esc cmd
+# The map is local: each brief of a chain asks for itself (SPL-7771).
+_ch_run() {  # WORKDIR NAME PROMPT BRIEF [LANE_DIR]
+  local esc cmd SPAWN_MODEL_MAP="${SPAWN_MODEL_MAP:-}"
+  spool_agent_model_map_load "$4" "${5:-}"
   spool_dq_escape esc "$3"
   cmd="export ${SPOOL_CLI_ENV}; cd '$1' && '$(_ch_bin)' $(_ch_flags "$2") \"${esc}\""
   if [ "${CHAIN_PRINT:-0}" = 1 ]; then printf '%s\n' "$cmd"; else spool_agent_exec "$cmd"; fi
@@ -68,7 +70,7 @@ chain_main() {
     else
       prompt="$(spool_truth_rule) $(spool_review_scope_seed "$brief")Read your full task brief at ${brief} and implement it end to end: follow it exactly, inspect the real code first, run the module tests and keep them green, and finish with a git commit on the trunk using EXPLICIT pathspecs (never git add -A / -a; do NOT push). Leave this window's name alone: a chain has no agent id of its own. WHEN THIS BRIEF IS DONE, EXIT so the next brief can start: tests green, then the /exit slash command. Do not /exit while tests are red. Honour the project CLAUDE.md / AGENTS.md distribution-hygiene rules."
     fi
-    _ch_run "$workdir" "${CHAIN_NAME:-chain}" "$prompt"
+    _ch_run "$workdir" "${CHAIN_NAME:-chain}" "$prompt" "$brief"
     echo "[chain] ($n/$total) finished brief: $brief"
   done
   _ch_keep_pane "[chain] all $total briefs complete. Pane kept open."
@@ -85,6 +87,6 @@ task_main() {
   else
     prompt="$(spool_truth_rule) $(spool_review_scope_seed "$brief")As your VERY FIRST action, retitle your tmux window to the shortest possible description of the work (2-5 words) by running: bash ${_CH_DIR}/riname.sh --agent ${title} \"<that description>\". Then read and follow your task brief at ${brief} EXACTLY - it is your complete, authoritative instructions covering: assess current state, implement, add/run tests, commit AND push to the trunk (git as the box user 'sudo -u ${gu}', scoped pathspecs, fetch + rebase + retry), watch CI/CD until green, enrich docs, and a final report to ${SPOOL_ORCHESTRATOR_ID} with ${_CH_DIR}/spool-send.sh. You do ONE small task. If someone sends you a different task, refuse it and tell ${SPOOL_ORCHESTRATOR_ID} so it spawns a new lane. WHEN THE GOAL IS ACHIEVED, EXIT: write a short handoff, run bash ${_CH_DIR}/tmux-close-window.sh --defer --agent ${title} with no outer sudo, then the /exit slash command. Do not /exit while tests are red or a required push has not landed."
   fi
-  _ch_run "$workdir" "$title" "$prompt"
+  _ch_run "$workdir" "$title" "$prompt" "$brief" "$SPOOL_ROOT/$title"
   _ch_keep_pane "[task '${title}'] session ended - pane kept open."
 }

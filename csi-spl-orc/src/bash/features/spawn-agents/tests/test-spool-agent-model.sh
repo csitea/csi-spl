@@ -127,4 +127,89 @@ eq "7g. a model with a space: exit 3" "3:" "$RC:$out"
 run out spool_model_args gpt x
 eq "7h. unknown vendor: exit 2" "2:" "$RC:$out"
 
+# 8. SPL-7771: the settings' cells from the hub. A stub spool counts its calls
+# in $T/calls and answers per STUB. ask BRIEF LANE_DIR VENDOR KIND [VAR=VAL..]:
+# what a launcher gets from its load and resolve, then ":" and the hub calls.
+unset LANE_TENANT SPOOL_TENANT SPAWN_REUSE_ID SPOOL_FLEET_TENANT; t_sandbox
+cat >"$T/spool" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$T/calls"
+case "${STUB:-ok}" in
+  ok) printf '%s\n' "$STUB_LINE" ;;
+  slow) sleep 30 & p=$!; trap 'kill "$p"; exit 143' TERM; wait; printf '%s\n' "$STUB_LINE" ;;
+  rc1|rc3) printf '%s\n' "$STUB_LINE"; exit "${STUB#rc}" ;;
+  old) echo "usage: spool agent-models report" >&2; exit 1 ;;
+  plant) echo 'SPAWN_MODEL_MAP=claude:*=$(touch '"$T"'/pwned)' ;;
+  two) printf '%s\n%s\n' "$STUB_LINE" "$STUB_LINE" ;;
+esac
+STUB
+chmod +x "$T/spool"; mkdir -p "$T/wd" "$T/none"
+printf 'SPOOL_KEYS_DIR=%s\nSPOOL_TENANT=t1\nSPL_SPOOL=%s\n' "$T" "$T/spool" >"$T/push.env"
+export T SPOOL_AGENT_MODEL_HUB_ENV="$T/push.env" LIB="$T_FEAT/lib/spool-env.inc.sh"
+export STUB_LINE='SPAWN_MODEL_MAP=claude:*=hub-claude,agy:*=hub-agy,grok:simple_coding=hub-grok,mistral:*=hub-mistral,codex:*=hub-codex,qwen:*=hub-qwen,claude:tests='
+calls() { cat "$T/calls" 2>/dev/null | wc -l; }
+ask() {
+  local b="$1" d="$2" v="$3" k="$4"; shift 4; rm -f "$T/calls"
+  # shellcheck disable=SC2016  # expands in the child
+  out="$(env "$@" bash -c '. "$LIB"; spool_agent_model_map_load "$1" "$2"; spool_agent_model "$3" tests >/dev/null; spool_agent_model "$3" "$4"; env | grep "^SPAWN_MODEL_MAP="' _ "$b" "$d" "$v" "$k" 2>"$T/err"):$(calls)"
+}
+ws() { mkdir -p "$(dirname "$1")"; printf '# brief\n%s\nKind: simple_coding\n' "$2" >"$1"; }
+ws "$T/own" "Workspace: t1"; ws "$T/cust" "Workspace: cust"; ws "$T/bare" ""; ws "$T/bad" 'Workspace: "Cust"'
+for v in claude agy grok mistral codex qwen; do
+  ask "$T/bare" "$T/none" "$v" simple_coding; eq "8a. $v: the hub cell beats the cnf, one call, not exported" "hub-$v:1" "$out"
+done
+ask "$T/bare" "$T/none" claude tests; eq "8b. an empty cell falls through to (vendor, *)" "hub-claude:1" "$out"
+ask "$T/bare" "$T/none" grok tests; eq "8b. no cell for the kind: the cnf" "grok-4.7:1" "$out"
+for s in slow rc1 rc3 old plant two; do
+  ask "$T/bare" "$T/none" claude simple_coding STUB=$s
+  eq "8c. $s: the cnf, one call, one WARN" "sonnet:1:1" "$out:$(grep -c WARN "$T/err")"
+done
+check "8c. nothing of a planted line ran" test ! -e "$T/pwned"
+ask "$T/bare" "$T/none" claude tests SPAWN_MODEL=haiku; eq "8d. SPAWN_MODEL by hand wins, no call" "haiku:0" "$out"
+ask "$T/bare" "$T/none" claude simple_coding SPOOL_AGENT_MODEL_HUB_ENV="$T/no.env"; eq "8d. no hub env: the cnf, a WARN" "sonnet:0:1" "$out:$(grep -c WARN "$T/err")"
+# 9. whose lane: the hub is asked only on proof; L = the lane's spool dir
+L="$T/lane"; yes=hub-claude:1 no=sonnet:0
+who() { local w="$1" n="$2"; shift 2; ask "$1" "$2" claude simple_coding "${@:3}"; eq "9. $n" "$w" "$out"; }
+who $yes "a brief naming t1" "$T/own" "$T/none"
+who $no "a brief naming cust, LANE_TENANT=t1 (the placer)" "$T/cust" "$T/none" LANE_TENANT=t1
+who $no "an unreadable Workspace: line" "$T/bad" "$T/none"
+who $no "nothing known, LANE_TENANT=t1 is no proof" "" "$T/none" LANE_TENANT=t1
+who $no "LANE_TENANT=cust" "$T/own" "$T/none" LANE_TENANT=cust
+who $no "SPOOL_TENANT=cust" "$T/own" "$T/none" SPOOL_TENANT=cust
+who $no "a respawn's seed with no line proves nothing" "$T/bare" "$T/none" SPAWN_REUSE_ID=1
+who $no "no line on a box of another fleet workspace" "$T/bare" "$T/none" SPOOL_FLEET_TENANT=cust
+who $yes "a role seat with no brief" "" "$T/c-002"
+ws "$L/lifetime/brief.md" ""; who $yes "a restore, its recorded brief has no line" "" "$L"
+ws "$L/lifetime/brief.md" "Workspace: cust"; who $no "a seed with no line, the recorded brief cust" "$T/bare" "$L"
+rm "$L/lifetime/brief.md"; printf 'cust\tprd\n' >"$L/lifetime/issue-tenant"; who $no "issue-tenant cust" "$T/bare" "$L"
+printf 't1\tprd\n' >"$L/lifetime/issue-tenant"; who $yes "issue-tenant t1" "" "$L"
+# 10. every caller in the tree. load: it runs the loader with what it knows
+# first; cnf: no lane, so no hub call. A new caller is red until it is listed.
+want="csi-spl-orc/src/bash/features/gc/gc-session.sh cnf
+csi-spl-orc/src/bash/features/spawn-agents/scripts/restore-core.inc.sh load
+csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-chain-core.inc.sh load
+csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-core.inc.sh load
+csi-spl-orc/src/bash/features/spawn-agents/scripts/spawn-window.sh load
+csi-spl-orc/src/bash/run/spl-lane-restart.func.sh load"
+top="$(cd "$T_FEAT/../../../../.." && pwd)"
+got="$(cd "$top" && git grep --threads 2 -nF spool_agent_model -- ':!*/tests/*' ':!*.md' ':!*.go' | grep -E '^[^:]+:[0-9]+:[^#]*\bspool_agent_model[ "]' | cut -d: -f1 | sort -u |
+  while read -r f; do grep -qE '^ *(SPAWN_REUSE_ID=1 )?spool_agent_model_map_load "' "$f" && echo "$f load" || echo "$f cnf"; done)"
+eq "10. the callers of spool_agent_model" "$want" "$got"
+# and run, for a lane of cust (0 calls, never our cell) and one of ours (1 call)
+# shellcheck disable=SC2016  # expands in the child
+restart='ROTATE_FEAT="$T_FEAT" ID=c-077; spl_rotate_conf() { :; }; . "$LIB"; . "$T_FEAT/../../run/spl-lane-restart.func.sh"; spool_agent_models() { return 4; }; spl_lane_restart_bin() { :; }; spl_lane_restart_model r; echo "$LANE_RESTART_MODEL"'
+export T_FEAT CHAIN_PRINT=1 RESTORE_PRINT=1 SPAWN_DRY_RUN=1 SPAWN_REQUESTER=- CLAUDE_BIN=/bin/true AGY_BIN=/bin/true SPOOL_ENV_NO_BINS=1; t_tmux  # no CLI, no live list
+for w in cust:0 bare:1; do
+  ws "$SPOOL_ROOT/c-077/lifetime/brief.md" "$(sed -n 2p "$T/${w%:*}")"
+  ws "$SPOOL_ROOT/a-077/lifetime/brief.md" "$(sed -n 2p "$T/${w%:*}")"
+  for c in "$T_SCRIPTS/spawn-claude-task.sh c-077 $T/wd $T/${w%:*}" "$T_SCRIPTS/spawn-claude-chain.sh - $T/wd $T/${w%:*}" \
+    "$T_SCRIPTS/restore-agy.sh a-077 $T/wd conv-1" "$T_SCRIPTS/spawn-window.sh claude c-078 $T/wd $T/${w%:*} slug" restart; do
+    rm -f "$T/calls"
+    if [ "$c" = restart ]; then out="$(bash -c "$restart" 2>&1)"; else out="$(bash $c 2>&1)"; fi
+    eq "10. ${w%:*}: $(basename "${c%% *}"): hub calls, our cell on the line" "${w#*:}:${w#*:}" "$(calls):$(grep -cm1 -E 'hub-(claude|agy)' <<<"$out")"
+  done
+done
+rm -f "$T/calls"; out="$(bash "$T_SCRIPTS/spawn-claude-chain.sh" - "$T/wd" "$T/own" "$T/cust" 2>&1)"
+eq "10. a chain of ours, then cust: the second brief takes the cnf" "1:hub-claude opus" "$(calls):$(grep -oP "(?<=--model ')[^']+" <<<"$out" | paste -sd' ')"
+
 t_done

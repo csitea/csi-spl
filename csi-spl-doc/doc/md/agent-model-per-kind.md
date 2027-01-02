@@ -96,11 +96,13 @@ Read it back as the resolver's line:
 It prints `SPAWN_MODEL_MAP=claude:*=sonnet,claude:complex_coding=opus`, or
 `SPAWN_MODEL_MAP=` when nothing is set.
 
-**Not wired yet:** no launcher or placer reads the hub's rows by itself.
-`git grep -n 'SPAWN_MODEL_MAP=' origin/master -- ':!*/tests/*'` names only
-the show action, the resolver and docs. A WUI setting reaches a launch only
-when the caller exports that line before `spawn-window.sh`. Until a row
-wires it, the cnf is the setting that acts.
+**How it reaches a start** (SPL-7771): each launcher (spawn, chain and task,
+restore, lane restart) asks the hub once per start with
+`spool agent-models map`, on the token burn's push.env, and only for a lane
+proven to be of this box's workspace (`_spool_lane_ours`,
+`lib/spool-env.inc.sh`). A hub that is down, slow (5 s) or refuses, or a
+`spool` program without `map`, is one WARN and the cnf decides. The GC window
+has no lane and reads the cnf only.
 
 ## 2. Where the list of models comes from, and how to refresh it
 

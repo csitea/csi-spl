@@ -1480,6 +1480,8 @@
     "help_button": "Sintaxis de búsqueda",
     "help_title": "Sintaxis de búsqueda",
     "help_content": "Las palabras coinciden con el texto; los acentos y las mayúsculas no importan. La palabra que escribes coincide con el comienzo de palabras más largas; pon * al final de otra (/search: deploy*) para lo mismo. /search: type:workspace (/search: type:tenant también funciona) y /search: type:event buscan tus espacios de trabajo y tu propio registro. name: coincide con un nombre. status:, priority:, assignee: y label: buscan incidencias.",
+    "recent": "Búsquedas recientes",
+    "recent_clear": "Borrar todo",
     "help_operators": "Operadores",
     "current_tenant": "Actual",
     "op": {

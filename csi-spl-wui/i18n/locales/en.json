@@ -1480,6 +1480,8 @@
     "help_button": "Search syntax",
     "help_title": "Search syntax",
     "help_content": "Words match the text; accents and case do not matter. The word you are typing matches the start of longer words; end another word with * (/search: deploy*) for the same. /search: type:workspace (/search: type:tenant still works) and /search: type:event search your workspaces and your own event log. name: matches a name. status:, priority:, assignee: and label: search issues.",
+    "recent": "Recent searches",
+    "recent_clear": "Clear all",
     "help_operators": "Operators",
     "current_tenant": "Current",
     "op": {

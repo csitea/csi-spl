@@ -62,6 +62,16 @@ topic ea3ea4a3, msgs 6b9a0898 and 03ddd1e7, poll c3e059ea.
    it. Today that is one row, `topic:<task id>`; the rule is a `<...>` part,
    or an operator with no value. On a phone the help ends above the docked
    Omnibox, so the cursor is in sight; the answer covers it as before.
+10. **The last five searches** (SPL-10436, owner HUM-10, t1 6a249c48, msg
+   7c8d3706; PH-18): on a phone a bare `/search` starts with the last five
+   different searches that got an answer, newest first, above the help. A
+   tap runs one again; **Clear all** removes them. They are kept in this
+   browser only (`spool.recent-searches`, never sent to the hub), one list
+   per member and workspace. A sign-out removes them all and closes the
+   search open in that tab, so the next member gets neither. A search run
+   on a wide window is kept too, but the list shows only on a phone. Not
+   kept: a search the hub refused or never answered, and one longer than
+   the hub's 512 characters.
 
 ## 2. Calendar hits
 
@@ -81,6 +91,7 @@ orders it (`csi-spl-wui/src/utils/search-calendar.ts`).
 | the column, its width and divider | `csi-spl-wui/src/components/SearchPanel.vue`, `src/utils/search-panel.ts` |
 | the list, preview and open | `csi-spl-wui/src/components/SearchSidePanel.vue`, `SideHitList.vue` (search mode) |
 | a bare search's help | `csi-spl-wui/src/components/SearchPanelHelp.vue` |
+| the last five searches | `csi-spl-wui/src/components/SearchRecent.vue`, `src/composables/useRecentSearches.ts`, `src/utils/recent-searches.ts`; sign-out: `src/stores/session.ts` |
 | open / closed state | `csi-spl-wui/src/stores/search.ts` (`panelOpen`, `openPanel`, `closePanel`) |
 | the left list hidden meanwhile | `csi-spl-wui/src/components/ChannelSidebar.vue` (`searchShut`) |
 | the calendar alone, the entry marked | `csi-spl-wui/src/pages/calendar.vue`, `CalendarMainView.vue`, `src/composables/useCalendarDeepLinks.ts` |
@@ -89,6 +100,7 @@ orders it (`csi-spl-wui/src/utils/search-calendar.ts`).
 
 Tests: `csi-spl-wui/tests/e2e/search-panel.test.mjs`, `search-url.test.mjs`,
 `search-help-tap.test.mjs`, `search-help-start.test.mjs`,
+`search-recent.test.mjs`, `csi-spl-wui/tests/unit/recent-searches.test.mjs`,
 `csi-spl-wui/tests/unit/search-url.test.mjs`,
 `csi-spl-wui/tests/unit/search-calendar.test.mjs`.
 

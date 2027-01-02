@@ -1480,6 +1480,8 @@
     "help_button": "Hakusyntaksi",
     "help_title": "Hakusyntaksi",
     "help_content": "Sanat täsmäävät tekstiin, eikä aksenteilla tai kirjainkoolla ole väliä. Sana, jota kirjoitat, täsmää pidempien sanojen alkuun. Toisen sanan loppuun tulee * (/search: deploy*), jotta se tekee saman. /search: type:workspace (/search: type:tenant toimii edelleen) ja /search: type:event hakevat työtilasi ja oman tapahtumalokisi. name: täsmää nimeen. status:, priority:, assignee: ja label: hakevat asioita.",
+    "recent": "Viimeaikaiset haut",
+    "recent_clear": "Tyhjennä kaikki",
     "help_operators": "Operaattorit",
     "current_tenant": "Nykyinen",
     "op": {

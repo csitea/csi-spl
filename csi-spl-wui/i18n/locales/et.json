@@ -1480,6 +1480,8 @@
     "help_button": "Otsingu süntaks",
     "help_title": "Otsingu süntaks",
     "help_content": "Sõnad vastavad tekstile; rõhumärgid ja suurtähed ei loe. Sõna, mida kirjutad, vastab pikemate sõnade algusele. Keskel oleva sõna lõppu pane * (/search: deploy*). /search: type:workspace (/search: type:tenant töötab endiselt) ja /search: type:event otsivad sinu tööruume ja sinu enda logi. name: vastab nimele. status:, priority:, assignee: ja label: otsivad probleeme.",
+    "recent": "Hiljutised otsingud",
+    "recent_clear": "Tühjenda kõik",
     "help_operators": "Operaatorid",
     "current_tenant": "Praegune",
     "op": {

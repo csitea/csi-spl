@@ -764,6 +764,7 @@ tests/e2e/search-is-paused.test.mjs 11
 tests/e2e/search-left.test.mjs 6
 tests/e2e/search-original.test.mjs 7
 tests/e2e/search-panel.test.mjs 15
+tests/e2e/search-recent.test.mjs 19 # SPL-10436, new: one local run (n=1, 2027-01-02)
 tests/e2e/search-type-calendar.test.mjs 9
 tests/e2e/search-url.test.mjs 16
 tests/e2e/section-closes-pane.test.mjs 15

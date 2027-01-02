@@ -1480,6 +1480,8 @@
     "help_button": "Składnia wyszukiwania",
     "help_title": "Składnia wyszukiwania",
     "help_content": "Słowa pasują do tekstu; akcenty i wielkość liter nie mają znaczenia. Słowo, które piszesz, pasuje do początku dłuższych słów. Słowu w środku dopisz na końcu * (/search: deploy*). /search: type:workspace (/search: type:tenant nadal działa) i /search: type:event szukają twoich obszarów roboczych i twojego dziennika. name: pasuje do nazwy. status:, priority:, assignee: i label: szukają zgłoszeń.",
+    "recent": "Ostatnie wyszukiwania",
+    "recent_clear": "Wyczyść wszystko",
     "help_operators": "Operatory",
     "current_tenant": "Bieżący",
     "op": {

@@ -15,7 +15,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-unset SPAWN_MODEL SPAWN_MODEL_MAP SPAWN_TASK_KIND
+unset SPAWN_MODEL SPAWN_MODEL_MAP SPAWN_TASK_KIND SPOOL_AGENT_MODEL_HUB_ENV LANE_TENANT SPOOL_TENANT
+# never the box push.env nor the live hub (case 8 names its own hub env)
+export SPOOL_TEST=1
 
 cat >"$T/full.yaml" <<'EOF'
 env:
@@ -126,5 +128,85 @@ run out spool_model_args claude 'a b'
 eq "7g. a model with a space: exit 3" "3:" "$RC:$out"
 run out spool_model_args gpt x
 eq "7h. unknown vendor: exit 2" "2:" "$RC:$out"
+
+# 8. SPL-7771: the settings' cells from the hub (spool agent-models map) as
+# step 2 when SPAWN_MODEL and SPAWN_MODEL_MAP are unset. A stub spool counts
+# its calls in $T/calls and answers per STUB (ok|slow|rc1|rc3|old|plant|two).
+# Red on origin/master 7e490806d9 (n=1): 17 of 8a..8g, 8h TERM + WARN, 8i WARN, 8k, 8l, 8o.
+cat >"$T/spool" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_DIR/calls"
+[ "$1 $2" = "agent-models map" ] || exit 9
+case "${STUB:-ok}" in
+  ok) printf '%s\n' "${STUB_LINE:-SPAWN_MODEL_MAP=}" ;;
+  slow) sleep 30 & p=$!; trap 'kill "$p"; echo term >>"$STUB_DIR/term"; exit 143' TERM; wait; echo SPAWN_MODEL_MAP=claude:*=late ;;
+  rc1) echo "spool: agent-models map: refused" >&2; exit 1 ;;
+  rc3) exit 3 ;;
+  old) echo "usage: spool agent-models report" >&2; exit 1 ;;
+  plant) echo 'SPAWN_MODEL_MAP=claude:*=$(touch '"$STUB_DIR"'/pwned)' ;;
+  two) printf 'SPAWN_MODEL_MAP=claude:*=a\nclaude:*=b\n' ;;
+esac
+STUB
+chmod +x "$T/spool"
+printf 'SPOOL_ROOT=%s\nSPOOL_KEYS_DIR=%s\nSPOOL_BOX_ID=box-a\nSPOOL_HUB_URL=http://127.0.0.1:9\nSPOOL_TENANT=t1\nSPL_SPOOL=%s\n' \
+  "$T" "$T" "$T/spool" >"$T/push.env"
+export STUB_DIR="$T" SPOOL_AGENT_MODEL_HUB_ENV="$T/push.env"
+calls() { if [ -f "$T/calls" ]; then grep -c . "$T/calls"; else echo 0; fi; }
+# 8a..8f: one per vendor, the hub cell differs from the cnf (full.yaml)
+export STUB_LINE='SPAWN_MODEL_MAP=claude:*=claude-fable-5-2,agy:*=gemini-9,grok:simple_coding=grok-9,mistral:*=devstral-9,codex:*=gpt-9,qwen:*=qwen-9'
+run out spool_agent_model claude simple_coding; eq "8a. claude: the hub cell beats the cnf by_kind" claude-fable-5-2 "$out"
+run out spool_agent_model agy simple_coding; eq "8b. agy: the hub cell beats the empty cnf" gemini-9 "$out"
+run out spool_agent_model grok simple_coding; eq "8c. grok: the hub (vendor, kind) cell" grok-9 "$out"
+run out spool_agent_model mistral tests; eq "8d. mistral: the hub cell beats the cnf default" devstral-9 "$out"
+run out spool_agent_model codex tests; eq "8e. codex: the hub cell" gpt-9 "$out"
+run out spool_agent_model qwen tests; eq "8f. qwen: the resolver answers the hub cell (no model words yet, 7d)" qwen-9 "$out"
+# 8g: ONE hub call per start: the loader outside $(...) exports the map
+rm -f "$T/calls"
+out="$( spool_agent_model_map_load; for _ in 1 2 3; do spool_agent_model claude tests >/dev/null; done
+  bash -c ". '$T_FEAT/lib/spool-env.inc.sh'; spool_agent_model claude tests" 2>/dev/null )"
+eq "8g. a child process reads the exported map" claude-fable-5-2 "$out"
+eq "8g. loader + 3 calls + a child process: 1 hub call" 1 "$(calls)"
+# 8h: a hung hub is ended by the loader's timeout (the stub records its TERM),
+# the cnf decides, one WARN
+rm -f "$T/calls" "$T/term"
+STUB=slow run out spool_agent_model claude simple_coding
+eq "8h. a hung hub: the cnf model" sonnet "$out"
+check "8h. the timeout ended the hung call (TERM seen)" test -s "$T/term"
+eq "8h. exactly one WARN line" 1 "$(grep -c WARN "$T/err")"
+# 8i: refused, off or an old program without `map`: the cnf, one WARN, never the CLI default
+for st in rc1 rc3 old; do
+  STUB=$st run out spool_agent_model mistral tests
+  eq "8i. $st: the cnf default" mistral-large "$out"; has "8i. $st: WARN" WARN "$(cat "$T/err")"
+done
+# 8j: a planted or broken line is refused whole and never run
+STUB=plant run out spool_agent_model claude simple_coding
+eq "8j. a planted \$(...) line: the cnf" sonnet "$out"
+check "8j. nothing of it ran" test ! -e "$T/pwned"
+STUB=two run out spool_agent_model claude simple_coding
+eq "8j2. two lines: refused, the cnf" sonnet "$out"
+# 8k: an empty cell falls through; 8l: a kind cell beats the vendor's *
+STUB_LINE='SPAWN_MODEL_MAP=claude:simple_coding=,claude:*=opus-x' run out spool_agent_model claude simple_coding
+eq "8k. an empty hub cell falls through to (vendor, *)" opus-x "$out"
+STUB_LINE='SPAWN_MODEL_MAP=agy:specs_and_docs=gem-med,agy:*=gem-high' run out spool_agent_model agy specs_and_docs
+eq "8l. a kind cell beats *" gem-med "$out"
+STUB_LINE='SPAWN_MODEL_MAP=agy:specs_and_docs=gem-med,agy:*=gem-high' run out spool_agent_model agy tests
+eq "8l. another kind reads *" gem-high "$out"
+# 8m: a lane of another workspace never asks; 8n: SPAWN_MODEL by hand wins, no ask
+rm -f "$T/calls"
+LANE_TENANT=cust run out spool_agent_model claude simple_coding
+eq "8m. LANE_TENANT of another workspace: the cnf" sonnet "$out"
+SPOOL_TENANT=cust run out spool_agent_model claude simple_coding
+eq "8m. SPOOL_TENANT of another workspace: the cnf" sonnet "$out"
+SPAWN_MODEL=haiku run out spool_agent_model claude simple_coding
+eq "8n. SPAWN_MODEL by hand wins" haiku "$out"
+eq "8m/8n. no hub call" 0 "$(calls)"
+# 8o: a role seat (gc-session asks kind orchestration)
+STUB_LINE='SPAWN_MODEL_MAP=claude:orchestration=opus-orc' run out spool_agent_model claude orchestration
+eq "8o. a role seat's kind reads its cell" opus-orc "$out"
+# 8p: under SPOOL_TEST=1 with no hub env named, no push.env is read, no WARN
+rm -f "$T/calls"
+SPOOL_AGENT_MODEL_HUB_ENV='' run out spool_agent_model claude simple_coding
+eq "8p. SPOOL_TEST=1, no hub env: the cnf, no call, no WARN" "sonnet:0:0" "$out:$(calls):$(grep -c WARN "$T/err")"
+unset SPOOL_AGENT_MODEL_HUB_ENV STUB_LINE
 
 t_done

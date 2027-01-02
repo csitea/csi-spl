@@ -15,6 +15,8 @@
 #       email are -v values, not text in the SQL
 #   A5. the runner reports each refusal marker as a FATAL; CONTROL: removed +
 #       audit lines are an OK
+#   A6. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#       run files in rl_init are sourced, none needed is missing
 #   B1. remove a member: the row is gone and one member_activity row says
 #       'removed' by 'operator'; CONTROL: the other members stay
 #   B2. the last owner is refused and nothing changes; CONTROL: once a second
@@ -37,6 +39,9 @@ fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v yq >/dev/null || { echo "FAIL: no yq"; exit 1; }
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-tenant-member-remove"
 
 bash -n "$FUNC" && pass "0. action parses" || fail "0. action syntax"
 sqlbody=$(awk 'index($0, "<<'\''SQL'\''") {p=1; next} $0=="SQL" {p=0} p' "$FUNC")
@@ -86,7 +91,7 @@ in_orc() {
     ENV=dev "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     do_spl_tenant_member_remove' >"$T/out" 2>&1 </dev/null
@@ -147,6 +152,8 @@ marker "refuse-not-member -> FATAL" 'refuse-not-member | HUM-4' 'FATAL HUM-4 is 
 marker "refuse-last-owner -> FATAL" 'refuse-last-owner | HUM-4' 'FATAL HUM-4 is the last owner of t1'
 marker "refuse-last-admin -> FATAL" 'refuse-last-admin | HUM-4' 'FATAL HUM-4 is the last admin'
 marker "no audit line -> FATAL" 'removed | t1 | HUM-4 | developer' 'no single removed+audit result'
+
+rl_check "A6. the cost (SPL-10288)"
 
 # B ---------------------------------------------------------------------------
 PG_IMAGE="${SPOOL_TEST_PG_IMAGE:-postgres:16-alpine}"

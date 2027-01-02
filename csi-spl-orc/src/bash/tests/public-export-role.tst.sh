@@ -19,6 +19,8 @@
 #        NOT refused; VERIFY_ONLY=1 applies nothing
 #   6. no clear-text password in output, any argv or psql stdin; every
 #      gcloud secrets call carries --account
+#   7. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 # gcloud and psql are stubbed and record every call; the secret store is a
 # directory of numbered versions.
 #------------------------------------------------------------------------------
@@ -26,8 +28,11 @@ set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
 fails=0
 command -v yq >/dev/null && command -v jq >/dev/null || { echo "SKIP: no yq / jq"; exit 0; }
+rl_init "spl-public-export-role spl-public-export-secret-seed spl-public-export-grants-gen spl-public-dataset-gate spl-secrets-check"
 
 DEV_SA=csi-spl-dev@csi-spl-dev.iam.gserviceaccount.com
 CNF="$APP_ROOT/csi-spl-cnf/csi-spl"
@@ -112,7 +117,7 @@ in_orc() {
     ENV=dev SNIPPET="$snip" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     eval "$SNIPPET"' >"$T/out" 2>&1 </dev/null
@@ -209,6 +214,8 @@ done
 # (the pin's own auth list / activate-service-account run in its throwaway CLOUDSDK_CONFIG)
 [[ $(grep '^gcloud|secrets' "$T/calls.log" | grep -vc -- '--account=') -eq 0 && $(grep -c '^gcloud|secrets' "$T/calls.log") -gt 0 ]] &&
   pass "6. every gcloud secrets call carries --account" || fail "6. unpinned: $(grep '^gcloud|secrets' "$T/calls.log" | grep -v -- '--account=')"
+
+rl_check "7. the cost (SPL-10288)"
 
 [[ $fails -eq 0 ]] && { echo "PASS: all public-export-role.tst.sh assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in public-export-role.tst.sh"; exit 1

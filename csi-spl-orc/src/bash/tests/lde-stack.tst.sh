@@ -31,6 +31,8 @@
 #   7. do_spl_pin_box_wui (stubbed hub, CLI and pg): 404 names the switch;
 #      200 pins box-wui with --force and proves the pins row; control: a row
 #      holding another key fails
+#   8. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -41,12 +43,15 @@ pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 skip() { echo "SKIP: $1"; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "gen-docker-env setup-app-inf provision-spool-root spl-pin-box-wui"
 
 in_orc() {
   env PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" LDE_STATE_DIR="$T/state" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     eval "$SNIPPET"'
 }
 
@@ -212,6 +217,8 @@ SNIPPET="$PIN_STUB" in_orc STUB_CODE=200 STUB_BODY="{\"pubkey\":\"$PUB\",\"dispa
   && fail "control: a pins row holding another key passed" || pass "control: a pins row holding another key fails"
 SNIPPET="$PIN_STUB" in_orc TENANT_ID=acme STUB_CODE=200 >"$T/pin4.out" 2>&1 \
   && fail "another tenant pinned with the smoke root key" || pass "another tenant needs ROOT_KEY"
+
+rl_check "8. the cost (SPL-10288)"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

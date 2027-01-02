@@ -18,12 +18,17 @@
 #   7. SPL-5718: REMINDERS (15m,1h,1d) become the hub's typed reminders
 #      ({amount, unit, method popup}); unset or empty omits the field; a bad
 #      value fails fast with FATAL and no call; the read-back prints them
+#   9. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=test-lib.inc.sh
 source "$TEST_DIR/test-lib.inc.sh"
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
 fails=0
+rl_init "spl-calendar-event-add spl-hub-member-access-until"
 
 run() {
   : >"$T/calls"
@@ -31,7 +36,7 @@ run() {
     set -uo pipefail
     do_log() { echo "$*"; }
     do_require_bin() { :; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     do_spl_cloud_cnf() { SPL_CNF=/dev/null SPL_PROJECT=csi-spl-$ENV SPL_FQDN=spool.invalid; }
     spl_hub_operator_url() { SPL_HUB_URL=https://hub.invalid; }
     do_gcp_pin_account() { echo "pin" >>"$CALLS"; GCP_ACCOUNT=sa@example.iam.gserviceaccount.com; }
@@ -165,5 +170,7 @@ out=$(bash -c 'do_log(){ echo "$*"; }; source "'"$PROJ_ROOT"'/src/bash/run/spl-c
 add_f="$PROJ_ROOT/src/bash/run/spl-calendar-event-add.func.sh"
 [[ "$(grep -c "AGENT_ID must be an agent id" "$add_f")" -eq 1 && "$(grep -c "ORDERED_BY must be a HUM-\* id" "$add_f")" -eq 1 && "$(grep -c "_spl_calendar_require_actor " "$add_f")" -ge 1 ]] \
   && pass "8. one copy: spl-calendar-event-add.func.sh defines and calls _spl_calendar_require_actor once" || fail "8. add one copy"
+
+rl_check "9. the cost (SPL-10288)"
 
 (( fails == 0 )) && echo "ALL PASS: spl-calendar-event-add" || { echo "FAILED: $fails"; exit 1; }

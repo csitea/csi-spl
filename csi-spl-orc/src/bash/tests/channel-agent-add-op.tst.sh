@@ -17,6 +17,8 @@
 #      agent ids, the channel and the box are -v values, not text in the script.
 #   5. the runner says so when an agent is already a member, and refuses an
 #      agent that is not on the roster, a missing channel, or a count mismatch.
+#   7. the cost, counted in processes (SPL-10288, run-loader.inc.sh): only the
+#      run files in rl_init are sourced, none needed is missing
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +29,9 @@ fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 command -v yq >/dev/null || { echo "FAIL: no yq"; exit 1; }
+# shellcheck source=run-loader.inc.sh
+source "$TEST_DIR/run-loader.inc.sh"
+rl_init "spl-channel-agent-add-op"
 
 DEV_SA=csi-spl-dev@csi-spl-dev.iam.gserviceaccount.com
 DSN_PW="pw$RANDOM$RANDOM"
@@ -72,7 +77,7 @@ in_orc() {
     ENV=dev SPOOL_TEST=1 SPOOL_BOX_ENV= SPOOL_DESK_BOX=box-desk SNIPPET="$snip" "$@" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    source "$RL_LOAD"
     spl_sql_proxy_start() { SPL_PROXY_PORT=1; echo "proxy-start as $GCP_ACCOUNT" >>"$STUB_LOG"; }
     spl_sql_proxy_stop() { echo proxy-stop >>"$STUB_LOG"; }
     eval "$SNIPPET"' >"$T/out" 2>&1 </dev/null
@@ -248,6 +253,8 @@ for ch in tasks issues; do
 done
 in_orc 'do_spl_channel_agent_add_op' TENANT_ID=t1 CHANNEL=lobby AGENTS=c-007 ALLOW_DEFAULT_CHANNEL=yes DRY_RUN=0; rc=$?
 [[ $rc -ne 0 && ! -s "$T/calls.log" ]] && pass "6. ALLOW_DEFAULT_CHANNEL=yes is refused" || fail "6. bad flag accepted"
+
+rl_check "7. the cost (SPL-10288)"
 
 [[ "$fails" -eq 0 ]] && { echo "PASS: all $(basename "$0") assertions"; exit 0; }
 echo "FAIL: $fails assertion(s) in $(basename "$0")"; exit 1

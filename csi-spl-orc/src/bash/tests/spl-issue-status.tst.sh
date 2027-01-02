@@ -58,6 +58,12 @@ run ISSUE_REF=SPL-12 ANSWER=empty
 run ISSUE_REF='SPL-12; x' ANSWER=nested
 [[ $RC -eq 1 && ! -s "$T/desk.log" ]] &&
   pass "a bad key: refused before any desk call" || fail "bad key (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
+# SPL-10428: more keys in one run, the desk and the cnf loaded once
+STUBS+='spl_desk_issue_once() { echo once >>"$DESK_LOG"; }
+'
+run ISSUE_REF=SPL-12 ISSUE_STATUS_MORE='SPL-13 x;y SPL-14' ANSWER=nested
+[[ $RC -eq 0 && "$(grep -c '^issue-status' "$T/o")" == 3 && "$(grep -c '^desk' "$T/desk.log")$(grep -c '^once' "$T/desk.log")" == 11 ]] && grep -qxP 'issue-status\tSPL-14\tdone' "$T/o" &&
+  pass "ISSUE_STATUS_MORE: a line per key, one desk and one cnf load, a bad key refused alone" || fail "more (rc=$RC): $(cat "$T/o") / $(cat "$T/desk.log")"
 # SPL-9013: ISSUE_STATUS_TOPIC=1 adds the issue's own discussion (its task_id)
 run ISSUE_REF=SPL-12 ANSWER=topic ISSUE_STATUS_TOPIC=1
 [[ $RC -eq 0 ]] && grep -qxP 'issue-status\tSPL-12\twip' "$T/o" && grep -qxP 'issue-topic\tSPL-12\t0c2d08a2-b1c1-4bb7-983d-3237203a77ec' "$T/o" &&

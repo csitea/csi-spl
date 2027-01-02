@@ -80,6 +80,7 @@ do_spl_archived_queue_park() {
   holder="$(spl_asks_holder)"
   if [[ -n "$holder" && "${holder##*@}" == "$ASKS_BOX" ]]; then
     if rows="$(spl_spawn_q_rows)"; then
+      spl_park_idle_read "$rows"
       spl_park_rows "$holder" "$rows" "$dry" || rc=1
       spl_park_restore "$holder" "$dry" "$rows" || rc=1
     else
@@ -214,15 +215,71 @@ spl_park_line_ws() {  # LINE
   wr_tenant_of_brief "$brief" || true
 }
 
+# SPL-10428: what every run finds unchanged, read at once: SPL_PARK_IDLE[<ask
+# id>] for a queued row whose topics and issue all read live, and for a parked
+# one whose own binding still reads archived. The two passes skip these. Only a
+# definite answer counts: any other row (a change, a failed or missing answer,
+# another workspace's issue) is read again alone, right before it is parked or
+# restored, so nothing is done on this earlier read. Before, a run on the orch
+# holder's box started a whole ./run per row, 24 of them, to find nothing new.
+spl_park_idle_read() {  # ROWS
+  local row id place bind brief key t j
+  local -a parked=() ids=()
+  local -A tops=() row_key=() state_of=() uniq=() gone=()
+  declare -gA SPL_PARK_IDLE=()
+  while IFS= read -r row; do
+    spl_spawn_place_topics_r archive "$row"
+    IFS=$'\x1f' read -r id place < <(jq -r '"\(.ask_id)\u001f\(.placement // "")"' <<<"$row")
+    tops[$id]="${SPL_ROW_TOPICS[*]}" row_key[$id]="" brief=""
+    [[ -z "$place" ]] || brief="$(spl_spawn_place_brief "${place#*:}")"
+    [[ -n "$brief" ]] && key="$(li_key_from_brief "$brief")" && row_key[$id]="$(spl_park_lease_key "$key" "$brief")"
+  done < <(jq -c '.[] | select(.state == "queued")' <<<"$1")
+  j="$(spl_park_journal)"
+  [[ ! -s "$j" ]] || while IFS=$'\x1f' read -r id bind place; do
+    # parked and still in line (a crash between the two): both passes judge it
+    [[ -z "${tops[$id]+x}" ]] || { unset "tops[$id]"; continue; }
+    parked+=("$id") brief=""
+    [[ "$bind" != topic:* ]] || { gone[$id]="${bind#topic:}"; continue; }
+    [[ -z "$place" ]] || brief="$(spl_spawn_place_brief "${place#*:}")"
+    gone[$id]="$(spl_park_lease_key "${bind#issue:}" "$brief")"
+  done < <(jq -rs 'map(select(.state == "parked")) | unique_by(.ask_id) | .[] | "\(.ask_id)\u001f\(.bind)\u001f\(.placement // "")"' "$j")
+  mapfile -t ids < <(printf '%s\n' "${tops[@]}" "${gone[@]}" | tr ' ' '\n' | grep -xE '[0-9a-f-]{8,36}')
+  spl_spawn_topics_state archived "${ids[@]}"
+  for t in "${!SPL_SPAWN_TOPICS_MEMO[@]}"; do state_of[$t]="${SPL_SPAWN_TOPICS_MEMO[$t]%%$'\t'*}"; done
+  for key in "${row_key[@]}" "${gone[@]}"; do [[ "$key" != *-* || "$key" == *-*-* ]] || uniq[$key]=1; done
+  spl_park_keys_read "${!uniq[@]}"
+  for id in "${!tops[@]}"; do
+    for t in ${tops[$id]} ${row_key[$id]}; do [[ "${state_of[$t]:-}" == 1 ]] || continue 2; done
+    SPL_PARK_IDLE[$id]=1
+  done
+  for id in "${parked[@]}"; do [[ "${state_of[${gone[$id]:-other}]:-}" != 0 ]] || SPL_PARK_IDLE[$id]=1; done
+}
+
+# KEY when its state is read in the lease's workspace, "other" (never answered here) else.
+spl_park_lease_key() {  # KEY BRIEF
+  local LI_WS_ROW="" LI_WS_TENANT=""
+  if spl_park_key_ws "$1" "$(wr_tenant_of_brief "$2")" 2>/dev/null && [[ -z "$LI_WS_ROW" ]]; then printf '%s' "$1"; else printf other; fi
+}
+
+# state_of[KEY] = 0 archived, 1 live (spl_park_idle_read's map) of every KEY, in one
+# li_hub_read (ISSUE_STATUS_MORE). A key with no status line sets nothing.
+spl_park_keys_read() {  # KEY...
+  (( $# > 0 )) || return 0
+  local first="$1" k a; shift
+  while IFS=$'\t' read -r k a; do state_of[$k]="$a"; done < <(ISSUE_STATUS_MORE="$*" LI_HUB_TIMEOUT="${LI_HUB_TIMEOUT:-60}" li_hub_read "$first" |
+    awk -F'\t' '$1 == "issue-status" && $3 ~ /^[a-z_]+$/ { print $2 "\t" (($4 == "archived" || $4 == "auto-closed") ? 0 : 1) }')
+}
+
 # PARK: each queued row of an archived topic or issue is declined and journaled.
 spl_park_rows() {  # HOLDER ROWS DRY
-  local row res why bind id8 n=0 rc=0
-  while IFS= read -r row; do
+  local id row res why bind id8 n=0 rc=0
+  while IFS=$'\t' read -r id row; do
+    [[ -z "${SPL_PARK_IDLE[$id]+x}" ]] || continue
     res="$(spl_park_why "$row")" || continue
     why="${res%$'\t'*}" bind="${res##*$'\t'}" id8="$(jq -r '.ask_id[0:8]' <<<"$row")"
     if (( $3 )); then do_log "WOULD park ask $id8 ($bind): $why"; n=$((n + 1)); continue; fi
     if spl_park_one "$1" "$row" "$why" "$bind"; then n=$((n + 1)); else rc=1; fi
-  done < <(jq -c '.[] | select(.state == "queued")' <<<"$2")
+  done < <(jq -r '.[] | select(.state == "queued") | "\(.ask_id)\t\(tojson)"' <<<"$2")
   do_log "OK $n queued row(s) $( (( $3 )) && echo 'to park (dry run)' || echo parked)"
   return $rc
 }
@@ -339,9 +396,10 @@ spl_park_restore() {  # HOLDER DRY ROWS
   local j line id fin frc n=0 rc=0
   j="$(spl_park_journal)"
   [[ -s "$j" ]] || return 0
-  while IFS= read -r line; do
+  while IFS=$'\t' read -r id line; do
+    [[ -z "${SPL_PARK_IDLE[$id]+x}" ]] || continue
+    ! spl_park_refused "$id" "$line" || { do_log "INFO ask ${id:0:8}: its restore was refused, the hub knows no discussion of it: stays parked, tried again within the hour or once its brief changes"; continue; }
     spl_park_live_again "$line" || continue
-    id="$(jq -r '.ask_id' <<<"$line")"
     if jq -e --arg i "$id" '.[] | select(.ask_id == $i and .state == "queued")' <<<"${3:-[]}" >/dev/null 2>&1; then
       (( $2 )) || spl_park_locked spl_park_set "$id" in_line "$id" || rc=1
       do_log "INFO ask ${id:0:8} is live again and still in line: nothing to restore"; continue
@@ -353,9 +411,21 @@ spl_park_restore() {  # HOLDER DRY ROWS
     esac
     if (( $2 )); then do_log "WOULD restore ask ${id:0:8} ($(jq -r .bind <<<"$line")) at the back of its band"; n=$((n + 1)); continue; fi
     if ! spl_park_requeue "$1" "$line"; then rc=1; elif [[ -z "${SPAWN_ENQUEUE_PARKED:-}" ]]; then n=$((n + 1)); fi
-  done < <(jq -sc 'map(select(.state == "parked")) | unique_by(.ask_id) | .[]' "$j")
+  done < <(jq -rs 'map(select(.state == "parked")) | unique_by(.ask_id) | .[] | "\(.ask_id)\t\(tojson)"' "$j")
   do_log "OK $n parked row(s) $( (( $2 )) && echo 'to restore (dry run)' || echo restored)"
   return $rc
+}
+
+# 0 while the restore of journal LINE, refused as the hub knows no discussion of it,
+# need not run again: its mark is under 60 min old and newer than its brief
+# (SPL-10428: 2 such rows cost a whole enqueue each, every 5 min since 12-04).
+spl_park_refused() {  # ASK_ID LINE
+  local m brief age place
+  m="$(spl_park_journal).refused.$1"
+  [[ -f "$m" ]] && age=$(( $(date +%s) - $(stat -c %Y "$m" 2>/dev/null || echo 0) )) && (( age >= 0 && age < 3600 )) || return 1
+  place="$(jq -r '.placement // ""' <<<"$2")"
+  brief="$(spl_spawn_place_brief "${place#*:}")"
+  [[ -n "$brief" && "$m" -nt "$brief" ]]
 }
 
 # "<key>\t<state>\t<own|shared>" when a journal LINE's brief names an issue
@@ -412,7 +482,7 @@ spl_park_new_id() {  # ASK_ID PARKED_AT
 # as restored too: the hub holds it and the unarchive queues it, so a next run
 # must not enqueue it again. SPAWN_ENQUEUE_PARKED tells the caller.
 spl_park_requeue() {  # HOLDER LINE
-  local id new disc out flag
+  local id new disc out flag log at="$EPOCHSECONDS" rc=0
   id="$(jq -r '.ask_id' <<<"$2")"
   new="$(spl_park_new_id "$id" "$(jq -r '.parked_at' <<<"$2")")"
   disc="$(jq -r '.discussion // ""' <<<"$2")"
@@ -425,10 +495,15 @@ spl_park_requeue() {  # HOLDER LINE
   flag="$(jq -r '.flag // ""' <<<"$2")"
   # its flag as it was; the brief's header was checked at its first enqueue; a
   # paused topic holds it (the placer) instead of leaving an open orphan ask
-  if ! ASK_ID="$new" SPAWN_CLASS="$(jq -r '.class' <<<"$2")" SPAWN_PLACE="$(jq -r '.placement' <<<"$2")" ASK_BY="$1" \
+  log="$(mktemp)" || return 1
+  ASK_ID="$new" SPAWN_CLASS="$(jq -r '.class' <<<"$2")" SPAWN_PLACE="$(jq -r '.placement' <<<"$2")" ASK_BY="$1" \
     SPAWN_URGENT="$([[ "$flag" == urgent ]] && echo 1 || echo 0)" SPAWN_BYPASS="$([[ "$flag" == bypass ]] && jq -r '.flag_msg // ""' <<<"$2")" \
-    ASK_DISCUSSION='' SPAWN_HEADER_CHECK=off SPAWN_ALLOW_PAUSED_HOLD=1 do_spl_spawn_enqueue; then
-    do_log "WARN ask ${id:0:8}: its restore ${new:0:8} was not queued; stays parked, the next run tries again"
+    ASK_DISCUSSION='' SPAWN_HEADER_CHECK=off SPAWN_ALLOW_PAUSED_HOLD=1 do_spl_spawn_enqueue >"$log" 2>&1 || rc=$?
+  cat "$log"; rm -f "$(spl_park_journal).refused.$id"
+  ! { (( rc )) && grep -q 'not queued: no live discussion: no hub discussion' "$log"; } || touch -d "@$at" "$(spl_park_journal).refused.$id"  # a brief changed since then is newer
+  rm -f "$log"
+  if (( rc )); then
+    do_log "WARN ask ${id:0:8}: its restore ${new:0:8} was not queued; stays parked, a later run tries again"
     return 1
   fi
   spl_park_locked spl_park_set "$id" restored "$new" || do_log "WARN ask ${id:0:8}: restored as ${new:0:8}, but the journal line did not turn"

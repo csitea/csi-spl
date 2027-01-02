@@ -1,7 +1,8 @@
 #!/bin/bash
 #------------------------------------------------------------------------------
 # STARTS IN FLIGHT (SPL-9542, spec 157 section 4.13): once a row's launcher, a
-# process of its own, places it on another box, its answer is landed later.
+# process of its own, places it on another box, its answer is landed later. So
+# is a start on this box, from its first moment (SPL-9730).
 # <asks dir>/.place.flight/<ask id>/: args (NUL separated), pid, out, err, rc
 # (last: the launcher ended), box and stamp (it is in flight: "<sent epoch>
 # <.place.last before it> <.place.agent's epoch before it> <the lane in it>").
@@ -26,17 +27,21 @@ spl_spawn_place_flight_fds() {
   for n in /proc/self/fd/*; do n="${n##*/}"; (( n < 3 || n == 255 )) || eval "exec $n>&-"; done
 }
 
-# Waits for the launcher of flight DIR: 0 = its request goes to another box,
-# the start is in flight and counts as one of this run; 1 = it ended. The naps
+# Waits for the launcher of flight DIR: 0 = it starts on this box (BOX, the one
+# the launch names, or the launcher's own pick) or its request goes to another
+# one: the start is in flight and counts as one of this run; 1 = it ended. The naps
 # rise 0.01 0.02 0.05 0.1, then 0.2 s: a launcher that ends or names its box at
 # once is seen at once, not after a whole 0.2 s (SPL-10288: 69 of them were 14 s
 # of spl-spawn-place-failed.tst.sh).
-spl_spawn_place_flight_left() {  # DIR ASK_ID
-  local box="" d pid nap=0.01; d="$(spool_asks_dir)"; pid="$(<"$1/pid")"
+spl_spawn_place_flight_left() {  # DIR ASK_ID [BOX]
+  local box="" here="${3:-}" own="|[^ ]+ stays" d pid nap=0.01; d="$(spool_asks_dir)"; pid="$(<"$1/pid")"
   declare -p SPAWN_PLACE_FILL_CNF >/dev/null 2>&1 || declare -gA SPAWN_PLACE_FILL_CNF=()  # a launch outside a run has none
+  [[ "$here" != local ]] || here="${ASKS_BOX:-}"
+  [[ "$here" == "${ASKS_BOX:-}" ]] || here=""
+  [[ -n "${SPAWN_PLACE_FILL_CNF[in_flight_per_box]:-}" ]] || here="" own=""  # outside a run no later step lands a start here: wait
   until [[ -s "$1/rc" ]] || ! kill -0 "$pid" 2>/dev/null; do
     [[ "${SPAWN_PLACE_FILL_CNF[in_flight_per_box]:-3}" == 0 ]] ||
-      box="$(sed -n 's/^spawn-window: placing .* on \([a-z0-9][a-z0-9-]*\) (.*/\1/p' "$1/err" | sed -n 1p)"
+      box="${here:-$(sed -nE 's/^spawn-window: (placing .*'"$own"') on ([a-z0-9][a-z0-9-]*) \(.*/\2/p' "$1/err" | sed -n 1p)}"
     [[ -z "$box" ]] || break
     sleep "$nap"
     case "$nap" in 0.01) nap=0.02 ;; 0.02) nap=0.05 ;; 0.05) nap=0.1 ;; *) nap=0.2 ;; esac

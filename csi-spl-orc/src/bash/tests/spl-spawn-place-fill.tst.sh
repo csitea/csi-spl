@@ -23,6 +23,7 @@
 #      as coming on its box, and its ask never gets a second lane; the slow round
 #      line; the measured load of one start
 #  12. starts on another box go side by side (4.13): a stub launcher ends when told
+#  14. SPL-9730: so do starts on the placer's own box, under every limit
 # RED control: PLACE_FUNC=<origin/master's spl-spawn-place.func.sh, copied into
 # src/bash/run so its siblings load>.
 #------------------------------------------------------------------------------
@@ -70,7 +71,7 @@ run() {  # [env...]: one run of the placer; $T/took = "<ask> <box>" per launch
     spl_lane_spool() {
       [[ "$1" != box-beat ]] || { jq -n -c --arg b "${BEAT:-}" "{rows: [{box: \$b, beat_at: (now + 60 | todate)}]}"; return; }
       [[ "$1 $2" != "box-stats list" ]] || jq -n --argjson l "$LIVE" "{rows: [{box: \"box-b\", at: \"2026-01-01T00:00:00Z\", agents_live: \$l}]}"; }
-    spl_spawn_place_windows() { echo $(( WIN + $(wc -l <"$T/took") )); }
+    [[ -n "${REAL_WIN:-}" ]] || spl_spawn_place_windows() { echo $(( WIN + $(wc -l <"$T/took") )); }
     [[ -n "${REAL_PICK:-}" ]] || spl_spawn_place_pick_out() {  # the cordons are read live, as the real pick does
       local l u; while IFS= read -r l; do
         set -- $l; u="$(spl_box_cordon_active | jq -r --arg b "${2:-}" ".[\$b] // empty | todate")"
@@ -250,12 +251,12 @@ source "$TEST_DIR/wait-event.inc.sh"
 L='spl_spawn_place_take() { jq -c --arg i "$(jq -r .ask_id <<<"$2")" "map(if .ask_id == \$i then . + {state: \"acked\", acked_by: \"c-001@box-a\", quiet_s: 0} else . end)" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"
     local prev; prev="$(stat -c %Y "$A/.place.last" 2>/dev/null)"; touch "$A/.place.last"; spl_spawn_place_launch "$1" "$2" claude "lane-$(jq -r .ask_id <<<"$2")" /dev/null "$(jq -r "._b // \"\"" <<<"$2")" && return 0 || local rc=$?
     [[ $rc != 1[01] ]] || touch -d "@${prev:-0}" "$A/.place.last"; return $rc; }
-  spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_ask_topic() { :; }; spl_spawn_place_asker() { :; }; spl_spawn_place_review_next() { return 1; }
+  spl_spawn_place_seats() { echo "[]"; }; spl_spawn_place_ask_topic() { eval "${MARK:-:}"; }; spl_spawn_place_asker() { :; }; spl_spawn_place_review_next() { return 1; }
   spl_spawn_place_last_look() { return 1; }; spl_review_notify_placed() { :; }; spl_spawn_after_launched() { :; }
   spl_spawn_placed_close() { echo "placed $1 $3" >>"$T/ops"; jq -c --arg i "$1" "map(select(.ask_id != \$i))" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }
   spl_spawn_q_op() { echo "$1 $2" >>"$T/ops"; jq -c --arg i "$2" "map(if .ask_id == \$i then .state = \"queued\" else . end)" "$T/q.json" >"$T/q2" && mv "$T/q2" "$T/q.json"; }'
 cat >"$T/far" <<'E2'
-echo "$SPAWN_ASK_ID $SPAWN_BOX" >>"$T/took"; echo "spawn-window: placing auto on $SPAWN_BOX (SPAWN_BOX), not on box-a" >&2
+echo "$SPAWN_ASK_ID $SPAWN_BOX" >>"$T/took"; [[ "$SPAWN_BOX" == box-a ]] || echo "spawn-window: placing auto on $SPAWN_BOX (SPAWN_BOX), not on box-a" >&2
 for ((i = 0; i < ${FAR_TRIES:-1200}; i++)); do [[ ! -e "$T/ans/$SPAWN_ASK_ID" && -d "$T/ans" ]] || break; sleep 0.05; done  # RED control: FAR_TRIES=5
 . "$T/ans/$SPAWN_ASK_ID"
 E2
@@ -334,6 +335,46 @@ learn() { D="$A" bash -c 'spool_asks_dir() { echo "$D"; }; spl_lane_spool() { re
   source "$1"; spl_spawn_place_learn; spl_spawn_place_learn_due && echo due; stat -c %Y "$2/.place.per-start"; cat "$2/.place.per-start"' _ "${PLACE_FUNC%.func.sh}-round.func.sh" "$A"; }
 printf 'box-a\t1\t0.2\t200\n' >"$A/.place.per-start"; touch -d @1767225600 "$A/.place.per-start"
 [[ "$(learn)" == $'1767225600\nbox-a\t1\t0.2\t200' ]] && pass "13 a measurement whose reads failed keeps the old figures and their age, and is not tried again at once" || fail "13 learn $(learn)"
+
+# 14. SPL-9730: starts on this box go side by side ------------------------------------------
+# the same stub, on box-a: it never says it places on another box, and ends when told
+near() { reset; q "$@"; launched 20; rm -rf "$T/ans"; mkdir "$T/ans"; : >"$T/ops"; picks "$(box box-a "${L5:-2}" 25 70..85)"; }
+p5() { near "$(row r1 2)" "$(row r2 2)" "$(row r3 2)" "$(row r4 2)" "$(row r5 2)"; }
+flying() { ls "$A/.place.flight" 2>/dev/null | paste -sd,; }
+p5; fly
+[[ "$(took)" == "r1 box-a,r2 box-a,r3 box-a" && "$(flying)" == r1,r2,r3 && -z "$(ops)" ]] && grep -q "INFO ask r3 is in flight to box-a since .*Z, 3 there now" "$T/out" &&
+  pass "14 the own box under its mark: three starts in one run, all begun before the first ends" || fail "14 side by side, in flight '$(flying)' $(ops)"
+fly; is "14 three in flight here, the limit holds the fourth" ""
+ans r1 'echo "c-901 %1"'; ans r2 'echo "spawn-window: HOLD x: no room. Queue it; nothing was spawned." >&2; exit 10'; ans r3 'echo broken >&2; exit 4'; fly
+[[ "$(took)" == "r4 box-a,r5 box-a" ]] && pass "14 a start that worked, one held, one that failed: each holds only its own row, the next two go" || fail "14 next run"
+has "14 the next run lands them: closed as placed, back in line, still claimed" "placed r1 c-901@box-a,queue r2"
+grep -q "INFO ask r1: its start in flight to box-a ended at .*Z, exit 0" "$T/out" && pass "14 and logs each end" || fail "14 end line"
+ans r4 'echo no id'; fly
+[[ "$(took)" == "r2 box-a" && "$(ops)" != *r4* ]] && grep -q "WARN ask r4: .* printed no agent id" "$T/out" && pass "14 a launch that names no lane keeps its claim, the next row goes" || fail "14 no lane $(ops)"
+p5; for i in r1 r2 r3; do echo "echo c-90${i#r} %1" >"$T/ans/$i"; done; fly SPAWN_PLACE_FILL_IN_FLIGHT_PER_BOX=0
+has "14 in_flight_per_box 0: each start here is waited for, as before" "placed r1 c-901@box-a,placed r2 c-902@box-a,placed r3 c-903@box-a"
+p5; fly REAL_WIN=1 SPAWN_PLACE_WINDOWS_CMD="echo 38"
+is "14 38 windows open and two starts going: the ceiling of 40 stops the third" "r1 box-a,r2 box-a"
+L5=14 p5; fly; is "14 56 % and two in flight of 8 %: the band counts them, no third" "r1 box-a,r2 box-a"
+# a mark that arrives while r1 is launched, after its own last look
+for m in 'mkdir -p "$SPOOL_ROOT/dispatch"; echo x >"$SPOOL_ROOT/dispatch/box.leave"' 'BOX=box-a CORDON_CMD=on CORDON_MIN=240 CORDON_REASON=heat DRY_RUN=0 USER=t AGENT_ID=c-001 do_spl_box_cordon' \
+  'sed -i "s/  idle/  HW THROTTLE (hw_load 86%): not picked  idle/" "$T/pick"' 'sed -i "s/load5 2 /load5 19 /" "$T/pick"'; do
+  p5; fly MARK="$m"; is "14 it arrives between two starts, the next one stops: ${m:0:44}" "r1 box-a"
+done
+near "$(row p1 1)" "$(row r1 2)"; fly; is "14 the last priority 1 start is in flight here: the priority 2 row waits (SPL-8310)" "p1 box-a"
+ans p1 'echo "c-901 %1"'; fly; is "14 and goes once it is answered" "r1 box-a"
+near "$(row r1 2)"; fly; jq -c 'map(.quiet_s = 700)' "$T/q.json" >"$T/q2"; mv "$T/q2" "$T/q.json"
+printf 'echo %s\n' "'{\"hub\":\"ok\",\"lanes\":[]}'" >"$T/map"; hung() { fly REAL_FREE=1 SPAWN_PLACE_MAP_CMD="bash $T/map"; }
+hung; [[ -z "$(ops)$(took)" ]] && pass "14 a launcher that hangs past the claim limit keeps its row: never a second lane" || fail "14 hang $(ops)"
+pid="$(cat "$A/.place.flight/r1/pid")"; kill -9 "$pid"; wait_event 10 pid_gone "$pid"; hung
+has "14 CONTROL its launcher gone, the row is back in line" "queue r1"
+rm -rf "$T/ans"
+# the picking step for real: both wait for the lock next-agent-id.sh takes, then it opens
+ids() { mkdir -p "$T/ids"; exec 7>>"$T/ids/agent-id.cursor"; flock 7
+  for i in 1 2; do SPOOL_ROOT="$T/ids" SPOOL_TMUX_SOCKET="$T/no-tmux" bash "$PROJ_ROOT/src/bash/features/spawn-agents/scripts/next-agent-id.sh" --kind claude >"$T/id$i" 2>&1 7>&- & done
+  wait_event 20 eval '[[ "$(grep -c -- "-> FLOCK.*:$(stat -c %i "$T/ids/agent-id.cursor") " /proc/locks)" == 2 ]]' || echo "no two waiters"
+  cat "$T"/id[12]; exec 7>&-; wait; sort "$T"/id[12] | paste -sd,; }
+[[ "$(ids)" == "c-004,c-005" ]] && pass "14 two launchers that pick an id at once wait for one lock and get two: id, worktree and window are named by it" || fail "14 ids $(cat "$T"/id[12])"
 
 echo
 (( fails == 0 )) && { echo "PASS: all"; exit 0; }

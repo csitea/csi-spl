@@ -67,6 +67,7 @@ spl_spawn_place_acked_free() {  # HOLDER ROWS
       continue
     fi
     (( ok == 1 && quiet >= lim )) && [[ "$unread" != true ]] || continue
+    ! kill -0 "$(cat "$(spool_asks_dir)/.place.flight/$id/pid" 2>/dev/null)" 2>/dev/null || continue  # its launcher still runs (SPL-9730)
     spl_spawn_q_requeue "$id" "$1" || continue
     do_log "INFO ask ${id:0:8} ($slug) was acked by $by $((quiet / 60)) min ago and no lane runs it: back in line at its place after SPAWN_PLACE_CLAIM_MIN ${SPAWN_PLACE_CLAIM_MIN:-10} min (SPL-9543)"
     n=$((n + 1))

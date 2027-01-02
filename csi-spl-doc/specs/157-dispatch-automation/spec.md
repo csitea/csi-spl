@@ -835,7 +835,7 @@ Owner HUM-10, 2026-12-18: "each box should be to the max". Before, `spl_spawn_pl
 
 Owner HUM-10, t1 159bec58, 2026-12-25: "Put more load on [two boxes]. It should be obvious." (`884df990`), "They should be fucking starting." (`6541f659`), "Why does he start with a 2-minute pause? Who has ordered this pause?" (`d9ef9c6b`). At 08:33Z two boxes read 39 % and 57 % of their cores under bands that start at 70 %, and the placer started one lane a tick with 3 to 10 min between two. His earlier answer "keep one launch at a time" (poll c8026d95, 2026-12-19) is replaced while a box is under its number (the holder's post 902db07b); in its band nothing changed.
 
-- **The rule** (`csi-spl-orc/src/bash/run/spl-spawn-place-fill.func.sh`): while `do_spl_box_pick` reads a box under the low mark of its band, one run of the placer starts up to `starts_per_tick` (3) lanes, with no launch gap (`spl_spawn_place_fill_ticks`). The starts on this box are one after another; those on another box go side by side (4.13).
+- **The rule** (`csi-spl-orc/src/bash/run/spl-spawn-place-fill.func.sh`): while `do_spl_box_pick` reads a box under the low mark of its band, one run of the placer starts up to `starts_per_tick` (3) lanes, with no launch gap (`spl_spawn_place_fill_ticks`). The starts go side by side, on this box and on another one (4.13).
 - **One read, several starts** (v0.20): before, the whole tick ran again after each start. Now the run's first tick makes the slow reads (work groups, briefs, the lane map, the `After:` lines and alarms, the pins, the vendor, agy and pause holds) and keeps the rows no such hold keeps out (`spl_spawn_place_fill_keep`). Each later start (`spl_spawn_place_fill_next`) reads again only what a start or the time since can have changed:
   - the queue: a kept row goes on with its fresh state, priority and place; one that left the queue or got another placement drops out. A row that came since waits for the next run, but as a priority 1 row it holds the lower ones at once;
   - PRIO-01 with its `After:` exemption, the priority barrier, the work window, the silent boxes, the agent windows and the load that is coming. When the last priority 1 row went, the rows it held were never judged: that start is a whole tick;
@@ -864,7 +864,7 @@ Owner HUM-10, t1 d51bae23, 2026-12-26: "during the first 9 msgs of the reguestor
 - **Left out**: archived or closed, a loop or `#scheduled-runs`, test workspaces, direct messages, `#issues`, `#tasks`, `#probe`; also private discussions and `spool_enc` workspaces, whose text the check does not read.
 - **Tests**: `csi-spl-orc/src/bash/tests/discussion-goal-check.tst.sh`.
 
-### 4.13 Starts on another box go side by side (SPL-9542)
+### 4.13 Starts go side by side, on another box and on the placer's own (SPL-9542, SPL-9730)
 
 - **Why**: the placer waited for the other box's answer before its next start. On 2026-12-26 one round had one start done after 4 min 45 s while four priority 1 rows waited for a box at load5 1.8 of 25 cores.
 - **Measured** on that box, 2026-12-26 15:31Z to 18:45Z, from the request files, the briefs' birth times, `serve.log` and the closed asks:
@@ -876,14 +876,19 @@ Owner HUM-10, t1 d51bae23, 2026-12-26: "during the first 9 msgs of the reguestor
   | the box launches the lane | 30 | 35 s | 42 s | 68 s |
   | the answer comes back and the row is closed | 29 | 2 s | 4 s | 7 s |
 
-- **The rule** (`csi-spl-orc/src/bash/run/spl-spawn-place-flight.func.sh`): the launcher runs in a process of its own. Once it says it places the row on another box, the start is in flight and the placer takes the next row. The answer is landed before the next start, at the run's end or by a later run (`spl_spawn_place_landed`, the code that always followed a launch). A start on this box, and a hold or refusal before the request, is waited for as before. A run ends with its starts in flight: it never waits for a silent box.
-- **The limit**: `in_flight_per_box` (3) in cnf `env.box.fleet_load.fill`; 0 = the placer waits for each answer, as before. The box handles its requests one after another (`serve` and `handle` in `spawn-remote.sh`, under `serve.lock`), so the third starts at most 60 + 2 x 68 = 196 s after it was sent, inside the 240 s a request is valid. The receiver is not changed: 42 s a start is not slower than the placer's own work per start.
+- **The rule** (`csi-spl-orc/src/bash/run/spl-spawn-place-flight.func.sh`): the launcher runs in a process of its own. Once it says it places the row on another box, the start is in flight and the placer takes the next row. The answer is landed before the next start, at the run's end or by a later run (`spl_spawn_place_landed`, the code that always followed a launch). A hold or refusal before the request is waited for as before. A run ends with its starts in flight: it never waits for a silent box.
+- **A start on this box** (SPL-9730) is in flight from its first moment, when the launch names this box or the launcher's own pick says the lane stays here; a hold or a refusal is landed like any other answer. A launch made outside a run of the placer is waited for. Before, it was waited for, a median of 60 s each (n=278, 2027-01-01T16:00Z to 01-02T16:00Z), so 227 of 274 rounds with a start made only one (4.15).
+  - *One id each*: `next-agent-id.sh` picks and claims the id under one lock (`agent-id.cursor`, then `agent-id.claim.lock`), and the worktree, the branch and the window carry that id.
+  - *The 40 windows* count each start in flight here (`spl_spawn_place_windows`). From the moment its window is open until its launcher ends, a lane counts twice: near the ceiling a start may wait a minute longer, none goes over it.
+  - *Between two starts* the drain mark, the cordon (the load guard's too), the hardware throttle and the band are read again, as before.
+  - *A launcher that hangs* keeps its row's claim on this box's placer while it runs, past `SPAWN_PLACE_CLAIM_MIN` too, until `SPAWN_PLACE_LOCK_MIN` (30): the row never gets a second lane meanwhile. It takes one of the three places.
+- **The limit**: `in_flight_per_box` (3) in cnf `env.box.fleet_load.fill`, for each box, this one included; 0 = the placer waits for each answer, as before. Another box handles its requests one after another (`serve` and `handle` in `spawn-remote.sh`, under `serve.lock`), so the third starts at most 60 + 2 x 68 = 196 s after it was sent, inside the 240 s a request is valid. The receiver is not changed: 42 s a start is not slower than the placer's own work per start.
 - **Every guard stays**: the claim at the hub before the request, `expires`, the late reply, the vendor fall-over, the claim kept after a launch whose result is not known (4.15). A start in flight counts as a coming start on its box. A row stays acked while its start is in flight, so it is not picked again, and **a sent request is not a started lane**: with the last priority 1 row in flight, a priority 2 to 5 row waits for its answer (SPL-8310).
 - **A run or a launcher that was killed**: nothing is started again from the flight. The row is closed by its reply (SPL-8624) or goes back in line after `SPAWN_PLACE_CLAIM_MIN` (SPL-9543).
 - **The log**: `ask <id> is in flight to <box> since <time>, <n> there now` and `ask <id>: its start in flight to <box> ended at <time>, exit <rc>`.
 - **No reply, no gap** (`spl_spawn_place_flight_undo`, SPL-10063): a start in flight that started nothing gives back the time and the lane of the start before it, so the next row goes at the next tick; while it waits for its answer the gap holds.
 - **Not covered**: a review seat that passes a room hold, and the priority 1 pre-emption, can put one start over the limit.
-- **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-fill.tst.sh` section 12.
+- **Tests**: `csi-spl-orc/src/bash/tests/spl-spawn-place-fill.tst.sh` section 12, and 14 for this box.
 
 ### 4.14 A start that failed does not hold the queue (SPL-9542)
 

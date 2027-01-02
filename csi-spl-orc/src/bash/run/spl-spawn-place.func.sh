@@ -2548,7 +2548,14 @@ spl_spawn_place_burn_hub() {
 # the box user counted nothing and every row held). A server that does not
 # answer prints its socket and the users in place of a number, so the callers
 # hold. Call it as $(...): spool_env_resolve sets variables and may exit.
+# A start in flight on this box counts too (SPL-9730): its window may not be open
+# yet. Once it is, the lane counts twice until its launcher ends, never not at all.
 spl_spawn_place_windows() {
+  local n; n="$(spl_spawn_place_windows_open)"
+  [[ ! "$n" =~ ^[0-9]+$ || -z "${ASKS_BOX:-}" ]] || ! declare -F spool_asks_dir >/dev/null || n=$(( n + $(spl_spawn_place_flight_on "$ASKS_BOX" | grep -c .) ))
+  printf '%s\n' "$n"
+}
+spl_spawn_place_windows_open() {
   if [[ -n "${SPAWN_PLACE_WINDOWS_CMD:-}" ]]; then
     # shellcheck disable=SC2086 # a command line, split on purpose
     $SPAWN_PLACE_WINDOWS_CMD; return
@@ -4711,7 +4718,7 @@ spl_spawn_place_launch() {  # HOLDER ROW VENDOR SLUG BRIEF [PIN] [TRIED]
     fi
     echo "$rc" >"$fly/rc" ) >"$fly/out" 2>"$fly/err" </dev/null &
   echo $! >"$fly/pid"
-  spl_spawn_place_flight_left "$fly" "$id" || spl_spawn_place_landed "$fly"
+  spl_spawn_place_flight_left "$fly" "$id" "${6:-}" || spl_spawn_place_landed "$fly"
 }
 
 # SPL-9736: a ci ROW (a repair of a red master) launched as AGENT on this box
@@ -4730,7 +4737,7 @@ spl_spawn_place_class_note() {  # ROW AGENT
 }
 
 # 4a. What follows a launch, once the launcher of FLIGHT ended: at once, or for
-# a start on another box when a later step lands it (SPL-9542).
+# a start in flight when a later step lands it (SPL-9542).
 spl_spawn_place_landed() {  # FLIGHT
   local fly="$1" holder id out err rc agent why nxt seat failed SPAWN_PLACE_READ
   local -a a=(); mapfile -d '' -t a <"$fly/args"

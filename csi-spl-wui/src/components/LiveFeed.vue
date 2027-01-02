@@ -68,18 +68,7 @@
         <!-- HUM-10 (owner, t1 topics 6fc56905 / 3e073a95): replies this
              viewer hid by a swipe left (this device only). One thicker line
              stands where a run of them was; a tap shows them again. -->
-        <button
-          v-else-if="it.hidden"
-          type="button"
-          class="hidden-cards-line"
-          data-testid="hidden-cards-line"
-          :data-hidden-ids="it.hidden.join(' ')"
-          :aria-label="t('feed.hidden_show', { n: it.hidden.length }, it.hidden.length)"
-          :title="t('feed.hidden_show', { n: it.hidden.length }, it.hidden.length)"
-          @click="hiddenCards.show(it.hidden)"
-        >
-          <span class="hidden-cards-line__bar" aria-hidden="true" />
-        </button>
+        <HiddenCardsLine v-else-if="it.hidden" :ids="it.hidden" @click="hiddenCards.show(it.hidden)" />
         <MessageCard
           v-else-if="it.msg"
           :msg="it.msg"
@@ -438,7 +427,7 @@ function mergeTarget(m: SpoolMessage, which: 'previous' | 'next') {
 
 /* a pasted or clicked link to a thread line lands on it (useLiveFeedMessageJump) */
 const route = useRoute()
-const { landTail } = useLiveFeedMessageJump({ props, root, hold, older: () => emit('older') })
+const { landTail } = useLiveFeedMessageJump({ props, root, hold, older: () => emit('older'), unhide: (id) => { if (hiddenCards.isHidden(id)) hiddenCards.show([id]) } })
 
 /* Spec 066 L6: the timings that end on this feed's paint - M2 the page
    load's first messages, M3 an own send confirmed, M5 a view switch - and M4
@@ -528,27 +517,6 @@ function isSelected(m: SpoolMessage) {
 @media (prefers-reduced-motion: reduce) {
   .append-enter-active, .append-move { transition: none; }
 }
-/* HUM-10: the thicker line where hidden replies are; the whole strip is the
-   tap target (a phone thumb), the bar inside it is what shows */
-.hidden-cards-line {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 24px;
-  padding: 0 12px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.hidden-cards-line__bar {
-  flex: 1;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-muted);
-}
-.hidden-cards-line:hover .hidden-cards-line__bar,
-.hidden-cards-line:focus-visible .hidden-cards-line__bar { background: var(--color-accent); }
-.hidden-cards-line:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .new-pill-wrap--bottom { top: auto; bottom: 8px; align-items: flex-end; }
 /* Above the dock and the keyboard. The rule exists only at the phone width. */
 @media (max-width: 820px) {

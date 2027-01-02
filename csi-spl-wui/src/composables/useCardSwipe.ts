@@ -52,7 +52,7 @@ export function useCardLongPress(editing: Ref<boolean>, pickerOpen: Ref<boolean>
   return longPress
 }
 
-type SwipeProps = { msg: SpoolMessage, topicMenu?: boolean, moveCtx?: { opener?: string } | null }
+type SwipeProps = { msg: SpoolMessage, topicMenu?: boolean, moveCtx?: { opener?: string } | null, inIssue?: boolean }
 
 /** Which way this card may swipe, and what a left swipe does. `mayArchive`
     is the topic-view rule for a card that is neither a topic card nor in a pane. */
@@ -68,9 +68,11 @@ export function useCardSwipeFlags(props: SwipeProps, { editing, rowEl, inPane, s
   })
   /** the card swipes at all (a right swipe opens its menu) */
   const swipeOn = computed(() => !editing.value && (mobile.value || touchUi.value))
+  /** SPL-10430: a comment in an open issue, where a left swipe only hides */
+  const inIssue = computed(() => Boolean(props.inIssue))
   /** ... and a left swipe archives its topic */
   const swipeArchive = computed(() => {
-    if (!swipeOn.value) return false
+    if (!swipeOn.value || inIssue.value) return false
     if (props.topicMenu || inPane.value) return showTopicArchive.value
     return inTopicPane.value && mayArchive()
   })
@@ -84,7 +86,7 @@ export function useCardSwipeFlags(props: SwipeProps, { editing, rowEl, inPane, s
   const swipeLeft = computed(() => {
     /* HUM-10: the pane's latest reply archives the topic instead of hiding */
     const starter = swipeStarter.value || (inPane.value && swipeArchive.value)
-    const a = swipeLeftAction({ swipeOn: swipeOn.value, starter, mayArchive: swipeArchive.value, inTopicPane: inTopicPane.value })
+    const a = swipeLeftAction({ swipeOn: swipeOn.value, starter, mayArchive: swipeArchive.value, inTopicPane: inTopicPane.value, inIssue: inIssue.value })
     return a === 'hide' && (!props.msg.msg_id || props.msg.pending) ? null : a
   })
   /* HUM-10 (owner, t1 7d9faaad): the right-click menu, the … button and the
@@ -92,8 +94,8 @@ export function useCardSwipeFlags(props: SwipeProps, { editing, rowEl, inPane, s
      hide this reply. swipeOn is forced on: a desktop card does not swipe, and
      the allow-rule is still a topic-view reply (not the starter) with a
      msg_id that is not pending. feed.swipe_hide stays the gesture hint. */
-  const menuHide = computed(() => Boolean(props.msg.msg_id) && !props.msg.pending
-    && swipeLeftAction({ swipeOn: true, starter: swipeStarter.value, mayArchive: swipeArchive.value, inTopicPane: inTopicPane.value }) === 'hide')
+  const menuHide = computed(() => Boolean(props.msg.msg_id) && !props.msg.pending && !(inIssue.value && editing.value)
+    && swipeLeftAction({ swipeOn: true, starter: swipeStarter.value, mayArchive: swipeArchive.value, inTopicPane: inTopicPane.value, inIssue: inIssue.value }) === 'hide')
   return { inTopicPane, swipeOn, swipeArchive, swipeLeft, menuHide }
 }
 
@@ -123,7 +125,7 @@ function useSwipeSlide() {
     `peer.archive` is the menu's Archive topic, true when it archived. */
 export function useCardSwipe(
   { props, rowEl, swipeLeft, pickerOpen }: {
-    props: { msg: SpoolMessage, topicMenu?: boolean },
+    props: SwipeProps,
     rowEl: Ref<HTMLElement | null>,
     swipeLeft: Ref<ReturnType<typeof swipeLeftAction> | null>,
     pickerOpen: Ref<boolean>,

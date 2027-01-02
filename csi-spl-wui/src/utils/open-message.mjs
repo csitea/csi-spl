@@ -214,6 +214,8 @@ function isShown(el) {
  * first one. A hidden copy is skipped (on a phone the middle card is there,
  * hidden, long before the thread pane draws the copy on screen), and a copy
  * that shows DURING the hold is marked too. Gives up after `tries` without one.
+ * A message the reader hid on this device (SPL-10430) is in a line that names it:
+ * the line is opened, as by a tap.
  *
  * The timer chain stops itself: after `hold` ms once a copy is marked, or after
  * `tries` polls when none ever shows. `now` (wall clock, ms) and `setTimer`
@@ -226,6 +228,7 @@ export function markOpened(msgId, {
 } = {}) {
   if (!doc || !msgId) return
   const sel = `.msg[data-msg-id="${CSS.escape(String(msgId))}"]`
+  const hiddenIn = `[data-hidden-ids~="${CSS.escape(String(msgId))}"]`
   const marked = new Set()
   let left = tries
   let until = 0
@@ -236,6 +239,7 @@ export function markOpened(msgId, {
       for (const c of OPEN_FOCUS_CLASSES) el.classList.add(c)
     }
     if (!until && marked.size) until = now() + hold
+    if (!until) [...doc.querySelectorAll(hiddenIn)].find(isShown)?.click()
     if (until && now() >= until) {
       for (const el of marked) for (const c of OPEN_FOCUS_CLASSES) el.classList.remove(c)
       return

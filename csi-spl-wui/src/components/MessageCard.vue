@@ -734,6 +734,8 @@ const props = defineProps<{
       window; it offers reading, copying and opening its source, nothing that
       changes it (kind, task, issue, reactions, AI actions; editable is off) */
   mirrored?: boolean
+  /** SPL-10430: a comment in an open issue: a left swipe and the menu hide it on this device */
+  inIssue?: boolean
   /** spec 212 M3 (R7 W1): show the message's own tags as filter chips. Only a host with a
       MessageTagFilter passes it (TopicPane / LiveTopicPane via LiveFeed, the filter itself). */
   msgTagChips?: boolean

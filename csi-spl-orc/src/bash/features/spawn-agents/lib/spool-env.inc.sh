@@ -939,12 +939,73 @@ spool_extra_flags_read() {  # ID
 # line (no quote, no space, so the single quotes of spool_model_args hold).
 SPOOL_MODEL_RX='^[A-Za-z0-9._:/-]{1,80}$'
 
+# One map cell as the verb prints it: <vendor>:<kind or *>=<model or empty>.
+SPOOL_MODEL_MAP_CELL_RX='[a-z]+:([a-z_]+|[*])=[A-Za-z0-9._:/-]{0,80}'
+SPOOL_MODEL_MAP_LINE_RX="^SPAWN_MODEL_MAP=(${SPOOL_MODEL_MAP_CELL_RX}(,${SPOOL_MODEL_MAP_CELL_RX})*)?\$"
+
+# The token burn's push.env path; in $(...) only: spl_run_paths sets SPL_*
+# globals the caller must not get.
+_spool_agent_model_hub_env() {
+  local d="${TOKEN_BURN_STATE_DIR:-}"
+  [ -n "$d" ] || [ -z "${SPL_VAR_APP_DIR:-}" ] || d="$SPL_VAR_APP_DIR/token-burn"
+  if [ -z "$d" ]; then
+    # shellcheck source=../../../../../lib/bash/funcs/spl-run-paths.func.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../../lib/bash/funcs/spl-run-paths.func.sh" &&
+      spl_run_paths && d="${SPL_VAR_APP_DIR}/token-burn"
+  fi
+  printf '%s/push.env' "$d"
+}
+
+# spool_agent_model_map_load: the settings page's cells of this box's
+# workspace as SPAWN_MODEL_MAP (spec 184 7.1.2 step 2, SPL-7771), exported,
+# ONE hub call per start: run it outside $(...) before the first
+# spool_agent_model (spawn-window.sh does); its children inherit the export.
+# Only with SPAWN_MODEL and SPAWN_MODEL_MAP both unset. The hub env is the
+# token burn's push.env (SPOOL_AGENT_MODEL_HUB_ENV, else
+# <TOKEN_BURN_STATE_DIR or SPL_VAR_APP_DIR/token-burn>/push.env; under
+# SPOOL_TEST=1 only the first), the verb `timeout 5 <its SPL_SPOOL>
+# agent-models map`. A lane of another workspace (LANE_TENANT or
+# SPOOL_TENANT not push.env's SPOOL_TENANT) never asks. Any answer but exit 0
+# with one line of SPOOL_MODEL_MAP_LINE_RX (a timeout, an old binary with no
+# `map`, exit 1 or 3) is ONE WARN, and the map is set to the empty
+# "SPAWN_MODEL_MAP=": the cnf steps decide, as before. Never eval-ed.
+# Test: tests/test-spool-agent-model.sh (cases 8)
+spool_agent_model_map_load() {
+  local f="${SPOOL_AGENT_MODEL_HUB_ENV:-}" k v line rc=0 bin="" ten=""
+  local -a hub=()
+  [ -z "${SPAWN_MODEL:-}" ] && [ -z "${SPAWN_MODEL_MAP:-}" ] || return 0
+  export SPAWN_MODEL_MAP="SPAWN_MODEL_MAP="
+  if [ -z "$f" ]; then
+    [ "${SPOOL_TEST:-0}" != 1 ] || return 0
+    f="$(_spool_agent_model_hub_env 2>/dev/null)"
+  fi
+  if [ -r "$f" ]; then
+    while IFS='=' read -r k v; do
+      case "$k" in
+        SPOOL_ROOT|SPOOL_KEYS_DIR|SPOOL_BOX_ID|SPOOL_HUB_URL) hub+=("$k=$v") ;;
+        SPOOL_TENANT) hub+=("$k=$v"); ten="$v" ;;
+        SPL_SPOOL) bin="$v" ;;
+      esac
+    done <"$f"
+  fi
+  if [ -z "$ten" ] || [ -z "$bin" ]; then
+    echo "spool-env: WARN the settings' models are unread (no hub env in ${f}): the cnf model decides" >&2; return 0
+  fi
+  [ "${LANE_TENANT:-$ten}" = "$ten" ] && [ "${SPOOL_TENANT:-$ten}" = "$ten" ] || return 0
+  line="$(env "${hub[@]}" timeout -k 1 5 "$bin" agent-models map 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ] || [[ ! "$line" =~ $SPOOL_MODEL_MAP_LINE_RX ]]; then
+    echo "spool-env: WARN the settings' models are unread (spool agent-models map: exit ${rc}${line:+, a line it may not print}): the cnf model decides" >&2; return 0
+  fi
+  SPAWN_MODEL_MAP="$line"
+}
+
 # The model a new, rotated or restarted agent starts with (spec 184 7.1.2).
 # Prints one model or nothing (= the CLI's own default), exit 0; exit 2 for an
 # unknown vendor; exit 3 when the winning model fails SPOOL_MODEL_RX. First
 # non-empty wins: 1 env SPAWN_MODEL; 2 SPAWN_MODEL_MAP (the line of
 # do_spl_agent_model_show, "<vendor>:<kind>=<model>,...", a leading
-# "SPAWN_MODEL_MAP=" tolerated), (vendor, kind) then (vendor, *); 3 cnf
+# "SPAWN_MODEL_MAP=" tolerated; unset, the hub's cells of the settings page
+# through spool_agent_model_map_load), (vendor, kind) then (vendor, *); 3 cnf
 # env.box.agent_model.by_kind.<kind>.<vendor>; 4 cnf
 # env.box.agent_model.default.<vendor>; 5 empty. TASK_KIND defaults to
 # SPAWN_TASK_KIND. The cnf is SPOOL_AGENT_MODEL_CNF, else this checkout's
@@ -957,6 +1018,7 @@ spool_agent_model() {  # VENDOR [TASK_KIND]
   spool_spawn_kind_ok "$v" || { echo "spool-env: no model for unknown vendor '${v}'" >&2; return 2; }
   k="${2:-${SPAWN_TASK_KIND:-}}"; k="${k,,}"
   m="${SPAWN_MODEL:-}"
+  [ -n "$m" ] || spool_agent_model_map_load
   if [ -z "$m" ] && [ -n "${SPAWN_MODEL_MAP:-}" ]; then
     map=",${SPAWN_MODEL_MAP#SPAWN_MODEL_MAP=},"
     for e in ${k:+"$v:$k="} "$v:*="; do

@@ -1404,6 +1404,9 @@ sw_model_live() {
   { [ "$KIND" = claude ] && [[ "$m" == claude-* ]]; } && return 0
   sw_model_refuse "$(spool_model_refusal "$KIND" "$m" "$list")"
 }
+# SPL-7771: the settings' cells, asked once here and exported: the live
+# check below and the launcher (sw_pane_cmd passes SPAWN_MODEL_MAP) read them.
+spool_agent_model_map_load
 sw_model_live
 
 # sw_model_quit RC WHY: the start check saw the CLI quit with a model this

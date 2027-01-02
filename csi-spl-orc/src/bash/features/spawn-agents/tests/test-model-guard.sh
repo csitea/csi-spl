@@ -89,6 +89,15 @@ eq "3. ...CONTROL: the newer one wins, a spawn seed too" "$P/spawn.jsonl" "$(clo
 { typed "hello"; typed "Read and follow your restore note: /s/c-901/lifetime/kick.txt"; } >"$P/restore.jsonl"
 eq "3. ...a session restored with a restore note is found" "$P/restore.jsonl" "$(clog c-901 0)"
 
+# the first inputs model-audit.py is tested on too: the two rules stay equal
+. "$FX/first-inputs.inc.sh"
+first_inputs >"$T_TMP/inputs"; eq "3. six shared inputs" 6 "$(wc -l <"$T_TMP/inputs")"
+while IFS=$'\t' read -r seat text name; do
+  rm -f "$P"/*.jsonl; typed "$text" >"$P/one.jsonl"
+  want="$P/one.jsonl"; [ "$seat" != - ] || want=""
+  eq "3. shared: $name" "$want" "$(clog c-900 0)"
+done <"$T_TMP/inputs"
+
 # --- 4. the agy list, read as the agent user -------------------------------------
 . "$T_FEAT/lib/agent-models.inc.sh"
 mkdir -p "$T_TMP/bin"

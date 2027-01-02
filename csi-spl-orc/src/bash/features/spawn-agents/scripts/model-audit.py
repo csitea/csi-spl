@@ -9,7 +9,8 @@ Prints one line per seat and model, "<seat> TAB <model> TAB <calls>", for a
 model not in --allowed (every model when --allowed is empty). A seat is the
 agent id the log's FIRST user input names, never one from a file the session
 read (SPL-8303): the id of its "Read and follow your seed|restore note:
-.../<id>/lifetime/..." line, else the only /<id>/lifetime/ id in that input.
+.../<id>/lifetime/..." line, or of the "Read .../<id>.md, then continue the
+task" it starts with (a lane restart), else the only /<id>/lifetime/ id in it.
 A garbage collector pass is gc@<box>. Any other log is skipped. Only calls at or after --since count. Exit 0 always on a readable
 home; 2 on a bad argument.
 
@@ -33,6 +34,12 @@ import sys
 SEAT_RX = re.compile(r"/([acgmoqu]-[0-9]{3})/lifetime/")
 SEED_RX = re.compile(
     r"Read and follow your (?:seed|restore note): \S*/([acgmoqu]-[0-9]{3})/lifetime/"
+)
+# A lane restart's (spl_lane_restart_seed): the input STARTS with it, the rule
+# of _mg_seeded in lib/model-guard.inc.sh (SPL-10389). Both are tested on
+# tests/fixtures/model-guard/first-inputs.inc.sh.
+RESTART_RX = re.compile(
+    r"(?:<USER_REQUEST>\s*)?Read \S*/([acgmoqu]-[0-9]{3})\.md, then continue the task"
 )
 # The prompt of gc-session.sh; a box with no tag writes "this box" there.
 GC_RX = re.compile(
@@ -107,7 +114,7 @@ def seat_of(vendor, path):
     gc = GC_RX.match(text)
     if gc:
         return "gc@" + ("box" if gc.group(1) == "this box" else gc.group(1))
-    seed = SEED_RX.search(text)
+    seed = RESTART_RX.match(text) or SEED_RX.search(text)
     ids = {seed.group(1)} if seed else set(SEAT_RX.findall(text))
     return ids.pop() if len(ids) == 1 else None
 

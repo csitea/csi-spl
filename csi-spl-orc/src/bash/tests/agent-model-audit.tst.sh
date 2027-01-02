@@ -21,6 +21,9 @@
 #      a GC pass that reads a lane's file is gc@<box>, never that lane; an input
 #      over 64 KiB, two ids, a broken first line, a resumed log, no input
 #      RED CONTROL 8: on the parent model-audit.py the GC calls are a-900's.
+#   9. a restarted lane's calls are its own (SPL-10389): the first inputs of
+#      fixtures/model-guard/first-inputs.inc.sh, shared with test-model-guard.sh
+#      RED CONTROL 9: on the parent model-audit.py the restart seed names nobody.
 #   RED CONTROL: case 1 with the cnf naming Hydrogen names the Neon seat and
 #   not the Hydrogen one, so the seat line is the cnf comparison's doing.
 #------------------------------------------------------------------------------
@@ -151,6 +154,17 @@ rm -rf "$B/conv-136"; mkdir -p "$B/conv-gc/.system_generated/logs"; : >"$T/posts
 out="$(run DRY_RUN=0)"
 grep -q '^gc@box-a (agy) ran m-1 x1; ' "$T/posts" && ! grep -q 'a-900' "$T/posts" &&
   pass "8. the action's alert names gc@<box>, not the lane" || fail "8. action ($out; $(cat "$T/posts"))"
+
+# 9
+. "$FX/first-inputs.inc.sh"
+first_inputs >"$T/inputs" && [ "$(wc -l <"$T/inputs")" -eq 6 ] && pass "9. six shared inputs" || fail "9. the shared inputs"
+while IFS=$'\t' read -r seat text name; do
+  want="$seat m-1 1"; [ "$seat" != - ] || want=""
+  for v in agy claude; do
+    got="$({ row $v input "$text"; row $v call m-1; } | seats $v)"
+    [ "$got" = "$want" ] && pass "9. $v: $name: '$want'" || fail "9. $v: $name: want '$want', got '$got'"
+  done
+done <"$T/inputs"
 
 echo "agent-model-audit: $fails failure(s)"
 [ "$fails" -eq 0 ]

@@ -36,6 +36,9 @@
 #  13. a loop that inherited the other env's ENV (ENV=dev, LEASE_ENV=prd) still
 #      locates LEASE_ENV's moved desk: the call, the gate and the tenant copies
 #      (SPL-5390). RED on 62a671a0d: "no private key for sat", "no hub-run sidecar"
+#  14. the cost, counted in processes, never seconds (SPL-10288): a case shell
+#      sources only the run files of DLM_RUN, and no case called a function
+#      they leave out. CONTROL: a shell that sources every run file is counted
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -120,7 +123,17 @@ sidecar() { mkdir -p "$T/proc/4242"; printf 'spool\0hub-run\0' >"$T/proc/4242/cm
 dead() { rm -rf "$T/proc/4242"; }
 lock() { chmod 000 "$RB"; }
 
-# in_orc BOXENV ASCMD CODE: CODE with every orc func file sourced, as caller A.
+# DLM_RUN (SPL-10288): the run files the cases reach. All 884 of them cost about
+# 0.9 s in each of some 60 shells. DLM_RUN="" = every run file. A function no
+# sourced file has is written to $T/missing (14). Each of the 996 functions the
+# subset loads has the same body as with every run file loaded; of the names
+# the loaded code guards with declare -F, the 5 it lacks source their own file
+# or sit on no path a case reaches.
+DLM_RUN="spl-asks-open spl-desk-up spl-dispatch-lease spl-lane-map"
+# dirname: a run file that forks it as it loads is counted in $T/dirname (14)
+printf '#!/bin/sh\necho "$*" >>%q\nexec %q "$@"\n' "$T/dirname" "$(command -v dirname)" >"$T/stub/dirname"
+chmod +x "$T/stub/dirname"
+# in_orc BOXENV ASCMD CODE: CODE with the DLM_RUN orc func files sourced, as caller A.
 # PRE: what the call runs under (the outer limit of cases 8).
 PRE=()
 in_orc() {
@@ -128,10 +141,13 @@ in_orc() {
     PATH="$T/stub:$PATH" HOME="$HA" PROJ_PATH="$PROJ_ROOT" APP_PATH="$APP_ROOT" SPL_ORG_APP="$OA" ENV=prd \
     SPL_STATE_DIR="$RA" SPL_SPOOL="$RA/bin/spool" SPL_HUB_URL=http://hub.invalid SPL_DESK_AS_CMD="$2" SPOOL_BOX_ENV="$1" \
     LEASE_ENV=prd LEASE_TENANT=t1 LEASE_DESK_BOX=sat LEASE_PROC_ROOT="$T/proc" SPOOL_ROOT="$T/spool" LEASE_DIR="$T/spool/dispatch" LEASE_LOG="$T/spool/dispatch/lease.log" \
-    LEASE_ASKS_RUN="$T/stub/run" bash -c '
+    LEASE_ASKS_RUN="$T/stub/run" DLM_RUN="$DLM_RUN" DLM_MISSING="$T/missing" bash -c '
     set -uo pipefail
     do_log() { echo "$*"; }
-    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "$PROJ_PATH"/src/bash/run/*.func.sh; do source "$f"; done
+    command_not_found_handle() { [[ "$1" != @(_spl|spl|do)_* ]] || echo "$1" >>"$DLM_MISSING"; echo "$1: command not found" >&2; return 127; }
+    runs=("$PROJ_PATH"/src/bash/run/*.func.sh)
+    [[ -z "$DLM_RUN" ]] || { read -ra runs <<<"$DLM_RUN"; runs=("${runs[@]/#/$PROJ_PATH/src/bash/run/}"); runs=("${runs[@]/%/.func.sh}"); }
+    for f in "$PROJ_PATH"/lib/bash/funcs/*.func.sh "${runs[@]}"; do source "$f" || exit 97; done
     do_require_bin() { return 0; }; do_spl_desk_cnf() { return 0; }; spl_host_spool() { return 0; }
     '"$3" 2>&1
 }
@@ -425,6 +441,16 @@ out="$(in_orc "$T/box.env.half" as "$DEV13"' spl_fleet_hub_once --fleet main --r
 has "13f. CONTROL not moved, ENV=dev: A's own prd key" "\"keys\":\"$RA/desk/t1/sat/keys\"" "$out"
 eq "13f. ...no hop" "0" "$(hops)"
 chmod 700 "$RB"
+
+# --- 14. the cost (SPL-10288) ---------------------------------------------------
+# other_runs -> how many dirname starts came from a run file not in DLM_RUN
+other_runs() { grep -E '/src/bash/run/[^/]+\.func\.sh$' "$T/dirname" | grep -cvE "/(${DLM_RUN// /|})\.func\.sh\$"; }
+[[ ! -s "$T/missing" ]] && pass "14. no run file is missing from DLM_RUN" || fail "14. add to DLM_RUN the run file of: $(sort -u "$T/missing" | xargs)"
+n="$(other_runs)"
+[[ "$n" -eq 0 ]] && pass "14. no shell sourced another run file" || fail "14. $n dirname starts from other run files, want 0: are all run files sourced again?"
+DLM_RUN="" in_orc "$T/box.env.half" as ':' >/dev/null; rc=$?
+n=$(( $(other_runs) - n ))
+[[ $rc -eq 0 && $n -gt 0 ]] && pass "14. CONTROL: one shell with every run file: $n such starts" || fail "14. CONTROL: rc=$rc, every run file sourced and $n counted"
 
 [[ $fails -eq 0 ]] && echo "ALL PASS" || echo "$fails FAILED"
 exit $((fails > 0))

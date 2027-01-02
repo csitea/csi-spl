@@ -283,6 +283,8 @@
 # bundle (n=1, 2026-12-24), until a refresh measures CI.
 # poll-kept-on-return (SPL-10405) is new: 39 s, its one local run on a generated mock bundle
 # (wall time incl. the mock serve start, n=1, 2027-01-02), until a refresh measures CI.
+# sidebar-filter (SPL-10439) is new: 10 s, its one runner line on a generated mock bundle
+# (n=1, 2027-01-02), until a refresh measures CI.
 # poll-click-kept (SPL-9247) is new: 45 s, its one runner line on a generated mock
 # bundle (n=1, 2026-12-23), until a refresh measures CI.
 # issue-path (SPL-9283) is new: 19 s, its one runner line on a generated mock bundle
@@ -788,6 +790,7 @@ tests/e2e/settings-notes.test.mjs 7
 tests/e2e/sheet-lang-width.test.mjs 21
 tests/e2e/shift-k-middle.test.mjs 10
 tests/e2e/shift-r-menu.test.mjs 5
+tests/e2e/sidebar-filter.test.mjs 10
 tests/e2e/sidebar-footer.test.mjs 16
 tests/e2e/signed-out-member-pages.test.mjs 24
 tests/e2e/snackbar-top-mobile.test.mjs 5

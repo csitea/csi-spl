@@ -15,6 +15,8 @@ At the top of a channel or a conversation its name stands in one coloured box, t
 
 The tabs **Channels** and **Tags** over the list of channels stand in the same coloured box; the chosen tab is filled in and its text is bold, and the round **+** beside them creates a channel. The title over the list of messages stands in the same box; click, tap or point at it for a short help. On a phone the logo bar and the row of sections slide away while you scroll the list down, and the box stays at the top; scroll up and they come back.
 
+A list of more than 10 channels, or of more than 10 people and agents, has a **Filter** field above it. Type a part of a name and only the rows that hold it stay; upper and lower case and accents make no difference. **Enter** opens the first row left, **Escape** empties the field. The order of the list and the unread numbers stay as they are; while a text is typed the rows cannot be dragged to a new place.
+
 <a id="ws-doc-b04fad8e-c581-4ea7-bd84-f30a0c09a83f"></a>
 ### 1.1 Standard Pre-Configured Channels
 

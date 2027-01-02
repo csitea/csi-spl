@@ -51,6 +51,17 @@ can be read only once this has landed.
 Guard: `csi-spl-orc/src/bash/tests/spl-archived-queue-park.tst.sh`, case 15. It counts
 reads: 1 and 1 for 9 rows; the code before makes 7 and 8.
 
+### 3.1 `review-go`, line 1 of the table (SPL-10462)
+
+A passed review that waits for its other half is judged again in each run. One step
+made that dear: working out which browser tests the change selects. That answer is now
+kept in a file named by the hash of all its inputs (`_spl_review_line_kept_path`);
+everything else is still read in full. Old and new in turn, dry runs on one waiting
+review, load 21 to 34, n = 4 each, the same decision: 87.0 CPU-s a run (72.2 to 103.5)
+and 17.9 (14.7 to 21.5). Computed, as the shorter job starts every minute and not every
+second one: 0.3 to 0.4 core less while such a review waits, nothing otherwise. Guard:
+`csi-spl-orc/src/bash/tests/spl-review-line-check.tst.sh`, case 30.
+
 ## 4. Every line that ran in the window
 
 Runs: the jobs that started in the window. The two `desk-reconcile` lines run one

@@ -162,6 +162,7 @@
 # @param REVIEW_LINE_SYNTAX (optional) - 1: a log on another box gets the syntax check here
 # @param REVIEW_LINE_BOX (optional) - this box; default SPOOL_BOX_TAG, else box.env, else hostname -s
 # @param REVIEW_LINE_REPO (optional) - the repo the line's sha is read in; default this checkout
+# @param REVIEW_LINE_E2E_KEEP (optional) - the folder that keeps the e2e selections, this user's own, mode 0700; default ~/.cache/csi-spl/review-e2e
 # @example REVIEW_LINE='review: m-159@box-a mistral PASS <sha> ran: bash spl-review-line-check.tst.sh | read: 3 PASS | log: m-159@box-a:/path/journal' ./run -a do_spl_review_line_check
 # @example REVIEW_LINE='review: m-159 mistral PASS <sha> ran: bash spl-review-line-check.tst.sh | read: 3 PASS | log: m-159:~/path/journal' ./run -a do_spl_review_line_check
 # @example REVIEW_LINE='review: c-139 claude PASS <sha> ran: bash spl-review-line-check.tst.sh | read: 3 PASS | log: c-139:~/s1.jsonl | log: c-139:~/s2.jsonl' ./run -a do_spl_review_line_check
@@ -429,7 +430,7 @@ _spl_review_line_e2e_bare() {
 # the sha is no commit in the repo or the map file is missing.
 _spl_review_line_e2e_files() {
   local repo map="${BASH_SOURCE[0]%/*}/../../../../csi-spl-iac/src/bash/run/check-pre-push-e2e.func.sh"
-  local sha="$1" base changed tmp
+  local sha="$1" base changed tmp out files kept rc=0
   repo="$(_spl_review_line_repo)"
   git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null ||
     { echo "FATAL $sha is no commit in ${repo:-this checkout}: a line whose sha does not resolve is void (fetch it, or set REVIEW_LINE_REPO)"; return 1; }
@@ -437,11 +438,59 @@ _spl_review_line_e2e_files() {
   changed="$(git -C "$repo" diff --name-only "$base" "$sha" -- csi-spl-wui 2>/dev/null)"
   [[ -n "$changed" ]] || return 0
   [[ -r "$map" ]] || { echo "FATAL the e2e map $map is missing"; return 1; }
+  kept="$(_spl_review_line_kept_path "$repo" "$sha" "$base" "$map" "$changed")" || kept=""
+  [[ -z "$kept" ]] || ! _spl_review_line_kept_read "$kept" || return 0
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/csi-spl-rlc.XXXXXX")" || return 1
   git -C "$repo" archive "$sha" -- csi-spl-wui/src csi-spl-wui/tests/e2e 2>/dev/null | tar -x -C "$tmp" 2>/dev/null
+  [[ "${PIPESTATUS[*]}" == "0 0" ]] || kept=""
+  # the map's errors come marked "! ": a full disk shows only there, its exit code stays 0
   # shellcheck source=/dev/null
-  ( source "$map" && _ppe_select "$tmp" "$changed" ) | grep -v '^CUT ' | cut -d' ' -f1 | sed 's#.*/##'
+  out="$( ( source "$map" && _ppe_select "$tmp" "$changed" ) 2> >(sed 's/^/! /') )" || rc=$?
   rm -rf "$tmp"
+  grep '^! ' <<<"$out" | cut -c3- >&2
+  files="$(grep -vE '^(CUT|!) ' <<<"$out" | cut -d' ' -f1 | sed 's#.*/##')"
+  [[ -z "$kept" || "$rc" != 0 || $'\n'"$out" == *$'\n! '* ]] || _spl_review_line_kept_write "$kept" "$files"
+  [[ -z "$files" ]] || printf '%s\n' "$files"
+}
+
+# _spl_review_line_kept_path <repo> <sha> <base> <map> <changed files> - the
+# file that keeps this selection (SPL-10462: do_spl_review_go asks for the same
+# one each minute while a PASS waits, 56 CPU-s each). Its name is the hash of
+# all that decides it: the two commits, the changed files, the map, its two
+# limits, the locale (sort order) and the code here. Its folder is this user's
+# own, closed to others: the answer guards landings. rc 1: keep nothing.
+_spl_review_line_kept_path() {
+  local d="${REVIEW_LINE_E2E_KEEP:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/csi-spl/review-e2e}" ids key mode
+  ids="$(git -C "$1" rev-parse --verify "$2^{commit}" 2>/dev/null && git -C "$1" rev-parse --verify "$3^{commit}" 2>/dev/null)" || return 1
+  [[ -d "$d" ]] || ( umask 077 && mkdir -p "$d" ) 2>/dev/null || return 1
+  mode="$(stat -c %a "$d" 2>/dev/null)" || return 1
+  [[ ! -L "$d" && -O "$d" ]] && (( (8#$mode & 8#77) == 0 )) || return 1
+  key="$(set -o pipefail; { printf '%s\n' "$ids" "$5" "max=${PRE_PUSH_E2E_MAX:-}" "budget=${PRE_PUSH_E2E_BUDGET:-}" \
+    "locale=${LC_ALL:-}|${LC_COLLATE:-}|${LC_CTYPE:-}|${LANG:-}" &&
+    declare -f _spl_review_line_e2e_files && cat -- "$4"; } | sha256sum)" || return 1
+  printf '%s/%s' "$d" "${key%% *}"
+}
+
+# _spl_review_line_kept_read <file> - the kept selection on stdout; rc 1, with
+# nothing printed, when it is missing, a link, another user's or not whole: a
+# whole one is `none` or test file names, then `end`.
+_spl_review_line_kept_read() {
+  local t
+  [[ -f "$1" && ! -L "$1" && -O "$1" ]] && t="$(cat -- "$1" 2>/dev/null)" || return 1
+  [[ "$t" == *$'\nend' ]] || return 1
+  t="${t%$'\nend'}"
+  [[ "$t" != none ]] || return 0
+  ! grep -qvE '^[A-Za-z0-9._-]+\.test\.mjs$' <<<"$t" || return 1
+  printf '%s\n' "$t"
+}
+
+# _spl_review_line_kept_write <file> <selection> - keeps it: a temporary name,
+# then the rename. Files of 7 days and older go here, so no job has to.
+_spl_review_line_kept_write() {
+  local t
+  find "${1%/*}" -maxdepth 1 -type f -mtime +6 -delete 2>/dev/null
+  t="$(mktemp "$1.XXXXXX" 2>/dev/null)" || return 0
+  { printf '%s\nend\n' "${2:-none}" >"$t" && mv -f "$t" "$1"; } 2>/dev/null || rm -f "$t"
 }
 
 # _spl_review_line_repo - the repo the line's sha is read in:

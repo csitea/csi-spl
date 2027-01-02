@@ -202,6 +202,10 @@
 #  29. the cost of one chk call (SPL-10288): a BASH_ENV trace counts the run
 #      files it sources -> at most 10 (the cost was bash reading ~880 files per
 #      call, not processes: 120 against 76). CONTROL: IN_ORC_RUN empty -> over
+#  30. the e2e selection of a sha is kept in a file (SPL-10462): the map runs
+#      once for three checks; each input changed, a failed unpack or map, a
+#      file not whole, another user's or in an open folder -> it runs again;
+#      old files go; the same verdict with and without the file
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -217,7 +221,7 @@ git -C "$R0" init -q && git -C "$R0" add a.md && git -C "$R0" -c user.name=t -c 
 SHA="$(git -C "$R0" rev-parse HEAD)"
 # the fixtures name lanes under /opt/csi/csi-spl-wt: pin the worktree root (else
 # derived from this checkout, SPL-5527, which differs on a CI runner)
-chk() { SNIPPET='do_spl_review_line_check' in_orc SPOOL_WT_ROOT=/opt/csi/csi-spl-wt REVIEW_LINE_BOX=box-a SPOOL_ROOT="$T" REVIEW_LINE_REPO="$R0" "$@" 2>&1; }
+chk() { SNIPPET='do_spl_review_line_check' in_orc SPOOL_WT_ROOT=/opt/csi/csi-spl-wt REVIEW_LINE_BOX=box-a SPOOL_ROOT="$T" REVIEW_LINE_REPO="$R0" REVIEW_LINE_E2E_KEEP="$T/keep" "$@" 2>&1; }
 line() { echo "review: m-159@${3:-box-a} mistral PASS $SHA ran: $1 | read: 9 PASS | log: m-159@${3:-box-a}:$2"; }
 # a commit touching code (bug round 22 row 01): only there is a ran: naming no
 # test refused; $SHA (a.md) is docs-only and accepts it
@@ -1149,6 +1153,74 @@ cost29
 [[ $rc -eq 0 && "$out" == *"OK 1 of 1"* && $n -gt 0 && $n -le 10 ]] && pass "29. one chk call sources $n run files (<= 10)" || fail "29. one chk call sources $n run files, want 1..10 (rc $rc: $out)"
 cost29 IN_ORC_RUN=
 [[ $rc -eq 0 && $n -gt 10 ]] && pass "29. CONTROL: with every run file sourced the count is over 10 ($n)" || fail "29. control: $n (rc $rc: $out)"
+
+# 30. the e2e selection of a sha is kept (SPL-10462) ---------------------------
+# A copy of the check beside a stub map: it selects what $SEL30 says and logs each call.
+D30="$T/d30"; RUN30="$D30/csi-spl-orc/src/bash/run"; MAP30="$D30/csi-spl-iac/src/bash/run/check-pre-push-e2e.func.sh"
+mkdir -p "$RUN30" "${MAP30%/*}"; cp "$PROJ_ROOT/src/bash/run/spl-review-line-check.func.sh" "$RUN30/"
+# shellcheck disable=SC2016
+printf '%s\n' '_ppe_select() { echo x >>"$N30"; [[ -z "${ERR30:-}" ]] || echo "sort: write failed: No space left on device" >&2
+  printf "%b" "$SEL30"; return "${RC30:-0}"; }' >"$MAP30"
+K30="$T/keep30" N30="$T/n30" S30='tests/e2e/foo-pane.test.mjs 9 30\nCUT tests/e2e/other.test.mjs 1 30 cap\n'
+# sel30 [VAR=value]...: one selection in a fresh shell -> out, n (the map's calls so far)
+sel30() {
+  out="$(env LC_ALL=C REVIEW_LINE_REPO="$R" REVIEW_LINE_E2E_KEEP="$K30" N30="$N30" SEL30="$S30" SHA30="$W12" "$@" \
+    bash -c 'source "$0"; eval "${PRE30:-}"; _spl_review_line_e2e_files "$SHA30"' "$RUN30/spl-review-line-check.func.sh" 2>"$T/err30")"
+  n="$(grep -c . "$N30")"
+}
+fresh30() { rm -rf "$K30"; : >"$N30"; sel30 "$@"; }
+is30() { [[ "$n" == "$2" && "$out" == "$3" ]] && pass "30. $1" || fail "30. $1: the map ran $n times, want $2; out '$out', want '$3'"; }
+kept30() { find "$K30" -type f 2>/dev/null | grep -c .; }
+F30=foo-pane.test.mjs
+fresh30; sel30; sel30; is30 "RED CONTROL the map runs once for three checks of one sha" 1 "$F30"
+# (1) each input is in the name: its change runs the map again
+g checkout -qB k30 "$D12"; g commit -q --allow-empty -m same
+sed -i 's/class="b"/class="c"/' "$R/csi-spl-wui/src/components/FooPane.vue"; g commit -qam wui2; W30="$(git -C "$R" rev-parse HEAD)"
+base30() { echo "PRE30=_spl_review_line_base() { echo $(git -C "$R" rev-parse "$1"); }"; }
+# changed30 <what> <first run's VAR=value> <second run's VAR=value>...
+changed30() { fresh30 "$2"; sel30 "${@:3}"; is30 "RED CONTROL $1 changed -> the map runs again" 2 "$F30"; }
+changed30 "the sha (same base, same files)" "$(base30 "$W12^")" "$(base30 "$W12^")" SHA30="$W30"
+fresh30 SHA30="$W30"; sel30 SHA30="$W30" "$(base30 "$W30~2")"; is30 "RED CONTROL the base (same sha, same files) changed -> the map runs again" 2 "$F30"
+changed30 "the count limit" A=1 PRE_PUSH_E2E_MAX=3
+changed30 "the time limit" A=1 PRE_PUSH_E2E_BUDGET=9
+changed30 "the locale" A=1 LC_ALL=C.UTF-8
+fresh30; cp "$RUN30/spl-review-line-check.func.sh" "$T/code30"; sed -i 's/local repo map=/local newer repo map=/' "$RUN30/spl-review-line-check.func.sh"; sel30
+is30 "RED CONTROL the code of the function changed -> the map runs again" 2 "$F30"; cp "$T/code30" "$RUN30/spl-review-line-check.func.sh"
+fresh30; echo '# newer' >>"$MAP30"; sel30; is30 "RED CONTROL the map file changed -> the map runs again" 2 "$F30"
+# (2) only a whole, good answer is kept
+fresh30 RC30=1; is30 "a map that exits 1: its answer as before" 1 "$F30"; sel30; is30 "RED CONTROL a map that exits 1 is not kept" 2 "$F30"
+fresh30 ERR30=1; grep -q 'No space left' "$T/err30" && pass "30. the map's error is still shown" || fail "30. error lost: $(cat "$T/err30")"
+sel30; is30 "RED CONTROL a map that says a write failed, exit 0, is not kept" 2 "$F30"
+fresh30 'PRE30=tar() { cat >/dev/null; return 2; }'; sel30; is30 "RED CONTROL a failed unpack is not kept" 2 "$F30"
+fresh30 SEL30=; [[ "$(cat "$K30"/* 2>/dev/null)" == $'none\nend' ]] && pass "30. no test selected is kept as the word none" || fail "30. none: $(cat "$K30"/* 2>&1)"
+sel30 SEL30=; is30 "no test selected, read again: nothing, the map ran once" 1 ""
+for b30 in "" "$F30" "x; y.test.mjs"$'\n'end; do
+  fresh30; f30="$(find "$K30" -type f)"; printf '%s' "$b30" >"$f30"; sel30
+  is30 "RED CONTROL a kept file that is not whole ('${b30//$'\n'/ }') is not read" 2 "$F30"
+done
+# (3) only this user's file, in a closed folder of this user
+wrong30() { f30="$(find "$K30" -type f)"; printf 'other.test.mjs\nend\n' >"$f30"; }
+fresh30; wrong30; sel30; is30 "control: a whole file of this user is read" 1 other.test.mjs
+# shellcheck disable=SC2016
+sel30 'PRE30=eval "$(declare -f _spl_review_line_kept_read | sed "s,-O ..1.,-O /etc/passwd,")"'
+is30 "RED CONTROL a file of another user is not read" 2 "$F30"
+fresh30; wrong30; mv "$f30" "$T/else30"; ln -s "$T/else30" "$f30"; sel30; is30 "RED CONTROL a link is not read" 2 "$F30"
+fresh30; wrong30; chmod 770 "$K30"; sel30; is30 "RED CONTROL a folder others can write is not used" 2 "$F30"
+fresh30; [[ "$(stat -c %a "$K30")" =~ ^2?700$ && "$(stat -c %a "$K30"/*)" == 600 ]] && pass "30. the folder is 0700, the file 0600" || fail "30. modes $(stat -c '%a %n' "$K30" "$K30"/*)"
+sel30 REVIEW_LINE_E2E_KEEP=/proc/none30; is30 "a folder that cannot be made: worked out as before" 2 "$F30"
+# (4) old files go, at the next write
+fresh30; touch -d '8 days ago' "$K30/old30"; touch -d '5 days ago' "$K30/new30"; sel30 PRE_PUSH_E2E_MAX=3
+[[ ! -e "$K30/old30" && -e "$K30/new30" && "$(kept30)" == 3 ]] && pass "30. RED CONTROL a file of 8 days goes, one of 5 days stays" || fail "30. age: $(ls "$K30")"
+# (5) the same verdict with and without the file, real map: PASS, the CODE half that review-go lets WAIT, invalid
+H30="$(l12 "$W12" "node run-e2e-tests.mjs tests/e2e/other.test.mjs")"
+for c30 in "0|PASS|$(l12 "$W12" "node run-e2e-tests.mjs tests/e2e/foo-pane.test.mjs")" "0|a CODE half (WAIT)|${H30/9 PASS/9 PASS; NOT RUN tests\/e2e\/foo-pane.test.mjs: TESTS half, x-tests-r7}" "3|invalid|$H30"; do
+  IFS='|' read -r want30 w30 _ <<<"$c30"; l30="${c30#*|*|}"; rm -rf "$K30"
+  a30="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_E2E_KEEP=/proc/none30 REVIEW_LINE="$l30")"; ra=$?
+  b30="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_E2E_KEEP="$K30" REVIEW_LINE="$l30")"; rb=$?
+  d30="$(chk REVIEW_LINE_REPO="$R" REVIEW_LINE_E2E_KEEP="$K30" REVIEW_LINE="$l30")"; rd=$?
+  [[ "$ra $rb $rd" == "$want30 $want30 $want30" && "$a30" == "$b30" && "$b30" == "$d30" && "$(kept30)" == 1 ]] &&
+    pass "30. $w30: the same words and exit $want30 with no file, as it is written and as it is read" || fail "30. $w30: rc $ra $rb $rd kept $(kept30): $a30 / $d30"
+done
 
 echo "spl-review-line-check: ${fails} failure(s)"
 [ "$fails" -eq 0 ]

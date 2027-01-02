@@ -331,6 +331,8 @@ from that box's watchdog blocker to the orchestrator
 (`WATCHDOG (093 S2 kind=limit): <id> is on its usage limit until <UTC> ...
 box <box>,`), which the hub relays into an inbox here
 (`$SPOOL_ROOT/*/{inbox,archive}/*--watchdog-093-s2-kind-limit-a-*.json`).
+Each such file is judged by itself: one that is empty or cut off costs its own
+record and a WARN line that names it, never the files after it (SPL-10400).
 The same rules hold: it counts until its reset, never when it is not newer
 than `agy.ok`, and only while the lane is live on its box (in that box's
 `busy_ids` of the lane map load, from its BOX-0 row; no load or rows only:

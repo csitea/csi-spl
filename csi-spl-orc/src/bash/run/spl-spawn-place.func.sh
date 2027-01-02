@@ -4233,16 +4233,25 @@ spl_spawn_place_agy_all_out() {  # [STATE]
 # The other boxes' watchdog limit blockers (SPL-3998) as
 # "<id>\t<box>\t<reset epoch>\t<msg_id8>\t<sent epoch>" lines: reset ahead
 # of NOW, sent after SINCE (epoch, 0 = any), from a box that is not this one.
+# Each file is judged by itself (SPL-10400): one that holds no JSON costs its
+# own record and a WARN line, never the files after it. One jq for them all;
+# grep ends each file's last line, which jq -R would join to the next file.
 spl_spawn_place_agy_recs() {  # SINCE NOW
-  local here="${ASKS_BOX:-${SPOOL_DESK_BOX:-}}" f files=()
+  local here="${ASKS_BOX:-${SPOOL_DESK_BOX:-}}" f line files=()
   for f in "$SPOOL_ROOT"/*/inbox/*--watchdog-093-s2-kind-limit-a-*.json "$SPOOL_ROOT"/*/archive/*--watchdog-093-s2-kind-limit-a-*.json; do
-    [[ -e "$f" ]] && files+=("$f")
+    if [[ -s "$f" ]]; then files+=("$f"); elif [[ -e "$f" ]]; then do_log "WARN $f is empty: no agy limit read from it" >&2; fi
   done
   (( ${#files[@]} )) || return 0
-  TZ=UTC jq -r --arg here "$here" --argjson since "$1" --argjson now "$2" '
-    (.body // "" | capture("^WATCHDOG \\(093 S2 kind=limit\\): (?<id>a-[0-9]+) is on its usage limit until (?<u>[0-9T:-]+Z).* box (?<b>[a-z0-9-]+),")) as $c
-    | select($c.b != $here and ($c.u | fromdate) > $now and ((.ts // "") | try fromdate catch 0) > $since) # TZ=UTC jq
-    | "\($c.id)\t\($c.b)\t\($c.u | fromdate)\t\(.msg_id // "" | .[0:8])\t\((.ts // "") | try fromdate catch 0)"' "${files[@]}" 2>/dev/null | sort -u # TZ=UTC jq
+  while IFS= read -r line; do
+    if [[ "$line" == BAD$'\t'* ]]; then do_log "WARN ${line#*$'\t'} is not whole JSON: no agy limit read from it" >&2; else printf '%s\n' "$line"; fi
+  done < <({ LC_ALL=C grep -aH '' -- "${files[@]}" 2>/dev/null || :; } | TZ=UTC jq -Rnr --arg here "$here" --argjson since "$1" --argjson now "$2" '
+    reduce (inputs | split(".json:")) as $l ({}; .[$l[0] + ".json"] += [$l[1:] | join(".json:")])
+    | to_entries[] | .key as $f | (.value | map(select(test("\\S")))) as $t
+    | (if $t == [] then null else try [$t | join("\n") | fromjson] catch (try [$t[] | fromjson] catch null) end) as $v # one value, else one a line
+    | if $v == null then "BAD\t\($f)" else $v[] | try (
+        (.body // "" | capture("^WATCHDOG \\(093 S2 kind=limit\\): (?<id>a-[0-9]+) is on its usage limit until (?<u>[0-9T:-]+Z).* box (?<b>[a-z0-9-]+),")) as $c
+        | select($c.b != $here and ($c.u | fromdate) > $now and ((.ts // "") | try fromdate catch 0) > $since) # TZ=UTC jq
+        | "\($c.id)\t\($c.b)\t\($c.u | fromdate)\t\(.msg_id // "" | .[0:8])\t\((.ts // "") | try fromdate catch 0)") catch empty end' | sort -u) # TZ=UTC jq
 }
 
 # The other boxes whose agy login is on its limit (SPL-4020), one

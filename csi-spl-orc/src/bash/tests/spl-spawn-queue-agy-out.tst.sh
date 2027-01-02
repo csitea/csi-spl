@@ -675,6 +675,31 @@ grep -q "agy on sat is at its quota limit until" <<<"$out" && pass "SPL-5078 con
 rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW - 60 )) $(( NOW - 600 ))
 out="$(agyr "$(load '["a-958"]')")"
 [[ -z "$out" ]] && pass "SPL-5078 control: this box out, the other box's blocker past its reset: the other box is in" || fail "remote past: $out"
+# SPL-10400: a file is judged by itself. A cut-off file that sorts before the
+# good ones used to end the one jq that read them all: no record, sat read in.
+# As on a live box, no file ends in a newline.
+recs() { rm -f "$T/jq.n"; on pc 'jq() { echo x >>"$JQ_N"; command jq "$@"; }; grep() { rm -f "${VANISH:-}"; command grep "$@"; }; spl_asks_init; : >"$JQ_N"; spl_spawn_place_agy_recs 0 "$NOW13"' NOW13="$NOW" JQ_N="$T/jq.n" "$@" 2>"$T/recs.err"; }
+rm -f "$WDM"/*; wdmsg a-958 sat $(( NOW + 7200 )) $(( NOW - 60 )); wdmsg a-960 sat $(( NOW + 7200 )) $(( NOW - 50 ))
+for f in "$WDM"/*; do printf '%s' "$(jq -c '.body += "\nline two: box x,"' "$f")" >"$f.c" && mv "$f.c" "$f"; done
+good="$(recs)"; for G1 in "$WDM"/*; do break; done; G1=${G1##*/}; K=--c-001@sat--watchdog-093-s2-kind-limit-a-9
+[[ "$(cut -f1,2 <<<"$good")" == $'a-958\tsat\na-960\tsat' && ! -s "$T/recs.err" ]] &&
+  pass "SPL-10400 control: two good files, a newline in each body: two records, no WARN" || fail "good files: $good | $(cat "$T/recs.err")"
+head -c 90 "$WDM/$G1" >"$WDM/00000000T000000Z${K}01-cut.json"
+out="$(recs)"
+[[ "$out" == "$good" && "$(grep -c '^WARN ' "$T/recs.err")" == 1 ]] && grep -q "a-901-cut.json" "$T/recs.err" &&
+  pass "SPL-10400 RED CONTROL: a cut-off file that sorts first costs only its own record, one WARN names it (FAILs before: no record)" || fail "cut file first: $out | $(cat "$T/recs.err")"
+[[ "$(wc -l <"$T/jq.n")" == 1 ]] && pass "SPL-10400: three files, one jq start" || fail "jq starts: $(wc -l <"$T/jq.n")"
+: >"$WDM/00000000T000000Z${K}02-zero.json"; printf ' \n' >"$WDM/00000000T000000Z${K}03-blank.json"
+printf '7' >"$WDM/00000000T000000Z${K}05-number.json"
+{ sed 's/a-958/a-906/' "$WDM/$G1"; echo; sed 's/a-958/a-907/' "$WDM/$G1"; } >"$WDM/00000000T000000Z${K}06-two.json"
+# the vanishing file: there at the glob, gone when grep reads it
+cp "$WDM/$G1" "$WDM/00000000T000000Z${K}08-van.json"; out="$(recs VANISH="$WDM/00000000T000000Z${K}08-van.json")"
+[[ "$(cut -f1 <<<"$out" | xargs)" == "a-906 a-907 a-958 a-960" && "$(grep -c '^WARN ' "$T/recs.err")" == 3 ]] &&
+  grep -q "a-902-zero.json" "$T/recs.err" && grep -q "a-903-blank.json" "$T/recs.err" &&
+  pass "SPL-10400: zero bytes and blank: a WARN each; a number, a gone file: nothing; two values: both records" || fail "odd files: $out | $(cat "$T/recs.err")"
+rm -f "$WDM"/*-330da055.json "$WDM"/*-90[3-8]-*
+out="$(recs; echo "rc $?")"
+[[ "$out" == "rc 0" && "$(grep -c '^WARN ' "$T/recs.err")" == 2 ]] && pass "SPL-10400: every file broken: no record, a WARN each, rc 0" || fail "all broken: $out | $(cat "$T/recs.err")"
 rm -rf "$WDM" "$T/pc/spool/dispatch/vendor-probe" "$T/pc/spool/dispatch/wd/ctx.3"
 
 # 13b4. SPL-4020: the agy row's TARGET box. On 2026-10-28 08:10Z sat's placer

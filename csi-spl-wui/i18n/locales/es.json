@@ -1819,6 +1819,7 @@
     "title": "Incidencias",
     "new": "Nueva incidencia",
     "empty": "Ninguna incidencia coincide.",
+    "none_yet": "Aún no hay incidencias.",
     "loading": "Cargando incidencias…",
     "signed_out": "Entra para ver las incidencias.",
     "load_failed": "No se pudieron leer las incidencias.",

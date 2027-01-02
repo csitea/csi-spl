@@ -1819,6 +1819,7 @@
     "title": "Ärenden",
     "new": "Nytt ärende",
     "empty": "Inget ärende matchar.",
+    "none_yet": "Inga ärenden ännu.",
     "loading": "Läser in ärenden…",
     "signed_out": "Logga in för att se ärenden.",
     "load_failed": "Ärenden kunde inte läsas.",

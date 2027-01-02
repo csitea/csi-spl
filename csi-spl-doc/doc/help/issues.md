@@ -76,6 +76,9 @@ ticked, and **Reverse** to flip the direction.
   list and the number drops by one. The link is `/issues?unread=1`.
 - **Epics** — pick an epic to see only its children (a chip strip on a phone). Per epic, **All** in the Status filter includes archived issues (shown muted with an **Archived** pill); pick **Non-archived** to hide them or `10-archived` to show only archived ones.
 - **Clear** removes every active filter at once.
+- **Nothing to show**: a workspace with no issue says *No issues yet* and offers
+  **New issue** to everyone who may file one; there is no **Clear filters** then.
+  With a filter on and no match, the list says *No issues match* instead.
 
 ---
 

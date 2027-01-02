@@ -25,6 +25,9 @@
 #             row is landed or waiting: 4 running, 2 of them landed / wait-go,
 #             now = 2. On master it read 4 (every running id). With
 #             BOX_PICK_COUNT_PHASE=all it reads 4 again.
+#          8. wait-gate (SPL-8958: its gate waits for a box slot) counts as
+#             build in the cap and in "now": no placement number moves. RED on
+#             master: 2/4, now 1.
 #------------------------------------------------------------------------------
 set -uo pipefail
 TEST_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -178,6 +181,16 @@ got="$(now_of)"
 got="$(now_of BOX_PICK_COUNT_PHASE=all)"
 [[ "$got" == '{"box-a":4}' ]] &&
   pass "7b. BOX_PICK_COUNT_PHASE=all: now box-a 4 again (the undo)" || fail "7b. undo: now $got, want {\"box-a\":4}"
+
+# 8. wait-gate counts as build
+lanes build build wait-gate wait-gate
+out="$(run_pick)"
+[[ "$(pick_of "$out")" == box-b ]] && grep -q '^BOX box-a .*lanes 4/4 (cap 1\.0/core), AT LANE CAP: not picked$' <<<"$out" &&
+  pass "8a. 2 build + 2 wait-gate: box-a 4/4 AT LANE CAP, pick=box-b" || fail "8a. $(boxa "$out") | $(grep '^pick=' <<<"$out")"
+printf '{"fleet":"main","lanes":[%s,%s,%s,%s]}\n' "$(row7 BOX-0 30 build 'mem_kb=1 cli=claude live=c-101,c-102,c-103')" \
+  "$(row7 c-101 60 build '')" "$(row7 c-102 60 wait-gate '')" "$(row7 c-103 60 wait-go '')" >"$T/lanes.json"
+got="$(now_of)"
+[[ "$got" == '{"box-a":2}' ]] && pass "8b. now counts build + wait-gate, not wait-go: 2" || fail "8b. now $got, want {\"box-a\":2}"
 
 echo
 if (( fails == 0 )); then echo "ALL PASS"; exit 0; fi

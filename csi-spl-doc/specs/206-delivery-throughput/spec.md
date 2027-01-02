@@ -391,6 +391,11 @@ sees the lane's files. Who writes it:
   `build` only when the lane must still act, else straight to `wait-land`);
 - `wait-land`: the land queue enqueue (F3); `build` again on a send-back
   (review FAIL, train red, conflict);
+- `wait-gate` (rdb 0452, SPL-8958): a gate that waits for a box gate slot or
+  the orc-features lock (`gate-slot.func.sh`, `_gs_phase`). A keeper process
+  writes it with `do_spl_lane_phase` and puts the phase from before back
+  (`LANE_PHASE_IF=wait-gate`) when the wait ends or the gate is gone; the gate
+  never waits for it. The pick counts it as `build`. Off: `SPL_GATE_SLOT_PHASE=0`;
 - `landed` (rdb 0400, SPL-8319): `do_spl_push_master`'s worker at its
   `PUSHED <sha>` on master (the sha is on `origin/master` after a fresh
   fetch), for the lane named by `AGENT_ID`, only when the pushed range
@@ -410,7 +415,7 @@ sees the lane's files. Who writes it:
   315.8 lane-h live after the last citing commit (per box 141.0, 131.2 and
   43.6), ~1.9 slots held across the fleet.
 
-The pick counts `phase == build` only, in both caps. Both are judged by `now`,
+The pick counts `build` and `wait-gate` only, in both caps. Both are judged by `now`,
 the BOX-0 row's running ids (`max_lanes` since SPL-8040, the per-core cap since
 SPL-8101), which since SPL-8319 subtracts each id whose open row on that box
 has another phase (the busiest box hits its `max_lanes` first); `counts`, the

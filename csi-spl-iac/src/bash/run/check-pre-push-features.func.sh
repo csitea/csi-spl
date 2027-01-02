@@ -138,10 +138,11 @@ _ppf_parts() {
 #   SPL_PUSH_MASTER_*  the push worker's land token and state dir, and
 #   SPL_GATE_SLOT_PRIO its land turn (spl-push-master.func.sh); read by the
 #                      pre-push hook (test-pre-push-lane-push.sh) and gate-slot
+#   SPL_GATE_SLOT_AGENT the lane id it hands its gate's slot (SPL-8958)
 # Kept: SPL_GATE_SLOT_HELD (the suite must not queue for a second slot under
 # the one the gate holds), PATH, HOME, TMPDIR and the ORC_TEST_* the part
 # itself adds after the drops.
-_PP_TEST_ENV_DROP_RX='^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_)|^SPL_GATE_SLOT_PRIO$'
+_PP_TEST_ENV_DROP_RX='^(SPOOL_|REVIEW_READY_|PRE_PUSH_|PUSH_|SPL_PUSH_MASTER_)|^SPL_GATE_SLOT_(PRIO|AGENT)$'
 _pp_test_env_drop() {
   local v
   for v in $(compgen -e); do [[ "$v" =~ $_PP_TEST_ENV_DROP_RX ]] && envv+=(-u "$v"); done
@@ -248,6 +249,7 @@ _ppf_nice_argv() {
 # PRE_PUSH_FEATURES_LOCK=0, CI (GITHUB_ACTIONS=true), no flock, an unusable
 # dir (a WARN), a run under a holder (SPL_PPF_LOCK_HELD), and a test on the
 # box's real dir (gate-slot's _gs_in_test rule).
+# In line, its lane's phase reads wait-gate (gate-slot's _gs_phase, SPL-8958).
 _PPF_GS_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/lib/bash/funcs/gate-slot.func.sh"
 _PPF_LOCK_FD="" _PPF_LOCK_FILE="" _PPF_LOCK_WAITED=0
 
@@ -261,7 +263,7 @@ _ppf_lock_take() {
   declare -F _gs_q_place >/dev/null || . "$_PPF_GS_LIB" 2>/dev/null ||
     { echo "orc-features: WARN cannot read $_PPF_GS_LIB -- runs without the box lock"; return 0; }
   local real="${SPL_GATE_SLOT_REAL_DIR:-/var/tmp/csi-spl-gate-slots}" dir g t t0="$SECONDS" said=-1 max
-  local tk="" place="0 0" land=0 moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 _GS_LABEL="${1##*/}"
+  local tk="" place="0 0" land=0 moved="${EPOCHREALTIME//[!0-9]/}" now best=-1 _GS_LABEL="${1##*/}" phased="" _GS_PHASE_END=""
   dir="${SPL_GATE_SLOT_DIR:-$real}"
   [[ "${dir%/}" == "${real%/}" || "$dir" -ef "$real" ]] && _gs_in_test && return 0
   [[ -d "$dir" ]] || { mkdir -p "${dir%/*}" 2>/dev/null; mkdir -m 0777 "$dir" 2>/dev/null; } || true
@@ -283,10 +285,12 @@ _ppf_lock_take() {
       [[ -n "$tk" ]] && rm -f "$tk"
       exec {g}<&-
       _PPF_LOCK_WAITED=$((SECONDS - t0))
+      _gs_phase back "$dir"
       echo "orc-features: REFUSED waited ${_PPF_LOCK_WAITED}s for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") (PRE_PUSH_FEATURES_LOCK_WAIT_MAX, $(( (now - moved) / 1000000 ))s without moving up in line, one orc-features run per box) -- not run"
       return 3
     fi
     flock -u "$g"
+    [[ -n "$tk" && -z "$phased" ]] && { _gs_phase wait "$dir"; phased=1; }
     if (( said < 0 || SECONDS - said >= 60 )); then
       echo "orc-features: waiting for orc-features held by $(_ppf_lock_holder "$dir/orc-features.lock") -- one per box, $_GS_LABEL at place $((${place%% *} + 1)) of ${place##* } in line, $((SECONDS - t0))s so far"
       said="$SECONDS"
@@ -294,6 +298,7 @@ _ppf_lock_take() {
     sleep "${SPL_GATE_SLOT_POLL:-3}"
   done
   _PPF_LOCK_WAITED=$((SECONDS - t0))
+  _gs_phase back "$dir"
   (( _PPF_LOCK_WAITED > 0 )) && echo "orc-features: got the box's orc-features lock after ${_PPF_LOCK_WAITED}s ($_GS_LABEL)"
   return 0
 }

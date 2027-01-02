@@ -21,7 +21,11 @@ command -v yq >/dev/null || { echo "FAIL: no yq"; exit 1; }
 
 CNF="$T/all.env.yaml"
 yq '.env.box.agent_split.mistral_coding_allowed = false
+  | .env.box.agent_split.mistral_review_allowed = false
   | .env.box.agent_split_by_kind = {
+      "specs_and_docs": {"agy": 80, "claude": 20, "backup": "claude"},
+      "tests": {"claude": 70, "agy": 30, "backup": "agy"},
+      "complex_coding": {"claude": 90, "agy": 10, "backup": "agy"},
       "simple_coding": {"claude": 44, "agy": 41, "codex": 15, "backup": "agy"},
       "secret": {"claude": 100, "backup": "grok"},
       "orchestration": {"claude": 100, "backup": "grok"}}' \
@@ -103,6 +107,7 @@ saved default 4; mix
 on_cnf "3. no saved row" "no saved row for simple_coding"
 saved 'spool: agent-split get: off, the hub has no agent-split route (404)' 3; mix
 on_cnf "3. a hub without the route" "exit 3: spool: agent-split get: off"
+tgt claude 44 && tgt agy 41 && tgt codex 15 && pass "3. no route: today's cnf shares, never an empty split" || fail "3. no route, shares"
 saved "$ROW" 1; mix
 on_cnf "3. a read that fails is not trusted" "exit 1"
 saved "$ROW"; touch "$T/down"; mix
@@ -127,6 +132,21 @@ EOF
 saved 'claude=20 grok=20 agy=0 qwen=0 mistral=60 codex=0 backup=claude'; mix
 [[ "$(pick)" =~ ^(claude|grok)$ ]] && has 'row=workspace w1' && grep -qE '^mistral +60% +0% ' "$T/out" \
   && pass "4. a saved row with mistral main in a coding kind: never mistral" || fail "4. mistral coding"
+# mistral as the main, a small share or the backup of a saved row, every other
+# vendor of the row off: never picked in a coding kind or on a review seat.
+# The same rows in docs-writing do go to mistral, so the bar is what holds it.
+for k in tests simple_coding complex_coding secret orchestration review code_review specs_and_docs; do
+  bad=""
+  for line in 'claude=40 grok=0 agy=0 qwen=0 mistral=60 codex=0 backup=claude' \
+    'claude=95 grok=0 agy=0 qwen=0 mistral=5 codex=0 backup=mistral' \
+    'claude=100 grok=0 agy=0 qwen=0 mistral=0 codex=0 backup=mistral'; do
+    saved "$line"; off '"claude","grok"'; mix LANE_MIX_KIND=$k; off ''
+    p="$(pick)"; has 'row=workspace w1' || bad+=" [$line: not the saved row]"
+    if [[ "$k" == specs_and_docs ]]; then [[ "$p" == mistral ]] || bad+=" [$line: $p]"
+    else [[ "$p" == agy ]] || bad+=" [$line: $p]"; fi
+  done
+  [[ -z "$bad" ]] && pass "4. $k, mistral saved as main, share and backup, claude and grok off: $p" || fail "4. $k mistral:$bad"
+done
 saved 'claude=20 grok=80 agy=0 qwen=0 mistral=0 codex=0 backup=claude'; mix
 [[ "$(pick)" == grok ]] && pass "4. control: the saved row moves the pick to grok" || fail "4. control grok"
 off '"grok"'; mix

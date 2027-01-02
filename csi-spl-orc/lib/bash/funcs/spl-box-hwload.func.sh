@@ -91,6 +91,9 @@ spl_box_hwload_cache() {
 #             memory PSI is under its mark and the smoothed load under 70. The
 #             last line hides that load (a stall lifts hw_load_pct to 86), so
 #             it is folded again from every line (alpha 0.3, spec 122 15.2).
+# A memory stall that is only lanes at their own memory limit (own_limit_lanes,
+# SPL-10455) is no mark of the box: one INFO line names them (stderr), and a
+# lane scope that could not be read (lane_err) gets one WARN line.
 # Not cached. Fails with one WARN line naming the reason (stderr).
 spl_box_hwload_measure() {
   local hw="$1" line out rc now
@@ -102,7 +105,7 @@ spl_box_hwload_measure() {
       split("\n") | map(select(. != "")) | (.[-1] | fromjson) as $s
       | [.[] | fromjson? | objects | [.cpu_pct // 0, .ram_pct // 0] | max] as $raw
       | (reduce $raw[1:][] as $v ($raw[0]; 0.3 * $v + 0.7 * .)) as $ema
-      | ($s.psi_mem_avg10 // 0) as $m | ($s.psi_cpu_avg10 // 0) as $c
+      | (if $s.own_limit_lanes then 0 else $s.psi_mem_avg10 // 0 end) as $m | ($s.psi_cpu_avg10 // 0) as $c
       | ([if $m > $hw.psi_mem_max then "mem:\($m)>\($hw.psi_mem_max)" else empty end,
           if $c > $hw.psi_cpu_max then "cpu:\($c)>\($hw.psi_cpu_max)" else empty end] | join(",")) as $by
       | $s | select(.action | IN("SCALE_UP", "HOLD", "THROTTLE")) + {at: $at}
@@ -112,6 +115,9 @@ spl_box_hwload_measure() {
     do_log "WARN hwload: $SPL_HWLOAD failed (rc $rc): ${out:0:200}: box ${LANE_BOX:-?} is judged by today's rule" >&2
     return 1
   fi
+  out="$(jq -r 'if .own_limit_lanes then "INFO hwload: lane \(.own_limit_lanes | join(", ")) stands at its own memory limit (memory pressure \(.psi_mem_avg10)): not a stall of the box"
+    elif .lane_err then "WARN hwload: no lane can be named for memory pressure \(.psi_mem_avg10), it counts as the box\u0027s: \(.lane_err)" else empty end' <<<"$line")"
+  [[ -z "$out" ]] || do_log "$out" >&2
   printf '%s\n' "$line"
 }
 
@@ -131,7 +137,7 @@ spl_box_hwload_settle() {
 
 # spl_box_hwload_note -> this box's kept reading in words, for a log line; no run.
 spl_box_hwload_note() {
-  jq -r 'select(.at | type == "number") | "hw \(.action)\(if .raw then " (settling, reads \(.raw))" else "" end) \(.hw_load_pct // "?")%, cpu pressure \(.psi_cpu_avg10 // "?"), memory pressure \(.psi_mem_avg10 // "?"), read \((now - .at) | floor) s ago"' \
+  jq -r 'select(.at | type == "number") | "hw \(.action)\(if .raw then " (settling, reads \(.raw))" else "" end) \(.hw_load_pct // "?")%, cpu pressure \(.psi_cpu_avg10 // "?"), memory pressure \(.psi_mem_avg10 // "?")\(if .own_limit_lanes then " (lane \(.own_limit_lanes | join(", ")) stands at its own memory limit)" else "" end), read \((now - .at) | floor) s ago"' \
     "$(spl_box_hwload_cache)" 2>/dev/null | grep . || echo "no hwload reading"
 }
 

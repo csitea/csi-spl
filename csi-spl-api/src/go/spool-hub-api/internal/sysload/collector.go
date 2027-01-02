@@ -17,7 +17,8 @@
 //     host and the cgroup number wins.
 //
 // PSI (/proc/pressure/{cpu,memory}, "some avg10") is read as a contention
-// override: see Governor.
+// override: see Governor. Under memory pressure each lane scope is read too, to
+// tell a lane at its own memory.high from a box that is short: see lanes.go.
 //
 // The host files are parsed with github.com/prometheus/procfs (the owner's
 // choice: exact kernel numbers, one small dependency); the cgroup v2 files
@@ -85,6 +86,8 @@ type Sample struct {
 	cg             cgroupSample
 	PSICPUAvg10    float64 // "some avg10" of /proc/pressure/cpu, 0 when absent
 	PSIMemAvg10    float64 // "some avg10" of /proc/pressure/memory, 0 when absent
+	lanes          []LaneMem
+	laneErr        error // the lane scopes could not be read: lanes is nil
 }
 
 // Reading is the load between two samples, each number in percent.
@@ -97,6 +100,10 @@ type Reading struct {
 	RAMPct       float64 // max(HostRAMPct, CgroupRAMPct)
 	PSICPUAvg10  float64
 	PSIMemAvg10  float64
+
+	MemAvailableKB uint64
+	Lanes          []LaneMem // read only under memory pressure
+	LaneErr        error     // why Lanes is nil, when a scope could not be read
 }
 
 // NewCollector opens the proc tree and resolves this process's cgroup.
@@ -195,6 +202,9 @@ func (c *Collector) Sample() (Sample, error) {
 	}
 	if s.PSIMemAvg10, err = c.psiSome("memory"); err != nil {
 		return s, err
+	}
+	if s.PSIMemAvg10 > 0 {
+		s.lanes, s.laneErr = c.lanes()
 	}
 	s.cg, err = c.cgroup()
 	return s, err
@@ -344,7 +354,8 @@ func readKey(path, key string) (uint64, error) {
 
 // Delta computes the load between two samples of the same Collector.
 func Delta(a, b Sample) (Reading, error) {
-	r := Reading{PSICPUAvg10: b.PSICPUAvg10, PSIMemAvg10: b.PSIMemAvg10}
+	r := Reading{PSICPUAvg10: b.PSICPUAvg10, PSIMemAvg10: b.PSIMemAvg10,
+		MemAvailableKB: b.MemAvailableKB, Lanes: b.lanes, LaneErr: b.laneErr}
 	var err error
 	if r.HostCPUPct, err = HostCPUPct(a.host, b.host); err != nil {
 		return r, err
